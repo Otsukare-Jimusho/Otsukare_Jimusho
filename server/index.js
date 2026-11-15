@@ -195,6 +195,8 @@ function summon(a) {
     clearTimeout(rt.bootTimer);
     runtime.delete(a.id);
     if (a.currentTask) finishTask(a, 'interrupted');
+    // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
+    if (rt.fired || !agents.has(a.id)) return;
     a.status = 'offline';
     a.action = null;
     a.waitingMessage = null;
@@ -381,7 +383,8 @@ function handle(ws, msg) {
     }
     case 'fire': {
       if (!a) return;
-      runtime.get(a.id)?.pty.kill();
+      const rt = runtime.get(a.id);
+      if (rt) { rt.dismissed = true; rt.fired = true; rt.pty.kill(); }
       agents.delete(a.id);
       saveAgents();
       broadcast({ type: 'agentRemoved', id: a.id });
