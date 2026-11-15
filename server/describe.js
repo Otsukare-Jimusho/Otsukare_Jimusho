@@ -1,0 +1,63 @@
+// hook 이벤트를 게임 로그 문장과 "공격 종류"로 바꾸는 매핑 계층.
+// 화면 연출은 여기서 나온 kind 값만 보고 결정한다 (도구가 늘어도 이 파일만 고치면 됨).
+
+const short = (s, n = 60) => {
+  if (s == null) return '';
+  const t = String(s).replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+};
+
+const base = (p) => (p ? String(p).split('/').pop() : '');
+
+// 하위 작업 종류 → 몬스터 (public/quest-guild-assets/sprites/monsters/{monster}.png)
+//   investigation_slime: 조사(읽기·검색)   implementation_golem: 구현(코드 수정·일반 명령)
+//   testing_moth: 테스트·빌드·린트        documentation_mimic: 문서 작성
+const DOC_EXT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
+const TEST_CMD = /\b(test|tests|jest|vitest|pytest|mocha|playwright|cypress|lint|eslint|tsc|typecheck|build|check)\b/i;
+const docOrCode = (path) => (DOC_EXT.test(path || '') ? 'documentation_mimic' : 'implementation_golem');
+
+// kind: search | read | write | run | think | delegate | other
+// monster: 위 4종 중 하나, 또는 null (생각·위임 등 → 화면은 직전 몬스터 유지)
+export function describeTool(toolName, input = {}) {
+  const d = describe(toolName, input);
+  return { ...d, monster: d.monster === undefined ? null : d.monster };
+}
+
+function describe(toolName, input) {
+  switch (toolName) {
+    case 'Read':
+      return { kind: 'read', icon: '📖', text: `${base(input.file_path)} 파일을 읽고 있어요`, monster: 'investigation_slime' };
+    case 'Glob':
+      return { kind: 'search', icon: '🗺️', text: `파일을 찾고 있어요 (${short(input.pattern, 40)})`, monster: 'investigation_slime' };
+    case 'Grep':
+      return { kind: 'search', icon: '🔎', text: `코드에서 "${short(input.pattern, 40)}"를 찾고 있어요`, monster: 'investigation_slime' };
+    case 'Edit':
+    case 'MultiEdit':
+      return { kind: 'write', icon: '✏️', text: `${base(input.file_path)} 파일을 고치고 있어요`, monster: docOrCode(input.file_path) };
+    case 'Write':
+      return { kind: 'write', icon: '📝', text: `${base(input.file_path)} 파일을 작성하고 있어요`, monster: docOrCode(input.file_path) };
+    case 'NotebookEdit':
+      return { kind: 'write', icon: '📓', text: `노트북을 편집하고 있어요`, monster: 'implementation_golem' };
+    case 'Bash':
+      return {
+        kind: 'run', icon: '⚙️', text: `명령 실행: ${short(input.description || input.command, 50)}`,
+        monster: TEST_CMD.test(input.command || '') ? 'testing_moth' : 'implementation_golem',
+      };
+    case 'WebSearch':
+      return { kind: 'search', icon: '🌐', text: `웹 검색: "${short(input.query, 40)}"`, monster: 'investigation_slime' };
+    case 'WebFetch':
+      return { kind: 'read', icon: '📡', text: `웹 페이지를 읽고 있어요 (${short(input.url, 40)})`, monster: 'investigation_slime' };
+    case 'Task':
+    case 'Agent':
+      return { kind: 'delegate', icon: '🧚', text: `소환수에게 맡김: ${short(input.description, 40)}` };
+    case 'TodoWrite':
+      return { kind: 'think', icon: '📋', text: `작업 계획을 정리하고 있어요` };
+    default:
+      if (toolName?.startsWith('mcp__')) {
+        return { kind: 'other', icon: '🔌', text: `외부 도구 사용: ${toolName.split('__').slice(1).join('/')}` };
+      }
+      return { kind: 'other', icon: '✨', text: `${toolName} 사용 중` };
+  }
+}
+
+export { short };

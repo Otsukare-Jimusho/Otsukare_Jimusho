@@ -1,0 +1,46 @@
+{
+  "image": "portraits_atlas.png",
+  "frameSize": [
+    96,
+    96
+  ],
+  "sampling": "nearest",
+  "frames": {
+    "scout": {
+      "file": "scout.png",
+      "rect": [
+        0,
+        0,
+        96,
+        96
+      ]
+    },
+    "tinkerer": {
+      "file": "tinkerer.png",
+      "rect": [
+        96,
+        0,
+        96,
+        96
+      ]
+    },
+    "mage": {
+      "file": "mage.png",
+      "rect": [
+        0,
+        96,
+        96,
+        96
+      ]
+    },
+    "guardian": {
+      "file": "guardian.png",
+      "rect": [
+        96,
+        96,
+        96,
+        96
+      ]
+    }
+  }
+}

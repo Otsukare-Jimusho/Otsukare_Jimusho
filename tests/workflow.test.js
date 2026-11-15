@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rename, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+
+const project = resolve(import.meta.dirname, '..');
+
+test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재시작 보존', { timeout: 25000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jimusho-workflow-'));
+  await Promise.all(['server', 'public', 'hooks'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
+  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'));
+  await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+  const fake = join(dir, 'fake-claude');
+  await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755);
+  const port = 15000 + process.pid % 20000;
+  const base = `http://127.0.0.1:${port}`;
+  let server, ws;
+  const start = async () => {
+    server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'workflow-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let errors = '';
+    server.stderr.on('data', (d) => errors += d);
+    await Promise.race([
+      once(server.stdout, 'data'),
+      once(server, 'exit').then(([code]) => { throw new Error(`server exited ${code}: ${errors}`); }),
+    ]);
+  };
+  const connect = async () => {
+    ws = new WebSocket(base.replace('http:', 'ws:'));
+    const messages = [];
+    ws.on('message', (raw) => messages.push(JSON.parse(raw)));
+    await once(ws, 'open');
+    return {
+      messages,
+      async wait(predicate, from = 0) {
+        for (let count = 0; count < 200; count++) {
+          const found = messages.slice(from).find(predicate);
+          if (found) return found;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error(`Message missing. Last: ${JSON.stringify(messages.slice(-4))}`);
+      },
+      send(value) { ws.send(JSON.stringify(value)); },
+    };
+  };
+  const hook = async (id, event) => {
+    const response = await fetch(`${base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': 'workflow-test', 'x-agent-id': id }, body: JSON.stringify(event) });
+    assert.equal(response.status, 204);
+  };
+  const stop = async () => { ws?.terminate(); if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); } };
+  try {
+    await start();
+    let client = await connect();
+    await client.wait((m) => m.type === 'snapshot');
+    client.send({ type: 'hire', name: '테스트 동료', cls: 'developer', cwd: join(dir, 'workspace') });
+    const { agent } = await client.wait((m) => m.type === 'agent' && m.agent.name === '테스트 동료');
+    const id = agent.id;
+    client.send({ type: 'order', id, requestId: 'stable-id', text: '보고서를 만들어 줘' });
+    const accepted = await client.wait((m) => m.type === 'orderAccepted');
+    assert.ok(accepted.queueId);
+    ws.terminate();
+    client = await connect();
+    const snapshot = await client.wait((m) => m.type === 'snapshot');
+    assert.equal(snapshot.agents[0].queue.length, 1);
+    client.send({ type: 'order', id, requestId: 'stable-id', text: '보고서를 만들어 줘' });
+    assert.equal((await client.wait((m) => m.type === 'orderAccepted')).queueId, accepted.queueId);
+    assert.equal(JSON.parse(await readFile(join(dir, 'data/agents.json')))[0].queue.length, 1);
+    // 저장 실패 시에는 접수 응답을 보내지 않고 대기열과 접수 ID를 되돌린다.
+    const agentsFile = join(dir, 'data/agents.json');
+    await rename(agentsFile, agentsFile + '.backup'); await mkdir(agentsFile);
+    client.send({ type: 'order', id, requestId: 'failed-save', text: '저장 실패 검증' });
+    await client.wait((m) => m.type === 'error' && m.requestId === 'failed-save');
+    await rmdir(agentsFile); await rename(agentsFile + '.backup', agentsFile);
+    assert.equal(client.messages.some((m) => m.type === 'orderAccepted' && m.requestId === 'failed-save'), false);
+    await hook(id, { hook_event_name: 'SessionStart' });
+    for (let i = 0; i < 3; i++) {
+      const offset = client.messages.length;
+      await hook(id, { hook_event_name: 'UserPromptSubmit', prompt: `보고서 ${i}` });
+      await writeFile(join(dir, 'workspace/report.md'), '검증된 파일 내용');
+      await hook(id, { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(dir, 'workspace/report.md') } });
+      await hook(id, { hook_event_name: 'PostToolUse' });
+      await hook(id, { hook_event_name: 'Stop', last_assistant_message: '보고서를 작성했고 내용을 확인했습니다.' });
+      const review = (await client.wait((m) => m.type === 'doneTasks' && m.doneTasks[0]?.result === 'review', offset)).doneTasks[0];
+      if (i === 0) {
+        // 종료 후 지연된 도구 hook과 브라우저 새로고침을 재현한다.
+        await hook(id, { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'README.md' } });
+        await hook(id, { hook_event_name: 'PostToolUse' });
+        ws.terminate(); client = await connect();
+        const refreshed = await client.wait((m) => m.type === 'snapshot');
+        assert.equal(refreshed.agents[0].status, 'idle');
+        assert.equal(refreshed.agents[0].currentTask, null);
+        assert.equal(refreshed.agents[0].action, null);
+        assert.equal(refreshed.agents[0].monster, null);
+      }
+      assert.match(review.summary, /보고서/);
+      assert.deepEqual(review.files, ['report.md']);
+      assert.equal((await fetch(`${base}/artifacts/${review.id}?path=report.md`)).status, 200);
+      assert.equal(await (await fetch(`${base}/artifacts/${review.id}?path=report.md`)).text(), '검증된 파일 내용');
+      assert.equal((await fetch(`${base}/artifacts/${review.id}?path=../package.json`)).status, 404);
+      // 기록된 파일이라도 작업 폴더 바깥을 가리키는 심볼릭 링크는 제공하지 않는다.
+      const report = join(dir, 'workspace/report.md');
+      await rename(report, report + '.backup'); await symlink(join(dir, 'package.json'), report);
+      assert.equal((await fetch(`${base}/artifacts/${review.id}?path=report.md`)).status, 403);
+      await unlink(report); await rename(report + '.backup', report);
+      if (i === 0) {
+        // 보상 저장 이후 결과 저장에 실패해도, 재시도 시 보상을 중복 지급하지 않는다.
+        const tasksFile = join(dir, 'data/tasks.json');
+        await rename(tasksFile, tasksFile + '.backup'); await mkdir(tasksFile);
+        const failedAt = client.messages.length;
+        client.send({ type: 'confirmTask', id, taskId: review.id });
+        await client.wait((m) => m.type === 'error' && m.message.includes('완료 기록'), failedAt);
+        assert.equal(JSON.parse(await readFile(agentsFile))[0].coins, 10);
+        await rmdir(tasksFile); await rename(tasksFile + '.backup', tasksFile);
+      }
+      const before = client.messages.length;
+      client.send({ type: 'confirmTask', id, taskId: review.id });
+      await client.wait((m) => m.type === 'doneTasks' && m.doneTasks[0]?.result === 'done', before);
+      client.send({ type: 'confirmTask', id, taskId: review.id });
+      const data = JSON.parse(await readFile(join(dir, 'data/agents.json')))[0];
+      assert.equal(data.coins, (i + 1) * 10);
+      assert.equal(data.xp, (i + 1) * 5);
+    }
+    client.send({ type: 'buyDecor', id });
+    await client.wait((m) => m.type === 'agent' && m.agent.decorUnlocked);
+    const data = JSON.parse(await readFile(join(dir, 'data/agents.json')))[0];
+    assert.equal(data.coins, 0); assert.equal(data.decorUnlocked, true);
+    await stop(); await start(); client = await connect();
+    const restored = await client.wait((m) => m.type === 'snapshot');
+    assert.equal(restored.doneTasks.filter((t) => t.result === 'done').length, 3);
+    assert.equal(restored.agents[0].decorUnlocked, true);
+    client.send({ type: 'order', id, requestId: 'stable-id', text: '보고서를 만들어 줘' });
+    assert.equal((await client.wait((m) => m.type === 'orderAccepted')).queueId, accepted.queueId);
+    client.send({ type: 'order', id: 'missing', requestId: 'bad', text: '의뢰' });
+    assert.equal((await client.wait((m) => m.type === 'error')).requestId, 'bad');
+  } finally { await stop(); }
+});

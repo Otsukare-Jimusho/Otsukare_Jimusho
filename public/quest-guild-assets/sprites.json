@@ -1,0 +1,239 @@
+{
+  "frameSize": [
+    96,
+    96
+  ],
+  "sampling": "nearest",
+  "atlases": {
+    "adventurers": {
+      "image": "atlases/adventurers.png",
+      "frames": {
+        "scout_idle": {
+          "file": "sprites/adventurers/scout_idle.png",
+          "rect": [
+            0,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_idle": {
+          "file": "sprites/adventurers/tinkerer_idle.png",
+          "rect": [
+            96,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_idle": {
+          "file": "sprites/adventurers/mage_idle.png",
+          "rect": [
+            192,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_idle": {
+          "file": "sprites/adventurers/guardian_idle.png",
+          "rect": [
+            288,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "scout_attack": {
+          "file": "sprites/adventurers/scout_attack.png",
+          "rect": [
+            0,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_attack": {
+          "file": "sprites/adventurers/tinkerer_attack.png",
+          "rect": [
+            96,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_attack": {
+          "file": "sprites/adventurers/mage_attack.png",
+          "rect": [
+            192,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_attack": {
+          "file": "sprites/adventurers/guardian_attack.png",
+          "rect": [
+            288,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        }
+      }
+    },
+    "monsters": {
+      "image": "atlases/monsters.png",
+      "frames": {
+        "investigation_slime": {
+          "file": "sprites/monsters/investigation_slime.png",
+          "rect": [
+            0,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "implementation_golem": {
+          "file": "sprites/monsters/implementation_golem.png",
+          "rect": [
+            96,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "testing_moth": {
+          "file": "sprites/monsters/testing_moth.png",
+          "rect": [
+            192,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "documentation_mimic": {
+          "file": "sprites/monsters/documentation_mimic.png",
+          "rect": [
+            288,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        }
+      }
+    },
+    "effects": {
+      "image": "atlases/effects.png",
+      "frames": {
+        "slash": {
+          "file": "sprites/effects/slash.png",
+          "rect": [
+            0,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            48
+          ]
+        },
+        "hit": {
+          "file": "sprites/effects/hit.png",
+          "rect": [
+            96,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            48
+          ]
+        },
+        "defeat": {
+          "file": "sprites/effects/defeat.png",
+          "rect": [
+            192,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            48
+          ]
+        },
+        "complete": {
+          "file": "sprites/effects/complete.png",
+          "rect": [
+            288,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            48
+          ]
+        }
+      }
+    }
+  },
+  "environment": {
+    "file": "environment/guild_dungeon.png",
+    "size": [
+      576,
+      384
+    ]
+  }
+}
