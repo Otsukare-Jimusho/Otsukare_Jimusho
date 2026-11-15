@@ -31,7 +31,6 @@ npm start          # http://localhost:4777  (PORT 환경변수로 변경 가능)
 - 상단 바는 상단 프레임(`public/assets/ui/topbar-frame.png`)을 씁니다. 원본(2172×724)에서 바 영역(x 6–2165, y 273–421)만 잘라 왼쪽 440px(아래 노치 포함)·가운데 40px·오른쪽 60px로 압축한 540×149 이미지이고(9-slice 위 40·아래 50), 노치가 늘어나지 않도록 왼쪽 조각을 넓게 잡았습니다. 왼쪽 조각이 넓어 `.topbar::before` 배경 레이어에만 1/2 배율로 그립니다.
 - 상단 바 로고는 `public/assets/ui/logo.png`(원본 1728×704를 480×195로 축소)이고, 노치 앞쪽 내부에 맞춰 너비 144px(높이는 원본 비율 유지)로 그립니다. 음수 여백 없이 위 4px·아래 6px 패딩 안에 배치해 바 높이를 로고에 타이트하게 맞춥니다.
 - 패널·상단 바 프레임은 차콜 배경과 낮은 채도의 브론즈 테두리로 직접 편집한 PNG입니다(CSS 채도 필터 없음). 내장 ImageGen 최종 편집 프롬프트: “Replace purple interior with neutral warm charcoal #202322–#292c29; use subdued bronze #786b57, highlights no brighter than #a29479; preserve pixel outlines, corners, thickness and transparency.” 최종 파일은 `public/assets/ui/panel-frame.png`(200×200)와 `public/assets/ui/topbar-frame.png`(540×149)이며, 최초 원본은 `public/assets/ui/originals/`에 보관합니다.
-- `public/assets/ui/guild-banner.svg`는 브론즈·세이지 색상의 픽셀 장식 에셋입니다. 결과 탭에서 30 코인으로 해금하면 길드 건물 근처에 표시됩니다.
 - 에이전트 썸네일(머리·어깨 초상화 96×96)은 `public/quest-guild-assets/portraits/{art}.png`입니다. 파티 카드, 고용 창 직업 선택, 과업 의뢰 대상, 터미널 창 제목에 쓰이고 전장 위 캐릭터는 그대로 전신 스프라이트입니다.
 - 에이전트 설정·세션 ID·대기열·접수 및 보상 기록은 `data/agents.json`에, 최근 실행 결과 30건은 `data/tasks.json`에 저장됩니다. 퇴근했다가 다시 출근하면 `--resume`으로 이전 대화를 이어갑니다.
 
@@ -40,7 +39,7 @@ npm start          # http://localhost:4777  (PORT 환경변수로 변경 가능)
 - 에이전트 고용: 직업(시스템 프롬프트), 추가 역할 지시, 작업 폴더를 지정합니다. git worktree를 따로 만드는 옵션도 있습니다.
 - 과업 의뢰: 에이전트별 초안을 브라우저에 자동 저장합니다. 접수 응답이 도착한 뒤에만 입력을 비우며, 미확인 의뢰는 재연결 시 같은 ID로 다시 보내 중복 접수를 방지합니다. 작업 중이면 대기열에 쌓였다가 `Stop` 이벤트 이후 순서대로 전송됩니다.
 - 상단의 `확인 필요`를 누르면 대기 중인 동료와 요청 내용을 차례로 엽니다. 승인 요청은 의뢰창 맨 위에 표시하며 원문 터미널로 이동할 수 있습니다.
-- 결과 탭: 실행 종료와 사용자 확인을 구분합니다. `Stop`의 `last_assistant_message`가 있으면 요약을 표시하고, Write/Edit/MultiEdit/NotebookEdit으로 기록된 작업 폴더 안 파일을 다운로드할 수 있습니다. 사용자가 의뢰 완료를 확인할 때 고정 10 코인·5 경험치를 한 번만 지급합니다.
+- 결과 탭: 실행 종료와 사용자 확인을 구분합니다. `Stop`의 `last_assistant_message`가 있으면 요약을 표시하고, Write/Edit/MultiEdit/NotebookEdit으로 기록된 작업 폴더 안 파일을 다운로드할 수 있습니다. 사용자가 의뢰 완료를 확인할 때 고정 5 경험치를 한 번만 지급합니다.
 - 의뢰·결과 영역을 넓히고 선택한 동료의 요약을 유지합니다. 좁은 화면에서는 파티·의뢰·결과·로그 탭으로 전환합니다. 파티 카드와 직업 선택은 키보드로 조작할 수 있습니다.
 - 로그는 과거 기록을 읽는 동안 스크롤을 유지하며 새 로그 알림과 선택한 동료 필터를 제공합니다.
 - 터미널 창에서 원본 Claude Code 화면을 보고 직접 입력할 수 있습니다.

@@ -112,7 +112,7 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
         const failedAt = client.messages.length;
         client.send({ type: 'confirmTask', id, taskId: review.id });
         await client.wait((m) => m.type === 'error' && m.message.includes('완료 기록'), failedAt);
-        assert.equal(JSON.parse(await readFile(agentsFile))[0].coins, 10);
+        assert.equal(JSON.parse(await readFile(agentsFile))[0].xp, 5);
         await rmdir(tasksFile); await rename(tasksFile + '.backup', tasksFile);
       }
       const before = client.messages.length;
@@ -120,17 +120,11 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
       await client.wait((m) => m.type === 'doneTasks' && m.doneTasks[0]?.result === 'done', before);
       client.send({ type: 'confirmTask', id, taskId: review.id });
       const data = JSON.parse(await readFile(join(dir, 'data/agents.json')))[0];
-      assert.equal(data.coins, (i + 1) * 10);
       assert.equal(data.xp, (i + 1) * 5);
     }
-    client.send({ type: 'buyDecor', id });
-    await client.wait((m) => m.type === 'agent' && m.agent.decorUnlocked);
-    const data = JSON.parse(await readFile(join(dir, 'data/agents.json')))[0];
-    assert.equal(data.coins, 0); assert.equal(data.decorUnlocked, true);
     await stop(); await start(); client = await connect();
     const restored = await client.wait((m) => m.type === 'snapshot');
     assert.equal(restored.doneTasks.filter((t) => t.result === 'done').length, 3);
-    assert.equal(restored.agents[0].decorUnlocked, true);
     client.send({ type: 'order', id, requestId: 'stable-id', text: '보고서를 만들어 줘' });
     assert.equal((await client.wait((m) => m.type === 'orderAccepted')).queueId, accepted.queueId);
     client.send({ type: 'order', id: 'missing', requestId: 'bad', text: '의뢰' });

@@ -167,7 +167,6 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
 
   function renderStats() {
     const list = [...state.agents.values()];
-    $('#stat-coins').textContent = list.reduce((s, a) => s + a.coins, 0).toLocaleString();
     $('#stat-active').textContent = list.filter((a) => a.status === 'working').length;
     $('#stat-total').textContent = list.length;
     $('#stat-done').textContent = state.doneTasks.filter((t) => t.result === 'done').length;
@@ -178,7 +177,6 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     $('#btn-waiting').classList.toggle('needs-attention', !!waiting.length);
     $('#review-count').textContent = reviews.length;
     $('#btn-reviews').disabled = !reviews.length;
-    $('#office-banner').classList.toggle('hidden', !list.some((a) => a.decorUnlocked));
   }
 
   function renderParty() {
@@ -508,8 +506,8 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     if (a.queue.length) html += '<div class="section-label">대기열</div>' + a.queue.map((q) => `<div class="task"><div class="t-head"><span>접수됨 · 대기 중</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>취소</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
     const tasks = state.doneTasks.filter((t) => t.agentId === a.id);
-    const resultHTML = tasks.length ? tasks.map((t) => `<article class="task result-card ${t.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${({ review: '결과 확인 필요', done: '완료 확인됨', interrupted: '중단됨', replaced: '다른 지시로 전환됨' })[t.result] || '실행 종료'}</strong><span>${fmtTime(t.endedAt)} · ${fmtDur(t.endedAt - t.startedAt)}</span></div><p class="task-text">${esc(t.text)}</p><details><summary>결과 요약과 파일</summary><p class="result-summary">${esc(t.summary || '에이전트가 결과 요약을 전달하지 않았어요. 터미널에서 실행 결과를 확인해 주세요.')}</p>${(t.files || []).length ? '<p class="hint">편집한 파일 · 링크는 현재 파일을 다운로드합니다.</p><ul class="artifact-list">' + t.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(t.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : '<p class="hint">기록된 편집 파일이 없어요. 명령으로 생성한 파일은 작업 폴더에서 확인해 주세요.</p>'}</details><div class="row">${t.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${t.id}" data-online>결과 확인 · 의뢰 완료 (+10 코인)</button>` : ''}<button class="btn small" data-act="terminal" data-online>터미널 보기</button></div></article>`).join('') : '<p class="hint">실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.</p>';
-    setHTML($('#results-body'), resultHTML + `<div class="decor-shop"><span>보유 ${a.coins} 코인 · Lv.${a.level}</span><button class="btn small" data-act="buyDecor" data-online ${a.decorUnlocked || a.coins < 30 ? 'data-unavailable disabled' : ''}>${a.decorUnlocked ? '길드 배너 장식됨' : '길드 배너 꾸미기 · 30 코인'}</button></div>`);
+    const resultHTML = tasks.length ? tasks.map((t) => `<article class="task result-card ${t.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${({ review: '결과 확인 필요', done: '완료 확인됨', interrupted: '중단됨', replaced: '다른 지시로 전환됨' })[t.result] || '실행 종료'}</strong><span>${fmtTime(t.endedAt)} · ${fmtDur(t.endedAt - t.startedAt)}</span></div><p class="task-text">${esc(t.text)}</p><details><summary>결과 요약과 파일</summary><p class="result-summary">${esc(t.summary || '에이전트가 결과 요약을 전달하지 않았어요. 터미널에서 실행 결과를 확인해 주세요.')}</p>${(t.files || []).length ? '<p class="hint">편집한 파일 · 링크는 현재 파일을 다운로드합니다.</p><ul class="artifact-list">' + t.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(t.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : '<p class="hint">기록된 편집 파일이 없어요. 명령으로 생성한 파일은 작업 폴더에서 확인해 주세요.</p>'}</details><div class="row">${t.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${t.id}" data-online>결과 확인 · 의뢰 완료 (+5 경험치)</button>` : ''}<button class="btn small" data-act="terminal" data-online>터미널 보기</button></div></article>`).join('') : '<p class="hint">실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.</p>';
+    setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
   }
 

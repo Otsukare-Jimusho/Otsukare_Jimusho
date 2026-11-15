@@ -70,8 +70,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, cls, role, cwd, sessionId, hasHistory, xp, coins, createdAt, queue, orderReceipts, decorUnlocked, rewardedTasks }) =>
-    ({ id, name, cls, role, cwd, sessionId, hasHistory, xp, coins, createdAt, queue, orderReceipts, decorUnlocked, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, orderReceipts, rewardedTasks }) =>
+    ({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -363,7 +363,7 @@ function handle(ws, msg) {
       }
       const agent = {
         id: randomUUID(), name, cls: msg.cls, role: String(msg.role || '').slice(0, 2000), cwd,
-        sessionId: randomUUID(), hasHistory: false, xp: 0, coins: 0, createdAt: Date.now(),
+        sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
         status: 'offline', action: null, monster: null, waitingMessage: null, queue: [], currentTask: null,
       };
       agents.set(agent.id, agent);
@@ -423,9 +423,9 @@ function handle(ws, msg) {
       a.rewardedTasks ||= [];
       const alreadyRewarded = a.rewardedTasks.includes(task.id);
       if (!alreadyRewarded) {
-        a.coins += 10; a.xp += 5; a.rewardedTasks.push(task.id);
+        a.xp += 5; a.rewardedTasks.push(task.id);
         if (!saveAgents()) {
-          a.coins -= 10; a.xp -= 5; a.rewardedTasks.pop();
+          a.xp -= 5; a.rewardedTasks.pop();
           return err('보상 저장에 실패했어요. 다시 시도해 주세요.');
         }
       }
@@ -436,19 +436,9 @@ function handle(ws, msg) {
         pushAgent(a);
         return err('보상은 기록했지만 완료 기록 저장에 실패했어요. 다시 확인하면 중복 보상 없이 완료 처리됩니다.');
       }
-      log(a.id, '🏆', `${a.name}의 결과 확인 완료! +10 코인${levelOf(a.xp) > before ? ' · 레벨 업!' : ''}`, 'success');
+      log(a.id, '🏆', `${a.name}의 결과 확인 완료! +5 경험치${levelOf(a.xp) > before ? ' · 레벨 업!' : ''}`, 'success');
       pushAgent(a);
       broadcast({ type: 'doneTasks', doneTasks });
-      break;
-    }
-    case 'buyDecor': {
-      if (!a || a.decorUnlocked) return;
-      if (a.coins < 30) return err('길드 배너를 꾸미려면 30 코인이 필요해요.');
-      a.coins -= 30;
-      a.decorUnlocked = true;
-      if (!saveAgents()) { a.coins += 30; a.decorUnlocked = false; return err('장식 저장에 실패했어요.'); }
-      pushAgent(a);
-      log(a.id, '🏳️', `${a.name}이(가) 길드 배너를 장식했어요!`, 'success');
       break;
     }
     case 'cancelQueued':
