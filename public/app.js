@@ -182,24 +182,28 @@ import { loadPack, createEngine } from './pack-engine.js';
   const sceneGeo = () => engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
   const geo = { zone: null, unitH: 7, plateH: 2.5 };
 
+  const MAX_ZOOM = 1.2; // 넓은 화면에서 아래 레터박스를 줄이려고 허용하는 최대 확대 (1 = 확대 없음)
   function layoutScene() {
     const clip = $('#scene-clip'), scene = $('#scene');
     const docW = document.documentElement.clientWidth;
     const zr = $('#field-zone').getBoundingClientRect();
     const zoneTop = zr.top + scrollY, zoneBottom = zr.bottom + scrollY;
-    // 좁은 화면(세로 배치)에서는 화면 높이 기준으로 덮으면 장면이 너무 커져 전장이 잘리므로,
-    // 유닛 영역 아래까지만 덮고 길드 건물 쪽을 일부 잘라 전장이 보이게 왼쪽으로 민다.
+    // 장면(배경 전체)은 원본 비율을 지킨 채 다 보이게 그린다. 늘려 확대하거나 잘라내지 않고, 남는 곳은 검은 레터박스(html 배경).
+    //  - 넓은 화면: 페이지 높이(최소 유닛 영역 아래까지) 안에 맞추고 가로 가운데·위쪽 기준. 화면 비율에 따라 양옆 또는 아래가 빈다 (아래는 MAX_ZOOM만큼 줄임)
+    //  - 좁은 화면(세로 배치): 유닛 영역이 배경 비율 상자(style.css)라 그 상자에 맞춘다
     const narrow = docW <= 900;
     const coverH = narrow ? zoneBottom + 10 : Math.max(innerHeight, zoneBottom + 10);
     const [imgW, imgH] = sceneGeo().size, ratio = imgW / imgH;
-    const w = Math.max(docW, coverH * ratio), h = w / ratio, top = coverH - h;
-    const left = narrow ? -Math.min(w * 0.22, w - docW) : 0;
+    // 화면이 배경보다 세로로 길면(일반 16:9·16:10 모니터) 아래 레터박스가 커지므로,
+    // 화면 폭의 MAX_ZOOM배까지는 키워 아래를 더 덮는다. 넘치는 부분은 전장 오른쪽 끝을 잘라 길드 건물을 남긴다
+    const w = narrow ? docW : Math.min(coverH * ratio, docW * MAX_ZOOM), h = w / ratio;
+    const left = Math.max(0, (docW - w) / 2), top = narrow ? zoneBottom - h : 0;
     clip.style.width = `${docW}px`;
     clip.style.height = `${coverH}px`;
     scene.style.width = `${w}px`;
     scene.style.left = `${left}px`;
     scene.style.top = `${top}px`;
-    document.body.style.setProperty('--house-w', `${(sceneGeo().houseRight / 100) * w}px`);
+    document.body.style.setProperty('--house-w', `${left + (sceneGeo().houseRight / 100) * w}px`);
 
     const toX = (px) => ((px - left) / w) * 100, toY = (py) => ((py - top) / h) * 100;
     const u = Math.min(w / 100, docW * 0.0075); // CSS의 --u와 동일
@@ -236,7 +240,7 @@ import { loadPack, createEngine } from './pack-engine.js';
     for (;;) {
       geo.unitH = ((70 * sc + 16) / geo.h) * 100; // 발 위로 올라가는 높이: 스프라이트(투명 여백 제외) + 체력바
       top = Math.max(z.t + geo.unitH + 1, sceneGeo().grassTop + 2);
-      bot = Math.max(top, z.b - geo.plateH - 1.5);
+      bot = Math.max(top, Math.min(z.b, 100) - geo.plateH - 1.5); // 유닛 영역이 장면 아래로 넘쳐도 풀밭 안에 세운다
       perCol = Math.max(1, Math.floor((bot - top) / (geo.unitH + geo.plateH + 0.5) + 1e-6) + 1);
       const minSc = geo.minSc || 1;
       if (sc <= minSc || rowCounts.length <= perCol) break;

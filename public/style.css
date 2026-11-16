@@ -17,9 +17,9 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-/* 장면이 덮지 않는 영역(좁은 화면에서 스크롤 아래쪽)도 같은 에셋을 어둡게 깔아 이어지게 한다 */
 /* 스킨 이미지·9-slice 수치는 활성 에셋 팩이 /pack/skin.css의 --skin-* 변수로 넣는다 (server/packs.js skinCss) */
-html { background: linear-gradient(#161a19d9, #161a19d9), var(--skin-bg, none) center bottom / cover #161a19; }
+/* 장면은 배경 원본 비율을 지킨 채 화면 안에 다 보이게 그린다. 남는 위아래·양옆은 검은 레터박스 */
+html { background: #000; }
 body {
   position: relative;
   background: transparent;
@@ -403,7 +403,9 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 @media (max-width: 900px) {
   body { grid-template-rows: auto auto auto; }
   .bottom { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(300px, 44vh); }
-  .main { height: max(340px, 88vw); } /* 캐릭터가 1배 크기라 두 줄로 설 수 있게 높이 확보 */
+  /* 좁은 화면: 유닛 영역을 배경 비율 상자로 두고, 장면(배경 전체)을 그 상자에 맞춘다 (public/app.js layoutScene) */
+  .main { height: auto; }
+  .field-zone { flex: none; aspect-ratio: var(--scene-ar, 2 / 1); }
   .stage-head { margin-left: 0; }
   .guild-msg { left: 0; }
   .topbar, .stage-head { flex-wrap: wrap; }
@@ -490,7 +492,6 @@ a { color: #c7d7bd; }
   .selection-summary { position: sticky; top: 8px; z-index: 2; }
   .selection-detail { display: none; }
   .card { width: 104px; }
-  .main { height: max(300px, 65vw); }
   .topbar { padding: 6px 18px 12px; }
   .stats { width: 100%; }
   .motion-button { margin-left: 0; }
