@@ -65,6 +65,8 @@ packs/
 - `idle`, `attack`: 대기 포즈와 공격 포즈
 - `portrait`: 파티 카드, 고용 창, 터미널 제목에 쓰는 머리와 어깨 초상화(96×96)
 - `strikeFx`: 이벤트 단계에서 `"$hero.strikeFx"`로 참조하는 직업별 타격 이펙트
+- 추가 포즈(선택): `cast`(시전·생각), `hurt`(피격), `cheer`(환호), `sleep`(수면). `states`의 `pose`나 이벤트의 `pose` 단계에서 씁니다. 그림이 없는 포즈는 대기 포즈로 그립니다.
+- `summon`(선택): 소환수 스프라이트. 서브에이전트(`SubagentStart`~`SubagentStop`)가 하나라도 일하는 동안 영웅 뒤쪽에 작게 서 있고, 둘 이상이면 `×N`을 붙입니다. 나타날 때·사라질 때 애니메이션은 엔진이 맡습니다. 없으면 표시하지 않습니다. 이벤트 단계에서는 `"$hero.summon"`으로 참조합니다.
 
 팩에 없는 직업은 `heroes`의 첫 항목으로 그립니다.
 
@@ -93,11 +95,18 @@ packs/
 ```
 
 - `pose`
-  - `idle`, `attack`: 해당 포즈 고정
+  - `idle`, `attack`, `cast`, `hurt`, `cheer`, `sleep`: 해당 포즈 고정 (영웅에게 그 그림이 없으면 대기 포즈)
   - `attackLoop`: 대기와 공격 포즈를 번갈아 보여줌
 - `motion`: `none`, `bob`, `bobFast`, `blink`, `dim`(흑백)
 - `badge`: 영웅 머리 위 배지입니다.
   - 형식은 `{ "sprite": 키 }`나 `{ "text": "❗" }`이고, `style`로 `bubble`(말풍선, 기본)이나 `plain`(글자만)을 고릅니다.
+- `byAction`: 같은 상태 안에서 지금 하는 행동 종류별로 `pose`·`motion`·`badge`를 덮어씁니다.
+  - 키: `think`(생각), `read`, `search`, `write`, `run`, `delegate`(소환수에게 맡김), `ask`, `other`, `fail`(실패 직후), `skip`(질문 건너뜀), `compact`(기억 정리 중)
+  - 예: 작업 중이라도 생각·정리할 때는 공격 대신 시전 포즈
+
+```json
+"working": { "pose": "attackLoop", "byAction": { "think": { "pose": "cast" }, "compact": { "pose": "cast" } } }
+```
   - `waiting`에서는 대기 종류(`permission`, `question`, `plan`, `elicitation`)별로 따로 줄 수 있고, 없으면 `default`를 씁니다.
 
 ### events (일회성 연출)
@@ -155,7 +164,8 @@ packs/
 |---|---|---|
 | `app.summon` | | 출근(프로세스 시작) |
 | `app.offline` | `dismissed`, `crashed` | 퇴근 또는 비정상 종료 |
-| `app.confirm` | `default`, `levelUp` | 결과 확인 보상, 레벨 업 |
+| `app.confirm` | | 결과 확인 보상 |
+| `app.interrupt` | | hook 없이 멈춘 과업 정리(Esc·중단 버튼·거절). hook으로 오면 `PostToolUseFailure` `interrupt` |
 
 #### 단계(primitive)
 
@@ -163,16 +173,18 @@ packs/
 
 | `do` | 파라미터 | 설명 |
 |---|---|---|
-| `fx` | `sprite` 또는 `text`, `at`: `hero`/`monster`(기본), `motion`: `pop`/`smoke`/`rise`/`none`, `offsetY`(px, 위로는 음수) | 대상 위치에 이펙트 1회 |
+| `fx` | `sprite` 또는 `text`, `at`: `hero`/`monster`(기본)/`summon`(소환수가 없으면 영웅 자리), `motion`: `pop`/`smoke`/`rise`/`none`, `offsetY`(px, 위로는 음수) | 대상 위치에 이펙트 1회 |
 | `strike` | `duration`(기본 550) | 영웅이 공격 포즈로 앞으로 내딛기 |
 | `projectile` | `sprite` 또는 `text`, `from`/`to`: `hero`/`monster`, `duration`(기본 650) | 투사체 날리기 |
-| `react` | `target`: `monster`(기본)/`hero`, `motion`: `shake` | 피격 흔들림 |
+| `react` | `target`: `monster`(기본)/`hero`/`summon`, `motion`: `shake` | 피격 흔들림 |
 | `monster` | `op`: `spawn`/`swap`/`despawn`, `motion`: `pop`/`smoke` | 몬스터 등장, 교체, 퇴장 연출 |
+| `pose` | `pose`: `idle`/`attack`/`cast`/`hurt`/`cheer`/`sleep`, `duration`(기본 700) | 영웅이 잠깐 그 포즈를 취한 뒤 상태 포즈로 돌아감. 그림이 없으면 건너뜀 |
 
 값 자리에 쓸 수 있는 치환자
 
 - `$icon`: 현재 행동 아이콘(이모지). `PreToolUse`에서 도구별로 바뀝니다.
 - `$hero.strikeFx`: 영웅의 `strikeFx`
+- `$hero.summon`: 영웅의 `summon`
 - `$monster.sprite`: 현재 몬스터 스프라이트
 
 cue와 함께 오는 `ctx`

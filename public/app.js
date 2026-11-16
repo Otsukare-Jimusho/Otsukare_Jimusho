@@ -9,11 +9,11 @@ import { loadPack, createEngine } from './pack-engine.js';
   const fmtDur = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
   const STATUS = {
-    offline: { label: '퇴근', color: '#6b7280', pct: 0 },
-    booting: { label: '출근 중', color: '#93c5fd', pct: 40 },
-    idle: { label: '대기', color: '#34d399', pct: 100 },
-    working: { label: '작업 중', color: '#8ba8a0', pct: 100 },
-    waiting: { label: '확인 필요', color: '#fbbf24', pct: 100 },
+    offline: { label: '퇴근', color: '#6b7280' },
+    booting: { label: '출근 중', color: '#93c5fd' },
+    idle: { label: '대기', color: '#34d399' },
+    working: { label: '작업 중', color: '#8ba8a0' },
+    waiting: { label: '확인 필요', color: '#fbbf24' },
   };
   // 그림·연출은 모두 활성 에셋 팩(public/pack-engine.js)이 정한다. 몬스터 = 지금 처리 중인 하위 작업(서버 describe.js의 계약 키)
   let engine = null;
@@ -169,7 +169,7 @@ import { loadPack, createEngine } from './pack-engine.js';
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
         <div class="portrait">${portraitImg(a.cls, c.label)}</div>
         <div class="name">${esc(a.name)}</div>
-        <div class="sub">${esc(c.label)} · Lv.${a.level}</div>
+        <div class="sub">${esc(c.label)}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · 대기 ${a.queue.length}` : ''}</div>
       </button>`;
     }).join('') + `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>에이전트 고용</span></button>`;
@@ -203,12 +203,14 @@ import { loadPack, createEngine } from './pack-engine.js';
 
     const toX = (px) => ((px - left) / w) * 100, toY = (py) => ((py - top) / h) * 100;
     const u = Math.min(w / 100, docW * 0.0075); // CSS의 --u와 동일
-    // 이전 크기의 70%로 표시하고, 인원수에 따른 축소 간격과 최소 배율도 같은 비율로 맞춘다.
+    // 화면에 맞는 기본 배율을 정하고, 줄 수에 따른 완만한 축소는 slotsFor에서 적용한다.
     // 실제 배율은 인원수에 맞춰 slotsFor에서 정한다(다 안 들어가면 한 단계씩 줄임)
     const spriteScale = 0.7;
     geo.maxSc = (u < 8.5 ? 1.25 : u < 18 ? 2.25 : 3.25) * spriteScale;
-    geo.minSc = (u < 8.5 ? 0.5 : 1) * spriteScale;
-    geo.scaleStep = 0.25 * spriteScale;
+    geo.minSc = geo.maxSc * 0.8;
+    geo.scaleStep = geo.maxSc * 0.05;
+    geo.w = w;
+    geo.centerX = toX(docW / 2);
     geo.h = h;
     geo.plateH = (24 / h) * 100;            // 발 아래 이름표 높이
     geo.edge = ((12 * u + 16) / w) * 100;   // 몬스터 아래 행동 설명(최대 폭 24u)의 절반 — 오른쪽 끝에서 잘리지 않게
@@ -222,31 +224,41 @@ import { loadPack, createEngine } from './pack-engine.js';
     const xa = Math.max(z.l, sceneGeo().houseRight) + 3, xr = Math.min(z.r, 100) - Math.max(4, geo.edge || 0);
     const span = Math.max(10, xr - xa);
     const heroL = xa, heroR = xa + span * 0.4, monL = xa + span * 0.58, monR = xr;
-    // 한 열에 세울 수 있는 인원 = 유닛 전체 높이(체력바~이름표)가 겹치지 않는 만큼. 모자라면 열을 늘린다(최대 3열).
-    // 3열로도 겹치면 스프라이트 배율을 한 단계 낮춘다
+    // 위에서부터 3·2·3 포메이션. 8명을 넘으면 같은 패턴을 반복한다.
+    const formation = [3, 2, 3];
+    // 빈 자리도 남겨 두어 1~8명 사이에서는 기존 에이전트의 좌표가 바뀌지 않는다.
+    const rowCounts = Array.from({ length: Math.ceil(n / 8) * 3 }, (_, row) => formation[row % 3]);
+    const centerX = geo.centerX ?? (z.l + z.r) / 2;
+    const middleSlots = [0.25, 0.75].sort((a, b) =>
+      Math.abs(heroL + (heroR - heroL) * a - centerX) - Math.abs(heroL + (heroR - heroL) * b - centerX));
+    // 공간이 부족하면 기본 크기의 5%씩, 최대 20%까지만 축소한다.
     let sc = geo.maxSc || 1, top, bot, perCol;
     for (;;) {
       geo.unitH = ((70 * sc + 16) / geo.h) * 100; // 발 위로 올라가는 높이: 스프라이트(투명 여백 제외) + 체력바
       top = Math.max(z.t + geo.unitH + 1, sceneGeo().grassTop + 2);
       bot = Math.max(top, z.b - geo.plateH - 1.5);
       perCol = Math.max(1, Math.floor((bot - top) / (geo.unitH + geo.plateH + 0.5) + 1e-6) + 1);
-      // 좁은 화면은 0.35배, 넓은 화면은 0.7배까지 줄인다.
       const minSc = geo.minSc || 1;
-      if (sc <= minSc || Math.ceil(n / 3) <= perCol) break;
+      if (sc <= minSc || rowCounts.length <= perCol) break;
       sc = Math.max(minSc, sc - geo.scaleStep);
     }
+    // 실제로 채워진 줄이 늘어날 때마다 15%씩 추가 축소한다.
+    // 빈 자리를 예약한 3줄 자체는 인원 증가로 계산하지 않는다.
+    const remainder = (n - 1) % 8 + 1;
+    const occupiedRows = Math.floor((n - 1) / 8) * 3 + (remainder <= 3 ? 1 : remainder <= 5 ? 2 : 3);
+    const rowScale = Math.max(0.7, 1 - (occupiedRows - 1) * 0.15);
+    sc = Math.max(geo.maxSc * 0.7, sc * rowScale);
+    // 발 위치는 위에서 계산한 고정 좌표를 유지하고 그림 크기만 줄인다.
+    geo.unitH = ((70 * sc + 16) / geo.h) * 100;
     $('#scene').style.setProperty('--s', sc);
-    const cols = Math.min(3, Math.ceil(n / perCol));
-    const rows = Math.ceil(n / cols);
+    const rows = rowCounts.length;
     const rowGap = rows > 1 ? (bot - top) / (rows - 1) : 0;
-    const colX = (l, r, c) => (cols === 1 ? l + (r - l) * 0.35 : l + ((r - l) * c) / (cols - 1));
-    return Array.from({ length: n }, (_, i) => {
-      const col = i % cols, row = Math.floor(i / cols);
-      // 같은 줄이라도 열마다 살짝 위아래로 엇갈려 원근감을 준다
-      const stagger = rows > 1 ? Math.min(rowGap * 0.3, 2) * (col % 2 ? 1 : 0) : 0;
-      const hy = rows === 1 ? (top + bot) / 2 + stagger : Math.min(bot, top + rowGap * row + stagger);
-      return { hx: colX(heroL, heroR, col), hy, mx: colX(monL, monR, col), my: hy - 0.5 };
-    });
+    return rowCounts.flatMap((count, row) => Array.from({ length: count }, (_, col) => {
+      // 둘째 줄은 고정된 두 자리 중 화면 중앙에 가까운 자리를 먼저 채운다.
+      const x = count === 3 ? col / 2 : middleSlots[col];
+      const hy = rows === 1 ? (top + bot) / 2 : top + rowGap * row;
+      return { hx: heroL + (heroR - heroL) * x, hy, mx: monL + (monR - monL) * x, my: hy - 0.5 };
+    })).slice(0, n);
   }
   new ResizeObserver(layoutScene).observe($('#field-zone'));
   window.addEventListener('resize', layoutScene);
@@ -265,7 +277,7 @@ import { loadPack, createEngine } from './pack-engine.js';
         hero.dataset.id = a.id;
         hero.tabIndex = 0; hero.setAttribute('role', 'button');
         hero.innerHTML = `<div class="hpbar"><span class="tag">AI</span><span class="bar"><i></i></span></div>
-          <div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
+          <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
         monster.innerHTML = `<div class="hpbar"><span class="bar"><i></i></span></div><div class="mon-art" role="img"></div><div class="plate"></div>`;
@@ -277,7 +289,7 @@ import { loadPack, createEngine } from './pack-engine.js';
           hero, monster, action, cls: null, monKey: null, fighting: false, timers: new Set(),
           remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
           refs: {
-            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
+            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
             mBar: q(monster, '.bar i'), mArt: q(monster, '.mon-art'), mPlate: q(monster, '.plate'),
           },
         };
@@ -317,11 +329,17 @@ import { loadPack, createEngine } from './pack-engine.js';
       lane.cls = a.cls;
     }
     engine?.applyState(lane, a);
-    refs.plate.textContent = `${a.name} · Lv.${a.level}`;
+    refs.plate.textContent = a.name;
     hero.querySelector('.tag').textContent = st.label;
-    refs.bar.style.width = `${st.pct}%`;
-    refs.bar.style.background = st.color;
-    hero.title = `${a.name} (${c.label}) — ${st.label}`;
+    // HP = 남은 컨텍스트 (100 − 사용률). 아직 모르면 가득 찬 채 흐리게
+    const used = a.context?.used;
+    const hp = used == null ? 100 : 100 - used;
+    refs.bar.style.width = `${hp}%`;
+    refs.bar.style.background = hp > 50 ? '#4ade80' : hp > 20 ? '#facc15' : '#ef4444';
+    refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
+    const hpText = used == null ? '컨텍스트 측정 전' : `HP ${hp}% (컨텍스트 ${used}% 사용)`;
+    refs.bar.parentElement.title = hpText;
+    hero.title = `${a.name} (${c.label}) — ${st.label} · ${hpText}`;
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -405,7 +423,7 @@ import { loadPack, createEngine } from './pack-engine.js';
           <button class="btn primary" data-act="order" data-online>＋ 과업 의뢰</button>
           <button class="btn small" data-act="retryOrder" data-online hidden>접수 다시 확인</button>
           <button class="btn" data-act="terminal" data-online>터미널</button>
-          <span data-slot="controls"></span>
+          <span class="agent-controls" data-slot="controls"></span>
         </div>
         <p class="hint input-help">⌘/Ctrl+Enter로 의뢰 · 초안 자동 저장</p>
         <div data-slot="detail"></div>`;
@@ -417,7 +435,7 @@ import { loadPack, createEngine } from './pack-engine.js';
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? `<section class="task waiting" aria-label="질문"><strong>❓ 질문에 답해 주세요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 질문을 확인해 주세요.')}</p><p class="hint">선택지는 터미널에서 골라 주세요. 거절하면 질문을 건너뛰도록 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 답하기</button><button class="btn small" data-act="deny" data-online>건너뛰기</button></div></section>`
       : a.status === 'waiting' ? `<section class="task waiting" aria-label="확인 요청"><strong>확인이 필요해요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>요청 자세히 보기</button><button class="btn small" data-act="approve" data-online>승인</button><button class="btn small" data-act="deny" data-online>거절</button></div></section>` : '');
-    setHTML(body.querySelector('[data-slot=controls]'), `<details class="agent-menu"><summary>관리</summary><div class="row">${a.status === 'working' ? '<button class="btn warn small" data-act="interrupt" data-online>작업 중단</button>' : ''}<button class="btn small" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${a.status === 'offline' ? '출근' : '퇴근'}</button><button class="btn danger small" data-act="fire" data-online>동료 해고</button></div></details>`);
+    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? '<button class="btn warn" data-act="interrupt" data-online>작업 중단</button>' : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${a.status === 'offline' ? '출근' : '퇴근'}</button><button class="btn danger" data-act="fire" data-online>동료 해고</button>`);
     const subtasks = a.currentTask?.subtasks || [];
     const doneSubtasks = subtasks.filter((t) => t.done).length;
     const taskMeta = a.currentTask ? [`도구 ${a.currentTask.tools}회`, subtasks.length && `할 일 ${doneSubtasks}/${subtasks.length}`, a.subagents?.length && `🧚 소환수 ${a.subagents.length}`].filter(Boolean).join(' · ') : '';

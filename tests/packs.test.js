@@ -18,7 +18,7 @@ test('기본 팩 quest-guild가 경고 없이 계약 v1을 통과한다', async 
   const p = r.pack;
   // 모든 직업과 몬스터 계약 키에 그림이 있다
   for (const cls of Object.keys(CLASSES)) {
-    for (const k of ['idle', 'attack', 'portrait', 'strikeFx']) assert.ok(p.sprites[p.heroes[cls]?.[k]], `heroes.${cls}.${k}`);
+    for (const k of ['idle', 'attack', 'cast', 'hurt', 'cheer', 'sleep', 'portrait', 'strikeFx', 'summon']) assert.ok(p.sprites[p.heroes[cls]?.[k]], `heroes.${cls}.${k}`);
   }
   for (const key of MONSTER_KEYS) assert.ok(p.sprites[p.monsters[key]?.sprite], `monsters.${key}`);
   // 원본 manifest의 이벤트 이름·동작이 모두 알려진 것이다 (오타 검출)
@@ -32,6 +32,10 @@ test('기본 팩 quest-guild가 경고 없이 계약 v1을 통과한다', async 
   for (const slot of BUTTON_SLOTS) assert.ok(p.ui.buttons[slot], `ui.buttons.${slot}`);
   assert.ok(p.ui.panel && p.ui.topbar && p.ui.logo.url && p.scene.background);
   assert.match(p.sprites['fx.slash'].url, /^\/packs\/quest-guild\/sprites\/effects\/slash\.png$/);
+  // 생각·정리 중에는 공격 대신 시전 포즈, 퇴근은 수면 포즈
+  assert.equal(p.states.working.byAction.think.pose, 'cast');
+  assert.equal(p.states.working.byAction.compact.pose, 'cast');
+  assert.equal(p.states.offline.pose, 'sleep');
 });
 
 test('UI 스킨 CSS 변수를 만든다', () => {
@@ -59,6 +63,12 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   m.sprites['fx.hit'].src = '../quest-guild/sprites/effects/hit.png';
   m.events.PreCompact = [{ do: 'explode' }, { do: 'fx', sprite: 'fx.defeat', at: 'hero' }];
   m.events.NoSuchHook = [];
+  // 추가 포즈는 선택: 없으면 경고 없이 null(엔진이 대기 포즈로 그림), 없는 스프라이트를 가리키면 경고
+  for (const pose of ['cast', 'hurt', 'cheer', 'sleep', 'summon']) delete m.heroes.analyst[pose];
+  m.heroes.writer.cheer = 'hero.nope';
+  m.events.Stop.noTask = [{ do: 'pose', pose: 'dance' }, { do: 'pose', pose: 'cheer' }];
+  m.states.working.byAction.dreaming = { pose: 'cast' };
+  m.states.working.byAction.read = { pose: 'moonwalk' };
   await writeFile(join(dir, 'partial', 'manifest.json'), JSON.stringify(m));
   const r = loadPack(dir, 'partial');
   assert.equal(r.ok, true);
@@ -67,6 +77,14 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   assert.equal(r.pack.heroes.researcher.strikeFx, null);
   assert.deepEqual(r.pack.events.PreCompact.default.map((s) => s.do), ['fx']);
   assert.equal(r.pack.events.NoSuchHook, undefined);
+  assert.equal(r.pack.heroes.analyst.cast, null);
+  assert.equal(r.pack.heroes.analyst.summon, null);
+  assert.ok(!r.warnings.some((w) => /heroes\.analyst\.(cast|hurt|cheer|sleep|summon)/.test(w)));
+  assert.equal(r.pack.heroes.writer.cheer, null);
+  assert.ok(r.warnings.some((w) => w.includes('heroes.writer.cheer')));
+  assert.deepEqual(r.pack.events.Stop.noTask.map((s) => s.pose), ['cheer']);
+  assert.equal(r.pack.states.working.byAction.dreaming, undefined);
+  assert.ok(r.warnings.some((w) => w.includes('byAction.read.pose')));
   assert.ok(r.warnings.some((w) => w.includes('팩 폴더 밖')));
   assert.ok(r.warnings.some((w) => w.includes('파일 없음')));
 });

@@ -227,6 +227,284 @@
           ]
         }
       }
+    },
+    "adventurerPoses": {
+      "image": "atlases/adventurer_poses.png",
+      "frames": {
+        "scout_cast": {
+          "file": "sprites/adventurers/scout_cast.png",
+          "rect": [
+            0,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "scout_hurt": {
+          "file": "sprites/adventurers/scout_hurt.png",
+          "rect": [
+            0,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "scout_cheer": {
+          "file": "sprites/adventurers/scout_cheer.png",
+          "rect": [
+            0,
+            192,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "scout_sleep": {
+          "file": "sprites/adventurers/scout_sleep.png",
+          "rect": [
+            0,
+            288,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_cast": {
+          "file": "sprites/adventurers/tinkerer_cast.png",
+          "rect": [
+            96,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_hurt": {
+          "file": "sprites/adventurers/tinkerer_hurt.png",
+          "rect": [
+            96,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_cheer": {
+          "file": "sprites/adventurers/tinkerer_cheer.png",
+          "rect": [
+            96,
+            192,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "tinkerer_sleep": {
+          "file": "sprites/adventurers/tinkerer_sleep.png",
+          "rect": [
+            96,
+            288,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_cast": {
+          "file": "sprites/adventurers/mage_cast.png",
+          "rect": [
+            192,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_hurt": {
+          "file": "sprites/adventurers/mage_hurt.png",
+          "rect": [
+            192,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_cheer": {
+          "file": "sprites/adventurers/mage_cheer.png",
+          "rect": [
+            192,
+            192,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "mage_sleep": {
+          "file": "sprites/adventurers/mage_sleep.png",
+          "rect": [
+            192,
+            288,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_cast": {
+          "file": "sprites/adventurers/guardian_cast.png",
+          "rect": [
+            288,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_hurt": {
+          "file": "sprites/adventurers/guardian_hurt.png",
+          "rect": [
+            288,
+            96,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_cheer": {
+          "file": "sprites/adventurers/guardian_cheer.png",
+          "rect": [
+            288,
+            192,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        },
+        "guardian_sleep": {
+          "file": "sprites/adventurers/guardian_sleep.png",
+          "rect": [
+            288,
+            288,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ]
+        }
+      }
+    },
+    "summons": {
+      "image": "atlases/summons.png",
+      "frames": {
+        "wind_fox": {
+          "file": "sprites/summons/wind_fox_idle.png",
+          "rect": [
+            0,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ],
+          "adventurer": "scout",
+          "hoverOffset": 0
+        },
+        "clockwork_crab": {
+          "file": "sprites/summons/clockwork_crab_idle.png",
+          "rect": [
+            96,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ],
+          "adventurer": "tinkerer",
+          "hoverOffset": 0
+        },
+        "rune_owl": {
+          "file": "sprites/summons/rune_owl_idle.png",
+          "rect": [
+            192,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ],
+          "adventurer": "mage",
+          "hoverOffset": 12
+        },
+        "bulwark_tortoise": {
+          "file": "sprites/summons/bulwark_tortoise_idle.png",
+          "rect": [
+            288,
+            0,
+            96,
+            96
+          ],
+          "origin": [
+            48,
+            84
+          ],
+          "adventurer": "guardian",
+          "hoverOffset": 0
+        }
+      }
     }
   },
   "environment": {

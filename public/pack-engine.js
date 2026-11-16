@@ -2,7 +2,8 @@
 //  - 지속 상태(states)를 영웅 클래스·배지로 그리고
 //  - 서버 cue(hook 이벤트·앱 이벤트)를 manifest events에 적힌 단계로 재생한다.
 // 팩은 아래 기본 동작(primitive)만 조합한다. 명세: packs/README.md
-//   fx · strike · projectile · react · monster(spawn|despawn|swap)
+//   fx · strike · projectile · react · monster(spawn|despawn|swap) · pose(일회성 영웅 포즈)
+// 대상(at·target·from·to): hero · monster · summon(소환수가 나와 있을 때, 없으면 영웅 자리)
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const first = (obj) => obj[Object.keys(obj)[0]];
@@ -18,6 +19,14 @@ export function createEngine(pack, { scene, isQuiet }) {
   document.body.dataset.sampling = pack.sampling === 'smooth' ? 'smooth' : 'nearest';
 
   const hero = (cls) => pack.heroes[cls] || first(pack.heroes);
+  // 영웅 포즈 → 아바타 안 스프라이트 클래스 (style.css가 보이는 포즈를 고른다)
+  const POSE_CLASS = { idle: 'idle', attack: 'atk', cast: 'p-cast', hurt: 'p-hurt', cheer: 'p-cheer', sleep: 'p-sleep' };
+  // 팩에 그림이 없는 포즈는 대기 포즈로 그린다
+  const drawablePose = (cls, pose) => {
+    const h = hero(cls);
+    if (pose === 'attackLoop') return h.attack ? 'attackLoop' : 'idle';
+    return pose && h[pose] ? pose : 'idle';
+  };
   const monster = (key) => pack.monsters[key] || first(pack.monsters);
 
   // 스프라이트 키 → HTML. 프레임이 여러 장이면 가로 시트를 steps()로 넘긴다
@@ -43,15 +52,44 @@ export function createEngine(pack, { scene, isQuiet }) {
     if ('text' in b || 'sprite' in b) return b;
     return b[agent.waitingKind] || b.default || null;
   }
-  function applyState(lane, agent) {
+  // 상태 표현 + 행동 종류별 덮어쓰기 (states.<상태>.byAction.<행동>, 기억 정리 중이면 compact)
+  function lookFor(agent) {
     const st = pack.states?.[agent.status] || {};
+    const kind = agent.compacting ? 'compact' : agent.action?.kind;
+    return { ...st, ...(kind && st.byAction?.[kind]) };
+  }
+  function applyState(lane, agent) {
+    const st = lookFor(agent);
     lane.hero.classList.remove(...[...lane.hero.classList].filter((c) => c.startsWith('pose-') || c.startsWith('motion-')));
-    lane.hero.classList.add(`pose-${st.pose || 'idle'}`);
+    lane.hero.classList.add(`pose-${drawablePose(agent.cls, st.pose)}`);
     if (st.motion && st.motion !== 'none') lane.hero.classList.add(`motion-${st.motion}`);
     const b = badgeFor(agent);
     const html = visualHTML(b);
     if (lane.refs.badge.renderedHTML !== html) { lane.refs.badge.innerHTML = html; lane.refs.badge.renderedHTML = html; }
     lane.refs.badge.className = `badge ${b?.style === 'plain' ? 'plain' : html ? 'bubble' : ''}`;
+    applySummon(lane, agent);
+  }
+
+  // 소환수: 서브에이전트가 하나라도 일하는 동안 영웅 곁에 머문다 (둘 이상이면 ×N). 팩에 그림이 없으면 그리지 않는다
+  function applySummon(lane, agent) {
+    const el = lane.refs.summon;
+    if (!el) return;
+    const key = hero(agent.cls).summon;
+    if (lane.summonKey !== key) {
+      el.firstElementChild.innerHTML = key ? spriteHTML(key) : '';
+      lane.summonKey = key;
+    }
+    const subs = agent.subagents || [];
+    const on = !!key && subs.length > 0;
+    if (on) {
+      el.dataset.count = subs.length > 1 ? `×${subs.length}` : '';
+      el.title = subs.map((x) => x.type || '소환수').join(', ');
+    }
+    if (on === el.classList.contains('on')) return;
+    clearTimeout(lane.summonTimer);
+    el.classList.toggle('on', on);
+    el.classList.toggle('leaving', !on);
+    if (!on) lane.summonTimer = setTimeout(() => el.classList.remove('leaving'), 600);
   }
 
   // ───────── 이벤트 재생 ─────────
@@ -65,6 +103,7 @@ export function createEngine(pack, { scene, isQuiet }) {
     if (typeof v !== 'string' || !v.startsWith('$')) return v;
     if (v === '$icon') return ctx.icon;
     if (v === '$hero.strikeFx') return ctx.hero?.strikeFx;
+    if (v === '$hero.summon') return ctx.hero?.summon;
     if (v === '$monster.sprite') return ctx.monsterDef?.sprite;
     return undefined;
   }
@@ -72,7 +111,7 @@ export function createEngine(pack, { scene, isQuiet }) {
   // 일회성 연출 클래스: 다시 붙여 애니메이션을 재시작하고, 끝나면 떼어 원래 상태 애니메이션(bob 등)으로 돌아간다
   const restart = (el, cls) => {
     el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
-    const target = cls.startsWith('react-') ? el.querySelector('.mon-art, .avatar') || el : el;
+    const target = cls.startsWith('react-') ? el.querySelector('.mon-art, .avatar, .summon-art') || el : el;
     const done = (e) => {
       if (e && e.target !== target) return; // 안쪽 스프라이트 시트 애니메이션 종료는 무시
       el.classList.remove(cls); clearTimeout(t); target.removeEventListener('animationend', done);
@@ -87,7 +126,13 @@ export function createEngine(pack, { scene, isQuiet }) {
 
   function at(lane, target) {
     const { pos } = lane;
-    return target === 'hero' ? { x: pos.hx, y: pos.hy } : { x: pos.mx, y: pos.my };
+    const sm = lane.refs.summon;
+    if (target === 'summon' && sm && (sm.classList.contains('on') || sm.classList.contains('leaving'))) {
+      // 소환수는 영웅 유닛 안에 붙어 있어 화면 좌표를 직접 잰다 (발 위치)
+      const r = sm.getBoundingClientRect(), b = scene.getBoundingClientRect();
+      if (b.width && b.height) return { x: ((r.left + r.width / 2 - b.left) / b.width) * 100, y: ((r.bottom - r.height / 8 - b.top) / b.height) * 100 };
+    }
+    return target === 'hero' || target === 'summon' ? { x: pos.hx, y: pos.hy } : { x: pos.mx, y: pos.my };
   }
 
   const PRIMITIVES = {
@@ -107,6 +152,7 @@ export function createEngine(pack, { scene, isQuiet }) {
       setTimeout(() => el.remove(), 2500); // 연출 옵션 변경 등으로 애니메이션이 멈춰도 남지 않게
     },
     strike(lane, s) {
+      clearFlash(lane);
       lane.hero.classList.add('strike');
       later(lane, s.duration || 550, () => lane.hero.classList.remove('strike'));
     },
@@ -125,8 +171,16 @@ export function createEngine(pack, { scene, isQuiet }) {
       later(lane, (s.duration || 650) - 30, () => p.remove());
     },
     react(lane, s) {
-      const el = s.target === 'hero' ? lane.hero : lane.monster;
-      restart(el, `react-${s.motion || 'shake'}`);
+      const el = s.target === 'hero' ? lane.hero : s.target === 'summon' ? lane.refs.summon : lane.monster;
+      if (el) restart(el, `react-${s.motion || 'shake'}`);
+    },
+    // 잠깐 다른 포즈를 보여 주고 상태 포즈로 돌아간다 (예: 실패 hurt, 완료 cheer). 그림이 없으면 건너뛴다
+    pose(lane, s, ctx) {
+      if (!ctx.hero?.[s.pose]) return;
+      clearFlash(lane);
+      lane.hero.classList.remove('strike');
+      lane.hero.dataset.flash = s.pose;
+      lane.flashTimer = setTimeout(() => clearFlash(lane), s.duration || 700);
     },
     monster(lane, s) {
       const motion = s.motion || (s.op === 'despawn' ? 'smoke' : 'pop');
@@ -134,6 +188,11 @@ export function createEngine(pack, { scene, isQuiet }) {
       restart(lane.refs.mArt, `m-${motion}`);
     },
   };
+
+  function clearFlash(lane) {
+    clearTimeout(lane.flashTimer);
+    delete lane.hero.dataset.flash;
+  }
 
   function play(cue, lane, agent) {
     if (!lane?.pos || isQuiet()) return;
@@ -154,13 +213,14 @@ export function createEngine(pack, { scene, isQuiet }) {
     lane.timers.clear();
     lane.projectile?.remove();
     lane.hero.classList.remove('strike');
+    clearFlash(lane);
     lane.monster.classList.remove('react-shake');
   }
 
   return {
     pack,
     preload, applyState, play, cancel, spriteHTML,
-    heroHTML: (cls) => `${spriteHTML(hero(cls).idle, 'idle')}${spriteHTML(hero(cls).attack, 'atk')}`,
+    heroHTML: (cls) => Object.entries(POSE_CLASS).map(([pose, c]) => (hero(cls)[pose] ? spriteHTML(hero(cls)[pose], c) : '')).join(''),
     portraitHTML: (cls, alt = '') => {
       const s = sprites[hero(cls).portrait];
       return s ? `<img src="${s.url}" alt="${esc(alt)}" draggable="false">` : '';

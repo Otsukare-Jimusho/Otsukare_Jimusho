@@ -108,15 +108,43 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     assert.equal(a.status, 'working');
     assert.equal(a.waitingKind, null);
 
+    // HP 바: 상태줄이 보낸 컨텍스트 사용률을 받는다. 같은 값은 다시 보내지 않고, 다른 세션의 보고는 무시한다
+    const status = async (body) => {
+      const res = await fetch(`${base}/status`, { method: 'POST', headers: { 'x-jimusho-token': 'hook-test', 'x-agent-id': id }, body: JSON.stringify(body) });
+      assert.equal(res.status, 204);
+    };
+    let sFrom = messages.length;
+    await status({ session_id: a.sessionId, used_percentage: 37.4, context_window_size: 200000 });
+    a = await agentAfter(sFrom);
+    assert.deepEqual(a.context, { used: 37, size: 200000 });
+    sFrom = messages.length;
+    await status({ session_id: a.sessionId, used_percentage: 37.2, context_window_size: 200000 });
+    await status({ session_id: 'someone-else', used_percentage: 90, context_window_size: 200000 });
+    await status({ session_id: a.sessionId, used_percentage: null });
+    await status({ session_id: a.sessionId, used_percentage: 52, context_window_size: 200000 });
+    a = await agentAfter(sFrom);
+    assert.equal(a.context.used, 52, '같은 값·다른 세션·빈 값은 건너뛰고 다음 변화만 반영');
+    assert.equal((await fetch(`${base}/status`, { method: 'POST', headers: { 'x-jimusho-token': 'wrong', 'x-agent-id': id }, body: '{}' })).status, 403);
+
     // 3순위: 기억 정리, 소환수, 할 일, 작업 위치
     a = await hook({ hook_event_name: 'PreCompact', trigger: 'auto' });
     assert.equal(a.compacting, true);
     assert.match(a.action.text, /기억을 정리/);
     a = await hook({ hook_event_name: 'PostCompact', trigger: 'auto' });
     assert.equal(a.compacting, false);
+    assert.deepEqual(a.context, { used: null, size: 200000 }, '정리 직후 사용률은 다시 잴 때까지 모름');
+    // 부른 적 없는 서브에이전트의 종료는 로그·연출 없이 무시한다
+    const beforeStray = messages.length;
+    await fetch(`${base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': 'hook-test', 'x-agent-id': id }, body: JSON.stringify({ hook_event_name: 'SubagentStop', agent_id: 'never-started', agent_type: 'Explore' }) });
     await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub-1', agent_type: 'Explore' });
-    a = await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub-1', agent_type: 'Explore' });
-    assert.equal(a.subagents.length, 1, '같은 소환수는 한 번만 센다');
+    const dupFrom = messages.length;
+    await fetch(`${base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': 'hook-test', 'x-agent-id': id }, body: JSON.stringify({ hook_event_name: 'SubagentStart', agent_id: 'sub-1', agent_type: 'Explore' }) });
+    const dupTo = messages.length;
+    a = await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub-2', agent_type: 'Plan' });
+    assert.deepEqual(a.subagents.map((x) => x.id), ['sub-1', 'sub-2'], '같은 소환수는 한 번만 센다');
+    assert.ok(!messages.slice(beforeStray).some((m) => (m.type === 'cue' && m.event === 'SubagentStop') || (m.type === 'log' && /임무를 마쳤어요/.test(m.entry.text))), '부른 적 없는 소환수의 퇴장 없음');
+    assert.equal(messages.slice(dupFrom, dupTo).filter((m) => m.type === 'cue' && m.event === 'SubagentStart').length, 0, '중복 시작은 등장 연출 없음');
+    await hook({ hook_event_name: 'SubagentStop', agent_id: 'sub-2', agent_type: 'Plan' });
     a = await hook({ hook_event_name: 'SubagentStop', agent_id: 'sub-1', agent_type: 'Explore' });
     assert.equal(a.subagents.length, 0);
     await hook({ hook_event_name: 'TaskCreated', task_id: 't1', task_subject: '로그인 구현' });
@@ -179,6 +207,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     ws.send(JSON.stringify({ type: 'ptyInput', id, data: '\x1b' }));
     a = await agentAfter(from, (x) => x.status === 'idle');
     assert.equal(lastDone().result, 'interrupted');
+    await wait((m) => m.type === 'cue' && m.id === id && m.event === 'app.interrupt', from);
 
     // idle_prompt: hook 없이 끝난 턴으로 '작업 중'에 갇혔으면 정리
     await hook({ hook_event_name: 'UserPromptSubmit', prompt: '멈춘 과업' });

@@ -25,7 +25,7 @@ export const EXCLUDED_HOOKS = ['WorktreeCreate', 'FileChanged'];
 const TOOL_MATCHER_HOOKS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
 
 // 대시보드 앱이 직접 내보내는 cue (hook이 아닌 앱 이벤트)
-export const APP_CUES = ['app.summon', 'app.offline', 'app.confirm'];
+export const APP_CUES = ['app.summon', 'app.offline', 'app.confirm', 'app.interrupt'];
 
 export const ALL_HOOKS = [...ACTIVE_HOOKS, ...PASSIVE_HOOKS];
 export const ALL_CUES = [...ALL_HOOKS, ...APP_CUES];

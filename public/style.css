@@ -168,7 +168,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 /* 시트 폭 = frames × 요소 폭. 위치 p%는 -(frames-1)×폭×p 만큼 이동하므로, 끝값 frames/(frames-1)×100%를 steps(frames)로 나누면 한 칸씩 넘어간다 */
 @keyframes sheet { from { background-position-x: 0%; } to { background-position-x: calc(100% * var(--frames) / (var(--frames) - 1)); } }
 .avatar .spr { position: absolute; inset: 0; width: 100%; height: 100%; }
-.avatar .spr.atk { opacity: 0; }
+.avatar .spr:not(.idle) { opacity: 0; }
 /* 영웅 이름표는 발 아래에 따로 붙인다 (유닛 박스 바닥 = 발) */
 .hero .plate { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 3px; }
 .plate {
@@ -181,6 +181,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 }
 .hpbar .bar { width: max(44px, calc(4.6 * var(--u))); height: max(6px, calc(.55 * var(--u))); background: #000a; border: 2px solid #000; }
 .hpbar .bar i { display: block; height: 100%; transition: width .3s; }
+/* 영웅 HP = 남은 컨텍스트 (public/app.js). 측정 전·퇴근 중에는 흐리게 */
+.hpbar .bar.dim i { opacity: .45; }
 
 .hero { cursor: pointer; }
 .hero.selected::after { background: radial-gradient(#c9bc94 0 40%, #c9bc9400 70%); height: calc(1.2 * var(--u)); }
@@ -237,8 +239,35 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .pose-attackLoop .avatar .spr.atk { animation: pose-atk 1.4s infinite; }
 /* strike: 공격 포즈 고정 + 앞으로 내딛기 */
 .hero.strike .avatar { animation: lunge .5s steps(3); }
-.hero.strike .avatar .spr.idle { animation: none; opacity: 0; }
+.hero.strike .avatar .spr:not(.atk) { animation: none; opacity: 0; }
 .hero.strike .avatar .spr.atk { animation: none; opacity: 1; }
+/* 추가 포즈 (팩 heroes.<직업>.cast·hurt·cheer·sleep). 지속 포즈는 .pose-*, 일회성 포즈(pose 단계)는 data-flash */
+.pose-cast .avatar .spr.idle, .pose-hurt .avatar .spr.idle, .pose-cheer .avatar .spr.idle, .pose-sleep .avatar .spr.idle { opacity: 0; }
+.pose-cast .avatar .spr.p-cast, .pose-hurt .avatar .spr.p-hurt, .pose-cheer .avatar .spr.p-cheer, .pose-sleep .avatar .spr.p-sleep { opacity: 1; }
+.hero[data-flash] .avatar .spr { animation: none; opacity: 0; }
+.hero[data-flash="idle"] .avatar .spr.idle, .hero[data-flash="attack"] .avatar .spr.atk, .hero[data-flash="cast"] .avatar .spr.p-cast,
+.hero[data-flash="hurt"] .avatar .spr.p-hurt, .hero[data-flash="cheer"] .avatar .spr.p-cheer, .hero[data-flash="sleep"] .avatar .spr.p-sleep { opacity: 1; }
+/* 소환수 (팩 heroes.<직업>.summon): 서브에이전트가 일하는 동안 영웅 뒤쪽(왼쪽)에 작게 선다. 96×96 프레임·발밑 기준점(48,84) */
+.hero .summon {
+  position: absolute; left: 50%; bottom: calc(-12px * .72 * var(--s, 1)); z-index: 0; pointer-events: none;
+  width: calc(96px * .72 * var(--s, 1)); height: calc(96px * .72 * var(--s, 1));
+  transform: translateX(calc(-50% - 54px * var(--s, 1))); opacity: 0;
+}
+.hero .summon.on, .hero .summon.leaving { opacity: 1; }
+.summon::after { /* 발밑 그림자 */
+  content: ""; position: absolute; left: 22%; width: 56%; bottom: calc(12px * .72 * var(--s, 1) - .3 * var(--u)); height: calc(.6 * var(--u)); border-radius: 50%; background: #0005; z-index: -1;
+}
+.summon-art { position: absolute; inset: 0; filter: drop-shadow(0 2px 0 #0007); }
+.summon-art .spr { position: absolute; inset: 0; width: 100%; height: 100%; }
+.summon.on .summon-art { animation: summon-in .45s steps(4), bob 1.2s steps(2) .45s infinite; }
+.summon.leaving .summon-art { animation: mon-out .5s steps(4) forwards; }
+.summon.react-shake .summon-art { animation: hit .35s steps(3); }
+.summon[data-count]:not([data-count=""])::before {
+  content: attr(data-count); position: absolute; top: 18%; left: 4%; z-index: 1;
+  background: #222725e6; border: 2px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: max(9px, calc(.75 * var(--u))); font-weight: 900; color: #fff;
+}
+.quiet-motion .hero .summon.leaving { opacity: 0; }
+@keyframes summon-in { 0% { transform: scale(.3) translateY(30%); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
 
 /* 효과 스프라이트 (중앙 기준점). 위치는 대상의 발이라 몸통 중앙(발 위 36px)으로 올리고, 팩의 offsetY만큼 더 옮긴다 */
 .fx {
@@ -418,10 +447,9 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .input-label { font-size: 13px; font-weight: 700; }
 .input-help { font-size: 11px; }
 .order-actions { align-items: flex-start; }
-.agent-menu { font-size: 12px; }
-.agent-menu summary { cursor: pointer; padding: 8px; color: var(--muted); }
-.agent-menu[open] { padding-bottom: 6px; }
-.agent-menu .row { margin-top: 6px; }
+/* 작업 중단·출근/퇴근·해고: 의뢰 버튼 줄 오른쪽에 바로 노출 */
+.agent-controls { display: contents; }
+.agent-controls .btn:first-child { margin-left: auto; }
 .task, .order-body textarea, .modal input, .modal textarea { border-width: 1px; }
 .task { padding: 9px 10px; }
 .task.waiting { background: #332f24; border-color: #a58b5c; }
@@ -475,7 +503,7 @@ body { grid-template-columns: minmax(0, 1fr); }
 .topbar, .main, .stage, .stage-head, .bottom { min-width: 0; }
 .stage { width: 100%; }
 .quest-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.action-text:not(.selected), .monster:not(.selected) .plate, .hero .hpbar .bar { display: none; }
+.action-text:not(.selected), .monster:not(.selected) .plate { display: none; }
 .hpbar .tag { background: #29382f; border-color: #657967; color: #d4dfce; }
 @media (max-width: 900px) {
   .logo { order: 0; }

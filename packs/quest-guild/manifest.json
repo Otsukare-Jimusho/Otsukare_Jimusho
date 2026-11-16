@@ -15,6 +15,22 @@
     "hero.tinkerer.attack": { "src": "sprites/adventurers/tinkerer_attack.png", "size": [96, 96], "origin": [48, 84] },
     "hero.guardian.idle": { "src": "sprites/adventurers/guardian_idle.png", "size": [96, 96], "origin": [48, 84] },
     "hero.guardian.attack": { "src": "sprites/adventurers/guardian_attack.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.scout.cast": { "src": "sprites/adventurers/scout_cast.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.scout.hurt": { "src": "sprites/adventurers/scout_hurt.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.scout.cheer": { "src": "sprites/adventurers/scout_cheer.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.scout.sleep": { "src": "sprites/adventurers/scout_sleep.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.cast": { "src": "sprites/adventurers/tinkerer_cast.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.hurt": { "src": "sprites/adventurers/tinkerer_hurt.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.cheer": { "src": "sprites/adventurers/tinkerer_cheer.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.sleep": { "src": "sprites/adventurers/tinkerer_sleep.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.cast": { "src": "sprites/adventurers/mage_cast.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.hurt": { "src": "sprites/adventurers/mage_hurt.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.cheer": { "src": "sprites/adventurers/mage_cheer.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.sleep": { "src": "sprites/adventurers/mage_sleep.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.cast": { "src": "sprites/adventurers/guardian_cast.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.hurt": { "src": "sprites/adventurers/guardian_hurt.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.cheer": { "src": "sprites/adventurers/guardian_cheer.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.sleep": { "src": "sprites/adventurers/guardian_sleep.png", "size": [96, 96], "origin": [48, 84] },
 
     "portrait.scout": { "src": "portraits/scout.png", "size": [96, 96] },
     "portrait.mage": { "src": "portraits/mage.png", "size": [96, 96] },
@@ -26,6 +42,10 @@
     "monster.testing": { "src": "sprites/monsters/testing_moth.png", "size": [96, 96], "origin": [48, 84] },
     "monster.documentation": { "src": "sprites/monsters/documentation_mimic.png", "size": [96, 96], "origin": [48, 84] },
 
+    "summon.wind_fox": { "src": "sprites/summons/wind_fox_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "summon.clockwork_crab": { "src": "sprites/summons/clockwork_crab_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "summon.rune_owl": { "src": "sprites/summons/rune_owl_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "summon.bulwark_tortoise": { "src": "sprites/summons/bulwark_tortoise_idle.png", "size": [96, 96], "origin": [48, 84] },
     "fx.slash": { "src": "sprites/effects/slash.png", "size": [96, 96], "origin": [48, 48] },
     "fx.hit": { "src": "sprites/effects/hit.png", "size": [96, 96], "origin": [48, 48] },
     "fx.defeat": { "src": "sprites/effects/defeat.png", "size": [96, 96], "origin": [48, 48] },
@@ -33,10 +53,10 @@
   },
 
   "heroes": {
-    "researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" },
-    "analyst": { "idle": "hero.mage.idle", "attack": "hero.mage.attack", "portrait": "portrait.mage", "strikeFx": "fx.hit" },
-    "developer": { "idle": "hero.tinkerer.idle", "attack": "hero.tinkerer.attack", "portrait": "portrait.tinkerer", "strikeFx": "fx.slash" },
-    "writer": { "idle": "hero.guardian.idle", "attack": "hero.guardian.attack", "portrait": "portrait.guardian", "strikeFx": "fx.slash" }
+    "researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "cast": "hero.scout.cast", "hurt": "hero.scout.hurt", "cheer": "hero.scout.cheer", "sleep": "hero.scout.sleep", "portrait": "portrait.scout", "strikeFx": "fx.slash", "summon": "summon.wind_fox" },
+    "analyst": { "idle": "hero.mage.idle", "attack": "hero.mage.attack", "cast": "hero.mage.cast", "hurt": "hero.mage.hurt", "cheer": "hero.mage.cheer", "sleep": "hero.mage.sleep", "portrait": "portrait.mage", "strikeFx": "fx.hit", "summon": "summon.rune_owl" },
+    "developer": { "idle": "hero.tinkerer.idle", "attack": "hero.tinkerer.attack", "cast": "hero.tinkerer.cast", "hurt": "hero.tinkerer.hurt", "cheer": "hero.tinkerer.cheer", "sleep": "hero.tinkerer.sleep", "portrait": "portrait.tinkerer", "strikeFx": "fx.slash", "summon": "summon.clockwork_crab" },
+    "writer": { "idle": "hero.guardian.idle", "attack": "hero.guardian.attack", "cast": "hero.guardian.cast", "hurt": "hero.guardian.hurt", "cheer": "hero.guardian.cheer", "sleep": "hero.guardian.sleep", "portrait": "portrait.guardian", "strikeFx": "fx.slash", "summon": "summon.bulwark_tortoise" }
   },
 
   "monsters": {
@@ -47,10 +67,19 @@
   },
 
   "states": {
-    "offline": { "pose": "idle", "motion": "dim", "badge": { "text": "💤", "style": "plain" } },
+    "offline": { "pose": "sleep", "badge": { "text": "💤", "style": "plain" } },
     "booting": { "pose": "idle", "motion": "blink" },
     "idle": { "pose": "idle", "motion": "bob" },
-    "working": { "pose": "attackLoop" },
+    "working": {
+      "pose": "attackLoop",
+      "byAction": {
+        "think": { "pose": "cast" },
+        "delegate": { "pose": "cast" },
+        "compact": { "pose": "cast" },
+        "fail": { "pose": "cast" },
+        "skip": { "pose": "cast" }
+      }
+    },
     "waiting": {
       "pose": "idle",
       "motion": "bobFast",
@@ -76,12 +105,55 @@
         { "do": "react", "target": "monster", "motion": "shake", "delay": 620 }
       ],
       "think": [],
-      "ask": []
+      "ask": [],
+      "delegate": [
+        { "do": "fx", "text": "✨", "at": "hero", "motion": "rise", "offsetY": -44 }
+      ]
     },
+    "SubagentStart": [
+      { "do": "fx", "text": "✨", "at": "summon", "motion": "pop" }
+    ],
+    "SubagentStop": [
+      { "do": "fx", "text": "💨", "at": "summon", "motion": "smoke" }
+    ],
+    "PostToolUseFailure": {
+      "fail": [
+        { "do": "projectile", "text": "$icon", "from": "monster", "to": "hero", "duration": 500 },
+        { "do": "fx", "sprite": "fx.hit", "at": "hero", "delay": 470, "motion": "pop" },
+        { "do": "react", "target": "hero", "motion": "shake", "delay": 470 },
+        { "do": "pose", "pose": "hurt", "delay": 470, "duration": 650 }
+      ],
+      "interrupt": [
+        { "do": "monster", "op": "despawn", "motion": "smoke" },
+        { "do": "fx", "text": "💨", "at": "monster", "motion": "smoke" },
+        { "do": "fx", "text": "✋", "at": "hero", "delay": 150, "motion": "rise", "offsetY": -44 }
+      ]
+    },
+    "app.interrupt": [
+      { "do": "monster", "op": "despawn", "motion": "smoke" },
+      { "do": "fx", "text": "💨", "at": "monster", "motion": "smoke" },
+      { "do": "fx", "text": "✋", "at": "hero", "delay": 150, "motion": "rise", "offsetY": -44 }
+    ],
+    "app.confirm": [
+      { "do": "pose", "pose": "cheer", "duration": 1200 },
+      { "do": "fx", "sprite": "fx.complete", "at": "hero", "motion": "rise", "offsetY": -44 }
+    ],
+    "app.offline": {
+      "crashed": [
+        { "do": "pose", "pose": "hurt", "duration": 900 },
+        { "do": "fx", "sprite": "fx.hit", "at": "hero", "motion": "pop" }
+      ]
+    },
+    "StopFailure": [
+      { "do": "pose", "pose": "hurt", "duration": 900 },
+      { "do": "fx", "sprite": "fx.hit", "at": "hero", "motion": "pop" },
+      { "do": "react", "target": "hero", "motion": "shake" }
+    ],
     "Stop": {
       "review": [
         { "do": "fx", "sprite": "fx.defeat", "at": "monster", "motion": "smoke" },
-        { "do": "fx", "sprite": "fx.complete", "at": "hero", "delay": 250, "motion": "rise", "offsetY": -44 }
+        { "do": "fx", "sprite": "fx.complete", "at": "hero", "delay": 250, "motion": "rise", "offsetY": -44 },
+        { "do": "pose", "pose": "cheer", "delay": 250, "duration": 1200 }
       ]
     }
   },

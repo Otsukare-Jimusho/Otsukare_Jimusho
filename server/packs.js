@@ -7,10 +7,14 @@ import { ALL_CUES } from './hook-events.js';
 export const CONTRACT = 1;
 export const DEFAULT_PACK = 'quest-guild';
 // 팩이 조합할 수 있는 기본 동작과 움직임 프리셋 (public/pack-engine.js가 구현)
-export const PRIMITIVES = ['fx', 'strike', 'projectile', 'react', 'monster'];
+export const PRIMITIVES = ['fx', 'strike', 'projectile', 'react', 'monster', 'pose'];
 export const MONSTER_OPS = ['spawn', 'despawn', 'swap'];
 export const MOTIONS = ['none', 'pop', 'smoke', 'rise', 'shake', 'bob', 'bobFast', 'blink', 'dim'];
-export const POSES = ['idle', 'attack', 'attackLoop'];
+// 영웅 포즈: idle·attack은 필수, 나머지는 선택 (없으면 대기 포즈로 그린다). attackLoop는 대기·공격을 번갈아 보여 주는 지속 표현
+export const HERO_POSES = ['idle', 'attack', 'cast', 'hurt', 'cheer', 'sleep'];
+export const POSES = [...HERO_POSES, 'attackLoop'];
+// states.working.byAction 키: 서버 describe.js의 행동 종류 + 기억 정리 중(compact)
+export const ACTION_KINDS = ['think', 'read', 'search', 'write', 'run', 'delegate', 'ask', 'other', 'fail', 'skip', 'compact'];
 export const STATES = ['offline', 'booting', 'idle', 'working', 'waiting'];
 export const BUTTON_SLOTS = ['default', 'hover', 'primary', 'warn', 'danger', 'chip', 'chipOn', 'chipDanger', 'chipWarn'];
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -41,6 +45,7 @@ function checkSteps(steps, where, warnings) {
     if (!isObj(s) || !PRIMITIVES.includes(s.do)) { warnings.push(`${where}[${i}]: 알 수 없는 동작 "${s?.do}"`); return false; }
     if (s.motion && !MOTIONS.includes(s.motion)) warnings.push(`${where}[${i}]: 알 수 없는 움직임 "${s.motion}"`);
     if (s.do === 'monster' && !MONSTER_OPS.includes(s.op)) { warnings.push(`${where}[${i}]: 알 수 없는 monster op "${s.op}"`); return false; }
+    if (s.do === 'pose' && !HERO_POSES.includes(s.pose)) { warnings.push(`${where}[${i}]: 알 수 없는 포즈 "${s.pose}"`); return false; }
     return true;
   });
 }
@@ -80,7 +85,9 @@ export function loadPack(packsDir, id) {
   const heroes = {};
   for (const [k, h] of Object.entries(m.heroes)) {
     if (!isObj(h)) continue;
-    heroes[k] = { idle: ref(h.idle, `heroes.${k}.idle`), attack: ref(h.attack, `heroes.${k}.attack`), portrait: ref(h.portrait, `heroes.${k}.portrait`), strikeFx: ref(h.strikeFx, `heroes.${k}.strikeFx`) };
+    // summon: 서브에이전트가 일하는 동안 영웅 곁에 나타나는 소환수 (선택)
+    heroes[k] = { portrait: ref(h.portrait, `heroes.${k}.portrait`), strikeFx: ref(h.strikeFx, `heroes.${k}.strikeFx`), summon: ref(h.summon, `heroes.${k}.summon`) };
+    for (const pose of HERO_POSES) heroes[k][pose] = ref(h[pose], `heroes.${k}.${pose}`);
   }
   const monsters = {};
   for (const [k, mo] of Object.entries(m.monsters)) {
@@ -91,9 +98,25 @@ export function loadPack(packsDir, id) {
   const states = {};
   for (const [k, st] of Object.entries(isObj(m.states) ? m.states : {})) {
     if (!STATES.includes(k)) { warnings.push(`states.${k}: 알 수 없는 상태`); continue; }
-    if (st.pose && !POSES.includes(st.pose)) warnings.push(`states.${k}.pose: 알 수 없는 포즈 "${st.pose}"`);
-    if (st.motion && !MOTIONS.includes(st.motion)) warnings.push(`states.${k}.motion: 알 수 없는 움직임 "${st.motion}"`);
-    states[k] = st;
+    if (!isObj(st)) { warnings.push(`states.${k}: 객체가 아니에요`); continue; }
+    const look = (v, where) => {
+      if (v.pose && !POSES.includes(v.pose)) warnings.push(`${where}.pose: 알 수 없는 포즈 "${v.pose}"`);
+      if (v.motion && !MOTIONS.includes(v.motion)) warnings.push(`${where}.motion: 알 수 없는 움직임 "${v.motion}"`);
+    };
+    look(st, `states.${k}`);
+    const { byAction, ...rest } = st;
+    states[k] = rest;
+    if (byAction != null) {
+      // 행동 종류별 덮어쓰기 (예: 생각·정리 중에는 공격 대신 시전 포즈)
+      if (!isObj(byAction)) { warnings.push(`states.${k}.byAction: 객체여야 해요`); continue; }
+      states[k].byAction = {};
+      for (const [kind, v] of Object.entries(byAction)) {
+        if (!ACTION_KINDS.includes(kind)) { warnings.push(`states.${k}.byAction.${kind}: 알 수 없는 행동 종류`); continue; }
+        if (!isObj(v)) { warnings.push(`states.${k}.byAction.${kind}: 객체여야 해요`); continue; }
+        look(v, `states.${k}.byAction.${kind}`);
+        states[k].byAction[kind] = v;
+      }
+    }
   }
 
   const events = {};

@@ -86,11 +86,9 @@ function saveTasks() {
   } catch (e) { console.error('과업 저장 실패:', e.message); return false; }
 }
 
-const levelOf = (xp) => 1 + Math.floor(Math.sqrt(xp / 5));
-
 function publicAgent(a) {
   const { queue, orderReceipts, rewardedTasks, ...rest } = a;
-  return { ...rest, level: levelOf(a.xp), queue: queue.map((q) => ({ id: q.id, text: q.text })) };
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -124,7 +122,20 @@ function snapshot() {
 
 // ───────────────────────── PTY 관리 ─────────────────────────
 function hookSettings() {
-  return buildHookSettings(`"${process.execPath}" "${join(ROOT, 'hooks', 'emit.js')}"`);
+  const node = (file) => `"${process.execPath}" "${join(ROOT, 'hooks', file)}"`;
+  // 상태줄 입력의 컨텍스트 사용률을 받아 영웅 HP 바로 보여 준다 (hooks/statusline.js → POST /status)
+  return { ...buildHookSettings(node('emit.js')), statusLine: { type: 'command', command: node('statusline.js'), padding: 0 } };
+}
+
+// 컨텍스트 사용률(%) → HP. 값이 그대로면 다시 보내지 않는다 (상태줄은 자주 갱신된다)
+function onStatus(a, st) {
+  if (st.session_id && a.sessionId && st.session_id !== a.sessionId) return; // 다른 세션의 늦은 보고
+  const used = typeof st.used_percentage === 'number' && Number.isFinite(st.used_percentage) ? Math.min(100, Math.max(0, Math.round(st.used_percentage))) : null;
+  if (used == null) return; // 첫 응답 전·정리 직후에는 값이 없다 → 마지막 값 유지 (정리·초기화 hook이 따로 맞춘다)
+  const size = Number.isFinite(st.context_window_size) ? st.context_window_size : a.context?.size ?? null;
+  if (a.context?.used === used && a.context?.size === size) return;
+  a.context = { used, size };
+  pushAgent(a);
 }
 
 function summon(a) {
@@ -287,6 +298,7 @@ function settleAfterEsc(a, icon, text, cancelOnProgress = false) {
     if (a.status === 'working' || a.status === 'waiting') {
       endInterrupted(a, icon, text);
       pushAgent(a);
+      cue(a, 'app.interrupt'); // hook 없이 멈춘 경우에도 중단 연출을 재생한다 (hook으로 오면 PostToolUseFailure interrupt)
     }
   }, 1200);
 }
@@ -319,6 +331,8 @@ function onHook(a, ev) {
       }
       if (a.status === 'booting' || (a.status === 'waiting' && !a.currentTask)) a.status = 'idle';
       if (!a.currentTask) { a.waitingKind = null; a.waitingMessage = null; }
+      // 새 대화는 컨텍스트가 비어 있다 (이어서 하는 대화는 상태줄이 첫 응답 뒤 알려 준다)
+      if (ev.source === 'clear' || (ev.source === 'startup' && !a.hasHistory)) a.context = { used: 0, size: a.context?.size ?? null };
       if (ev.source !== 'compact') {
         log(a.id, '☀️', `${a.name} 준비 완료${({ resume: ' (이전 대화 이어서)', clear: ' (새 대화)', fork: ' (대화 분기)' })[ev.source] || ''}`);
       }
@@ -476,6 +490,7 @@ function onHook(a, ev) {
     case 'PostCompact': {
       variant = ev.trigger || null;
       a.compacting = false;
+      if (a.context) a.context = { used: null, size: a.context.size }; // 정리 직후 사용률은 다음 응답 때 상태줄이 다시 알려 준다
       a.action = a.currentTask ? { kind: 'think', icon: '💭', text: '정리한 기억으로 작업을 이어가요' } : null;
       log(a.id, '🗂️', `${a.name}: 기억 정리를 마쳤어요`);
       break;
@@ -484,15 +499,17 @@ function onHook(a, ev) {
       variant = ev.agent_type || null;
       a.subagents ||= [];
       // 재개·팀원 메시지마다 다시 올 수 있어 같은 agent_id는 한 번만 센다
-      if (ev.agent_id && !a.subagents.some((s) => s.id === ev.agent_id)) {
-        a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
-        log(a.id, '🧚', `${a.name}이(가) 소환수를 불렀어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
-      }
+      // 다시 온 시작 이벤트는 등장 연출도 다시 틀지 않는다
+      if (!ev.agent_id || a.subagents.some((s) => s.id === ev.agent_id)) return;
+      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
+      log(a.id, '🧚', `${a.name}이(가) 소환수를 불렀어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
       break;
     }
     case 'SubagentStop': {
       variant = ev.agent_type || null;
-      a.subagents = (a.subagents || []).filter((s) => s.id !== ev.agent_id);
+      // 시작을 보지 못한 서브에이전트(앱이 부른 적 없는 내부 에이전트 등)의 종료는 무시한다: 로그·퇴장 연출 없음
+      if (!(a.subagents || []).some((s) => s.id === ev.agent_id)) return;
+      a.subagents = a.subagents.filter((s) => s.id !== ev.agent_id);
       log(a.id, '🧚', `${a.name}의 소환수가 임무를 마쳤어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
       break;
     }
@@ -683,7 +700,6 @@ function handle(ws, msg) {
     case 'confirmTask': {
       const task = doneTasks.find((t) => t.id === msg.taskId && t.agentId === a?.id);
       if (!task || task.result !== 'review') return;
-      const before = levelOf(a.xp);
       a.rewardedTasks ||= [];
       const alreadyRewarded = a.rewardedTasks.includes(task.id);
       if (!alreadyRewarded) {
@@ -700,9 +716,9 @@ function handle(ws, msg) {
         pushAgent(a);
         return err('보상은 기록했지만 완료 기록 저장에 실패했어요. 다시 확인하면 중복 보상 없이 완료 처리됩니다.');
       }
-      log(a.id, '🏆', `${a.name}의 결과 확인 완료! +5 경험치${levelOf(a.xp) > before ? ' · 레벨 업!' : ''}`, 'success');
+      log(a.id, '🏆', `${a.name}의 결과 확인 완료! +5 경험치`, 'success');
       pushAgent(a);
-      cue(a, 'app.confirm', levelOf(a.xp) > before ? 'levelUp' : 'default');
+      cue(a, 'app.confirm');
       broadcast({ type: 'doneTasks', doneTasks });
       break;
     }
@@ -789,6 +805,22 @@ const server = http.createServer((req, res) => {
       const a = agents.get(req.headers['x-agent-id']);
       if (!a) return;
       try { onHook(a, JSON.parse(body)); } catch (e) { console.error('hook 처리 오류:', e); pushAgent(a); }
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/status') {
+    if (req.headers['x-jimusho-token'] !== HOOK_TOKEN) {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e5) req.destroy(); });
+    req.on('end', () => {
+      res.writeHead(204).end();
+      const a = agents.get(req.headers['x-agent-id']);
+      if (!a) return;
+      try { onStatus(a, JSON.parse(body)); } catch (e) { console.error('상태줄 처리 오류:', e); }
     });
     return;
   }
