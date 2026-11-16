@@ -5,15 +5,15 @@
 // 상태를 바꾸는 이벤트 (server/index.js onHook에서 처리)
 export const ACTIVE_HOOKS = [
   'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-  'Notification', 'Stop', 'StopFailure', 'SubagentStop', 'SessionEnd',
+  'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'SessionEnd',
+  'PermissionRequest', 'PermissionDenied', 'Elicitation', 'ElicitationResult',
+  'PreCompact', 'PostCompact', 'TaskCreated', 'TaskCompleted', 'CwdChanged',
 ];
 
 // 받기만 하는 이벤트: 상태는 바꾸지 않고 cue만 내보낸다 (에셋 팩이 연출을 붙일 수 있음)
 export const PASSIVE_HOOKS = [
-  'PermissionRequest', 'PermissionDenied', 'PostToolBatch', 'SubagentStart',
-  'TaskCreated', 'TaskCompleted', 'PreCompact', 'PostCompact',
-  'CwdChanged', 'WorktreeRemove', 'UserPromptExpansion', 'MessageDisplay',
-  'InstructionsLoaded', 'ConfigChange', 'TeammateIdle', 'Elicitation', 'ElicitationResult', 'Setup',
+  'PostToolBatch', 'WorktreeRemove', 'UserPromptExpansion', 'MessageDisplay',
+  'InstructionsLoaded', 'ConfigChange', 'TeammateIdle', 'Setup',
 ];
 
 // 등록하면 안 되는 이벤트

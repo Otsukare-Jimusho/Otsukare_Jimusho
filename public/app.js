@@ -342,7 +342,7 @@ import { loadPack, createEngine } from './pack-engine.js';
       refs.mPlate.textContent = `${monName} · ${a.status === 'waiting' ? '확인 대기' : '진행 중'}`;
       action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
     } else {
-      action.textContent = a.status === 'booting' ? '출근 준비 중…' : a.status === 'idle' && a.queue.length ? `⏳ 대기열 ${a.queue.length}건` : '';
+      action.textContent = a.status === 'booting' ? '출근 준비 중…' : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} 대기열 ${a.queue.length}건${a.queuePaused ? ' · 일시정지' : ''}` : '';
     }
   }
 
@@ -412,11 +412,18 @@ import { loadPack, createEngine } from './pack-engine.js';
       $('#order-text').value = state.drafts[a.id] || '';
     }
     const permission = body.querySelector('[data-slot=permission]');
-    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'question'
+    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'elicitation'
+      ? `<section class="task waiting" aria-label="입력 요청"><strong>📝 외부 도구가 입력을 요청했어요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">입력은 터미널에서 해 주세요. 취소하면 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 입력하기</button><button class="btn small" data-act="deny" data-online>취소</button></div></section>`
+      : a.status === 'waiting' && a.waitingKind === 'question'
       ? `<section class="task waiting" aria-label="질문"><strong>❓ 질문에 답해 주세요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 질문을 확인해 주세요.')}</p><p class="hint">선택지는 터미널에서 골라 주세요. 거절하면 질문을 건너뛰도록 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 답하기</button><button class="btn small" data-act="deny" data-online>건너뛰기</button></div></section>`
       : a.status === 'waiting' ? `<section class="task waiting" aria-label="확인 요청"><strong>확인이 필요해요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>요청 자세히 보기</button><button class="btn small" data-act="approve" data-online>승인</button><button class="btn small" data-act="deny" data-online>거절</button></div></section>` : '');
     setHTML(body.querySelector('[data-slot=controls]'), `<details class="agent-menu"><summary>관리</summary><div class="row">${a.status === 'working' ? '<button class="btn warn small" data-act="interrupt" data-online>작업 중단</button>' : ''}<button class="btn small" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${a.status === 'offline' ? '출근' : '퇴근'}</button><button class="btn danger small" data-act="fire" data-online>동료 해고</button></div></details>`);
-    let html = a.currentTask ? `<div class="section-label">진행 중 · ${esc(a.action?.text || '작업 중')}</div><div class="task running"><div class="t-head"><span>도구 ${a.currentTask.tools}회</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div></div>` : '';
+    const subtasks = a.currentTask?.subtasks || [];
+    const doneSubtasks = subtasks.filter((t) => t.done).length;
+    const taskMeta = a.currentTask ? [`도구 ${a.currentTask.tools}회`, subtasks.length && `할 일 ${doneSubtasks}/${subtasks.length}`, a.subagents?.length && `🧚 소환수 ${a.subagents.length}`].filter(Boolean).join(' · ') : '';
+    let html = a.currentTask ? `<div class="section-label">진행 중 · ${esc(a.action?.text || '작업 중')}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((t) => `<li class="${t.done ? 'done' : ''}">${t.done ? '✅' : '▫️'} ${esc(t.subject || '할 일')}</li>`).join('')}</ul>` : ''}</div>` : '';
+    if (!a.currentTask && a.subagents?.length) html += `<p class="hint">🧚 소환수 ${a.subagents.length}명이 아직 임무 중이에요.</p>`;
+    if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>⏸️ 대기열 일시정지</strong><button class="btn primary small" data-act="resumeQueue" data-online>재개</button></div><p class="hint">${esc(a.queuePaused.reason)} 뒤로 다음 과업을 보내지 않았어요. 터미널에서 상태를 확인한 뒤 재개해 주세요.</p></div>`;
     if (a.queue.length) html += '<div class="section-label">대기열</div>' + a.queue.map((q) => `<div class="task"><div class="t-head"><span>접수됨 · 대기 중</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>취소</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
     const tasks = state.doneTasks.filter((t) => t.agentId === a.id);

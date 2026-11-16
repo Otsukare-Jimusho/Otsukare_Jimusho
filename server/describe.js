@@ -68,4 +68,11 @@ function describe(toolName, input) {
   }
 }
 
+// 권한 대화상자에 띄울 구체적인 요청 내용 (예: "Bash: rm -rf build")
+export function permissionDetail(toolName, input = {}) {
+  const target = input.command || input.file_path || input.notebook_path || input.url || input.pattern || input.query || input.description;
+  const name = toolName?.startsWith('mcp__') ? toolName.split('__').slice(1).join('/') : toolName || '도구';
+  return target ? `${name}: ${short(target, 120)}` : name;
+}
+
 export { short };

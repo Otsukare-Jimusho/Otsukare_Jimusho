@@ -98,7 +98,7 @@ packs/
 - `motion`: `none`, `bob`, `bobFast`, `blink`, `dim`(흑백)
 - `badge`: 영웅 머리 위 배지입니다.
   - 형식은 `{ "sprite": 키 }`나 `{ "text": "❗" }`이고, `style`로 `bubble`(말풍선, 기본)이나 `plain`(글자만)을 고릅니다.
-  - `waiting`에서는 대기 종류(`permission`, `question`, `plan`)별로 따로 줄 수 있고, 없으면 `default`를 씁니다.
+  - `waiting`에서는 대기 종류(`permission`, `question`, `plan`, `elicitation`)별로 따로 줄 수 있고, 없으면 `default`를 씁니다.
 
 ### events (일회성 연출)
 
@@ -124,23 +124,30 @@ packs/
 
 | cue | variant | 의미 |
 |---|---|---|
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | 에이전트 세션 준비 완료 |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact`, `fork` | 에이전트 세션 준비 완료 |
 | `UserPromptSubmit` | | 과업 시작. 몬스터 등장 |
 | `PreToolUse` | `read`, `search`, `write`, `run`, `delegate`, `ask`, `think`, `other` | 도구 사용 직전(공격) |
 | `PostToolUse` | | 도구 성공 |
-| `PostToolUseFailure` | `fail`, `interrupt` | 도구 실패 또는 Esc 중단 |
-| `Notification` | `permission`, `other` | 알림. 권한 요청이면 `permission` |
+| `PostToolUseFailure` | `fail`, `interrupt`, `skip` | 도구 실패, Esc 중단, 질문 건너뛰기·계획 반려(`skip`) |
+| `PermissionRequest` | `permission` | 권한 대화상자 표시 → 확인 대기 |
+| `PermissionDenied` | `denied` | auto 모드가 도구 사용을 자동 거절 |
+| `Elicitation` | `form`, `url` 등(`mode`) | 외부 도구(MCP)가 입력 요청 → 확인 대기 |
+| `ElicitationResult` | `accept`, `decline`, `cancel` | 외부 도구 입력 완료 |
+| `Notification` | `permission`, `elicitation`, `idle`, `other` | 알림 |
+| `PreCompact`, `PostCompact` | `manual`, `auto` | 대화 기억 정리 시작·끝 |
+| `SubagentStart` | 소환수 종류(`agent_type`) | 소환수(서브에이전트) 소환 |
+| `TaskCreated`, `TaskCompleted` | | 할 일 추가·완료 (과업 카드 진행률) |
+| `CwdChanged` | | 작업 위치 이동 |
 | `Stop` | `review`, `noTask` | 실행 종료. 과업이 있었으면 `review`(처치) |
 | `StopFailure` | | API 오류로 실행 실패 |
-| `SubagentStop` | | 소환수(서브에이전트) 임무 완료 |
-| `SessionEnd` | | 세션 종료 |
+| `SubagentStop` | 소환수 종류(`agent_type`) | 소환수(서브에이전트) 임무 완료 |
+| `SessionEnd` | `clear`, `resume`, `logout`, `prompt_input_exit`, `other` | 세션 종료 |
 
 받기만 하는 hook(상태는 바꾸지 않음)
 
 | cue | variant |
 |---|---|
-| `PreCompact`, `PostCompact` | `manual`, `auto` |
-| `PermissionRequest`, `PermissionDenied`, `PostToolBatch`, `SubagentStart`, `TaskCreated`, `TaskCompleted`, `CwdChanged`, `WorktreeRemove`, `UserPromptExpansion`, `MessageDisplay`, `InstructionsLoaded`, `ConfigChange`, `TeammateIdle`, `Elicitation`, `ElicitationResult`, `Setup` | 없음 |
+| `PostToolBatch`, `WorktreeRemove`, `UserPromptExpansion`, `MessageDisplay`, `InstructionsLoaded`, `ConfigChange`, `TeammateIdle`, `Setup` | 없음 |
 
 앱 이벤트
 

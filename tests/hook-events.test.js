@@ -4,7 +4,7 @@ import { hookSettings, ACTIVE_HOOKS, PASSIVE_HOOKS, EXCLUDED_HOOKS } from '../se
 
 test('모든 수신 hook을 등록하고, 동작을 바꾸는 hook은 등록하지 않는다', () => {
   const { hooks } = hookSettings('node emit.js');
-  assert.equal(PASSIVE_HOOKS.length, 18);
+  assert.equal(PASSIVE_HOOKS.length, 8);
   for (const name of [...ACTIVE_HOOKS, ...PASSIVE_HOOKS]) {
     assert.ok(hooks[name], `${name} 등록 누락`);
     assert.equal(hooks[name][0].hooks[0].command, 'node emit.js');

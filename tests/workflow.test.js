@@ -86,9 +86,9 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     assert.equal((await fetch(`${base}/packs/%2e%2e/package.json`)).status, 404);
     // 받기만 하는 hook: 상태는 그대로 두고 cue만 보낸다
     const passiveAt = client.messages.length;
-    await hook(id, { hook_event_name: 'PreCompact', trigger: 'auto' });
-    const compact = await client.wait((m) => m.type === 'cue' && m.event === 'PreCompact', passiveAt);
-    assert.equal(compact.variant, 'auto');
+    await hook(id, { hook_event_name: 'ConfigChange', source: 'user_settings' });
+    const config = await client.wait((m) => m.type === 'cue' && m.event === 'ConfigChange', passiveAt);
+    assert.equal(config.variant, 'user_settings');
     assert.equal(client.messages.slice(passiveAt).some((m) => m.type === 'agent'), false);
     for (let i = 0; i < 3; i++) {
       const offset = client.messages.length;

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
-import { describeTool, short } from './describe.js';
+import { describeTool, permissionDetail, short } from './describe.js';
 import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
 import { resolveActivePack, skinCss } from './packs.js';
 import { CLASSES } from './classes.js';
@@ -52,7 +52,7 @@ function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
   try {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
-      agents.set(a.id, { ...a, status: 'offline', action: null, monster: null, waitingMessage: null, queue: a.queue || [], currentTask: null });
+      agents.set(a.id, { ...a, status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
     console.error('agents.json 읽기 실패:', e.message);
@@ -65,8 +65,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, orderReceipts, rewardedTasks }) =>
-    ({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
+    ({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -160,7 +160,7 @@ function summon(a) {
     return;
   }
 
-  const rt = { pty: p, buffer: '', bootTimer: null, dismissed: false };
+  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -178,8 +178,10 @@ function summon(a) {
 
   p.onExit(({ exitCode }) => {
     clearTimeout(rt.bootTimer);
+    clearTimeout(rt.settleTimer);
     runtime.delete(a.id);
     if (a.currentTask) finishTask(a, 'interrupted');
+    a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
     // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
     if (rt.fired || !agents.has(a.id)) return;
     a.status = 'offline';
@@ -194,9 +196,7 @@ function summon(a) {
   // SessionStart hook이 오지 않으면 (폴더 신뢰 확인 등) 사람 확인이 필요한 상태로 표시
   rt.bootTimer = setTimeout(() => {
     if (a.status === 'booting') {
-      a.status = 'waiting';
-      a.waitingKind = 'permission';
-      a.waitingMessage = '터미널에서 확인이 필요할 수 있어요 (폴더 신뢰 등)';
+      setWaiting(a, 'permission', '터미널에서 확인이 필요할 수 있어요 (폴더 신뢰 등)');
       pushAgent(a);
       log(a.id, '❗', `${a.name}: ${a.waitingMessage}`, 'warn');
     }
@@ -213,7 +213,7 @@ function writePrompt(a, text) {
 }
 
 function flushQueue(a) {
-  if (a.status !== 'idle' || !a.queue.length || !runtime.get(a.id)) return;
+  if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !runtime.get(a.id)) return;
   const next = a.queue.shift();
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: '지시를 읽고 있어요' };
@@ -241,8 +241,65 @@ const STOP_FAILURE_LABELS = {
   unknown: '알 수 없는 오류',
 };
 
+// 사람 확인 대기 상태로 바꾸거나 푼다. 풀 때는 과업이 있으면 작업 중, 없으면 대기로 돌아간다
+function setWaiting(a, kind, message) {
+  a.status = 'waiting';
+  a.waitingKind = kind;
+  a.waitingMessage = message;
+}
+function clearWaiting(a) {
+  if (a.status === 'waiting') a.status = a.currentTask ? 'working' : 'idle';
+  a.waitingKind = null;
+  a.waitingMessage = null;
+}
+
+// 대기열에 남은 과업이 있을 때만 일시정지한다 (빈 대기열에 걸린 정지 표시가 다음 의뢰를 막지 않게)
+function pauseQueue(a, reason) {
+  if (!a.queue.length) return;
+  a.queuePaused = { reason, at: Date.now() };
+  saveAgents();
+  log(a.id, '⏸️', `${a.name}의 대기열 ${a.queue.length}건을 일시정지했어요 (${reason}). 확인 후 재개해 주세요.`, 'warn');
+}
+
+// 사람이 멈췄거나(Esc·중단 버튼·거절) 턴이 hook 없이 끝났을 때 과업을 중단으로 정리한다
+function endInterrupted(a, icon, text) {
+  finishTask(a, 'interrupted');
+  a.status = 'idle'; a.action = null; a.monster = null;
+  a.waitingKind = null; a.waitingMessage = null;
+  a.subagents = []; a.compacting = false;
+  log(a.id, icon, text, 'warn');
+  pauseQueue(a, '작업 중단');
+}
+
+// 실행이 계속되고 있다는 증거가 되는 hook (도구 결과 hook은 Esc 직후 늦게 올 수 있어 제외)
+const PROGRESS_HOOKS = new Set(['UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Elicitation', 'SubagentStart', 'PreCompact']);
+
+// Esc를 보낸 뒤 Stop hook이 오지 않을 수 있어 잠시 뒤 직접 정리한다 (그 사이 Stop 등이 오면 상태가 이미 바뀌어 건너뜀)
+// cancelOnProgress: 거절·건너뛰기는 턴이 이어질 수도 있으므로, 그 사이 진행 hook이 오면 정리하지 않는다
+function settleAfterEsc(a, icon, text, cancelOnProgress = false) {
+  const rt = runtime.get(a.id);
+  if (!rt) return;
+  clearTimeout(rt.settleTimer);
+  const seq = rt.progressSeq;
+  rt.settleTimer = setTimeout(() => {
+    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (cancelOnProgress && rt.progressSeq !== seq) return;
+    if (a.status === 'working' || a.status === 'waiting') {
+      endInterrupted(a, icon, text);
+      pushAgent(a);
+    }
+  }, 1200);
+}
+
+const SESSION_END_LABELS = {
+  clear: '대화를 비우고 새로 시작해요', resume: '다른 대화로 전환해요', logout: '로그아웃해서 세션이 끝났어요',
+  prompt_input_exit: '세션을 종료했어요', other: '세션이 끝났어요',
+};
+
 function onHook(a, ev) {
   const name = ev.hook_event_name;
+  const rt = runtime.get(a.id);
+  if (rt && PROGRESS_HOOKS.has(name)) rt.progressSeq++;
   if (PASSIVE_HOOKS.includes(name)) {
     // 받기만 하는 이벤트: 상태·로그는 그대로 두고 연출 신호만 보낸다
     cue(a, name, ev.trigger || ev.source || null, ev.tool_name ? { tool: ev.tool_name } : {});
@@ -253,19 +310,29 @@ function onHook(a, ev) {
   switch (name) {
     case 'SessionStart': {
       variant = ev.source || null;
-      clearTimeout(runtime.get(a.id)?.bootTimer);
-      if (a.status === 'booting' || a.status === 'waiting') a.status = 'idle';
-      a.waitingMessage = null;
-      log(a.id, '☀️', `${a.name} 준비 완료${ev.source === 'resume' ? ' (이전 대화 이어서)' : ''}`);
+      if (rt) clearTimeout(rt.bootTimer);
+      // /clear·/resume·fork는 새 session_id로 이어진다 → 다음 출근 때 옛 대화를 resume하지 않도록 따라간다
+      if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== a.sessionId) {
+        a.sessionId = ev.session_id;
+        if (ev.source === 'clear') a.hasHistory = false; // 빈 세션은 resume할 수 없으므로 첫 과업 전까지 기록 없음으로 둔다
+        saveAgents();
+      }
+      if (a.status === 'booting' || (a.status === 'waiting' && !a.currentTask)) a.status = 'idle';
+      if (!a.currentTask) { a.waitingKind = null; a.waitingMessage = null; }
+      if (ev.source !== 'compact') {
+        log(a.id, '☀️', `${a.name} 준비 완료${({ resume: ' (이전 대화 이어서)', clear: ' (새 대화)', fork: ' (대화 분기)' })[ev.source] || ''}`);
+      }
       break;
     }
     case 'UserPromptSubmit': {
       if (a.currentTask) finishTask(a, 'replaced');
-      a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '' };
+      a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
       a.monster = CLASSES[a.cls]?.defaultMonster || null; // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       a.status = 'working';
+      a.waitingKind = null;
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: '작전을 세우고 있어요' };
+      if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
       log(a.id, '📜', `${a.name}이(가) 과업을 받았어요: "${short(ev.prompt, 50)}"`);
       break;
@@ -277,24 +344,23 @@ function onHook(a, ev) {
       variant = d.kind;
       if (d.monster) a.monster = d.monster; // 생각·위임처럼 몬스터가 없는 행동은 직전 몬스터 유지
       a.action = d;
+      if (rt) rt.dialogHookSeen = false;
       if (d.kind === 'ask') {
         // 질문·계획 승인 도구는 실행 중이 아니라 사람의 답을 기다리는 중 → 공격 대신 확인 대기로 표시
-        a.status = 'waiting';
-        a.waitingKind = d.waitingKind;
-        a.waitingMessage = d.waitingMessage;
+        setWaiting(a, d.waitingKind, d.waitingMessage);
       } else {
         a.status = 'working';
+        a.waitingKind = null;
         a.waitingMessage = null;
       }
-      if (a.currentTask) {
-        a.currentTask.tools++;
-        const input = ev.tool_input || {};
-        const file = input.file_path || input.notebook_path;
-        if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(ev.tool_name) && typeof file === 'string') {
-          const absolute = resolve(a.cwd, file);
-          const relative = absolute.startsWith(a.cwd + sep) ? absolute.slice(a.cwd.length + 1).split(sep).join('/') : null;
-          if (relative && !a.currentTask.files.includes(relative)) a.currentTask.files.push(relative);
-        }
+      a.currentTask.tools++;
+      const input = ev.tool_input || {};
+      const file = input.file_path || input.notebook_path;
+      if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(ev.tool_name) && typeof file === 'string') {
+        // 상대 경로는 에이전트의 현재 위치(cd 이후일 수 있음) 기준. 다운로드는 작업 폴더 안의 파일만 허용한다
+        const absolute = resolve(typeof ev.cwd === 'string' ? ev.cwd : a.cwd, file);
+        const relative = absolute.startsWith(a.cwd + sep) ? absolute.slice(a.cwd.length + 1).split(sep).join('/') : null;
+        if (relative && !a.currentTask.files.includes(relative)) a.currentTask.files.push(relative);
       }
       log(a.id, d.icon, `${a.name}: ${d.text}`);
       break;
@@ -302,42 +368,151 @@ function onHook(a, ev) {
     case 'PostToolUse': {
       if (!a.currentTask) return;
       a.status = 'working';
+      a.waitingKind = null;
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: '결과를 살펴보고 있어요' };
       break;
     }
     case 'PostToolUseFailure': {
       if (!a.currentTask) return;
-      a.waitingMessage = null;
       variant = ev.is_interrupt ? 'interrupt' : 'fail';
       if (ev.is_interrupt) {
         // 터미널에서 Esc로 중단하면 Stop hook이 오지 않는다 → 여기서 과업을 정리해 '작업 중'에 갇히지 않게 한다
-        finishTask(a, 'interrupted');
-        a.status = 'idle'; a.action = null; a.monster = null;
-        log(a.id, '✋', `${a.name}의 작업이 중단됐어요`, 'warn');
+        endInterrupted(a, '✋', `${a.name}의 작업이 중단됐어요`);
         break;
       }
       const d = describeTool(ev.tool_name, ev.tool_input);
+      const askKind = d.kind === 'ask' ? d.waitingKind : null;
       a.status = 'working';
+      a.waitingKind = null;
+      a.waitingMessage = null;
+      if (askKind) {
+        // 질문 건너뛰기·계획 반려는 도구 실패가 아니라 사람의 선택이다
+        variant = 'skip';
+        const text = askKind === 'plan' ? '계획이 반려돼 다시 세우고 있어요' : '질문을 건너뛰었어요';
+        a.action = { kind: 'skip', icon: '⏭️', text };
+        log(a.id, '⏭️', `${a.name}: ${text}`);
+        break;
+      }
       a.currentTask.failures = (a.currentTask.failures || 0) + 1;
       a.action = { kind: 'fail', icon: '💢', text: `실패: ${short(ev.error || d.text, 50)}` };
       log(a.id, '💢', `${a.name}: ${d.text} — 실패 (${short(ev.error, 60)})`, 'warn');
       break;
     }
+    case 'PermissionRequest': {
+      // 권한 대화상자가 뜬 순간. 질문·계획 대기 중에는 그 내용을 덮어쓰지 않는다
+      variant = 'permission';
+      if (rt) rt.dialogHookSeen = true;
+      if (a.status === 'waiting' && (a.waitingKind === 'question' || a.waitingKind === 'plan')) break;
+      const detail = permissionDetail(ev.tool_name, ev.tool_input);
+      setWaiting(a, 'permission', `${detail} — 실행을 허용할까요?`);
+      log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(detail, 80)}`, 'warn');
+      break;
+    }
+    case 'PermissionDenied': {
+      // auto 모드 분류기가 거절한 경우. 대화상자 없이 거절되고 모델은 다른 방법을 찾으며 계속 진행한다
+      variant = 'denied';
+      if (a.waitingKind === 'permission') clearWaiting(a);
+      const detail = permissionDetail(ev.tool_name, ev.tool_input);
+      if (a.currentTask) {
+        a.status = 'working';
+        a.action = { kind: 'fail', icon: '🚫', text: `자동 거절: ${short(detail, 40)}` };
+      }
+      log(a.id, '🚫', `${a.name}: 자동으로 거절됐어요 — ${short(detail, 60)}${ev.reason ? ` (${short(ev.reason, 60)})` : ''}`, 'warn');
+      break;
+    }
+    case 'Elicitation': {
+      // MCP 서버가 사람에게 입력을 요청 → 터미널에서 답할 때까지 확인 대기
+      variant = ev.mode || null;
+      if (rt) rt.dialogHookSeen = true;
+      const server = ev.mcp_server_name ? `${ev.mcp_server_name}: ` : '';
+      setWaiting(a, 'elicitation', `${server}${short(ev.message || '입력이 필요해요', 200)}`);
+      log(a.id, '📝', `${a.name}: 외부 도구가 입력을 요청했어요 — ${short(server + (ev.message || ''), 60)}`, 'warn');
+      break;
+    }
+    case 'ElicitationResult': {
+      variant = ev.action || null;
+      if (a.waitingKind === 'elicitation') clearWaiting(a);
+      log(a.id, '📝', `${a.name}: 외부 도구 입력 ${({ accept: '제출', decline: '거절', cancel: '취소' })[ev.action] || '완료'}`);
+      break;
+    }
     case 'Notification': {
       const msg = ev.message || '';
+      const type = ev.notification_type;
       variant = 'other';
+      const isPermission = type ? type === 'permission_prompt' : /permission|approv|허용|권한/i.test(msg);
       if (a.status === 'waiting' && a.waitingKind === 'question') {
         log(a.id, '❓', `${a.name}: ${short(msg, 60)}`); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
-      } else if (/permission|approv|허용|권한/i.test(msg)) {
+      } else if (isPermission) {
         variant = 'permission';
-        a.status = 'waiting';
-        a.waitingKind = 'permission';
-        a.waitingMessage = msg;
-        log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(msg, 60)}`, 'warn');
+        // PermissionRequest가 이미 구체적인 내용으로 대기 상태를 만들었으면 알림은 무시한다 (늦은 알림이 승인 뒤 대기를 되살리지 않게)
+        if (!rt?.dialogHookSeen) {
+          setWaiting(a, 'permission', msg);
+          log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(msg, 60)}`, 'warn');
+        }
+      } else if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {
+        variant = 'elicitation';
+        if (!rt?.dialogHookSeen) setWaiting(a, 'elicitation', msg || '외부 도구가 입력을 요청했어요');
+      } else if (type === 'elicitation_complete' || type === 'elicitation_response') {
+        variant = 'elicitation';
+        if (a.waitingKind === 'elicitation') clearWaiting(a);
+      } else if (type === 'idle_prompt') {
+        variant = 'idle';
+        // 입력창이 한동안 비어 있다는 알림 = 턴이 끝났다. hook 없이 끝난 턴(터미널에서 거절 등)으로 '작업 중'에 갇혔으면 정리한다
+        if (a.status === 'working' && a.currentTask) endInterrupted(a, '💤', `${a.name}의 실행이 신호 없이 멈춰 있어 중단으로 정리했어요`);
+        else log(a.id, '💤', `${a.name}: ${short(msg, 60)}`);
       } else {
         log(a.id, '💤', `${a.name}: ${short(msg, 60)}`);
       }
+      break;
+    }
+    case 'PreCompact': {
+      variant = ev.trigger || null;
+      a.compacting = true;
+      a.action = { kind: 'think', icon: '🗂️', text: ev.trigger === 'auto' ? '대화가 길어져 기억을 정리하고 있어요' : '기억을 정리하고 있어요' };
+      log(a.id, '🗂️', `${a.name}: ${a.action.text}`);
+      break;
+    }
+    case 'PostCompact': {
+      variant = ev.trigger || null;
+      a.compacting = false;
+      a.action = a.currentTask ? { kind: 'think', icon: '💭', text: '정리한 기억으로 작업을 이어가요' } : null;
+      log(a.id, '🗂️', `${a.name}: 기억 정리를 마쳤어요`);
+      break;
+    }
+    case 'SubagentStart': {
+      variant = ev.agent_type || null;
+      a.subagents ||= [];
+      // 재개·팀원 메시지마다 다시 올 수 있어 같은 agent_id는 한 번만 센다
+      if (ev.agent_id && !a.subagents.some((s) => s.id === ev.agent_id)) {
+        a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
+        log(a.id, '🧚', `${a.name}이(가) 소환수를 불렀어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
+      }
+      break;
+    }
+    case 'SubagentStop': {
+      variant = ev.agent_type || null;
+      a.subagents = (a.subagents || []).filter((s) => s.id !== ev.agent_id);
+      log(a.id, '🧚', `${a.name}의 소환수가 임무를 마쳤어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
+      break;
+    }
+    case 'TaskCreated':
+    case 'TaskCompleted': {
+      const t = a.currentTask;
+      if (!t || !ev.task_id) break;
+      t.subtasks ||= [];
+      let sub = t.subtasks.find((s) => s.id === ev.task_id);
+      if (!sub) { sub = { id: String(ev.task_id), subject: short(ev.task_subject || '', 80), done: false }; t.subtasks.push(sub); }
+      if (ev.task_subject) sub.subject = short(ev.task_subject, 80);
+      if (name === 'TaskCompleted') {
+        sub.done = true;
+        log(a.id, '✅', `${a.name}: 할 일 완료 — ${sub.subject} (${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length})`);
+      }
+      break;
+    }
+    case 'CwdChanged': {
+      a.currentCwd = ev.new_cwd || ev.cwd || null;
+      if (a.currentCwd) log(a.id, '📂', `${a.name}의 작업 위치가 바뀌었어요: ${a.currentCwd}`);
       break;
     }
     case 'Stop': {
@@ -346,7 +521,9 @@ function onHook(a, ev) {
       a.status = 'idle';
       a.action = null;
       a.monster = null;
+      a.waitingKind = null;
       a.waitingMessage = null;
+      a.compacting = false;
       if (a.currentTask) {
         a.currentTask.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : '';
         log(a.id, '📦', `${a.name}의 실행이 끝났어요. 결과를 확인해 주세요.`, 'success');
@@ -360,21 +537,29 @@ function onHook(a, ev) {
       a.status = 'idle';
       a.action = null;
       a.monster = null;
+      a.waitingKind = null;
       a.waitingMessage = null;
+      a.compacting = false;
       const reason = STOP_FAILURE_LABELS[ev.error] || ev.error || '알 수 없는 오류';
       if (a.currentTask) {
         a.currentTask.summary = `${reason}로 실행이 중단됐어요.${ev.error_details ? `\n${short(ev.error_details, 500)}` : ''}${typeof ev.last_assistant_message === 'string' ? `\n${ev.last_assistant_message.slice(0, 2000)}` : ''}`;
         finishTask(a, 'failed');
       }
       log(a.id, '💥', `${a.name}의 실행이 실패했어요: ${reason}`, 'error');
+      pauseQueue(a, reason); // 같은 오류로 다음 과업까지 실패하지 않도록 사람이 확인한 뒤 재개한다
       break;
     }
-    case 'SubagentStop':
-      log(a.id, '🧚', `${a.name}의 소환수가 임무를 마쳤어요`);
+    case 'SessionEnd': {
+      variant = ev.reason || null;
+      // clear·resume은 같은 프로세스에서 새 SessionStart가 이어지고, 나머지는 곧 프로세스가 끝난다 (onExit가 퇴근 처리)
+      if (a.currentTask) finishTask(a, 'interrupted');
+      a.status = a.status === 'offline' ? 'offline' : 'idle';
+      a.action = null; a.monster = null;
+      a.waitingKind = null; a.waitingMessage = null;
+      a.subagents = []; a.compacting = false; a.currentCwd = null;
+      log(a.id, '📕', `${a.name}: ${SESSION_END_LABELS[ev.reason] || SESSION_END_LABELS.other}`);
       break;
-    case 'SessionEnd':
-      log(a.id, '📕', `${a.name}의 세션이 끝났어요`);
-      break;
+    }
   }
   pushAgent(a);
   cue(a, name, variant, {
@@ -383,7 +568,7 @@ function onHook(a, ev) {
     monster: a.monster || null,
     monsterChanged: !!(prevMonster && a.monster && prevMonster !== a.monster),
   });
-  if (name === 'Stop' || name === 'SessionStart') flushQueue(a);
+  if (name === 'Stop' || name === 'SessionStart' || name === 'PostCompact') flushQueue(a);
 }
 
 // ───────────────────────── 클라이언트 명령 ─────────────────────────
@@ -397,6 +582,31 @@ function makeWorktree(dir, name) {
   const wt = join(dirname(top), `${basename(top)}-worktrees`, slug);
   execFileSync('git', ['-C', top, 'worktree', 'add', '-b', `jimusho/${slug}`, wt], { encoding: 'utf8', stdio: 'pipe' });
   return wt;
+}
+
+// Enter가 승인이 아니라 선택지 고르기·입력 제출이 되는 대기 종류
+const NO_ENTER_KINDS = new Set(['question', 'elicitation']);
+
+// 승인하면 도구가 끝날 때(PostToolUse)까지 hook이 없다 → 바로 작업 중으로 돌려 '확인 필요'에 머물지 않게 한다
+function approved(a) {
+  const kind = a.waitingKind;
+  clearWaiting(a);
+  if (runtime.get(a.id)) runtime.get(a.id).dialogHookSeen = true; // 늦게 온 권한 알림이 대기 상태를 되살리지 않게
+  log(a.id, '✅', `${a.name}: ${kind === 'plan' ? '계획을 승인했어요' : '요청을 승인했어요'}`);
+  pushAgent(a);
+}
+
+// Esc는 대화상자를 거절하거나 실행을 멈춘다. 어느 쪽이든 Claude Code는 다음 지시를 기다리며 Stop hook을 보내지 않을 수 있다
+function escSent(a, wasWaiting) {
+  if (wasWaiting) {
+    const kind = a.waitingKind;
+    clearWaiting(a);
+    if (a.currentTask) a.action = { kind: 'think', icon: '✋', text: kind === 'question' ? '질문을 건너뛰었어요' : '요청을 거절했어요' };
+    pushAgent(a);
+    settleAfterEsc(a, '✋', `${a.name}: ${kind === 'question' ? '질문을 건너뛰고' : '요청을 거절하고'} 실행을 멈췄어요`, true);
+  } else {
+    settleAfterEsc(a, '✋', `${a.name}의 작업을 멈췄어요`);
+  }
 }
 
 function handle(ws, msg) {
@@ -418,7 +628,7 @@ function handle(ws, msg) {
       const agent = {
         id: randomUUID(), name, cls: msg.cls, role: String(msg.role || '').slice(0, 2000), cwd,
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
-        status: 'offline', action: null, monster: null, waitingMessage: null, queue: [], currentTask: null,
+        status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
       };
       agents.set(agent.id, agent);
       saveAgents();
@@ -497,28 +707,35 @@ function handle(ws, msg) {
       break;
     }
     case 'cancelQueued':
-      if (a) { a.queue = a.queue.filter((q) => q.id !== msg.queueId); saveAgents(); pushAgent(a); }
+      if (a) {
+        a.queue = a.queue.filter((q) => q.id !== msg.queueId);
+        if (!a.queue.length) a.queuePaused = null;
+        saveAgents(); pushAgent(a);
+      }
       break;
-    case 'approve':
-      // 질문(AskUserQuestion)에 Enter를 보내면 첫 선택지가 골라지므로 승인 버튼으로 답하지 않는다
-      if (a?.status === 'waiting' && a.waitingKind !== 'question') runtime.get(a.id)?.pty.write('\r');
+    case 'resumeQueue':
+      if (!a?.queuePaused) return;
+      a.queuePaused = null;
+      saveAgents();
+      log(a.id, '▶️', `${a.name}의 대기열을 다시 진행해요`);
+      if (!runtime.get(a.id)) summon(a);
+      pushAgent(a);
+      flushQueue(a);
       break;
+    case 'approve': {
+      // 질문(AskUserQuestion)·외부 도구 입력에 Enter를 보내면 첫 선택지가 골라지므로 승인 버튼으로 답하지 않는다
+      const rt = runtime.get(a?.id);
+      if (!rt || a.status !== 'waiting' || NO_ENTER_KINDS.has(a.waitingKind)) return;
+      rt.pty.write('\r');
+      approved(a);
+      break;
+    }
     case 'deny':
     case 'interrupt': {
       const rt = runtime.get(a?.id);
       if (!rt || (msg.type === 'deny' && a.status !== 'waiting')) return;
       rt.pty.write('\x1b');
-      if (msg.type === 'interrupt') {
-        // Esc 중단 시에는 Stop hook이 오지 않을 수 있어 직접 정리한다
-        setTimeout(() => {
-          if (a.status === 'working' || a.status === 'waiting') {
-            finishTask(a, 'interrupted');
-            a.status = 'idle'; a.action = null; a.waitingMessage = null;
-            log(a.id, '✋', `${a.name}의 작업을 멈췄어요`, 'warn');
-            pushAgent(a);
-          }
-        }, 1200);
-      }
+      escSent(a, msg.type === 'deny');
       break;
     }
     case 'attach': {
@@ -526,9 +743,16 @@ function handle(ws, msg) {
       ws.send(JSON.stringify({ type: 'ptyReplay', id: msg.id, data: rt?.buffer || '' }));
       break;
     }
-    case 'ptyInput':
-      runtime.get(a?.id)?.pty.write(String(msg.data));
+    case 'ptyInput': {
+      const rt = runtime.get(a?.id);
+      if (!rt) return;
+      const data = String(msg.data);
+      rt.pty.write(data);
+      // 터미널에서 직접 답한 경우도 hook이 없으니 키 입력으로 추정한다 (Esc 단독 = 거절·중단, Enter = 권한·계획 승인)
+      if (data === '\x1b' && (a.status === 'working' || a.status === 'waiting')) escSent(a, a.status === 'waiting');
+      else if (data === '\r' && a.status === 'waiting' && !NO_ENTER_KINDS.has(a.waitingKind)) { approved(a); }
       break;
+    }
     case 'resize': {
       const cols = Math.max(20, Math.min(400, msg.cols | 0));
       const rows = Math.max(5, Math.min(200, msg.rows | 0));
