@@ -1,0 +1,223 @@
+# 에셋 팩 만들기 (계약 v1)
+
+에셋 팩 하나로 오츠카레 사무소의 게임 화면과 UI 스킨을 통째로 바꿀 수 있습니다. 팩을 바꿔도 코드는 고치지 않습니다. 같은 이벤트가 오면 각 팩이 `manifest.json`에 정해 둔 연출이 재생됩니다.
+
+```
+packs/
+  quest-guild/          기본 팩 (저장소에 포함)
+    manifest.json
+    sprites/ portraits/ ui/ ...
+  <내 팩 id>/            스토어 등에서 받은 팩 (.gitignore 대상)
+```
+
+- **팩 id**: 폴더 이름과 같아야 합니다. 소문자, 숫자, `-`만 쓰고 64자 이하입니다.
+- **팩 선택**: `data/settings.json`에 `{ "pack": "<id>" }`를 적거나 `JIMUSHO_PACK=<id>`로 실행한 뒤 서버를 재시작합니다.
+- **검증**: 서버가 시작할 때 팩을 검사합니다.
+  - 치명적 오류(파싱 실패, 계약 버전 불일치, id 불일치, 필수 섹션 비어 있음)가 있으면 경고를 출력하고 기본 팩으로 돌아갑니다.
+  - 파일이 없거나 이름이 잘못된 항목은 그 항목만 빼고 계속 씁니다. 경고는 서버 콘솔에 `[pack:<id>]`로 나옵니다.
+- **경로**: 모든 파일 경로는 팩 폴더 기준 상대 경로이고 `/`로 구분합니다. 팩 폴더 밖(`..`)이나 절대 경로는 거부합니다.
+
+## manifest.json 구조
+
+| 키 | 필수 | 설명 |
+|---|---|---|
+| `id`, `name`, `version`, `author` | id 필수 | `id`는 폴더 이름과 같아야 합니다 |
+| `contract` | 필수 | `1` |
+| `sampling` | | `nearest`(기본, 픽셀 아트)나 `smooth` |
+| `sprites` | 필수 | 스프라이트 키 → 파일 |
+| `heroes` | 필수 | 직업 id → 스프라이트 키 |
+| `monsters` | 필수 | 몬스터 키 → 스프라이트 키와 이름 |
+| `states` | | 에이전트 상태별 지속 표현 |
+| `events` | | cue → 연출 단계 |
+| `scene` | | 배경과 배치 기준 |
+| `ui` | | 버튼, 패널, 상단 바, 로고 스킨 |
+
+전체 예시는 [`quest-guild/manifest.json`](quest-guild/manifest.json)을 보세요.
+
+### sprites
+
+```json
+"fx.slash": { "src": "sprites/effects/slash.png", "size": [96, 96], "origin": [48, 48] },
+"fx.spark": { "src": "sprites/effects/spark_sheet.png", "frames": 6, "fps": 12, "loop": false }
+```
+
+- 키 이름은 자유입니다(`hero.*`, `fx.*` 같은 접두사는 관례일 뿐이에요).
+- 기본 프레임은 96×96이고, 화면이 장면 크기에 맞춰 정수에 가까운 배율로 그립니다.
+  - 영웅과 몬스터는 발밑 기준점 (48, 84)에 맞춰 그립니다.
+  - 이펙트는 중앙 (48, 48)에 맞춰 그립니다.
+- `frames`가 2 이상이면 가로로 이어 붙인 스프라이트 시트로 보고 `fps` 속도로 넘깁니다.
+  - `loop: true`면 반복하고, 아니면 한 번 재생 후 마지막 프레임에서 멈춥니다.
+  - 초상화와 로고는 한 장짜리 이미지여야 합니다.
+
+### heroes (계약 키: 직업 id)
+
+| 직업 id | 기본 팩 |
+|---|---|
+| `researcher` | 정찰자 |
+| `analyst` | 마법사 |
+| `developer` | 기술자 |
+| `writer` | 수호자 |
+
+```json
+"researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" }
+```
+
+- `idle`, `attack`: 대기 포즈와 공격 포즈
+- `portrait`: 파티 카드, 고용 창, 터미널 제목에 쓰는 머리와 어깨 초상화(96×96)
+- `strikeFx`: 이벤트 단계에서 `"$hero.strikeFx"`로 참조하는 직업별 타격 이펙트
+
+팩에 없는 직업은 `heroes`의 첫 항목으로 그립니다.
+
+### monsters (계약 키: 하위 작업 종류)
+
+| 키 | 언제 나오나 |
+|---|---|
+| `investigation` | 읽기, 검색, 웹 조사 |
+| `implementation` | 코드 수정, 일반 명령 |
+| `testing` | 테스트, 빌드, 린트 명령 |
+| `documentation` | 문서(.md, .txt 등) 작성 |
+
+```json
+"investigation": { "sprite": "monster.investigation", "name": "조사 슬라임" }
+```
+
+`name`은 몬스터 이름표와 툴팁에 쓰입니다. 팩에 없는 키는 `monsters`의 첫 항목으로 그립니다.
+
+### states (지속 표현)
+
+새로고침해도 그대로 복원되는 표현입니다. 상태 키는 `offline`, `booting`, `idle`, `working`, `waiting`입니다.
+
+```json
+"waiting": { "pose": "idle", "motion": "bobFast",
+  "badge": { "permission": { "text": "❗" }, "question": { "sprite": "badge.question" }, "default": { "text": "❗" } } }
+```
+
+- `pose`
+  - `idle`, `attack`: 해당 포즈 고정
+  - `attackLoop`: 대기와 공격 포즈를 번갈아 보여줌
+- `motion`: `none`, `bob`, `bobFast`, `blink`, `dim`(흑백)
+- `badge`: 영웅 머리 위 배지입니다.
+  - 형식은 `{ "sprite": 키 }`나 `{ "text": "❗" }`이고, `style`로 `bubble`(말풍선, 기본)이나 `plain`(글자만)을 고릅니다.
+  - `waiting`에서는 대기 종류(`permission`, `question`, `plan`)별로 따로 줄 수 있고, 없으면 `default`를 씁니다.
+
+### events (일회성 연출)
+
+서버는 모든 hook과 앱 이벤트를 `cue`로 보냅니다. 팩은 cue 이름별로 재생할 단계 목록을 적습니다.
+
+```json
+"events": {
+  "UserPromptSubmit": [ { "do": "monster", "op": "spawn", "motion": "pop" } ],
+  "PreToolUse": {
+    "default": [ { "do": "strike" }, { "do": "fx", "sprite": "$hero.strikeFx", "at": "monster", "delay": 620 } ],
+    "think": []
+  }
+}
+```
+
+- 값이 배열이면 모든 variant에 씁니다.
+- 값이 객체면 `variant` 키를 먼저 찾고, 없으면 `default`를 씁니다. 둘 다 없으면 아무것도 하지 않습니다.
+- `연출 최소` 옵션이 켜져 있으면 재생하지 않습니다.
+
+#### cue 목록
+
+상태를 바꾸는 hook
+
+| cue | variant | 의미 |
+|---|---|---|
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | 에이전트 세션 준비 완료 |
+| `UserPromptSubmit` | | 과업 시작. 몬스터 등장 |
+| `PreToolUse` | `read`, `search`, `write`, `run`, `delegate`, `ask`, `think`, `other` | 도구 사용 직전(공격) |
+| `PostToolUse` | | 도구 성공 |
+| `PostToolUseFailure` | `fail`, `interrupt` | 도구 실패 또는 Esc 중단 |
+| `Notification` | `permission`, `other` | 알림. 권한 요청이면 `permission` |
+| `Stop` | `review`, `noTask` | 실행 종료. 과업이 있었으면 `review`(처치) |
+| `StopFailure` | | API 오류로 실행 실패 |
+| `SubagentStop` | | 소환수(서브에이전트) 임무 완료 |
+| `SessionEnd` | | 세션 종료 |
+
+받기만 하는 hook(상태는 바꾸지 않음)
+
+| cue | variant |
+|---|---|
+| `PreCompact`, `PostCompact` | `manual`, `auto` |
+| `PermissionRequest`, `PermissionDenied`, `PostToolBatch`, `SubagentStart`, `TaskCreated`, `TaskCompleted`, `CwdChanged`, `WorktreeRemove`, `UserPromptExpansion`, `MessageDisplay`, `InstructionsLoaded`, `ConfigChange`, `TeammateIdle`, `Elicitation`, `ElicitationResult`, `Setup` | 없음 |
+
+앱 이벤트
+
+| cue | variant | 의미 |
+|---|---|---|
+| `app.summon` | | 출근(프로세스 시작) |
+| `app.offline` | `dismissed`, `crashed` | 퇴근 또는 비정상 종료 |
+| `app.confirm` | `default`, `levelUp` | 결과 확인 보상, 레벨 업 |
+
+#### 단계(primitive)
+
+모든 단계에 공통으로 `delay`(ms)와 `when`을 줄 수 있습니다. `when`은 `ctx`의 이름이고, `!`를 붙이면 반대 조건입니다(예: `"monsterChanged"`, `"!monsterChanged"`).
+
+| `do` | 파라미터 | 설명 |
+|---|---|---|
+| `fx` | `sprite` 또는 `text`, `at`: `hero`/`monster`(기본), `motion`: `pop`/`smoke`/`rise`/`none`, `offsetY`(px, 위로는 음수) | 대상 위치에 이펙트 1회 |
+| `strike` | `duration`(기본 550) | 영웅이 공격 포즈로 앞으로 내딛기 |
+| `projectile` | `sprite` 또는 `text`, `from`/`to`: `hero`/`monster`, `duration`(기본 650) | 투사체 날리기 |
+| `react` | `target`: `monster`(기본)/`hero`, `motion`: `shake` | 피격 흔들림 |
+| `monster` | `op`: `spawn`/`swap`/`despawn`, `motion`: `pop`/`smoke` | 몬스터 등장, 교체, 퇴장 연출 |
+
+값 자리에 쓸 수 있는 치환자
+
+- `$icon`: 현재 행동 아이콘(이모지). `PreToolUse`에서 도구별로 바뀝니다.
+- `$hero.strikeFx`: 영웅의 `strikeFx`
+- `$monster.sprite`: 현재 몬스터 스프라이트
+
+cue와 함께 오는 `ctx`
+
+- `tool`: 도구 이름
+- `icon`: 행동 아이콘
+- `monster`: 몬스터 키
+- `monsterChanged`: 이번 도구에서 몬스터가 바뀌었는지
+
+스프라이트가 없으면 `text`로 대신하고, 둘 다 없으면 그 단계를 건너뜁니다. 모르는 `do`는 무시합니다.
+
+### scene
+
+```json
+"scene": { "background": "ui/field-bg.png", "size": [1774, 887], "grassTop": 42, "houseRight": 26 }
+```
+
+- `background`: 페이지 전체에 깔리는 배경입니다.
+- `size`: 배경 비율입니다.
+- `grassTop`: 유닛이 설 수 있는 풀밭이 시작되는 높이(이미지 기준 %)입니다.
+- `houseRight`: 길드 건물(클릭하면 고용) 오른쪽 끝(이미지 기준 %)입니다.
+
+### ui (스킨)
+
+9-slice 이미지는 CSS `border-image`로 그립니다. `slice`는 `border-image-slice` 값, `width`는 `border-image-width` 값입니다.
+
+```json
+"panel":  { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "20px" },
+"topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
+"buttons": { "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" }, "...": {} },
+"logo": { "src": "ui/logo.png", "alt": "오츠카레 사무소" }
+```
+
+버튼 슬롯
+
+| 슬롯 | 쓰이는 곳 |
+|---|---|
+| `default` | 일반 버튼 |
+| `hover` | 일반 버튼 위에 마우스를 올렸을 때 |
+| `primary` | 주요 버튼, 선택된 탭 |
+| `warn` | 주의 버튼 |
+| `danger` | 위험 버튼 |
+| `chip` | 소형 버튼 |
+| `chipOn` | 소형 버튼(선택됨) |
+| `chipDanger` | 소형 위험 버튼 |
+| `chipWarn` | 소형 주의 버튼 |
+
+없는 슬롯은 `default`로 대체합니다(소형 슬롯은 `chip`으로 대체). 테두리 두께 같은 레이아웃 값은 앱 CSS가 정하고, 팩은 이미지와 슬라이스 수치만 정합니다.
+
+## 새 팩 만드는 순서
+
+1. `packs/quest-guild`를 `packs/<id>`로 복사하고 `manifest.json`의 `id`를 폴더 이름으로 바꿉니다.
+2. 그림을 교체하고 `sprites`의 `src`를 맞춥니다.
+3. `events`에 원하는 연출을 넣습니다. 예를 들어 `PreCompact`에 `{ "do": "fx", "text": "💤", "at": "hero", "motion": "rise" }`를 넣을 수 있어요.
+4. `data/settings.json`에 `{ "pack": "<id>" }`를 적고 서버를 재시작합니다. 콘솔에 `[pack:<id>]` 경고가 없는지 확인합니다.

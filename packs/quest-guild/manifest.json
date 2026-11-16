@@ -1,0 +1,112 @@
+{
+  "id": "quest-guild",
+  "name": "퀘스트 길드",
+  "version": "1.0.0",
+  "contract": 1,
+  "author": "Otsukare Jimusho",
+  "sampling": "nearest",
+
+  "sprites": {
+    "hero.scout.idle": { "src": "sprites/adventurers/scout_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.scout.attack": { "src": "sprites/adventurers/scout_attack.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.idle": { "src": "sprites/adventurers/mage_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.mage.attack": { "src": "sprites/adventurers/mage_attack.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.idle": { "src": "sprites/adventurers/tinkerer_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.tinkerer.attack": { "src": "sprites/adventurers/tinkerer_attack.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.idle": { "src": "sprites/adventurers/guardian_idle.png", "size": [96, 96], "origin": [48, 84] },
+    "hero.guardian.attack": { "src": "sprites/adventurers/guardian_attack.png", "size": [96, 96], "origin": [48, 84] },
+
+    "portrait.scout": { "src": "portraits/scout.png", "size": [96, 96] },
+    "portrait.mage": { "src": "portraits/mage.png", "size": [96, 96] },
+    "portrait.tinkerer": { "src": "portraits/tinkerer.png", "size": [96, 96] },
+    "portrait.guardian": { "src": "portraits/guardian.png", "size": [96, 96] },
+
+    "monster.investigation": { "src": "sprites/monsters/investigation_slime.png", "size": [96, 96], "origin": [48, 84] },
+    "monster.implementation": { "src": "sprites/monsters/implementation_golem.png", "size": [96, 96], "origin": [48, 84] },
+    "monster.testing": { "src": "sprites/monsters/testing_moth.png", "size": [96, 96], "origin": [48, 84] },
+    "monster.documentation": { "src": "sprites/monsters/documentation_mimic.png", "size": [96, 96], "origin": [48, 84] },
+
+    "fx.slash": { "src": "sprites/effects/slash.png", "size": [96, 96], "origin": [48, 48] },
+    "fx.hit": { "src": "sprites/effects/hit.png", "size": [96, 96], "origin": [48, 48] },
+    "fx.defeat": { "src": "sprites/effects/defeat.png", "size": [96, 96], "origin": [48, 48] },
+    "fx.complete": { "src": "sprites/effects/complete.png", "size": [96, 96], "origin": [48, 48] }
+  },
+
+  "heroes": {
+    "researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" },
+    "analyst": { "idle": "hero.mage.idle", "attack": "hero.mage.attack", "portrait": "portrait.mage", "strikeFx": "fx.hit" },
+    "developer": { "idle": "hero.tinkerer.idle", "attack": "hero.tinkerer.attack", "portrait": "portrait.tinkerer", "strikeFx": "fx.slash" },
+    "writer": { "idle": "hero.guardian.idle", "attack": "hero.guardian.attack", "portrait": "portrait.guardian", "strikeFx": "fx.slash" }
+  },
+
+  "monsters": {
+    "investigation": { "sprite": "monster.investigation", "name": "조사 슬라임" },
+    "implementation": { "sprite": "monster.implementation", "name": "구현 골렘" },
+    "testing": { "sprite": "monster.testing", "name": "테스트 나방" },
+    "documentation": { "sprite": "monster.documentation", "name": "문서화 미믹" }
+  },
+
+  "states": {
+    "offline": { "pose": "idle", "motion": "dim", "badge": { "text": "💤", "style": "plain" } },
+    "booting": { "pose": "idle", "motion": "blink" },
+    "idle": { "pose": "idle", "motion": "bob" },
+    "working": { "pose": "attackLoop" },
+    "waiting": {
+      "pose": "idle",
+      "motion": "bobFast",
+      "badge": {
+        "permission": { "text": "❗", "style": "bubble" },
+        "question": { "text": "❓", "style": "bubble" },
+        "plan": { "text": "🗺️", "style": "bubble" },
+        "default": { "text": "❗", "style": "bubble" }
+      }
+    }
+  },
+
+  "events": {
+    "UserPromptSubmit": [
+      { "do": "monster", "op": "spawn", "motion": "pop" }
+    ],
+    "PreToolUse": {
+      "default": [
+        { "do": "monster", "op": "swap", "motion": "pop", "when": "monsterChanged" },
+        { "do": "strike", "duration": 550 },
+        { "do": "projectile", "text": "$icon", "duration": 650 },
+        { "do": "fx", "sprite": "$hero.strikeFx", "at": "monster", "delay": 620, "motion": "pop" },
+        { "do": "react", "target": "monster", "motion": "shake", "delay": 620 }
+      ],
+      "think": [],
+      "ask": []
+    },
+    "Stop": {
+      "review": [
+        { "do": "fx", "sprite": "fx.defeat", "at": "monster", "motion": "smoke" },
+        { "do": "fx", "sprite": "fx.complete", "at": "hero", "delay": 250, "motion": "rise", "offsetY": -44 }
+      ]
+    }
+  },
+
+  "scene": {
+    "background": "ui/field-bg.png",
+    "size": [1774, 887],
+    "grassTop": 42,
+    "houseRight": 26
+  },
+
+  "ui": {
+    "panel": { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "20px" },
+    "topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
+    "buttons": {
+      "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" },
+      "hover": { "src": "ui/buttons/gold.png", "slice": "24 22 fill", "width": "9px 8px" },
+      "primary": { "src": "ui/buttons/primary.png", "slice": "24 22 fill", "width": "9px 8px" },
+      "warn": { "src": "ui/buttons/warn.png", "slice": "24 22 fill", "width": "9px 8px" },
+      "danger": { "src": "ui/buttons/danger.png", "slice": "24 22 fill", "width": "9px 8px" },
+      "chip": { "src": "ui/buttons/chip.png", "slice": "18 16 fill", "width": "6px" },
+      "chipOn": { "src": "ui/buttons/chip-on.png", "slice": "18 16 fill", "width": "6px" },
+      "chipDanger": { "src": "ui/buttons/chip-danger.png", "slice": "18 16 fill", "width": "6px" },
+      "chipWarn": { "src": "ui/buttons/warn.png", "slice": "24 22 fill", "width": "6px" }
+    },
+    "logo": { "src": "ui/logo.png", "alt": "오츠카레 사무소 (Otukare! Jimusho)" }
+  }
+}

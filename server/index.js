@@ -2,12 +2,15 @@
 import http from 'node:http';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, renameSync } from 'node:fs';
-import { join, dirname, extname, resolve, basename } from 'node:path';
+import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
 import { describeTool, short } from './describe.js';
+import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
+import { resolveActivePack, skinCss } from './packs.js';
+import { CLASSES } from './classes.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -16,6 +19,8 @@ const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'cl
 const DATA_DIR = join(ROOT, 'data');
 const DATA_FILE = join(DATA_DIR, 'agents.json');
 const TASK_FILE = join(DATA_DIR, 'tasks.json');
+const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
+const PACKS_DIR = join(ROOT, 'packs');
 const DEFAULT_CWD = join(ROOT, 'workspace');
 // hook 요청이 진짜 우리가 띄운 에이전트에서 왔는지 확인하는 토큰 (서버 실행마다 새로 생성)
 const HOOK_TOKEN = process.env.JIMUSHO_HOOK_TOKEN || randomBytes(16).toString('hex');
@@ -23,26 +28,16 @@ const HOOK_TOKEN = process.env.JIMUSHO_HOOK_TOKEN || randomBytes(16).toString('h
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(DEFAULT_CWD, { recursive: true });
 
-// ───────────────────────── 직업(클래스) ─────────────────────────
-// art: public/quest-guild-assets/sprites/adventurers/{art}_{idle|attack}.png
-const CLASSES = {
-  researcher: {
-    label: '리서처', art: 'scout', color: '#14b8a6',
-    prompt: '당신은 이 파티의 리서처입니다. 자료를 조사하고, 출처를 밝혀 핵심을 요약하는 데 집중하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
-  },
-  analyst: {
-    label: '애널리스트', art: 'mage', color: '#8b5cf6',
-    prompt: '당신은 이 파티의 애널리스트입니다. 주어진 자료와 데이터를 분석해 인사이트와 근거를 정리하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
-  },
-  developer: {
-    label: '개발자', art: 'tinkerer', color: '#f59e0b',
-    prompt: '당신은 이 파티의 개발자입니다. 요청된 기능을 구현하고, 가능하면 직접 실행·테스트해서 확인하세요.',
-  },
-  writer: {
-    label: '라이터', art: 'guardian', color: '#34d399',
-    prompt: '당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
-  },
-};
+// ───────────────────────── 에셋 팩 ─────────────────────────
+// 우선순위: JIMUSHO_PACK 환경 변수 → data/settings.json의 pack → 기본 팩. 깨진 팩은 경고 후 기본 팩으로 돌아간다
+function wantedPack() {
+  if (process.env.JIMUSHO_PACK) return process.env.JIMUSHO_PACK;
+  try { return JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')).pack; } catch { return null; }
+}
+const activePack = resolveActivePack(PACKS_DIR, wantedPack());
+if (activePack) console.log(`🎨 에셋 팩: ${activePack.name} (${activePack.id}@${activePack.version})`);
+else console.warn('⚠️ 사용할 수 있는 에셋 팩이 없어요. packs/quest-guild를 확인해 주세요.');
+const activeSkin = skinCss(activePack);
 
 // ───────────────────────── 상태 ─────────────────────────
 /** @type {Map<string, any>} */
@@ -105,6 +100,8 @@ function broadcast(msg) {
   for (const c of wss.clients) if (c.readyState === 1) c.send(s);
 }
 const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
+// 화면 연출 신호. event는 hook 이름(또는 app.*), variant로 같은 이벤트 안의 연출을 나눈다 (packs/README.md)
+const cue = (a, event, variant = null, ctx = {}) => broadcast({ type: 'cue', id: a.id, event, variant, ctx });
 
 function log(agentId, icon, text, level = 'info') {
   const entry = { id: randomUUID(), t: Date.now(), agentId, icon, text, level };
@@ -116,33 +113,18 @@ function log(agentId, icon, text, level = 'info') {
 function snapshot() {
   return {
     type: 'snapshot',
-    classes: Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, { label: v.label, art: v.art, color: v.color }])),
+    classes: Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, { label: v.label, color: v.color }])),
     agents: [...agents.values()].map(publicAgent),
     logs,
     doneTasks,
     defaultCwd: DEFAULT_CWD,
+    pack: activePack ? { id: activePack.id, version: activePack.version } : null,
   };
 }
 
 // ───────────────────────── PTY 관리 ─────────────────────────
 function hookSettings() {
-  const cmd = `"${process.execPath}" "${join(ROOT, 'hooks', 'emit.js')}"`;
-  const h = [{ type: 'command', command: cmd, timeout: 5 }];
-  const withMatcher = [{ matcher: '*', hooks: h }];
-  return {
-    hooks: {
-      SessionStart: [{ hooks: h }],
-      UserPromptSubmit: [{ hooks: h }],
-      PreToolUse: withMatcher,
-      PostToolUse: withMatcher,
-      PostToolUseFailure: withMatcher,
-      Notification: [{ hooks: h }],
-      Stop: [{ hooks: h }],
-      StopFailure: [{ hooks: h }],
-      SubagentStop: [{ hooks: h }],
-      SessionEnd: [{ hooks: h }],
-    },
-  };
+  return buildHookSettings(`"${process.execPath}" "${join(ROOT, 'hooks', 'emit.js')}"`);
 }
 
 function summon(a) {
@@ -186,6 +168,7 @@ function summon(a) {
   saveAgents();
   pushAgent(a);
   log(a.id, '🚪', `${a.name}이(가) 길드에 출근했어요`);
+  cue(a, 'app.summon');
 
   p.onData((d) => {
     rt.buffer += d;
@@ -203,6 +186,7 @@ function summon(a) {
     a.action = null;
     a.waitingMessage = null;
     pushAgent(a);
+    cue(a, 'app.offline', rt.dismissed || exitCode === 0 ? 'dismissed' : 'crashed');
     if (rt.dismissed || exitCode === 0) log(a.id, '🌙', `${a.name}이(가) 퇴근했어요`);
     else log(a.id, '💥', `${a.name}의 프로세스가 비정상 종료됐어요 (종료 코드 ${exitCode})`, 'error');
   });
@@ -259,8 +243,16 @@ const STOP_FAILURE_LABELS = {
 
 function onHook(a, ev) {
   const name = ev.hook_event_name;
+  if (PASSIVE_HOOKS.includes(name)) {
+    // 받기만 하는 이벤트: 상태·로그는 그대로 두고 연출 신호만 보낸다
+    cue(a, name, ev.trigger || ev.source || null, ev.tool_name ? { tool: ev.tool_name } : {});
+    return;
+  }
+  const prevMonster = a.monster;
+  let variant = null;
   switch (name) {
     case 'SessionStart': {
+      variant = ev.source || null;
       clearTimeout(runtime.get(a.id)?.bootTimer);
       if (a.status === 'booting' || a.status === 'waiting') a.status = 'idle';
       a.waitingMessage = null;
@@ -270,7 +262,7 @@ function onHook(a, ev) {
     case 'UserPromptSubmit': {
       if (a.currentTask) finishTask(a, 'replaced');
       a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '' };
-      a.monster = null; // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      a.monster = CLASSES[a.cls]?.defaultMonster || null; // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       a.status = 'working';
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: '작전을 세우고 있어요' };
@@ -282,6 +274,7 @@ function onHook(a, ev) {
       // 종료 뒤 늦게 도착한 이벤트로 완료된 과업을 다시 시작하지 않는다.
       if (!a.currentTask) return;
       const d = describeTool(ev.tool_name, ev.tool_input);
+      variant = d.kind;
       if (d.monster) a.monster = d.monster; // 생각·위임처럼 몬스터가 없는 행동은 직전 몬스터 유지
       a.action = d;
       if (d.kind === 'ask') {
@@ -299,7 +292,7 @@ function onHook(a, ev) {
         const file = input.file_path || input.notebook_path;
         if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(ev.tool_name) && typeof file === 'string') {
           const absolute = resolve(a.cwd, file);
-          const relative = absolute.startsWith(a.cwd + '/') ? absolute.slice(a.cwd.length + 1) : null;
+          const relative = absolute.startsWith(a.cwd + sep) ? absolute.slice(a.cwd.length + 1).split(sep).join('/') : null;
           if (relative && !a.currentTask.files.includes(relative)) a.currentTask.files.push(relative);
         }
       }
@@ -316,6 +309,7 @@ function onHook(a, ev) {
     case 'PostToolUseFailure': {
       if (!a.currentTask) return;
       a.waitingMessage = null;
+      variant = ev.is_interrupt ? 'interrupt' : 'fail';
       if (ev.is_interrupt) {
         // 터미널에서 Esc로 중단하면 Stop hook이 오지 않는다 → 여기서 과업을 정리해 '작업 중'에 갇히지 않게 한다
         finishTask(a, 'interrupted');
@@ -332,9 +326,11 @@ function onHook(a, ev) {
     }
     case 'Notification': {
       const msg = ev.message || '';
+      variant = 'other';
       if (a.status === 'waiting' && a.waitingKind === 'question') {
         log(a.id, '❓', `${a.name}: ${short(msg, 60)}`); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
       } else if (/permission|approv|허용|권한/i.test(msg)) {
+        variant = 'permission';
         a.status = 'waiting';
         a.waitingKind = 'permission';
         a.waitingMessage = msg;
@@ -345,6 +341,7 @@ function onHook(a, ev) {
       break;
     }
     case 'Stop': {
+      variant = a.currentTask ? 'review' : 'noTask';
       // 상태 전환을 먼저 해 둔다 (뒤의 기록·저장이 실패해도 캐릭터가 공격 모션에 갇히지 않게)
       a.status = 'idle';
       a.action = null;
@@ -380,6 +377,12 @@ function onHook(a, ev) {
       break;
   }
   pushAgent(a);
+  cue(a, name, variant, {
+    tool: ev.tool_name || null,
+    icon: a.action?.icon || null,
+    monster: a.monster || null,
+    monsterChanged: !!(prevMonster && a.monster && prevMonster !== a.monster),
+  });
   if (name === 'Stop' || name === 'SessionStart') flushQueue(a);
 }
 
@@ -489,6 +492,7 @@ function handle(ws, msg) {
       }
       log(a.id, '🏆', `${a.name}의 결과 확인 완료! +5 경험치${levelOf(a.xp) > before ? ' · 레벨 업!' : ''}`, 'success');
       pushAgent(a);
+      cue(a, 'app.confirm', levelOf(a.xp) > before ? 'levelUp' : 'default');
       broadcast({ type: 'doneTasks', doneTasks });
       break;
     }
@@ -535,7 +539,11 @@ function handle(ws, msg) {
 }
 
 // ───────────────────────── HTTP ─────────────────────────
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.gif': 'image/gif', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.md': 'text/markdown; charset=utf-8',
+};
 const STATIC = {
   '/vendor/xterm.js': join(ROOT, 'node_modules/@xterm/xterm/lib/xterm.js'),
   '/vendor/xterm.css': join(ROOT, 'node_modules/@xterm/xterm/css/xterm.css'),
@@ -568,14 +576,33 @@ const server = http.createServer((req, res) => {
     try {
       const root = realpathSync(task.cwd);
       const target = realpathSync(resolve(root, file));
-      if (!target.startsWith(root + '/') || !statSync(target).isFile()) return res.writeHead(403).end();
+      if (!target.startsWith(root + sep) || !statSync(target).isFile()) return res.writeHead(403).end();
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(file))}`, 'cache-control': 'no-store' });
       return res.end(readFileSync(target));
     } catch { return res.writeHead(404).end(); }
   }
 
   if (req.method !== 'GET') return res.writeHead(405).end();
+
+  // 활성 에셋 팩 (정규화된 manifest와 UI 스킨 CSS 변수)
+  if (url.pathname === '/pack/manifest.json') {
+    if (!activePack) return res.writeHead(503).end();
+    res.writeHead(200, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(activePack));
+  }
+  if (url.pathname === '/pack/skin.css') {
+    res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(activeSkin);
+  }
+
   let file = STATIC[url.pathname];
+  if (!file && url.pathname.startsWith('/packs/')) {
+    // 팩 파일: packs/ 폴더 밖으로 나가는 경로는 막는다
+    let rel;
+    try { rel = decodeURIComponent(url.pathname.slice('/packs/'.length)); } catch { return res.writeHead(400).end(); }
+    file = resolve(PACKS_DIR, rel);
+    if (!file.startsWith(PACKS_DIR + sep) || !existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end('not found');
+  }
   if (!file) {
     const p = url.pathname === '/' ? '/index.html' : url.pathname;
     file = resolve(join(ROOT, 'public', p));

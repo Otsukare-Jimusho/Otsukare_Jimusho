@@ -11,11 +11,3 @@ export function normalizeAgent(agent, finishedTasks = []) {
     monster: null,
   };
 }
-
-export function actionKey(agent) {
-  return agent.action ? `${agent.currentTask?.id || ''}|${agent.action.kind}|${agent.action.text}|${agent.currentTask?.tools || 0}` : null;
-}
-
-export function shouldAnimateAction(agent, previousKey, quiet) {
-  return !!(agent.currentTask && agent.status === 'working' && !quiet && agent.action && agent.action.kind !== 'think' && actionKey(agent) !== previousKey);
-}

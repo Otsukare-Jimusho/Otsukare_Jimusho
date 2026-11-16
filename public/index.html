@@ -6,6 +6,8 @@
   <title>오츠카레 사무소</title>
   <link rel="stylesheet" href="/vendor/xterm.css" />
   <link rel="stylesheet" href="/style.css" />
+  <!-- 활성 에셋 팩의 UI 스킨 (버튼·패널·상단 바·배경 이미지와 9-slice 수치) -->
+  <link rel="stylesheet" href="/pack/skin.css" />
 </head>
 <body>
   <!-- 페이지 전체 배경 장면: 배경 에셋 + 에이전트/몬스터 유닛 (좌표는 이미지 기준 %) -->
@@ -17,7 +19,7 @@
     </div>
   </div>
   <header class="topbar">
-    <h1 class="logo"><img src="/assets/ui/logo.png" alt="오츠카레 사무소 (Otukare! Jimusho)" draggable="false"></h1>
+    <h1 class="logo"><img id="logo-img" alt="오츠카레 사무소 (Otukare! Jimusho)" draggable="false" hidden></h1>
     <div class="conn" id="conn" role="status">연결 중…</div>
     <div class="stats">
       <div class="stat"><span>⚔️</span><b id="stat-active">0</b><small>/<span id="stat-total">0</span> 작업 중</small></div>

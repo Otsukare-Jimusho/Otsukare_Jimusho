@@ -1,3 +1,8 @@
 node_modules/
 data/
 workspace/
+bash.exe.stackdump
+# 에셋 팩: 기본 팩만 저장소에 포함하고, 스토어 등에서 받은 팩은 커밋하지 않는다
+packs/*
+!packs/quest-guild/
+!packs/README.md

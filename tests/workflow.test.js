@@ -11,11 +11,13 @@ const project = resolve(import.meta.dirname, '..');
 
 test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재시작 보존', { timeout: 25000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-workflow-'));
-  await Promise.all(['server', 'public', 'hooks'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
-  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'));
+  await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
+  // Windows는 관리자 권한 없이 디렉터리 심볼릭 링크를 만들 수 없어 junction을 쓴다
+  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
-  const fake = join(dir, 'fake-claude');
-  await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755);
+  const win = process.platform === 'win32';
+  const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
+  await writeFile(fake, win ? '@more\r\n' : '#!/bin/sh\nexec cat\n'); if (!win) await chmod(fake, 0o755);
   const port = 15000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
   let server, ws;
@@ -24,7 +26,8 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     let errors = '';
     server.stderr.on('data', (d) => errors += d);
     await Promise.race([
-      once(server.stdout, 'data'),
+      // 에셋 팩 로그가 먼저 찍히므로 listen 안내(http://...)가 나올 때까지 기다린다
+      new Promise((ok) => { let out = ''; server.stdout.on('data', (d) => { out += d; if (out.includes('http://')) ok(); }); }),
       once(server, 'exit').then(([code]) => { throw new Error(`server exited ${code}: ${errors}`); }),
     ]);
   };
@@ -76,14 +79,29 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     await rmdir(agentsFile); await rename(agentsFile + '.backup', agentsFile);
     assert.equal(client.messages.some((m) => m.type === 'orderAccepted' && m.requestId === 'failed-save'), false);
     await hook(id, { hook_event_name: 'SessionStart' });
+    // 에셋 팩: 활성 manifest·스킨·팩 파일을 제공하고, 팩 밖 경로는 막는다
+    assert.equal((await (await fetch(`${base}/pack/manifest.json`)).json()).id, 'quest-guild');
+    assert.match(await (await fetch(`${base}/pack/skin.css`)).text(), /--skin-panel:/);
+    assert.equal((await fetch(`${base}/packs/quest-guild/ui/logo.png`)).status, 200);
+    assert.equal((await fetch(`${base}/packs/%2e%2e/package.json`)).status, 404);
+    // 받기만 하는 hook: 상태는 그대로 두고 cue만 보낸다
+    const passiveAt = client.messages.length;
+    await hook(id, { hook_event_name: 'PreCompact', trigger: 'auto' });
+    const compact = await client.wait((m) => m.type === 'cue' && m.event === 'PreCompact', passiveAt);
+    assert.equal(compact.variant, 'auto');
+    assert.equal(client.messages.slice(passiveAt).some((m) => m.type === 'agent'), false);
     for (let i = 0; i < 3; i++) {
       const offset = client.messages.length;
       await hook(id, { hook_event_name: 'UserPromptSubmit', prompt: `보고서 ${i}` });
       await writeFile(join(dir, 'workspace/report.md'), '검증된 파일 내용');
       await hook(id, { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(dir, 'workspace/report.md') } });
+      const attack = await client.wait((m) => m.type === 'cue' && m.event === 'PreToolUse', offset);
+      assert.equal(attack.variant, 'write');
+      assert.equal(attack.ctx.monster, 'documentation');
       await hook(id, { hook_event_name: 'PostToolUse' });
       await hook(id, { hook_event_name: 'Stop', last_assistant_message: '보고서를 작성했고 내용을 확인했습니다.' });
       const review = (await client.wait((m) => m.type === 'doneTasks' && m.doneTasks[0]?.result === 'review', offset)).doneTasks[0];
+      assert.equal((await client.wait((m) => m.type === 'cue' && m.event === 'Stop', offset)).variant, 'review');
       if (i === 0) {
         // 종료 후 지연된 도구 hook과 브라우저 새로고침을 재현한다.
         await hook(id, { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'README.md' } });
@@ -101,10 +119,16 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
       assert.equal(await (await fetch(`${base}/artifacts/${review.id}?path=report.md`)).text(), '검증된 파일 내용');
       assert.equal((await fetch(`${base}/artifacts/${review.id}?path=../package.json`)).status, 404);
       // 기록된 파일이라도 작업 폴더 바깥을 가리키는 심볼릭 링크는 제공하지 않는다.
+      // (Windows는 관리자 권한이나 개발자 모드 없이 파일 심볼릭 링크를 만들 수 없어 이 검증만 건너뛴다)
       const report = join(dir, 'workspace/report.md');
-      await rename(report, report + '.backup'); await symlink(join(dir, 'package.json'), report);
-      assert.equal((await fetch(`${base}/artifacts/${review.id}?path=report.md`)).status, 403);
-      await unlink(report); await rename(report + '.backup', report);
+      await rename(report, report + '.backup');
+      let linked = true;
+      try { await symlink(join(dir, 'package.json'), report); } catch (e) { if (!(win && e.code === 'EPERM')) throw e; linked = false; }
+      if (linked) {
+        assert.equal((await fetch(`${base}/artifacts/${review.id}?path=report.md`)).status, 403);
+        await unlink(report);
+      }
+      await rename(report + '.backup', report);
       if (i === 0) {
         // 보상 저장 이후 결과 저장에 실패해도, 재시도 시 보상을 중복 지급하지 않는다.
         const tasksFile = join(dir, 'data/tasks.json');

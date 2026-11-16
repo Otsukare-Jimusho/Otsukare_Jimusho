@@ -1,4 +1,5 @@
-import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js';
+import { normalizeAgent } from './agent-state.js';
+import { loadPack, createEngine } from './pack-engine.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
@@ -14,33 +15,10 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     working: { label: '작업 중', color: '#8ba8a0', pct: 100 },
     waiting: { label: '확인 필요', color: '#fbbf24', pct: 100 },
   };
-  // 몬스터 = 지금 처리 중인 하위 작업. 어떤 몬스터인지는 서버(describe.js)가 도구·입력을 보고 정한다
-  const MONSTER_NAMES = {
-    investigation_slime: '조사 슬라임', implementation_golem: '구현 골렘',
-    testing_moth: '테스트 나방', documentation_mimic: '문서화 미믹',
-  };
-  // 과업 시작 직후(아직 도구를 쓰기 전) 보여줄 직업별 기본 몬스터
-  const CLASS_MONSTER = { scout: 'investigation_slime', mage: 'investigation_slime', tinkerer: 'implementation_golem', guardian: 'documentation_mimic' };
-
-  // 픽셀 에셋 (public/quest-guild-assets): 96×96 프레임, 모험가·몬스터 발밑 기준점 (48,84), 효과는 중앙 (48,48)
-  const ASSET = '/quest-guild-assets/sprites';
-  const advSrc = (art, pose) => `${ASSET}/adventurers/${art}_${pose}.png`;
-  const monSrc = (key) => `${ASSET}/monsters/${key}.png`;
-  // 썸네일(머리·어깨 초상화 96×96): 파티 카드, 고용 직업 선택, 의뢰 대상, 터미널 제목
-  const portraitSrc = (art) => `/quest-guild-assets/portraits/${art || 'scout'}.png`;
-  const portraitImg = (art, cls = '', alt = '') => `<img class="${cls}" src="${portraitSrc(art)}" alt="${alt}" draggable="false">`;
-  const thumbHTML = (art) => `<span class="thumb">${portraitImg(art)}</span>`;
-  const avatarHTML = (art) =>
-    `<img class="idle" src="${advSrc(art, 'idle')}" alt="" draggable="false"><img class="atk" src="${advSrc(art, 'attack')}" alt="" draggable="false">`;
-  // 공격 시 몬스터에 터지는 효과: 근접 직업은 베기, 마법사는 타격 섬광
-  const STRIKE_FX = { scout: 'slash', tinkerer: 'slash', guardian: 'slash', mage: 'hit' };
-  // 확인 대기 종류별 말풍선: 권한 승인 ❗ · 질문 답변 ❓ · 작전 계획 승인 🗺️
-  const WAIT_ICON = { permission: '❗', question: '❓', plan: '🗺️' };
-  function preloadArt(classes) {
-    for (const c of Object.values(classes)) for (const pose of ['idle', 'attack']) new Image().src = advSrc(c.art, pose);
-    for (const f of ['slash', 'hit', 'defeat', 'complete']) new Image().src = `${ASSET}/effects/${f}.png`;
-    for (const k of Object.keys(MONSTER_NAMES)) new Image().src = monSrc(k);
-  }
+  // 그림·연출은 모두 활성 에셋 팩(public/pack-engine.js)이 정한다. 몬스터 = 지금 처리 중인 하위 작업(서버 describe.js의 계약 키)
+  let engine = null;
+  const portraitImg = (cls, alt = '') => engine?.portraitHTML(cls, alt) || '';
+  const thumbHTML = (cls) => `<span class="thumb">${portraitImg(cls)}</span>`;
 
   function readLocal(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -56,7 +34,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     } catch { $('#order-feedback').textContent = '이 브라우저에서는 초안을 저장할 수 없어요. 창을 닫기 전에 복사해 주세요.'; }
   }
   const setHTML = (el, html) => { if (el.renderedHTML !== html) { el.innerHTML = html; el.renderedHTML = html; } };
-  const lanes = new Map(); // id -> { el, refs, lastActionKey }
+  const lanes = new Map(); // id -> { hero, monster, action, refs, pos, timers } (pack-engine이 연출에 사용)
   let ws;
 
   // ───────── 연결 ─────────
@@ -93,7 +71,6 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
       case 'snapshot':
         setConn('연결됨', 'ok');
         state.classes = m.classes;
-        preloadArt(m.classes);
         state.defaultCwd = m.defaultCwd;
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
@@ -126,6 +103,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
         renderAll();
         break;
       case 'log': addLog(m.entry); break;
+      case 'cue': engine?.play(m, lanes.get(m.id), state.agents.get(m.id)); break;
       case 'doneTasks':
         state.doneTasks = m.doneTasks;
         for (const [id, agent] of state.agents) state.agents.set(id, normalizeAgent(agent, state.doneTasks));
@@ -189,7 +167,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
       const st = STATUS[a.status];
       return `<button type="button" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="card ${a.id === state.selected ? 'selected' : ''} ${a.status === 'offline' ? 'off' : ''}" data-id="${a.id}">
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
-        <div class="portrait">${portraitImg(c.art, '', esc(c.label))}</div>
+        <div class="portrait">${portraitImg(a.cls, c.label)}</div>
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(c.label)} · Lv.${a.level}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · 대기 ${a.queue.length}` : ''}</div>
@@ -200,8 +178,8 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
   // ───────── 장면 배치 ─────────
   // 배경 이미지를 페이지 뒤 전체에 cover 크기로 깔고(왼쪽·아래 기준 → 길드 건물과 풀밭 유지),
   // 유닛 영역(#field-zone)이 이미지의 어느 % 구간에 보이는지 계산해 그 안의 풀밭에 유닛을 세운다.
-  const IMG_GRASS_TOP = 42;   // 이미지에서 풀밭이 시작되는 높이(%)
-  const IMG_HOUSE_RIGHT = 26; // 길드 건물 오른쪽 끝(%)
+  // 배경 이미지 기준 위치(%)는 팩 scene에서 온다: grassTop = 풀밭이 시작되는 높이, houseRight = 길드 건물 오른쪽 끝
+  const sceneGeo = () => engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
   const geo = { zone: null, unitH: 7, plateH: 2.5 };
 
   function layoutScene() {
@@ -213,14 +191,15 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     // 유닛 영역 아래까지만 덮고 길드 건물 쪽을 일부 잘라 전장이 보이게 왼쪽으로 민다.
     const narrow = docW <= 900;
     const coverH = narrow ? zoneBottom + 10 : Math.max(innerHeight, zoneBottom + 10);
-    const w = Math.max(docW, coverH * 2), h = w / 2, top = coverH - h;
+    const [imgW, imgH] = sceneGeo().size, ratio = imgW / imgH;
+    const w = Math.max(docW, coverH * ratio), h = w / ratio, top = coverH - h;
     const left = narrow ? -Math.min(w * 0.22, w - docW) : 0;
     clip.style.width = `${docW}px`;
     clip.style.height = `${coverH}px`;
     scene.style.width = `${w}px`;
     scene.style.left = `${left}px`;
     scene.style.top = `${top}px`;
-    document.body.style.setProperty('--house-w', `${(IMG_HOUSE_RIGHT / 100) * w}px`);
+    document.body.style.setProperty('--house-w', `${(sceneGeo().houseRight / 100) * w}px`);
 
     const toX = (px) => ((px - left) / w) * 100, toY = (py) => ((py - top) / h) * 100;
     const u = Math.min(w / 100, docW * 0.0075); // CSS의 --u와 동일
@@ -240,7 +219,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
   function slotsFor(n) {
     const z = geo.zone;
     if (!z || !n) return [];
-    const xa = Math.max(z.l, IMG_HOUSE_RIGHT) + 3, xr = Math.min(z.r, 100) - Math.max(4, geo.edge || 0);
+    const xa = Math.max(z.l, sceneGeo().houseRight) + 3, xr = Math.min(z.r, 100) - Math.max(4, geo.edge || 0);
     const span = Math.max(10, xr - xa);
     const heroL = xa, heroR = xa + span * 0.4, monL = xa + span * 0.58, monR = xr;
     // 한 열에 세울 수 있는 인원 = 유닛 전체 높이(체력바~이름표)가 겹치지 않는 만큼. 모자라면 열을 늘린다(최대 3열).
@@ -248,7 +227,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     let sc = geo.maxSc || 1, top, bot, perCol;
     for (;;) {
       geo.unitH = ((70 * sc + 16) / geo.h) * 100; // 발 위로 올라가는 높이: 스프라이트(투명 여백 제외) + 체력바
-      top = Math.max(z.t + geo.unitH + 1, IMG_GRASS_TOP + 2);
+      top = Math.max(z.t + geo.unitH + 1, sceneGeo().grassTop + 2);
       bot = Math.max(top, z.b - geo.plateH - 1.5);
       perCol = Math.max(1, Math.floor((bot - top) / (geo.unitH + geo.plateH + 0.5) + 1e-6) + 1);
       // 좁은 화면은 0.35배, 넓은 화면은 0.7배까지 줄인다.
@@ -286,20 +265,20 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
         hero.dataset.id = a.id;
         hero.tabIndex = 0; hero.setAttribute('role', 'button');
         hero.innerHTML = `<div class="hpbar"><span class="tag">AI</span><span class="bar"><i></i></span></div>
-          <div class="avatar"></div><div class="plate"></div><div class="bubble hidden">❗</div><div class="zzz hidden">💤</div>`;
+          <div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
-        monster.innerHTML = `<div class="hpbar"><span class="bar"><i></i></span></div><div class="mon-art"><img alt="" draggable="false"></div><div class="plate"></div>`;
+        monster.innerHTML = `<div class="hpbar"><span class="bar"><i></i></span></div><div class="mon-art" role="img"></div><div class="plate"></div>`;
         const action = document.createElement('div');
         action.className = 'action-text';
         scene.append(hero, monster, action);
         const q = (el, s) => el.querySelector(s);
         lane = {
-          hero, monster, action, lastActionKey: actionKey(a), art: null, taskId: a.currentTask?.id || null, striking: false, monKey: null,
-          remove() { clearTimeout(this.strikeTimer); clearTimeout(this.impactTimer); this.projectile?.remove(); hero.remove(); monster.remove(); action.remove(); },
+          hero, monster, action, cls: null, monKey: null, fighting: false, timers: new Set(),
+          remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
           refs: {
-            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), plate: q(hero, '.plate'), bubble: q(hero, '.bubble'), zzz: q(hero, '.zzz'),
-            mBar: q(monster, '.bar i'), mArt: q(monster, '.mon-art'), mImg: q(monster, '.mon-art img'), mPlate: q(monster, '.plate'),
+            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
+            mBar: q(monster, '.bar i'), mArt: q(monster, '.mon-art'), mPlate: q(monster, '.plate'),
           },
         };
         lanes.set(a.id, lane);
@@ -328,28 +307,16 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     action.style.left = `${pos.mx}%`;
     action.style.top = `${pos.my + geo.plateH + 0.6}%`;
 
-    if (a.status !== 'working' || !a.currentTask) {
-      clearTimeout(lane.strikeTimer);
-      clearTimeout(lane.impactTimer);
-      lane.projectile?.remove();
-      lane.striking = false;
-      monster.classList.remove('hit');
+    // 작업 중이던 장면이 끝나면 남은 지연 연출(공격 이펙트 등)을 취소한다. 이후 오는 cue(예: Stop)는 그대로 재생된다
+    const active = a.status === 'working' && !!a.currentTask;
+    if (lane.active && !active) engine?.cancel(lane);
+    lane.active = active;
+    hero.classList.toggle('selected', a.id === state.selected);
+    if (lane.cls !== a.cls) {
+      refs.avatar.innerHTML = engine?.heroHTML(a.cls) || '';
+      lane.cls = a.cls;
     }
-    hero.className = `unit hero st-${a.status} ${a.id === state.selected ? 'selected' : ''} ${lane.striking ? 'strike' : ''}`;
-    if (lane.art !== c.art) {
-      refs.avatar.innerHTML = avatarHTML(c.art || 'scout');
-      lane.art = c.art;
-    }
-    // 과업이 끝났으면: 성공이면 몬스터 처치 연기 + 영웅 머리 위 완료 반짝임
-    const prevTask = lane.taskId;
-    lane.taskId = a.currentTask?.id || null;
-    if (prevTask && prevTask !== lane.taskId) {
-      const done = state.doneTasks.find((t) => t.id === prevTask);
-      if (done?.result === 'review') {
-        fx('defeat', pos.mx, pos.my);
-        fx('complete', pos.hx, pos.hy, 250);
-      }
-    }
+    engine?.applyState(lane, a);
     refs.plate.textContent = `${a.name} · Lv.${a.level}`;
     hero.querySelector('.tag').textContent = st.label;
     refs.bar.style.width = `${st.pct}%`;
@@ -358,84 +325,25 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
-    refs.bubble.classList.toggle('hidden', a.status !== 'waiting');
-    refs.bubble.textContent = WAIT_ICON[a.waitingKind] || '❗';
-    refs.zzz.classList.toggle('hidden', a.status !== 'offline');
 
     const fighting = !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
     monster.classList.toggle('gone', !fighting);
     if (fighting) {
-      const key = a.monster || CLASS_MONSTER[c.art] || 'investigation_slime';
+      const key = a.monster;
       if (lane.monKey !== key) {
-        refs.mImg.src = monSrc(key);
-        refs.mImg.alt = MONSTER_NAMES[key];
-        // 싸우는 도중 하위 작업이 바뀌면 새 몬스터가 튀어나오는 연출
-        if (lane.monKey) {
-          refs.mArt.classList.remove('swap');
-          void refs.mArt.offsetWidth;
-          refs.mArt.classList.add('swap');
-        }
+        // 교체 연출은 팩의 PreToolUse 이벤트(monster swap)가 맡는다
+        refs.mArt.innerHTML = engine?.monsterHTML(key) || '';
         lane.monKey = key;
       }
-      const monName = MONSTER_NAMES[key];
-      refs.mPlate.textContent = a.currentTask?.text || monName;
+      const monName = engine?.monsterName(key) || '';
+      refs.mArt.setAttribute('aria-label', monName);
       monster.title = a.currentTask?.text ? `${monName} — 과업: ${a.currentTask.text}` : monName;
       // 남은 작업량을 알 수 없으므로 가상의 체력/진행률은 표시하지 않는다.
       refs.mPlate.textContent = `${monName} · ${a.status === 'waiting' ? '확인 대기' : '진행 중'}`;
-      action.textContent = a.status === 'waiting' ? `${WAIT_ICON[a.waitingKind] || '❗'} ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
-      const actKey = actionKey(a);
-      // 실패는 공격으로 보이면 안 된다. 전용 피격 에셋이 생기기 전까지는 행동 설명("실패: …")으로만 알린다
-      if (shouldAnimateAction(a, lane.lastActionKey, state.quiet) && a.action.kind !== 'fail') shoot(lane, a.action.icon);
-      lane.lastActionKey = actKey;
+      action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
     } else {
       action.textContent = a.status === 'booting' ? '출근 준비 중…' : a.status === 'idle' && a.queue.length ? `⏳ 대기열 ${a.queue.length}건` : '';
-      lane.lastActionKey = null;
     }
-  }
-
-  function shoot(lane, icon) {
-    const { pos } = lane;
-    const p = document.createElement('div');
-    p.className = 'projectile';
-    p.textContent = icon || '✨';
-    p.style.setProperty('--x0', pos.hx + 2);
-    p.style.setProperty('--y0', pos.hy - 5);
-    p.style.setProperty('--x1', pos.mx);
-    p.style.setProperty('--y1', pos.my - 6);
-    lane.projectile?.remove();
-    clearTimeout(lane.impactTimer);
-    lane.projectile = p;
-    $('#scene').appendChild(p);
-    // 영웅: 잠깐 공격 포즈로 전진
-    lane.striking = true;
-    lane.hero.classList.add('strike');
-    clearTimeout(lane.strikeTimer);
-    lane.strikeTimer = setTimeout(() => { lane.striking = false; lane.hero.classList.remove('strike'); }, 550);
-    lane.impactTimer = setTimeout(() => {
-      p.remove();
-      fx(STRIKE_FX[lane.art] || 'hit', pos.mx, pos.my);
-      lane.monster.classList.remove('hit');
-      void lane.monster.offsetWidth; // 애니메이션 재시작
-      lane.monster.classList.add('hit');
-    }, 620);
-  }
-
-  // 효과 스프라이트 1회 재생. (x, y)는 대상의 발 위치(%) — CSS가 몸통 중앙으로 올려 그린다
-  function fx(name, x, y, delay = 0) {
-    if (state.quiet) return;
-    setTimeout(() => {
-      if (state.quiet) return;
-      const el = document.createElement('img');
-      el.className = `fx fx-${name}`;
-      el.src = `${ASSET}/effects/${name}.png`;
-      el.alt = '';
-      el.style.left = `${x}%`;
-      el.style.top = `${y}%`;
-      el.addEventListener('animationend', () => el.remove());
-      $('#scene').appendChild(el);
-      // 연출 옵션 변경으로 애니메이션이 중지돼도 효과 이미지가 남지 않게 한다.
-      setTimeout(() => el.remove(), 1400);
-    }, delay);
   }
 
   function renderQuest() {
@@ -465,7 +373,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML((state.classes[a.cls] || {}).art)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(a.action?.text || (a.status === 'waiting' ? '요청 내용을 확인해 주세요' : '새 의뢰를 기다리고 있어요'))}</span>`
+      ? `${thumbHTML(a.cls)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(a.action?.text || (a.status === 'waiting' ? '요청 내용을 확인해 주세요' : '새 의뢰를 기다리고 있어요'))}</span>`
       : '<strong>첫 동료를 고용해 보세요</strong><span>동료 선택 → 과업 의뢰 → 결과 확인</span>';
   }
 
@@ -654,7 +562,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     if (!state.connected) { toast('연결 후 동료를 고용할 수 있어요.'); return; }
     const picker = $('#class-picker');
     picker.innerHTML = Object.entries(state.classes).map(([k, c]) =>
-      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(c.art, '')}</span>${esc(c.label)}</button>`).join('');
+      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(c.label)}</button>`).join('');
     $('#hire-cwd').value = $('#hire-cwd').value || state.defaultCwd;
     $('#hire-dialog').showModal();
   }
@@ -688,7 +596,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     const a = state.agents.get(id);
     if (!a) return;
     if (a.status === 'offline') return toast(`${a.name}은(는) 퇴근 상태예요. 먼저 출근시켜 주세요.`);
-    $('#term-title').innerHTML = `${thumbHTML((state.classes[a.cls] || {}).art)}${esc(a.name)}의 터미널`;
+    $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(a.name)}의 터미널`;
     $('#term-dialog').showModal();
     ensureXterm();
     term.id = id;
@@ -707,5 +615,16 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
 
   applyView();
   renderConnection();
-  connect();
+  // 에셋 팩을 먼저 불러온 뒤 연결한다 (그림·연출·장면 비율이 모두 팩에 있음)
+  loadPack().catch((e) => {
+    toast(e.message);
+    return { sprites: {}, heroes: { none: {} }, monsters: { none: { name: '' } }, states: {}, events: {}, ui: {} };
+  }).then((pack) => {
+    engine = createEngine(pack, { scene: $('#scene'), isQuiet: () => state.quiet });
+    engine.preload();
+    const logo = $('#logo-img');
+    if (pack.ui?.logo?.url) { logo.src = pack.ui.logo.url; logo.alt = pack.ui.logo.alt; logo.hidden = false; }
+    layoutScene();
+    connect();
+  });
 })();
