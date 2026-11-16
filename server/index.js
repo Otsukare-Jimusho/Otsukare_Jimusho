@@ -12,7 +12,7 @@ import { describeTool, short } from './describe.js';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
 const HOST = '127.0.0.1';
-const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
+const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude');
 const DATA_DIR = join(ROOT, 'data');
 const DATA_FILE = join(DATA_DIR, 'agents.json');
 const TASK_FILE = join(DATA_DIR, 'tasks.json');
@@ -135,8 +135,10 @@ function hookSettings() {
       UserPromptSubmit: [{ hooks: h }],
       PreToolUse: withMatcher,
       PostToolUse: withMatcher,
+      PostToolUseFailure: withMatcher,
       Notification: [{ hooks: h }],
       Stop: [{ hooks: h }],
+      StopFailure: [{ hooks: h }],
       SubagentStop: [{ hooks: h }],
       SessionEnd: [{ hooks: h }],
     },
@@ -209,6 +211,7 @@ function summon(a) {
   rt.bootTimer = setTimeout(() => {
     if (a.status === 'booting') {
       a.status = 'waiting';
+      a.waitingKind = 'permission';
       a.waitingMessage = '터미널에서 확인이 필요할 수 있어요 (폴더 신뢰 등)';
       pushAgent(a);
       log(a.id, '❗', `${a.name}: ${a.waitingMessage}`, 'warn');
@@ -247,6 +250,13 @@ function finishTask(a, result) {
 }
 
 // ───────────────────────── hook 처리 ─────────────────────────
+const STOP_FAILURE_LABELS = {
+  rate_limit: '사용량 한도 초과', overloaded: '서버 과부하', authentication_failed: '인증 실패',
+  oauth_org_not_allowed: '조직 접근 거부', billing_error: '결제 오류', invalid_request: '잘못된 요청',
+  model_not_found: '모델을 찾을 수 없음', server_error: '서버 오류', max_output_tokens: '출력 길이 한도 초과',
+  unknown: '알 수 없는 오류',
+};
+
 function onHook(a, ev) {
   const name = ev.hook_event_name;
   switch (name) {
@@ -273,9 +283,16 @@ function onHook(a, ev) {
       if (!a.currentTask) return;
       const d = describeTool(ev.tool_name, ev.tool_input);
       if (d.monster) a.monster = d.monster; // 생각·위임처럼 몬스터가 없는 행동은 직전 몬스터 유지
-      a.status = 'working';
-      a.waitingMessage = null;
       a.action = d;
+      if (d.kind === 'ask') {
+        // 질문·계획 승인 도구는 실행 중이 아니라 사람의 답을 기다리는 중 → 공격 대신 확인 대기로 표시
+        a.status = 'waiting';
+        a.waitingKind = d.waitingKind;
+        a.waitingMessage = d.waitingMessage;
+      } else {
+        a.status = 'working';
+        a.waitingMessage = null;
+      }
       if (a.currentTask) {
         a.currentTask.tools++;
         const input = ev.tool_input || {};
@@ -296,10 +313,30 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: '결과를 살펴보고 있어요' };
       break;
     }
+    case 'PostToolUseFailure': {
+      if (!a.currentTask) return;
+      a.waitingMessage = null;
+      if (ev.is_interrupt) {
+        // 터미널에서 Esc로 중단하면 Stop hook이 오지 않는다 → 여기서 과업을 정리해 '작업 중'에 갇히지 않게 한다
+        finishTask(a, 'interrupted');
+        a.status = 'idle'; a.action = null; a.monster = null;
+        log(a.id, '✋', `${a.name}의 작업이 중단됐어요`, 'warn');
+        break;
+      }
+      const d = describeTool(ev.tool_name, ev.tool_input);
+      a.status = 'working';
+      a.currentTask.failures = (a.currentTask.failures || 0) + 1;
+      a.action = { kind: 'fail', icon: '💢', text: `실패: ${short(ev.error || d.text, 50)}` };
+      log(a.id, '💢', `${a.name}: ${d.text} — 실패 (${short(ev.error, 60)})`, 'warn');
+      break;
+    }
     case 'Notification': {
       const msg = ev.message || '';
-      if (/permission|approv|허용|권한/i.test(msg)) {
+      if (a.status === 'waiting' && a.waitingKind === 'question') {
+        log(a.id, '❓', `${a.name}: ${short(msg, 60)}`); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
+      } else if (/permission|approv|허용|권한/i.test(msg)) {
         a.status = 'waiting';
+        a.waitingKind = 'permission';
         a.waitingMessage = msg;
         log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(msg, 60)}`, 'warn');
       } else {
@@ -319,6 +356,20 @@ function onHook(a, ev) {
         finishTask(a, 'review');
         saveAgents();
       }
+      break;
+    }
+    case 'StopFailure': {
+      // API 오류(사용량 한도·인증 등)로 턴이 끝나면 Stop 대신 이 이벤트만 온다 → 실패로 마무리
+      a.status = 'idle';
+      a.action = null;
+      a.monster = null;
+      a.waitingMessage = null;
+      const reason = STOP_FAILURE_LABELS[ev.error] || ev.error || '알 수 없는 오류';
+      if (a.currentTask) {
+        a.currentTask.summary = `${reason}로 실행이 중단됐어요.${ev.error_details ? `\n${short(ev.error_details, 500)}` : ''}${typeof ev.last_assistant_message === 'string' ? `\n${ev.last_assistant_message.slice(0, 2000)}` : ''}`;
+        finishTask(a, 'failed');
+      }
+      log(a.id, '💥', `${a.name}의 실행이 실패했어요: ${reason}`, 'error');
       break;
     }
     case 'SubagentStop':
@@ -445,7 +496,8 @@ function handle(ws, msg) {
       if (a) { a.queue = a.queue.filter((q) => q.id !== msg.queueId); saveAgents(); pushAgent(a); }
       break;
     case 'approve':
-      if (a?.status === 'waiting') runtime.get(a.id)?.pty.write('\r');
+      // 질문(AskUserQuestion)에 Enter를 보내면 첫 선택지가 골라지므로 승인 버튼으로 답하지 않는다
+      if (a?.status === 'waiting' && a.waitingKind !== 'question') runtime.get(a.id)?.pty.write('\r');
       break;
     case 'deny':
     case 'interrupt': {

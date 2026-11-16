@@ -16,7 +16,8 @@ const DOC_EXT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const TEST_CMD = /\b(test|tests|jest|vitest|pytest|mocha|playwright|cypress|lint|eslint|tsc|typecheck|build|check)\b/i;
 const docOrCode = (path) => (DOC_EXT.test(path || '') ? 'documentation_mimic' : 'implementation_golem');
 
-// kind: search | read | write | run | think | delegate | other
+// kind: search | read | write | run | think | delegate | ask | other  (ask: 사람의 답을 기다리는 도구 → waiting 상태)
+//   서버가 실패 시 kind: 'fail' 행동을 따로 만든다 (PostToolUseFailure)
 // monster: 위 4종 중 하나, 또는 null (생각·위임 등 → 화면은 직전 몬스터 유지)
 export function describeTool(toolName, input = {}) {
   const d = describe(toolName, input);
@@ -50,6 +51,12 @@ function describe(toolName, input) {
     case 'Task':
     case 'Agent':
       return { kind: 'delegate', icon: '🧚', text: `소환수에게 맡김: ${short(input.description, 40)}` };
+    case 'AskUserQuestion': {
+      const q = Array.isArray(input.questions) ? input.questions[0]?.question : input.question;
+      return { kind: 'ask', icon: '❓', text: '질문에 대한 답을 기다리고 있어요', waitingKind: 'question', waitingMessage: q ? short(q, 200) : '질문에 답해 주세요' };
+    }
+    case 'ExitPlanMode':
+      return { kind: 'ask', icon: '🗺️', text: '작전 계획 승인을 기다리고 있어요', waitingKind: 'plan', waitingMessage: '작전 계획을 확인하고 승인해 주세요' };
     case 'TodoWrite':
       return { kind: 'think', icon: '📋', text: `작업 계획을 정리하고 있어요` };
     default:

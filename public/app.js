@@ -34,6 +34,8 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     `<img class="idle" src="${advSrc(art, 'idle')}" alt="" draggable="false"><img class="atk" src="${advSrc(art, 'attack')}" alt="" draggable="false">`;
   // 공격 시 몬스터에 터지는 효과: 근접 직업은 베기, 마법사는 타격 섬광
   const STRIKE_FX = { scout: 'slash', tinkerer: 'slash', guardian: 'slash', mage: 'hit' };
+  // 확인 대기 종류별 말풍선: 권한 승인 ❗ · 질문 답변 ❓ · 작전 계획 승인 🗺️
+  const WAIT_ICON = { permission: '❗', question: '❓', plan: '🗺️' };
   function preloadArt(classes) {
     for (const c of Object.values(classes)) for (const pose of ['idle', 'attack']) new Image().src = advSrc(c.art, pose);
     for (const f of ['slash', 'hit', 'defeat', 'complete']) new Image().src = `${ASSET}/effects/${f}.png`;
@@ -357,6 +359,7 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
     refs.bubble.classList.toggle('hidden', a.status !== 'waiting');
+    refs.bubble.textContent = WAIT_ICON[a.waitingKind] || '❗';
     refs.zzz.classList.toggle('hidden', a.status !== 'offline');
 
     const fighting = !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
@@ -379,9 +382,10 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
       monster.title = a.currentTask?.text ? `${monName} — 과업: ${a.currentTask.text}` : monName;
       // 남은 작업량을 알 수 없으므로 가상의 체력/진행률은 표시하지 않는다.
       refs.mPlate.textContent = `${monName} · ${a.status === 'waiting' ? '확인 대기' : '진행 중'}`;
-      action.textContent = a.status === 'waiting' ? `❗ ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
+      action.textContent = a.status === 'waiting' ? `${WAIT_ICON[a.waitingKind] || '❗'} ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
       const actKey = actionKey(a);
-      if (shouldAnimateAction(a, lane.lastActionKey, state.quiet)) shoot(lane, a.action.icon);
+      // 실패는 공격으로 보이면 안 된다. 전용 피격 에셋이 생기기 전까지는 행동 설명("실패: …")으로만 알린다
+      if (shouldAnimateAction(a, lane.lastActionKey, state.quiet) && a.action.kind !== 'fail') shoot(lane, a.action.icon);
       lane.lastActionKey = actKey;
     } else {
       action.textContent = a.status === 'booting' ? '출근 준비 중…' : a.status === 'idle' && a.queue.length ? `⏳ 대기열 ${a.queue.length}건` : '';
@@ -500,13 +504,15 @@ import { normalizeAgent, actionKey, shouldAnimateAction } from './agent-state.js
       $('#order-text').value = state.drafts[a.id] || '';
     }
     const permission = body.querySelector('[data-slot=permission]');
-    setHTML(permission, a.status === 'waiting' ? `<section class="task waiting" aria-label="확인 요청"><strong>확인이 필요해요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>요청 자세히 보기</button><button class="btn small" data-act="approve" data-online>승인</button><button class="btn small" data-act="deny" data-online>거절</button></div></section>` : '');
+    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'question'
+      ? `<section class="task waiting" aria-label="질문"><strong>❓ 질문에 답해 주세요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 질문을 확인해 주세요.')}</p><p class="hint">선택지는 터미널에서 골라 주세요. 거절하면 질문을 건너뛰도록 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 답하기</button><button class="btn small" data-act="deny" data-online>건너뛰기</button></div></section>`
+      : a.status === 'waiting' ? `<section class="task waiting" aria-label="확인 요청"><strong>확인이 필요해요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>요청 자세히 보기</button><button class="btn small" data-act="approve" data-online>승인</button><button class="btn small" data-act="deny" data-online>거절</button></div></section>` : '');
     setHTML(body.querySelector('[data-slot=controls]'), `<details class="agent-menu"><summary>관리</summary><div class="row">${a.status === 'working' ? '<button class="btn warn small" data-act="interrupt" data-online>작업 중단</button>' : ''}<button class="btn small" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${a.status === 'offline' ? '출근' : '퇴근'}</button><button class="btn danger small" data-act="fire" data-online>동료 해고</button></div></details>`);
     let html = a.currentTask ? `<div class="section-label">진행 중 · ${esc(a.action?.text || '작업 중')}</div><div class="task running"><div class="t-head"><span>도구 ${a.currentTask.tools}회</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div></div>` : '';
     if (a.queue.length) html += '<div class="section-label">대기열</div>' + a.queue.map((q) => `<div class="task"><div class="t-head"><span>접수됨 · 대기 중</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>취소</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
     const tasks = state.doneTasks.filter((t) => t.agentId === a.id);
-    const resultHTML = tasks.length ? tasks.map((t) => `<article class="task result-card ${t.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${({ review: '결과 확인 필요', done: '완료 확인됨', interrupted: '중단됨', replaced: '다른 지시로 전환됨' })[t.result] || '실행 종료'}</strong><span>${fmtTime(t.endedAt)} · ${fmtDur(t.endedAt - t.startedAt)}</span></div><p class="task-text">${esc(t.text)}</p><details><summary>결과 요약과 파일</summary><p class="result-summary">${esc(t.summary || '에이전트가 결과 요약을 전달하지 않았어요. 터미널에서 실행 결과를 확인해 주세요.')}</p>${(t.files || []).length ? '<p class="hint">편집한 파일 · 링크는 현재 파일을 다운로드합니다.</p><ul class="artifact-list">' + t.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(t.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : '<p class="hint">기록된 편집 파일이 없어요. 명령으로 생성한 파일은 작업 폴더에서 확인해 주세요.</p>'}</details><div class="row">${t.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${t.id}" data-online>결과 확인 · 의뢰 완료 (+5 경험치)</button>` : ''}<button class="btn small" data-act="terminal" data-online>터미널 보기</button></div></article>`).join('') : '<p class="hint">실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.</p>';
+    const resultHTML = tasks.length ? tasks.map((t) => `<article class="task result-card ${t.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${({ review: '결과 확인 필요', done: '완료 확인됨', interrupted: '중단됨', replaced: '다른 지시로 전환됨', failed: '실행 실패' })[t.result] || '실행 종료'}</strong><span>${fmtTime(t.endedAt)} · ${fmtDur(t.endedAt - t.startedAt)}</span></div><p class="task-text">${esc(t.text)}</p><details><summary>결과 요약과 파일</summary><p class="result-summary">${esc(t.summary || '에이전트가 결과 요약을 전달하지 않았어요. 터미널에서 실행 결과를 확인해 주세요.')}</p>${(t.files || []).length ? '<p class="hint">편집한 파일 · 링크는 현재 파일을 다운로드합니다.</p><ul class="artifact-list">' + t.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(t.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : '<p class="hint">기록된 편집 파일이 없어요. 명령으로 생성한 파일은 작업 폴더에서 확인해 주세요.</p>'}</details><div class="row">${t.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${t.id}" data-online>결과 확인 · 의뢰 완료 (+5 경험치)</button>` : ''}<button class="btn small" data-act="terminal" data-online>터미널 보기</button></div></article>`).join('') : '<p class="hint">실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.</p>';
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
   }
