@@ -164,7 +164,7 @@ npm test
 <details>
 <summary><b>화면 구성 메모</b> (배경·배치·스프라이트 규칙)</summary>
 
-- **배경:** 배경(기본 팩 `ui/field-bg.png`, 1774×887)은 원본 비율을 지킨 채 페이지 뒤에 깝니다.
+- **배경:** 배경(기본 팩 `ui/field-bg.png`, 영어 화면은 `ui/field-bg.en.png`, 1774×887)은 원본 비율을 지킨 채 페이지 뒤에 깝니다.
   - 화면이 배경보다 가로로 길면 가운데에 두고 양옆을 검은 레터박스로 채웁니다.
   - 세로로 길면 최대 1.2배(`public/app.js`의 `MAX_ZOOM`)까지 키우고, 넘치는 전장 오른쪽 끝을 잘라 아래 레터박스를 줄입니다.
   - 폭 900px 이하에서는 전장 칸을 배경 비율 상자로 만들어 배경 전체를 그 안에 넣습니다.
@@ -189,9 +189,9 @@ npm test
 | 대상 | 라이선스 |
 |---|---|
 | 소스 코드와 문서, 팩의 JSON·문서 파일 | [MIT](LICENSE) |
-| 기본 에셋 팩 `packs/quest-guild`의 이미지(PNG), 그리고 그 그림이 담긴 `docs/images`의 스크린샷과 데모 GIF | [CC BY-NC-SA 4.0](packs/quest-guild/LICENSE) |
+| 기본 에셋 팩 `packs/quest-guild`의 이미지(PNG), 그리고 그 그림이 담긴 `docs/images`의 스크린샷과 데모 GIF | [CC BY 4.0](packs/quest-guild/LICENSE) |
 
-에셋 팩 그림은 출처를 표시하면 비상업적으로 쓰고 고칠 수 있습니다. 고친 그림은 같은 라이선스로 공개해야 합니다. 상업적으로 쓰려면 저작권자에게 문의해 주세요.
+에셋 팩 그림은 출처만 표시하면 상업적 용도를 포함해 자유롭게 쓰고 고치고 재배포할 수 있습니다. 표기 예: `Quest Guild Asset Pack by Otsukare_Jimusho (Otsukare Jimusho), CC BY 4.0`
 
 <div align="center">
 <sub>오늘도 수고 많으셨습니다 — お疲れ様です! 🍵</sub>

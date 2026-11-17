@@ -14,7 +14,7 @@ They attack whenever they use a tool, raise a hand when they need approval, and 
 ![Local only](https://img.shields.io/badge/127.0.0.1-local_only-46574b)
 ![Pixel art](https://img.shields.io/badge/16--bit-pixel_art-8b5cf6)
 
-<img src="docs/images/demo.gif" alt="Four agents each take a quest, fight monsters, call summons, ask for approval, and finish their work" width="100%">
+<img src="docs/images/demo.en.gif" alt="Four agents each take a quest, fight monsters, call summons, ask for approval, and finish their work" width="100%">
 
 </div>
 
@@ -28,7 +28,7 @@ They attack whenever they use a tool, raise a hand when they need approval, and 
 
 Otsukare Jimusho is a dashboard that runs only on your own PC. It launches the real `claude` CLI, receives state through Claude Code **hooks**, and turns it into a game screen. It doesn't scrape terminal output, so the state is accurate. You can open the original terminal and step in at any time.
 
-<p align="center"><img src="docs/images/dashboard.png" alt="Full dashboard: guild and battlefield on top; party, quest, and live log panels below" width="100%"></p>
+<p align="center"><img src="docs/images/dashboard.en.png" alt="Full dashboard: guild and battlefield on top; party, quest, and live log panels below" width="100%"></p>
 
 ## Features
 
@@ -66,9 +66,9 @@ Heroes strike different poses for each situation, too. They cast a spell while t
 
 ### ❗ Tells you right away when it needs you
 
-When a permission request, a question, a plan approval, or an input request from an external tool (MCP) arrives, a speech bubble pops up over the hero and the `확인 필요` (Needs attention) counter at the top goes up. The request is shown in concrete terms, like `Bash: git push origin …`, and you can **approve or deny** it right in the browser.
+When a permission request, a question, a plan approval, or an input request from an external tool (MCP) arrives, a speech bubble pops up over the hero and the `Needs you` counter at the top goes up. The request is shown in concrete terms, like `Bash: git push origin …`, and you can **approve or deny** it right in the browser.
 
-<p align="center"><img src="docs/images/permission.png" alt="Confirmation card 'Bash: git push origin feat/token-refresh — allow this to run?' with approve and deny buttons" width="620"></p>
+<p align="center"><img src="docs/images/permission.en.png" alt="Confirmation card 'Bash: git push origin feat/token-refresh — allow this to run?' with approve and deny buttons" width="620"></p>
 
 ### ❤️ HP = remaining context, 🧚 summons = subagents
 
@@ -76,21 +76,21 @@ The HP bar over each hero shows **how much of the context window is left**. It s
 
 When an agent calls a subagent, that class's summon appears beside the hero and fights alongside them, then vanishes in a puff of smoke when the job is done. Call several and a counter like `×2` appears.
 
-<p align="center"><img src="docs/images/battle.png" alt="Heroes with different HP bars, a rune owl summon beside the mage, and monsters on the right" width="100%"></p>
+<p align="center"><img src="docs/images/battle.en.png" alt="Heroes with different HP bars, a rune owl summon beside the mage, and monsters on the right" width="100%"></p>
 
 <p align="center"><img src="packs/quest-guild/atlases/summons.png" alt="Wind Fox, Clockwork Crab, Rune Owl, Shield Turtle" width="384"><br><sub>Wind Fox (Researcher) · Clockwork Crab (Developer) · Rune Owl (Analyst) · Shield Turtle (Writer)</sub></p>
 
 ### 📜 Result review and rewards
 
-When a run ends, the Results tab collects **the agent's final summary** and **the list of files written or edited in this quest**. You can download the files directly. Check them and press `의뢰 완료` (Complete quest) to award +5 XP. Because the end of a run and human review are tracked separately, unreviewed results stay under `결과 검토` (Review results) at the top.
+When a run ends, the Results tab collects **the agent's final summary** and **the list of files written or edited in this quest**. You can download the files directly. Check them and press `Confirm results · complete quest` to award +5 XP. Because the end of a run and human review are tracked separately, unreviewed results stay under `To review` at the top.
 
-<p align="center"><img src="docs/images/results.png" alt="Needs-review card: quest title, agent summary, and review button" width="620"></p>
+<p align="center"><img src="docs/images/results.en.png" alt="Needs-review card: quest title, agent summary, and review button" width="620"></p>
 
 ### ⏳ Queues, interrupts, and the real terminal
 
-- **Queue:** Give more quests to a busy companion and they pile up in a queue, delivered one at a time. If you interrupt the work or it stops on an API error, the queue **pauses** automatically. The wrong next quest won't fire off right away; check things over and press `재개` (Resume) to continue.
+- **Queue:** Give more quests to a busy companion and they pile up in a queue, delivered one at a time. If you interrupt the work or it stops on an API error, the queue **pauses** automatically. The wrong next quest won't fire off right away; check things over and press `Resume` to continue.
 - **Quest draft autosave:** Quests you're writing are saved in the browser automatically. Even if the connection drops, the same quest won't be submitted twice.
-- **Original terminal:** The `터미널` (Terminal) button opens the original Claude Code screen so you can type directly (xterm.js).
+- **Original terminal:** The `Terminal` button opens the original Claude Code screen so you can type directly (xterm.js).
 - **Live log:** Every companion's actions stream by line by line. You can filter to just the selected companion.
 - **Reduced motion:** You can tone down movement and effects. It also follows your OS "reduce motion" setting.
 - **Mobile:** Open it on a phone and the screen splits into Party, Quest, Results, and Log tabs.
@@ -99,7 +99,7 @@ When a run ends, the Results tab collects **the agent's final summary** and **th
 
 Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), not by code. Hero, monster, and summon sprites, UI frames, backgrounds, and even "which effect plays for which hook" are all defined in JSON. Dress it up in whatever world you like, from a cyberpunk office to a space fleet. Effects are built by combining small steps such as effects, attacks, projectiles, hits, monster spawns, and poses.
 
-→ Pack structure and contract: [`packs/README.md`](packs/README.md) · Default pack: [`packs/quest-guild/`](packs/quest-guild/)
+→ Pack structure and contract: [`packs/README.en.md`](packs/README.en.md) · Default pack: [`packs/quest-guild/`](packs/quest-guild/)
 
 ## Quick start
 
@@ -114,7 +114,7 @@ npm start          # → http://localhost:4777
 
 1. Open `http://localhost:4777` in your browser.
 2. Click the **guild building** on the left to hire a companion. Choose a name, class, and working folder.
-3. Write a task in the quest box below and press `＋ 과업 의뢰` (Post quest) to start the battle.
+3. Write a task in the quest box below and press `＋ Send quest` to start the battle.
 
 | Environment variable | Description |
 |---|---|
@@ -122,7 +122,7 @@ npm start          # → http://localhost:4777
 | `CLAUDE_BIN` | Path to the `claude` executable |
 | `JIMUSHO_PACK` | Asset pack id to use (can also be set with `{"pack": "<id>"}` in `data/settings.json`) |
 
-> In a folder you haven't used before, Claude Code may show a "trust this folder" prompt. If no start signal arrives within 10 seconds, the companion is marked with `❗`; open `터미널` (Terminal) to handle it.
+> In a folder you haven't used before, Claude Code may show a "trust this folder" prompt. If no start signal arrives within 10 seconds, the companion is marked with `❗`; open `Terminal` to handle it.
 
 ## How it works
 
@@ -163,7 +163,7 @@ The tests use a fake process and fake hooks instead of the real Claude Code, and
 <details>
 <summary><b>Screen layout notes</b> (background, placement, and sprite rules)</summary>
 
-- **Background:** The background (default pack `ui/field-bg.png`, 1774×887) sits behind the page at its original aspect ratio.
+- **Background:** The background (default pack `ui/field-bg.png`, or `ui/field-bg.en.png` in English; 1774×887) sits behind the page at its original aspect ratio.
   - If the screen is wider than the background, it is centered with black letterboxing on both sides.
   - If it is taller, it scales up to 1.2× (`MAX_ZOOM` in `public/app.js`) and crops the overflowing right edge of the battlefield to reduce the bottom letterbox.
   - At 900px wide or less, the battlefield becomes a box with the background's aspect ratio that holds the whole background.
@@ -188,9 +188,9 @@ The licenses below apply to every version of this repository, including past com
 | Scope | License |
 |---|---|
 | Source code and docs, and the packs' JSON and documentation files | [MIT](LICENSE) |
-| Images (PNG) in the default asset pack `packs/quest-guild`, and the screenshots and demo GIF in `docs/images` that contain that art | [CC BY-NC-SA 4.0](packs/quest-guild/LICENSE) |
+| Images (PNG) in the default asset pack `packs/quest-guild`, and the screenshots and demo GIF in `docs/images` that contain that art | [CC BY 4.0](packs/quest-guild/LICENSE) |
 
-You may use and modify the asset pack art non-commercially with attribution. Modified art must be shared under the same license. For commercial use, please contact the copyright holder.
+You may use, modify, and redistribute the asset pack art for any purpose, including commercial use, as long as you give attribution. Example: `Quest Guild Asset Pack by Otsukare_Jimusho (Otsukare Jimusho), CC BY 4.0`
 
 <div align="center">
 <sub>Thanks for your hard work today — お疲れ様です! 🍵</sub>
