@@ -515,17 +515,6 @@ body { grid-template-columns: minmax(0, 1fr); }
   .workspace-tabs { position: sticky; top: 58px; z-index: 2; padding: 4px 0; background: #202522; }
 }
 
-/* ── 파티 썸네일 → 설정 팝업 ── */
-.card .portrait { position: relative; border-radius: 4px; }
-.card .portrait::after {
-  content: '⚙️'; position: absolute; right: 0; bottom: 0; font-size: 13px; line-height: 1; padding: 2px;
-  background: #000a; border-radius: 4px 0 0 0; opacity: 0; transition: opacity .15s;
-}
-.card:hover .portrait::after, .card:focus-visible .portrait::after { opacity: 1; }
-.card .portrait:hover { outline: 2px solid var(--border-hi); outline-offset: -2px; }
-.edit-note { font-size: 12px; margin: -2px 0 6px; }
-.edit-note:empty { display: none; }
-
 /* ── 실시간 로그: 패널 / 크게 보기 팝업 ── */
 .log-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .log-heading h2 { margin: 0; }

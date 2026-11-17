@@ -99,27 +99,6 @@
     </form>
   </dialog>
 
-  <!-- 에이전트 설정 모달 (파티 썸네일 클릭) -->
-  <dialog id="edit-dialog" class="modal">
-    <form method="dialog" id="edit-form">
-      <h3 id="edit-title">⚙️ 에이전트 설정</h3>
-      <label>이름 <input name="name" maxlength="20" required /></label>
-      <div class="field-label">직업</div>
-      <div class="class-picker" id="edit-class-picker"></div>
-      <label>추가 역할 지시 <small>(선택)</small>
-        <textarea name="role" rows="4" maxlength="2000"></textarea>
-      </label>
-      <label>작업 폴더
-        <input name="cwd" required />
-      </label>
-      <p class="hint edit-note" id="edit-note"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn" id="edit-cancel">취소</button>
-        <button type="submit" class="btn primary" data-online>저장</button>
-      </div>
-    </form>
-  </dialog>
-
   <!-- 실시간 로그 모달 (패널의 로그 목록을 그대로 옮겨 와 크게 보여준다) -->
   <dialog id="log-dialog" class="modal term-modal log-modal">
     <div class="term-head">

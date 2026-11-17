@@ -61,18 +61,6 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     client.send({ type: 'hire', name: '테스트 동료', cls: 'developer', cwd: join(dir, 'workspace') });
     const { agent } = await client.wait((m) => m.type === 'agent' && m.agent.name === '테스트 동료');
     const id = agent.id;
-    // 설정 수정: 이름·직업·역할을 바꾸고 저장하며, 없는 폴더는 거절한다
-    let at = client.messages.length;
-    client.send({ type: 'updateAgent', id, name: '바뀐 동료', cls: agent.cls === 'developer' ? 'researcher' : 'developer', role: '항상 존댓말', cwd: agent.cwd });
-    const updated = (await client.wait((m) => m.type === 'agent' && m.agent.name === '바뀐 동료', at)).agent;
-    assert.equal(updated.role, '항상 존댓말');
-    assert.equal(updated.cwd, agent.cwd);
-    assert.equal(JSON.parse(await readFile(join(dir, 'data/agents.json')))[0].name, '바뀐 동료');
-    at = client.messages.length;
-    client.send({ type: 'updateAgent', id, name: '바뀐 동료', cls: 'developer', role: '', cwd: join(dir, 'no-such-dir') });
-    await client.wait((m) => m.type === 'error' && /작업 폴더/.test(m.message), at);
-    client.send({ type: 'updateAgent', id, name: '테스트 동료', cls: agent.cls, role: '', cwd: agent.cwd });
-    await client.wait((m) => m.type === 'agent' && m.agent.name === '테스트 동료', at);
     client.send({ type: 'order', id, requestId: 'stable-id', text: '보고서를 만들어 줘' });
     const accepted = await client.wait((m) => m.type === 'orderAccepted');
     assert.ok(accepted.queueId);

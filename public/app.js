@@ -167,7 +167,7 @@ import { loadPack, createEngine } from './pack-engine.js';
       const st = STATUS[a.status];
       return `<button type="button" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="card ${a.id === state.selected ? 'selected' : ''} ${a.status === 'offline' ? 'off' : ''}" data-id="${a.id}">
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
-        <div class="portrait" data-edit title="클릭해서 ${esc(a.name)}의 설정 바꾸기">${portraitImg(a.cls, c.label)}</div>
+        <div class="portrait">${portraitImg(a.cls, c.label)}</div>
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(c.label)}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · 대기 ${a.queue.length}` : ''}</div>
@@ -510,7 +510,6 @@ import { loadPack, createEngine } from './pack-engine.js';
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
     const card = e.target.closest('.card[data-id], .hero[data-id]');
-    if (card && e.target.closest('.card [data-edit]')) { select(card.dataset.id); return openEdit(card.dataset.id); }
     if (card) return select(card.dataset.id);
     if (e.target.closest('#btn-hire, #btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
@@ -591,7 +590,8 @@ import { loadPack, createEngine } from './pack-engine.js';
   function openHire() {
     if (!state.connected) { toast('연결 후 동료를 고용할 수 있어요.'); return; }
     const picker = $('#class-picker');
-    picker.innerHTML = classPickerHTML(pickedClass);
+    picker.innerHTML = Object.entries(state.classes).map(([k, c]) =>
+      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(c.label)}</button>`).join('');
     $('#hire-cwd').value = $('#hire-cwd').value || state.defaultCwd;
     $('#hire-dialog').showModal();
   }
@@ -607,47 +607,6 @@ import { loadPack, createEngine } from './pack-engine.js';
     const f = new FormData(e.target);
     send({ type: 'hire', name: f.get('name'), cls: pickedClass, role: f.get('role'), cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
     e.target.reset();
-  });
-
-  // 에이전트 설정 모달 (파티 썸네일 클릭)
-  const edit = { id: null, cls: null };
-  const classPickerHTML = (picked) => Object.entries(state.classes).map(([k, c]) =>
-    `<button type="button" aria-pressed="${k === picked}" class="class-opt ${k === picked ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(c.label)}</button>`).join('');
-  function updateEditNote() {
-    const a = state.agents.get(edit.id);
-    if (!a) return;
-    const f = $('#edit-form');
-    const notes = [];
-    if (a.status !== 'offline') notes.push('지금 출근 중이라 직업·역할 지시·작업 폴더 변경은 퇴근 후 다시 출근할 때 적용돼요.');
-    if (f.cwd.value.trim() && f.cwd.value.trim() !== a.cwd && a.hasHistory) notes.push('작업 폴더를 바꾸면 이전 대화 기록을 이어 가지 않고 새 세션으로 시작해요.');
-    $('#edit-note').textContent = notes.join(' ');
-  }
-  function openEdit(id) {
-    const a = state.agents.get(id);
-    if (!a) return;
-    edit.id = id; edit.cls = a.cls;
-    const f = $('#edit-form');
-    $('#edit-title').innerHTML = `${thumbHTML(a.cls)}⚙️ ${esc(a.name)} 설정`;
-    f.name.value = a.name;
-    f.role.value = a.role || '';
-    f.cwd.value = a.cwd || '';
-    $('#edit-class-picker').innerHTML = classPickerHTML(a.cls);
-    updateEditNote();
-    $('#edit-dialog').showModal();
-  }
-  $('#edit-class-picker').addEventListener('click', (e) => {
-    const opt = e.target.closest('.class-opt');
-    if (!opt) return;
-    edit.cls = opt.dataset.cls;
-    for (const o of $('#edit-class-picker').querySelectorAll('.class-opt')) { o.classList.toggle('on', o === opt); o.setAttribute('aria-pressed', o === opt); }
-  });
-  $('#edit-form').addEventListener('input', updateEditNote);
-  $('#edit-cancel').onclick = () => $('#edit-dialog').close();
-  $('#edit-form').addEventListener('submit', (e) => {
-    if (!state.agents.has(edit.id)) { toast('이 동료는 이미 파티를 떠났어요.'); return; }
-    if (!state.connected) { e.preventDefault(); toast('연결을 기다려 주세요. 입력은 유지했어요.'); return; }
-    const f = new FormData(e.target);
-    send({ type: 'updateAgent', id: edit.id, name: f.get('name'), cls: edit.cls, role: f.get('role'), cwd: f.get('cwd') });
   });
 
   // 실시간 로그 크게 보기: 패널의 로그 영역(#log-wrap)을 모달로 옮겼다가 닫으면 되돌린다 (스크롤·필터·새 로그 상태 유지)
