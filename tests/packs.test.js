@@ -43,6 +43,10 @@ test('UI 스킨 CSS 변수를 만든다', () => {
   assert.match(css, /--skin-panel: url\("\/packs\/quest-guild\/ui\/panel-frame\.png"\);/);
   assert.match(css, /--skin-btn-chip-on-slice: 18 16 fill;/);
   assert.match(css, /--scene-ar: 1774 \/ 887;/);
+  // 영문 화면에서는 간판이 영어인 배경과 그 크기·배치 기준을 쓴다
+  const p = loadPack(PACKS, 'quest-guild').pack;
+  assert.deepEqual(p.scene.byLang.en, { background: '/packs/quest-guild/ui/field-bg.en.png', size: [1774, 887], grassTop: 42, houseRight: 26 });
+  assert.match(css, /:root\[lang="en"\] \{\s*--skin-bg: url\("\/packs\/quest-guild\/ui\/field-bg\.en\.png"\);\s*--scene-ar: 1774 \/ 887;/);
 });
 
 test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로 돌아간다', async () => {

@@ -1,5 +1,7 @@
 # 에셋 팩 만들기 (계약 v1)
 
+**한국어** | [English](README.en.md)
+
 에셋 팩 하나로 오츠카레 사무소의 게임 화면과 UI 스킨을 통째로 바꿀 수 있습니다. 팩을 바꿔도 코드는 고치지 않습니다. 같은 이벤트가 오면 각 팩이 `manifest.json`에 정해 둔 연출이 재생됩니다.
 
 ```
@@ -34,9 +36,9 @@ packs/
 
 전체 예시는 [`quest-guild/manifest.json`](quest-guild/manifest.json)을 보세요.
 
-### sprites
-
 > **다국어:** 화면에 보이는 값(`name`, 몬스터 `name`, 로고 `alt`, 배지·이펙트의 `text`)은 문자열이나 언어별 객체로 쓸 수 있습니다. 예: `"name": { "ko": "조사 슬라임", "en": "Investigation Slime" }`. 화면은 현재 언어 → `en` → `ko` 순서로 고르고, 문자열이면 언어와 상관없이 그대로 씁니다.
+
+### sprites
 
 ```json
 "fx.slash": { "src": "sprites/effects/slash.png", "size": [96, 96], "origin": [48, 48] },
@@ -208,6 +210,11 @@ cue와 함께 오는 `ctx`
 - `size`: 배경 비율입니다.
 - `grassTop`: 유닛이 설 수 있는 풀밭이 시작되는 높이(이미지 기준 %)입니다.
 - `houseRight`: 길드 건물(클릭하면 고용) 오른쪽 끝(이미지 기준 %)입니다.
+- `byLang`(선택): 언어별로 다른 배경을 씁니다. 간판 글자처럼 그림에 언어가 들어 있을 때 씁니다. 적지 않은 값은 기본 값을 그대로 씁니다.
+
+```json
+"byLang": { "en": { "background": "ui/field-bg.en.png", "size": [1690, 931], "grassTop": 43, "houseRight": 28 } }
+```
 
 ### ui (스킨)
 
@@ -243,4 +250,4 @@ cue와 함께 오는 `ctx`
 3. `events`에 원하는 연출을 넣습니다. 예를 들어 `PreCompact`에 `{ "do": "fx", "text": "💤", "at": "hero", "motion": "rise" }`를 넣을 수 있어요.
 4. `data/settings.json`에 `{ "pack": "<id>" }`를 적고 서버를 재시작합니다. 콘솔에 `[pack:<id>]` 경고가 없는지 확인합니다.
 
-> **라이선스:** 기본 팩의 그림은 [CC BY-NC-SA 4.0](quest-guild/LICENSE)입니다. 기본 팩 그림을 하나라도 그대로 쓰거나 고쳐 쓴 팩은 비상업적으로만 배포할 수 있고, 같은 라이선스와 출처 표기를 붙여야 합니다. 그림을 모두 직접 만든 것으로 바꾸면 팩 라이선스는 자유롭게 정할 수 있습니다. `manifest.json` 구조는 MIT라서 그대로 참고해도 됩니다.
+> **라이선스:** 기본 팩의 그림은 [CC BY 4.0](quest-guild/LICENSE)입니다. 기본 팩 그림을 그대로 쓰거나 고쳐 쓴 팩도 상업적 용도를 포함해 자유롭게 배포할 수 있고, 팩 라이선스도 직접 정할 수 있습니다. 다만 기본 팩 그림의 출처 표기(고쳤다면 변경 사실 포함)는 남겨야 합니다. `manifest.json` 구조는 MIT라서 그대로 참고해도 됩니다.

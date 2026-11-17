@@ -1,5 +1,7 @@
 # 퀘스트 길드 픽셀 에셋
 
+**한국어** | [English](README.en.md)
+
 AI 에이전트를 모험가로, 하나의 과업에 포함된 하위 작업을 몬스터로 표현하는 2D 게임용 에셋입니다.
 
 | 구성 | 에셋 | 규격 |
@@ -21,10 +23,9 @@ AI 에이전트를 모험가로, 하나의 과업에 포함된 하위 작업을 
 
 ## 라이선스
 
-이 폴더의 이미지(PNG)는 [CC BY-NC-SA 4.0](LICENSE)을 따릅니다. 과거 커밋의 이미지에도 같은 라이선스를 적용합니다.
+이 폴더의 이미지(PNG)는 [CC BY 4.0](LICENSE)을 따릅니다. 과거 커밋의 이미지에도 같은 라이선스를 적용합니다.
 
-- 출처를 표시하면 비상업적으로 쓰고 고칠 수 있습니다. 표기 예: `Quest Guild Asset Pack by Otsukare_Jimusho (Otsukare Jimusho), CC BY-NC-SA 4.0`
-- 고친 그림이나 이 그림을 쓴 팩은 같은 라이선스로 공개해야 합니다.
-- 상업적으로 쓰려면 저작권자에게 문의해 주세요.
+- 출처만 표시하면 상업적 용도를 포함해 자유롭게 쓰고 고치고 재배포할 수 있습니다. 표기 예: `Quest Guild Asset Pack by Otsukare_Jimusho (Otsukare Jimusho), CC BY 4.0`
+- 고친 그림이나 이 그림을 쓴 팩의 라이선스는 자유롭게 정할 수 있습니다. 다만 출처 표기와 변경 사실은 남겨 주세요.
 
 `manifest.json`, `sprites.json`, `portraits/portraits.json`, `PROMPTS.md`와 README는 저장소 루트의 [MIT 라이선스](../../LICENSE)를 따릅니다.

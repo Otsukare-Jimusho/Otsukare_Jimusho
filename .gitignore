@@ -6,3 +6,4 @@ bash.exe.stackdump
 packs/*
 !packs/quest-guild/
 !packs/README.md
+!packs/README.en.md

@@ -181,7 +181,8 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   // 배경 이미지를 페이지 뒤 전체에 cover 크기로 깔고(왼쪽·아래 기준 → 길드 건물과 풀밭 유지),
   // 유닛 영역(#field-zone)이 이미지의 어느 % 구간에 보이는지 계산해 그 안의 풀밭에 유닛을 세운다.
   // 배경 이미지 기준 위치(%)는 팩 scene에서 온다: grassTop = 풀밭이 시작되는 높이, houseRight = 길드 건물 오른쪽 끝
-  const sceneGeo = () => engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
+  // 언어별 배경(scene.byLang)이 있으면 그 그림의 크기·기준 위치를 쓴다 (그림 자체는 /pack/skin.css가 <html lang>으로 바꾼다)
+  const sceneGeo = () => engine?.scene?.byLang?.[getLang()] || engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
   const geo = { zone: null, unitH: 7, plateH: 2.5 };
 
   const MAX_ZOOM = 1.2; // 넓은 화면에서 아래 레터박스를 줄이려고 허용하는 최대 확대 (1 = 확대 없음)
@@ -609,6 +610,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     send({ type: 'setLang', lang: getLang() });
     applyStatic();
     $('#order-body').dataset.for = ''; // 의뢰 입력란도 새 언어로 다시 만든다 (초안은 state.drafts에서 복원)
+    layoutScene(); // 언어별 배경은 크기·건물 위치가 달라 배치를 다시 계산한다
     renderAll();
     renderLogs();
     if ($('#hire-dialog').open) openHire();

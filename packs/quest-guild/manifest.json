@@ -162,7 +162,10 @@
     "background": "ui/field-bg.png",
     "size": [1774, 887],
     "grassTop": 42,
-    "houseRight": 26
+    "houseRight": 26,
+    "byLang": {
+      "en": { "background": "ui/field-bg.en.png" }
+    }
   },
 
   "ui": {
