@@ -73,6 +73,44 @@ const DICT = {
     'req.permOpen': '요청 자세히 보기', 'req.approve': '승인', 'req.deny': '거절',
     'ctl.interrupt': '작업 중단', 'ctl.summon': '출근', 'ctl.dismiss': '퇴근', 'ctl.fire': '동료 해고', 'ctl.edit': '✏️ 정보 수정',
     'ctl.fireConfirm': '{name}을(를) 해고할까요? 실행 중인 세션도 종료됩니다.',
+    'ctl.merge': '🔀 성과 병합',
+    'ctl.fireCleanupConfirm': 'worktree 폴더와 브랜치 {branch}도 지울까요?\n{path}\n\n병합하지 않은 커밋이 있으면 브랜치는 남겨 둡니다. [취소]를 누르면 해고만 하고 폴더와 브랜치는 그대로 둡니다.',
+
+    // worktree 병합
+    'merge.title': '성과 병합', 'merge.titleOf': '🔀 {name}의 성과 병합',
+    'merge.target': '병합할 브랜치', 'merge.refresh': '새로 고침', 'merge.loading': '변경 내용을 살펴보는 중…',
+    'merge.submit': '병합하기', 'merge.fireAfter': '병합한 뒤 이 동료를 해고하고 worktree·브랜치 정리',
+    'merge.pickTarget': '병합할 브랜치를 골라 주세요',
+    'merge.branchMissing': '브랜치 {branch}을(를) 찾을 수 없어요. 이미 지웠거나 이름이 바뀌었을 수 있어요.',
+    'merge.commits': '커밋 {count}개', 'merge.files': '파일 {count}개',
+    'merge.behind': '(그사이 {target}에 새 커밋 {count}개)',
+    'merge.dirty': '아직 커밋하지 않은 변경이 {count}개 있어요.',
+    'merge.commitDirty': '먼저 커밋해서 함께 병합하기',
+    'merge.conflicts': '{target}와(과) 충돌이 예상되는 파일 {count}개',
+    'merge.conflictHint': '충돌 해결을 {name}에게 맡기면, {name}이(가) 자기 브랜치에 대상 브랜치를 합치고 충돌을 풀어 커밋해요. 끝나면 다시 병합하세요.',
+    'merge.resolve': '🧙 {name}에게 충돌 해결 맡기기', 'merge.resolveSent': '{name}에게 충돌 해결을 의뢰했어요',
+    'merge.clean': '✅ 충돌 없이 병합할 수 있어요',
+    'merge.cleanCommitted': '✅ 커밋된 부분은 충돌 없이 병합할 수 있어요 (커밋 안 된 변경은 병합할 때 확인)',
+    'merge.targetDirty': '{target}이(가) 체크아웃된 폴더에 커밋하지 않은 변경이 있어 병합할 수 없어요. 먼저 커밋하거나 정리해 주세요.\n{path}',
+    'merge.nothing': '{target}에 합칠 새 작업이 없어요.',
+    'merge.commitList': '커밋 목록 ({count})', 'merge.fileList': '바뀐 파일 ({count})',
+    'merge.intoCheckout': '체크아웃된 폴더에서 git merge를 실행해요: {path}',
+    'merge.intoRef': '{target}은(는) 어디에도 체크아웃돼 있지 않아요. 작업 폴더는 건드리지 않고 브랜치에만 병합 커밋을 만들어요.',
+    'merge.agentBusy': '{name}이(가) 작업 중이에요. 작업이 끝난 뒤 병합할 수 있어요.',
+    'merge.fireConfirm': '병합한 뒤 {name}을(를) 해고하고 worktree와 브랜치 {branch}을(를) 지울까요?',
+    'merge.running': '{target}에 병합하는 중…',
+    'merge.done': '🔀 {target}에 커밋 {count}개를 병합했어요 ({commit})',
+    'merge.commitMsg': '{name}의 작업 (오츠카레 사무소에서 자동 커밋)',
+    'merge.mergeMsg': '{branch}을(를) {target}에 병합 ({name})',
+    'merge.resolvePrompt': "작업 브랜치({branch})를 '{target}' 브랜치에 병합하려는데 충돌이 납니다. 지금 브랜치에 '{target}'을(를) git merge로 합치고, 양쪽 변경의 의도를 살려 충돌을 해결한 뒤 커밋해 주세요. 가능하면 테스트를 돌려 확인하고, 무엇을 어떻게 해결했는지 짧게 알려 주세요.",
+    'mergeFail.conflict': '충돌이 나서 병합을 되돌렸어요 (파일 {count}개)',
+    'mergeFail.targetDirty': '{target}이(가) 체크아웃된 폴더에 커밋하지 않은 변경이 있어요: {path}',
+    'mergeFail.git': 'git 오류: {error}',
+    'mergeFail.branchMissing': '브랜치 {branch}을(를) 찾을 수 없어요',
+    'mergeFail.targetMissing': '병합할 브랜치 {target}을(를) 찾을 수 없어요',
+    'mergeFail.sameBranch': '{branch}을(를) 자기 자신에 병합할 수는 없어요',
+    'mergeFail.dirty': '커밋하지 않은 변경이 있어요. 함께 커밋하도록 선택해 주세요',
+    'mergeFail.nothing': '{target}에 합칠 새 커밋이 없어요',
     'task.tools': '도구 {count}회', 'task.todos': '할 일 {done}/{total}', 'task.summons': '🧚 소환수 {count}',
     'task.running': '진행 중 · {text}', 'task.workingDefault': '작업 중', 'task.todoDefault': '할 일',
     'task.summonsLeft': '🧚 소환수 {count}명이 아직 임무 중이에요.',
@@ -93,6 +131,8 @@ const DICT = {
     'log.title': '💬 실시간 로그', 'log.expand': '⛶ 크게', 'log.expandLabel': '로그 크게 보기', 'log.expandTitle': '크게 보기',
     'log.filter': '선택한 동료만', 'log.aria': '활동 기록', 'log.new': '새 로그', 'log.newCount': '새 로그 {count}개 ↓',
     'log.modalHint': '새 기록이 실시간으로 추가돼요', 'common.close': '닫기 ✕',
+    'log.clear': '🧹 지우기', 'log.clearLabel': '로그 지우기',
+    'log.clearConfirm': '실시간 로그를 모두 지울까요?', 'log.clearAgentConfirm': '{name}의 로그를 지울까요?',
 
     // 영웅·몬스터 표시
     'hero.hpUnknown': '컨텍스트 측정 전', 'hero.hp': 'HP {hp}% (컨텍스트 {used}% 사용)',
@@ -172,6 +212,8 @@ const DICT = {
     'log.elicitationResult': '{name}: 외부 도구 입력 {result}',
     'elicit.accept': '제출', 'elicit.decline': '거절', 'elicit.cancel': '취소', 'elicit.done': '완료',
     'log.stalled': '{name}의 실행이 신호 없이 멈춰 있어 중단으로 정리했어요',
+    'log.commandNoTurn': '{name}: 명령 "{text}"은(는) 작업 없이 끝났어요. 결과는 터미널에서 확인해 주세요',
+    'log.notStarted': '{name}: 의뢰 "{text}"이(가) 시작되지 않아 대기로 돌렸어요. 터미널을 확인해 주세요',
     'log.compacted': '{name}: 기억 정리를 마쳤어요',
     'log.summoned': '{name}이(가) 소환수를 불렀어요{suffix}', 'log.summonDone': '{name}의 소환수가 임무를 마쳤어요{suffix}',
     'log.todoDone': '{name}: 할 일 완료 — {subject} ({done}/{total})',
@@ -182,10 +224,18 @@ const DICT = {
     'log.escQuestion': '{name}: 질문을 건너뛰고 실행을 멈췄어요', 'log.escDeny': '{name}: 요청을 거절하고 실행을 멈췄어요',
     'log.stopped': '{name}의 작업을 멈췄어요',
     'log.hired': '새 동료 {name}({cls})을(를) 고용했어요!', 'log.fired': '{name}이(가) 파티를 떠났어요',
+    'log.merged': '{name}의 성과를 {target}에 병합했어요! ({branch}, 커밋 {count}개 → {commit})',
+    'log.mergeFailed': '{name}의 성과를 {target}에 병합하지 못했어요: {reason}',
+    'log.wtCommitted': '{name}의 커밋 안 된 변경을 커밋했어요 ({commit})',
+    'log.resolveOrdered': '{name}에게 {target}과(와)의 충돌 해결을 의뢰했어요',
+    'log.wtRemoved': '{name}의 worktree와 브랜치 {branch}을(를) 정리했어요',
+    'log.wtBranchKept': '{name}의 worktree는 지웠지만, 병합하지 않은 커밋이 있어 브랜치 {branch}은(는) 남겨 뒀어요',
+    'log.wtRemoveFail': '{name}의 worktree를 지우지 못했어요: {error}',
     'log.updated': '{name}의 정보를 바꿨어요', 'log.updatedNextShift': '{name}의 정보를 바꿨어요 — 직업과 지시는 다음 출근부터 적용돼요',
     'log.ordered': '{name}에게 과업을 의뢰했어요: "{text}"', 'log.orderedQueued': '{name}에게 과업을 의뢰했어요 (대기열): "{text}"',
     'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
     'pause.interrupted': '작업 중단',
+    'pause.notStarted': '의뢰가 시작되지 않음',
     'stopFail.rate_limit': '사용량 한도 초과', 'stopFail.overloaded': '서버 과부하', 'stopFail.authentication_failed': '인증 실패',
     'stopFail.oauth_org_not_allowed': '조직 접근 거부', 'stopFail.billing_error': '결제 오류', 'stopFail.invalid_request': '잘못된 요청',
     'stopFail.model_not_found': '모델을 찾을 수 없음', 'stopFail.server_error': '서버 오류',
@@ -207,6 +257,8 @@ const DICT = {
     'err.rewardSave': '보상 저장에 실패했어요. 다시 시도해 주세요.',
     'err.doneSave': '보상은 기록했지만 완료 기록 저장에 실패했어요. 다시 확인하면 중복 보상 없이 완료 처리됩니다.',
     'err.request': '요청 처리에 실패했어요. 입력을 확인하고 다시 시도해 주세요.',
+    'err.noWorktree': '이 동료는 별도 worktree에서 일하지 않아요',
+    'err.mergeBusy': '{name}이(가) 작업 중이라 지금은 병합할 수 없어요. 작업이 끝난 뒤 다시 시도해 주세요.',
 
     // 서버 콘솔
     'console.listening': '🏰 오츠카레 사무소: {url}',
@@ -295,6 +347,44 @@ const DICT = {
     'req.permOpen': 'View request', 'req.approve': 'Approve', 'req.deny': 'Deny',
     'ctl.interrupt': 'Stop work', 'ctl.summon': 'Clock in', 'ctl.dismiss': 'Clock out', 'ctl.fire': 'Fire', 'ctl.edit': '✏️ Edit profile',
     'ctl.fireConfirm': 'Fire {name}? Their running session will also end.',
+    'ctl.merge': '🔀 Merge work',
+    'ctl.fireCleanupConfirm': 'Also delete the worktree folder and branch {branch}?\n{path}\n\nThe branch is kept if it has unmerged commits. Press Cancel to fire only and keep the folder and branch.',
+
+    // worktree merge
+    'merge.title': 'Merge work', 'merge.titleOf': '🔀 Merge {name}\'s work',
+    'merge.target': 'Branch to merge into', 'merge.refresh': 'Refresh', 'merge.loading': 'Looking at the changes…',
+    'merge.submit': 'Merge', 'merge.fireAfter': 'After merging, fire this teammate and clean up the worktree and branch',
+    'merge.pickTarget': 'Pick a branch to merge into',
+    'merge.branchMissing': 'Branch {branch} was not found. It may have been deleted or renamed.',
+    'merge.commits': '{count} {count, plural, one {commit} other {commits}}', 'merge.files': '{count} {count, plural, one {file} other {files}}',
+    'merge.behind': '({count} new {count, plural, one {commit} other {commits}} on {target} since then)',
+    'merge.dirty': '{count} uncommitted {count, plural, one {change} other {changes}}.',
+    'merge.commitDirty': 'Commit them first and include them in the merge',
+    'merge.conflicts': '{count} {count, plural, one {file is} other {files are}} expected to conflict with {target}',
+    'merge.conflictHint': 'If you hand this to {name}, {name} will merge the target branch into their own branch, resolve the conflicts and commit. Then merge again.',
+    'merge.resolve': '🧙 Ask {name} to resolve conflicts', 'merge.resolveSent': 'Asked {name} to resolve the conflicts',
+    'merge.clean': '✅ Merges cleanly with no conflicts',
+    'merge.cleanCommitted': '✅ The committed part merges cleanly (uncommitted changes are checked while merging)',
+    'merge.targetDirty': 'The folder where {target} is checked out has uncommitted changes, so it cannot be merged. Commit or clean them up first.\n{path}',
+    'merge.nothing': 'There is no new work to merge into {target}.',
+    'merge.commitList': 'Commits ({count})', 'merge.fileList': 'Changed files ({count})',
+    'merge.intoCheckout': 'Runs git merge in the checked-out folder: {path}',
+    'merge.intoRef': '{target} is not checked out anywhere. A merge commit is made on the branch only, without touching any working folder.',
+    'merge.agentBusy': '{name} is working. You can merge once the work is done.',
+    'merge.fireConfirm': 'After merging, fire {name} and delete the worktree and branch {branch}?',
+    'merge.running': 'Merging into {target}…',
+    'merge.done': '🔀 Merged {count} {count, plural, one {commit} other {commits}} into {target} ({commit})',
+    'merge.commitMsg': "{name}'s work (auto-committed by Otukare! Jimusho)",
+    'merge.mergeMsg': 'Merge {branch} into {target} ({name})',
+    'merge.resolvePrompt': "Merging your working branch ({branch}) into '{target}' causes conflicts. Merge '{target}' into your current branch with git merge, resolve the conflicts while keeping the intent of both sides, and commit. Run the tests if you can, and briefly report what you resolved and how.",
+    'mergeFail.conflict': 'The merge hit conflicts and was rolled back ({count} {count, plural, one {file} other {files}})',
+    'mergeFail.targetDirty': 'The folder where {target} is checked out has uncommitted changes: {path}',
+    'mergeFail.git': 'git error: {error}',
+    'mergeFail.branchMissing': 'Branch {branch} was not found',
+    'mergeFail.targetMissing': 'The target branch {target} was not found',
+    'mergeFail.sameBranch': 'Cannot merge {branch} into itself',
+    'mergeFail.dirty': 'There are uncommitted changes. Choose to commit them as well',
+    'mergeFail.nothing': 'There are no new commits to merge into {target}',
     'task.tools': '{count} tool {count, plural, one {call} other {calls}}', 'task.todos': 'To-dos {done}/{total}',
     'task.summons': '🧚 {count} {count, plural, one {summon} other {summons}}',
     'task.running': 'In progress · {text}', 'task.workingDefault': 'Working', 'task.todoDefault': 'To-do',
@@ -317,6 +407,8 @@ const DICT = {
     'log.filter': 'Selected teammate only', 'log.aria': 'Activity log', 'log.new': 'New logs',
     'log.newCount': '{count} new {count, plural, one {log} other {logs}} ↓',
     'log.modalHint': 'New entries appear in real time', 'common.close': 'Close ✕',
+    'log.clear': '🧹 Clear', 'log.clearLabel': 'Clear the log',
+    'log.clearConfirm': 'Clear the entire live log?', 'log.clearAgentConfirm': "Clear {name}'s log entries?",
 
     'hero.hpUnknown': 'Context not measured yet', 'hero.hp': 'HP {hp}% ({used}% of context used)',
     'hero.title': '{name} ({cls}) — {status} · {hp}',
@@ -389,6 +481,8 @@ const DICT = {
     'log.elicitationResult': '{name}: external tool input {result}',
     'elicit.accept': 'submitted', 'elicit.decline': 'declined', 'elicit.cancel': 'cancelled', 'elicit.done': 'completed',
     'log.stalled': "{name}'s run stalled without a signal, so it was marked as interrupted",
+    'log.commandNoTurn': '{name}: the command "{text}" finished without starting a run. Check the terminal for its output',
+    'log.notStarted': '{name}: the quest "{text}" never started, so it was set back to idle. Please check the terminal',
     'log.compacted': '{name}: finished tidying up memory',
     'log.summoned': '{name} called a summon{suffix}', 'log.summonDone': "{name}'s summon finished its mission{suffix}",
     'log.todoDone': '{name}: to-do done — {subject} ({done}/{total})',
@@ -399,10 +493,18 @@ const DICT = {
     'log.escQuestion': '{name}: skipped the question and stopped', 'log.escDeny': '{name}: denied the request and stopped',
     'log.stopped': "Stopped {name}'s work",
     'log.hired': 'Hired a new teammate: {name} ({cls})!', 'log.fired': '{name} left the party',
+    'log.merged': "Merged {name}'s work into {target}! ({branch}, {count} {count, plural, one {commit} other {commits}} → {commit})",
+    'log.mergeFailed': "Couldn't merge {name}'s work into {target}: {reason}",
+    'log.wtCommitted': "Committed {name}'s uncommitted changes ({commit})",
+    'log.resolveOrdered': 'Asked {name} to resolve the conflicts with {target}',
+    'log.wtRemoved': "Cleaned up {name}'s worktree and branch {branch}",
+    'log.wtBranchKept': "Removed {name}'s worktree but kept branch {branch} because it has unmerged commits",
+    'log.wtRemoveFail': "Couldn't remove {name}'s worktree: {error}",
     'log.updated': "Updated {name}'s profile", 'log.updatedNextShift': "Updated {name}'s profile — the job and instructions apply from the next clock-in",
     'log.ordered': 'Sent a quest to {name}: "{text}"', 'log.orderedQueued': 'Queued a quest for {name}: "{text}"',
     'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.queueResumed': "Resuming {name}'s queue",
     'pause.interrupted': 'work interrupted',
+    'pause.notStarted': 'the quest never started',
     'stopFail.rate_limit': 'usage limit reached', 'stopFail.overloaded': 'server overloaded', 'stopFail.authentication_failed': 'authentication failed',
     'stopFail.oauth_org_not_allowed': 'organization access denied', 'stopFail.billing_error': 'billing error', 'stopFail.invalid_request': 'invalid request',
     'stopFail.model_not_found': 'model not found', 'stopFail.server_error': 'server error',
@@ -423,6 +525,8 @@ const DICT = {
     'err.rewardSave': 'Saving the reward failed. Please try again.',
     'err.doneSave': 'The reward was saved, but saving the completion failed. Confirm again to finish without a duplicate reward.',
     'err.request': "Couldn't process the request. Check your input and try again.",
+    'err.noWorktree': 'This teammate does not work in a separate worktree',
+    'err.mergeBusy': '{name} is working, so merging is not possible right now. Try again once the work is done.',
 
     'console.listening': '🏰 Otsukare Jimusho: {url}',
     'console.pack': '🎨 Asset pack: {name} ({id}@{version})',
@@ -467,22 +571,34 @@ export function setLang(l) {
 // 메시지 객체 만들기 (서버 → 화면)
 export const m = (k, p) => (p ? { k, p } : { k });
 export const isMsg = (v) => !!v && typeof v === 'object' && typeof v.k === 'string';
+// 줄인 글: 길면 { c: 줄인 글, f: 원문 } — 보통은 c를 보여 주고, 원문 보기(실시간 로그 크게 보기)에서는 f를 보여 준다
+export const CLIP_MAX = 4000; // 원문도 너무 길면 이만큼만 남긴다 (로그 300개가 메모리·전송에 부담되지 않게)
+export function clip(s, n = 60) {
+  if (s == null) return '';
+  const full = String(s).trim();
+  const c = full.replace(/\s+/g, ' ');
+  if (c.length <= n) return c;
+  return { c: c.slice(0, n - 1) + '…', f: full.length > CLIP_MAX ? full.slice(0, CLIP_MAX - 1) + '…' : full };
+}
+const isClip = (v) => !!v && typeof v === 'object' && typeof v.c === 'string' && typeof v.f === 'string';
 
 // '{count, plural, one {…} other {…}}' 형태의 간단한 복수형과 '{name}' 치환을 지원한다
-function format(str, params, lang) {
+function format(str, params, lang, full) {
   return str.replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key, one, other) => (Number(params[key]) === 1 ? one : other))
-    .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang) : all));
+    .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang, full) : all));
 }
 
-export function t(key, params = {}, lang = current) {
+// full: true면 clip()으로 줄인 값을 원문으로 보여 준다
+export function t(key, params = {}, lang = current, full = false) {
   const str = DICT[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
-  return str == null ? key : format(str, params || {}, lang);
+  return str == null ? key : format(str, params || {}, lang, full);
 }
 
-// 화면에 보일 값: 메시지 객체 → 번역, 그 밖의 값 → 문자열
-export function tx(v, lang = current) {
+// 화면에 보일 값: 메시지 객체 → 번역, 줄인 글 → 줄인 글(full이면 원문), 그 밖의 값 → 문자열
+export function tx(v, lang = current, full = false) {
   if (v == null) return '';
-  if (isMsg(v)) return t(v.k, v.p, lang);
+  if (isMsg(v)) return t(v.k, v.p, lang, full);
+  if (isClip(v)) return full ? v.f : v.c;
   return String(v);
 }
 

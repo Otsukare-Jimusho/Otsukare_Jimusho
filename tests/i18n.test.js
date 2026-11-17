@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { t, tx, loc, m, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
+import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
 import { JOB_PRESETS } from '../server/jobs.js';
 
 const root = resolve(import.meta.dirname, '..');
-const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js'];
+const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js', 'server/worktree.js'];
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
-const DYNAMIC = ['class.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
+const DYNAMIC = ['class.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
 test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
   const ko = dictKeys('ko').sort();
@@ -55,4 +55,18 @@ test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', (
     assert.equal(normalizeLang('fr'), null);
     assert.equal(setLang('fr'), 'en', '모르는 언어는 무시');
   } finally { setLang(before); }
+});
+
+test('줄인 글(clip): 평소에는 줄여서, 원문 보기에서는 전부 보여 준다', () => {
+  assert.equal(clip('짧은 글', 10), '짧은 글', '짧으면 그냥 문자열');
+  const long = '첫 줄 '.repeat(30) + '\n둘째 줄';
+  const v = clip(long, 20);
+  assert.equal(tx(v).length, 20);
+  assert.ok(tx(v).endsWith('…'));
+  assert.equal(tx(v, 'ko', true), long.trim(), '원문은 줄바꿈까지 그대로');
+  // 메시지 안에 들어 있어도 full이 전달된다
+  const msg = m('log.says', { name: '보', text: v });
+  assert.equal(tx(msg, 'ko'), `보: ${tx(v)}`);
+  assert.equal(tx(msg, 'ko', true), `보: ${long.trim()}`);
+  assert.ok(tx(clip('가'.repeat(CLIP_MAX + 50), 10), 'ko', true).length <= CLIP_MAX, '원문도 상한까지만 남긴다');
 });

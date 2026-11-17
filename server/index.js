@@ -4,7 +4,6 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, renameSync } from 'node:fs';
 import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
 import { describeTool, permissionDetail, short } from './describe.js';
@@ -12,7 +11,8 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
-import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
+import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -65,6 +65,8 @@ function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
   try {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
+      // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
+      if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
       agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
@@ -86,8 +88,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
-    ({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -234,7 +236,7 @@ function summon(a) {
     return;
   }
 
-  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -253,7 +255,9 @@ function summon(a) {
   p.onExit(({ exitCode }) => {
     clearTimeout(rt.bootTimer);
     clearTimeout(rt.settleTimer);
+    clearTimeout(rt.startTimer);
     runtime.delete(a.id);
+    try { rt.afterExit?.(); } catch (e) { console.error(e); }
     if (a.currentTask) finishTask(a, 'interrupted');
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
     // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
@@ -286,14 +290,34 @@ function writePrompt(a, text) {
   return true;
 }
 
+// 의뢰를 넣은 뒤 이 시간 안에 시작 신호(START_HOOKS)가 없으면 턴이 시작되지 않은 것으로 본다
+// (/compact·/cost 같은 내장 명령은 모델 턴이 아니어서 UserPromptSubmit·Stop이 오지 않고, "Not enough messages"처럼 곧바로 끝나기도 한다)
+const START_TIMEOUT_MS = Number(process.env.JIMUSHO_START_TIMEOUT_MS) || 10000;
+const START_HOOKS = new Set(['UserPromptSubmit', 'PreCompact', 'SessionEnd', 'SessionStart', 'PermissionRequest', 'Elicitation']);
+
 function flushQueue(a) {
-  if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !runtime.get(a.id)) return;
+  const rt = runtime.get(a.id);
+  if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !rt) return;
   const next = a.queue.shift();
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
   saveAgents();
   writePrompt(a, next.text);
   pushAgent(a);
+  clearTimeout(rt.startTimer);
+  rt.startTimer = setTimeout(() => {
+    rt.startTimer = null;
+    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (a.status !== 'working' || a.currentTask || a.compacting) return;
+    // 시작되지 않은 의뢰가 '작업 중'으로 남아 대기열을 막지 않게 대기로 돌린다
+    a.status = 'idle'; a.action = null; a.monster = null;
+    const slash = next.text.startsWith('/');
+    log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
+    // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
+    if (!slash) pauseQueue(a, m('pause.notStarted'));
+    pushAgent(a);
+    flushQueue(a);
+  }, START_TIMEOUT_MS);
 }
 
 function finishTask(a, result) {
@@ -370,6 +394,7 @@ function onHook(a, ev) {
   const name = ev.hook_event_name;
   const rt = runtime.get(a.id);
   if (rt && PROGRESS_HOOKS.has(name)) rt.progressSeq++;
+  if (rt && START_HOOKS.has(name)) { clearTimeout(rt.startTimer); rt.startTimer = null; }
   if (PASSIVE_HOOKS.includes(name)) {
     // 받기만 하는 이벤트: 상태·로그는 그대로 두고 연출 신호만 보낸다
     cue(a, name, ev.trigger || ev.source || null, ev.tool_name ? { tool: ev.tool_name } : {});
@@ -406,7 +431,7 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: short(ev.prompt, 50) }));
+      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
       break;
     }
     case 'PreToolUse': {
@@ -468,7 +493,7 @@ function onHook(a, ev) {
       }
       a.currentTask.failures = (a.currentTask.failures || 0) + 1;
       a.action = { kind: 'fail', icon: '💢', text: m('action.failed', { error: ev.error ? short(ev.error, 50) : d.text }) };
-      log(a.id, '💢', m('log.toolFailed', { name: a.name, text: d.text, error: short(ev.error, 60) }), 'warn');
+      log(a.id, '💢', m('log.toolFailed', { name: a.name, text: d.text, error: clip(ev.error, 60) }), 'warn');
       break;
     }
     case 'PermissionRequest': {
@@ -478,7 +503,7 @@ function onHook(a, ev) {
       if (a.status === 'waiting' && (a.waitingKind === 'question' || a.waitingKind === 'plan')) break;
       const detail = permissionDetail(ev.tool_name, ev.tool_input);
       setWaiting(a, 'permission', m('wait.allowRun', { detail }));
-      log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(detail, 80) }), 'warn');
+      log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: clip(permissionDetail(ev.tool_name, ev.tool_input, Infinity), 80) }), 'warn');
       break;
     }
     case 'PermissionDenied': {
@@ -490,7 +515,7 @@ function onHook(a, ev) {
         a.status = 'working';
         a.action = { kind: 'fail', icon: '🚫', text: m('action.autoDenied', { detail: short(detail, 40) }) };
       }
-      log(a.id, '🚫', m(ev.reason ? 'log.autoDeniedReason' : 'log.autoDenied', { name: a.name, detail: short(detail, 60), reason: short(ev.reason, 60) }), 'warn');
+      log(a.id, '🚫', m(ev.reason ? 'log.autoDeniedReason' : 'log.autoDenied', { name: a.name, detail: clip(permissionDetail(ev.tool_name, ev.tool_input, Infinity), 60), reason: clip(ev.reason, 60) }), 'warn');
       break;
     }
     case 'Elicitation': {
@@ -499,7 +524,7 @@ function onHook(a, ev) {
       if (rt) rt.dialogHookSeen = true;
       const server = ev.mcp_server_name ? `${ev.mcp_server_name}: ` : '';
       setWaiting(a, 'elicitation', ev.message ? `${server}${short(ev.message, 200)}` : ev.mcp_server_name ? m('log.says', { name: ev.mcp_server_name, text: m('wait.inputNeeded') }) : m('wait.inputNeeded'));
-      log(a.id, '📝', m('log.elicitation', { name: a.name, detail: short(server + (ev.message || ''), 60) }), 'warn');
+      log(a.id, '📝', m('log.elicitation', { name: a.name, detail: clip(server + (ev.message || ''), 60) }), 'warn');
       break;
     }
     case 'ElicitationResult': {
@@ -514,13 +539,13 @@ function onHook(a, ev) {
       variant = 'other';
       const isPermission = type ? type === 'permission_prompt' : /permission|approv|허용|권한/i.test(msg);
       if (a.status === 'waiting' && a.waitingKind === 'question') {
-        log(a.id, '❓', m('log.says', { name: a.name, text: short(msg, 60) })); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
+        log(a.id, '❓', m('log.says', { name: a.name, text: clip(msg, 60) })); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
       } else if (isPermission) {
         variant = 'permission';
         // PermissionRequest가 이미 구체적인 내용으로 대기 상태를 만들었으면 알림은 무시한다 (늦은 알림이 승인 뒤 대기를 되살리지 않게)
         if (!rt?.dialogHookSeen) {
           setWaiting(a, 'permission', msg);
-          log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(msg, 60) }), 'warn');
+          log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: clip(msg, 60) }), 'warn');
         }
       } else if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {
         variant = 'elicitation';
@@ -532,9 +557,13 @@ function onHook(a, ev) {
         variant = 'idle';
         // 입력창이 한동안 비어 있다는 알림 = 턴이 끝났다. hook 없이 끝난 턴(터미널에서 거절 등)으로 '작업 중'에 갇혔으면 정리한다
         if (a.status === 'working' && a.currentTask) endInterrupted(a, '💤', m('log.stalled', { name: a.name }));
-        else log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
+        else {
+          // 시작되지 않은 의뢰(내장 명령 등)로 과업 없이 '작업 중'에 남아 있으면 대기로 돌린다
+          if (a.status === 'working' && !a.compacting) { a.status = 'idle'; a.action = null; a.monster = null; }
+          log(a.id, '💤', m('log.says', { name: a.name, text: clip(msg, 60) }));
+        }
       } else {
-        log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
+        log(a.id, '💤', m('log.says', { name: a.name, text: clip(msg, 60) }));
       }
       break;
     }
@@ -550,6 +579,8 @@ function onHook(a, ev) {
       a.compacting = false;
       if (a.context) a.context = { used: null, size: a.context.size }; // 정리 직후 사용률은 다음 응답 때 상태줄이 다시 알려 준다
       a.action = a.currentTask ? { kind: 'think', icon: '💭', text: m('action.afterCompact') } : null;
+      // 의뢰로 넣은 /compact는 턴이 아니어서 Stop이 오지 않는다 → 과업이 없으면 여기서 대기로 돌린다 (뒤에서 대기열을 이어 간다)
+      if (!a.currentTask && a.status === 'working') { a.status = 'idle'; a.monster = null; }
       log(a.id, '🗂️', m('log.compacted', { name: a.name }));
       break;
     }
@@ -581,7 +612,7 @@ function onHook(a, ev) {
       if (ev.task_subject) sub.subject = short(ev.task_subject, 80);
       if (name === 'TaskCompleted') {
         sub.done = true;
-        log(a.id, '✅', m('log.todoDone', { name: a.name, subject: sub.subject, done: t.subtasks.filter((s) => s.done).length, total: t.subtasks.length }));
+        log(a.id, '✅', m('log.todoDone', { name: a.name, subject: ev.task_subject ? clip(ev.task_subject, 80) : sub.subject, done: t.subtasks.filter((s) => s.done).length, total: t.subtasks.length }));
       }
       break;
     }
@@ -645,7 +676,7 @@ function onHook(a, ev) {
     monster: a.monster || null,
     monsterChanged: !!(prevMonster && a.monster && prevMonster !== a.monster),
   });
-  if (name === 'Stop' || name === 'SessionStart' || name === 'PostCompact') flushQueue(a);
+  if (name === 'Stop' || name === 'SessionStart' || name === 'PostCompact' || (name === 'Notification' && variant === 'idle')) flushQueue(a);
 }
 
 // ───────────────────────── 클라이언트 명령 ─────────────────────────
@@ -653,12 +684,42 @@ function slugify(s) {
   return s.toLowerCase().replace(/[^a-z0-9가-힣]+/g, '-').replace(/^-|-$/g, '') || 'agent';
 }
 
-function makeWorktree(dir, name) {
-  const top = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-  const slug = `${slugify(name)}-${randomBytes(2).toString('hex')}`;
-  const wt = join(dirname(top), `${basename(top)}-worktrees`, slug);
-  execFileSync('git', ['-C', top, 'worktree', 'add', '-b', `jimusho/${slug}`, wt], { encoding: 'utf8', stdio: 'pipe' });
-  return wt;
+// 병합·정리는 동료가 파일을 고치는 동안에는 하지 않는다
+const MERGE_BUSY = new Set(['booting', 'working', 'waiting']);
+
+// 해고할 때 worktree 폴더와 브랜치 정리. 병합 안 된 커밋이 있는 브랜치는 남긴다 (git branch -d)
+// Windows에서는 막 끝난 claude 프로세스가 폴더를 잠깐 붙잡고 있을 수 있어 한 번 더 시도한다
+function cleanupWorktree(name, wt, retry = true) {
+  const res = removeWorktree(wt);
+  if (!res.removed && retry) return void setTimeout(() => cleanupWorktree(name, wt, false), 2000);
+  if (res.removed && res.branchDeleted) log(null, '🧹', m('log.wtRemoved', { name, branch: wt.branch }));
+  else if (res.removed) log(null, '🧹', m('log.wtBranchKept', { name, branch: wt.branch }), 'warn');
+  else log(null, '⚠️', m('log.wtRemoveFail', { name, error: res.error || '' }), 'error');
+}
+
+function fireAgent(a, cleanup) {
+  const rt = runtime.get(a.id);
+  const wt = cleanup ? a.worktree : null;
+  if (rt) {
+    rt.dismissed = true; rt.fired = true;
+    if (wt) rt.afterExit = () => cleanupWorktree(a.name, wt); // 세션이 폴더를 쓰는 동안에는 지울 수 없다
+    rt.pty.kill();
+  }
+  agents.delete(a.id);
+  saveAgents();
+  broadcast({ type: 'agentRemoved', id: a.id });
+  log(null, '👋', m('log.fired', { name: a.name }));
+  if (wt && !rt) cleanupWorktree(a.name, wt);
+}
+
+// 병합 결과 이유 코드 → 화면 문장
+function mergeFailMsg(res, a, target) {
+  switch (res.reason) {
+    case 'conflict': return m('mergeFail.conflict', { count: res.files.length });
+    case 'targetDirty': return m('mergeFail.targetDirty', { target, path: res.targetPath });
+    case 'git': return m('mergeFail.git', { error: res.error });
+    default: return m(`mergeFail.${res.reason}`, { branch: a.worktree.branch, target });
+  }
 }
 
 // Enter가 승인이 아니라 선택지 고르기·입력 제출이 되는 대기 종류
@@ -712,15 +773,16 @@ function handle(ws, msg) {
       const profile = readProfile(msg);
       if (profile.error) return err(profile.error);
       const { name } = profile;
-      let cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
+      const cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
+      let worktree; // { path, repo, branch, base } — 나중에 병합·정리할 때 쓴다
       try {
         if (!statSync(cwd).isDirectory()) return err(m('err.notDirectory'));
-        if (msg.worktree) cwd = makeWorktree(cwd, name);
+        if (msg.worktree) worktree = createWorktree(cwd, `${slugify(name)}-${randomBytes(2).toString('hex')}`);
       } catch (e) {
         return err(m('err.cwdPrepare', { error: e.stderr?.toString() || e.message }));
       }
       const agent = {
-        id: randomUUID(), ...profile, cwd,
+        id: randomUUID(), ...profile, cwd: worktree?.path || cwd, ...(worktree && { worktree }),
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
         status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
       };
@@ -763,14 +825,48 @@ function handle(ws, msg) {
       if (rt) { rt.dismissed = true; rt.pty.kill(); }
       break;
     }
-    case 'fire': {
-      if (!a) return;
-      const rt = runtime.get(a.id);
-      if (rt) { rt.dismissed = true; rt.fired = true; rt.pty.kill(); }
-      agents.delete(a.id);
-      saveAgents();
-      broadcast({ type: 'agentRemoved', id: a.id });
-      log(null, '👋', m('log.fired', { name: a.name }));
+    case 'fire':
+      if (a) fireAgent(a, !!msg.cleanup);
+      break;
+    case 'mergePreview': {
+      // 병합 창: 커밋·바뀐 파일·커밋 안 된 변경·충돌 예측
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      try {
+        const target = String(msg.target || '').trim() || defaultTarget(a.worktree);
+        ws.send(JSON.stringify({ type: 'mergeInfo', id: a.id, requestId: msg.requestId, info: inspectWorktree(a.worktree, target) }));
+      } catch (e) { return err(m('mergeFail.git', { error: e.stderr?.toString() || e.message })); }
+      break;
+    }
+    case 'mergeWorktree': {
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      if (MERGE_BUSY.has(a.status)) return err(m('err.mergeBusy', { name: a.name }));
+      const target = String(msg.target || '').trim();
+      const { branch } = a.worktree;
+      const res = mergeWorktree(a.worktree, target, {
+        commitDirty: !!msg.commitDirty,
+        commitMessage: t('merge.commitMsg', { name: a.name }),
+        message: t('merge.mergeMsg', { branch, target, name: a.name }),
+      });
+      const reason = res.ok ? null : mergeFailMsg(res, a, target);
+      ws.send(JSON.stringify({ type: 'mergeResult', id: a.id, requestId: msg.requestId, result: { ...res, message: reason } }));
+      if (res.committed) log(a.id, '💾', m('log.wtCommitted', { name: a.name, commit: res.committed }));
+      if (!res.ok) { log(a.id, '⚠️', m('log.mergeFailed', { name: a.name, target, reason }), 'warn'); break; }
+      log(a.id, '🔀', m('log.merged', { name: a.name, branch, target, count: res.ahead, commit: res.commit }), 'success');
+      cue(a, 'app.confirm');
+      if (msg.fireAfter) fireAgent(a, true);
+      break;
+    }
+    case 'resolveConflicts': {
+      // 충돌 해결은 그 동료에게 의뢰로 맡긴다: 자기 브랜치에 대상 브랜치를 합치고 충돌을 풀어 커밋 → 다시 병합하면 깨끗하다
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      const target = String(msg.target || '').trim();
+      if (!target) return err(m('mergeFail.targetMissing', { branch: a.worktree.branch, target }));
+      a.queue.push({ id: randomUUID(), text: t('merge.resolvePrompt', { target, branch: a.worktree.branch }) });
+      if (!saveAgents()) { a.queue.pop(); return err(m('err.saveFailed')); }
+      log(a.id, '📮', m('log.resolveOrdered', { name: a.name, target }));
+      if (!runtime.get(a.id)) summon(a);
+      pushAgent(a);
+      flushQueue(a);
       break;
     }
     case 'order': {
@@ -792,7 +888,7 @@ function handle(ws, msg) {
         return err(m('err.saveFailed'));
       }
       ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: item.id }));
-      log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: short(text, 40) }));
+      log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: clip(text, 40) }));
       if (!runtime.get(a.id)) summon(a);
       pushAgent(a);
       flushQueue(a);
@@ -868,6 +964,14 @@ function handle(ws, msg) {
       // 터미널에서 직접 답한 경우도 hook이 없으니 키 입력으로 추정한다 (Esc 단독 = 거절·중단, Enter = 권한·계획 승인)
       if (data === '\x1b' && (a.status === 'working' || a.status === 'waiting')) escSent(a, a.status === 'waiting');
       else if (data === '\r' && a.status === 'waiting' && !NO_ENTER_KINDS.has(a.waitingKind)) { approved(a); }
+      break;
+    }
+    case 'clearLogs': {
+      // 실시간 로그 지우기: agentId가 있으면 그 동료의 기록만, 없으면 전부 지운다
+      const agentId = typeof msg.agentId === 'string' ? msg.agentId : null;
+      const kept = agentId ? logs.filter((e) => e.agentId !== agentId) : [];
+      logs.splice(0, logs.length, ...kept);
+      broadcast({ type: 'logsCleared', agentId });
       break;
     }
     case 'setLang': {
