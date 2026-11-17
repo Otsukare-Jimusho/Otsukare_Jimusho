@@ -57,6 +57,8 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
     const hired = (await wait((m) => m.type === 'agent' && m.agent.name === '번역 담당', from)).agent;
     assert.deepEqual(hired.job, { name: '번역가', prompt: '자연스럽게 옮겨' });
     assert.equal(hired.hero, 'guardian');
+    // 고용한 창에는 새 에이전트 id를 따로 알려, 대시보드가 그 에이전트를 바로 선택하게 한다
+    assert.equal((await wait((m) => m.type === 'hired', from)).id, hired.id);
     const jobs = (await wait((m) => m.type === 'jobs', from)).jobs;
     assert.deepEqual(jobs.map((j) => j.name), ['번역가']);
 
