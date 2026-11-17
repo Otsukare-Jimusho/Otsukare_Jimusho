@@ -101,6 +101,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         if (!state.selected) state.selected = m.agent.id;
         renderAll();
         break;
+      case 'hired': // 방금 고용한 에이전트로 포커스를 옮겨, 명령이 다른 에이전트에게 가지 않게 한다
+        if (state.agents.has(m.id)) select(m.id);
+        break;
       case 'agentRemoved':
         state.agents.delete(m.id);
         lanes.get(m.id)?.remove();
@@ -432,6 +435,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const body = $('#order-body');
     const a = state.agents.get(state.selected);
     $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
+    $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
       body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;
       body.dataset.for = ''; $('#results-body').innerHTML = `<p class="hint">${esc(t('result.emptyNoAgent'))}</p>`; return;
@@ -470,10 +474,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
     const tasks = state.doneTasks.filter((d) => d.agentId === a.id);
+    const resultsBig = $('#results-dialog').open; // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
     const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
     // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
     const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n') || t('result.noSummary');
-    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details><summary>${T('result.details')}</summary><p class="result-summary">${esc(summaryOf(d))}</p>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
+    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${resultsBig ? ' open' : ''}><summary>${T('result.details')}</summary><p class="result-summary">${esc(summaryOf(d))}</p>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
   }
@@ -895,6 +900,10 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     state.logs.filter((e) => !state.logAgent || e.agentId === state.selected).forEach(appendLog);
     ul.scrollTop = fromBottom < 32 ? ul.scrollHeight : ul.scrollHeight - ul.clientHeight - fromBottom;
   }
+  // 의뢰 결과 크게 보기: 로그와 같은 방식으로 결과 목록(#results-body)을 모달로 옮겼다가 닫으면 제자리(피드백 줄 위)로 되돌린다
+  $('#btn-results-expand').onclick = () => { $('#results-dialog').showModal(); $('#results-modal-body').appendChild($('#results-body')); renderOrder(); };
+  $('#results-close').onclick = () => $('#results-dialog').close();
+  $('#results-dialog').addEventListener('close', () => { $('.order-panel').insertBefore($('#results-body'), $('#order-feedback')); renderOrder(); });
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
   $('#log-close').onclick = () => $('#log-dialog').close();
   $('#log-dialog').addEventListener('close', () => moveLog($('.log-panel')));

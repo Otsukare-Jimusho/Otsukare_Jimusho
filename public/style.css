@@ -559,6 +559,13 @@ body { grid-template-columns: minmax(0, 1fr); }
 .log-heading h2 { margin: 0; }
 .log-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .log-modal-title { font-weight: 800; }
+/* 의뢰 결과 크게 보기 팝업: 의뢰/결과 탭 선택과 상관없이 목록을 보여 준다 */
+body .results-modal .results-body { display: flex; padding-right: 4px; }
+.results-modal .target { color: var(--accent-2); }
+.results-modal .task-text, .results-modal .result-summary { font-size: 14px; }
+.results-modal .result-card { padding: 12px 14px; }
+.results-modal .log-modal-title { flex: 1; }
+@media (max-width: 600px) { .results-modal .term-hint { display: none; } }
 .log-modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px 14px 12px; }
 .log-modal .log { font-size: 14px; gap: 6px; }
 .log-modal .log li > span:last-child { white-space: pre-wrap; } /* 원문의 줄바꿈을 살린다 */
