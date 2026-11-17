@@ -920,6 +920,50 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     term.xt.onData((d) => term.id && send({ type: 'ptyInput', id: term.id, data: d }));
     term.xt.onResize(({ cols, rows }) => term.id && send({ type: 'resize', id: term.id, cols, rows }));
     window.addEventListener('resize', () => $('#term-dialog').open && term.fit.fit());
+    // 복사·붙여넣기. 한글 입력 중에는 e.key가 'ㅊ'·'ㅍ'이 되므로 물리 키(e.code)로 본다
+    //   Ctrl+C: 선택한 글이 있으면 복사, 없으면 지금처럼 중단(^C)   Ctrl+Shift+C: 복사 (Chrome 개발자 도구 단축키를 막는다)
+    //   Ctrl+V·Ctrl+Shift+V: false를 돌려주면 xterm이 키를 보내지 않고, 브라우저 붙여넣기 이벤트를 xterm이 bracketed paste로 넣는다
+    //   macOS의 Cmd+C·Cmd+V는 xterm 기본 동작으로 이미 된다
+    term.xt.attachCustomKeyEventHandler((e) => {
+      if (!e.ctrlKey || e.altKey || e.metaKey) return true;
+      if (e.code === 'KeyC' && (e.shiftKey || term.xt.hasSelection())) {
+        if (e.type === 'keydown') { e.preventDefault(); copyTermSelection(); }
+        return false;
+      }
+      if (e.code === 'KeyV') return false;
+      return true;
+    });
+    // 우클릭: 선택한 글이 있으면 복사, 없으면 붙여넣기 (Windows 터미널과 같은 방식)
+    $('#term').addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (term.xt.hasSelection()) return copyTermSelection();
+      pasteToTerm();
+    });
+  }
+  // 복사·붙여넣기 결과를 터미널 머리줄에 잠깐 보여 준다 (토스트는 모달 뒤에 가려진다)
+  function termFlash(key) {
+    const el = $('#term-flash');
+    el.textContent = t(key);
+    el.hidden = false;
+    clearTimeout(termFlash.timer);
+    termFlash.timer = setTimeout(() => { el.hidden = true; }, 1500);
+  }
+  async function copyTermSelection() {
+    const text = term.xt.getSelection();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      term.xt.clearSelection();
+      termFlash('term.copied');
+    } catch { termFlash('term.copyFail'); }
+    term.xt.focus();
+  }
+  async function pasteToTerm() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && term.id) term.xt.paste(text); // paste: 줄바꿈을 정리하고 bracketed paste로 감싸 onData로 보낸다
+    } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
+    term.xt.focus();
   }
   function openTerminal(id) {
     const a = state.agents.get(id);
