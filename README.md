@@ -2,6 +2,8 @@
 
 <img src="packs/quest-guild/ui/logo.png" alt="오츠카레 사무소 (Otukare! Jimusho)" width="420">
 
+**한국어** | [English](README.en.md)
+
 ### 터미널 속 Claude Code 에이전트들, 이제 픽셀 RPG 파티로 지켜보세요
 
 동료를 고용하고, 과업을 의뢰하고, 그들이 몬스터(=하위 작업)와 싸우는 모습을 구경하세요.<br>

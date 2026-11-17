@@ -1,0 +1,197 @@
+<div align="center">
+
+<img src="packs/quest-guild/ui/logo.png" alt="Otsukare Jimusho (Otukare! Jimusho)" width="420">
+
+[한국어](README.md) | **English**
+
+### Watch your terminal-bound Claude Code agents as a pixel RPG party
+
+Hire companions, post quests, and watch them battle monsters (= subtasks).<br>
+They attack whenever they use a tool, raise a hand when they need approval, and cheer when the job is done.
+
+![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-5fa04e?logo=nodedotjs&logoColor=white)
+![Claude Code](https://img.shields.io/badge/Claude_Code-CLI-d97757)
+![Local only](https://img.shields.io/badge/127.0.0.1-local_only-46574b)
+![Pixel art](https://img.shields.io/badge/16--bit-pixel_art-8b5cf6)
+
+<img src="docs/images/demo.gif" alt="Four agents each take a quest, fight monsters, call summons, ask for approval, and finish their work" width="100%">
+
+</div>
+
+---
+
+## Who it's for
+
+- **You keep several Claude Code windows open and keep checking "who's doing what right now?"** Everything is on one screen.
+- **An agent has sat idle for ages because you noticed its permission request too late.** A single `❗` tells you right away.
+- **Waiting gets boring.** Watch your party fight while the agents work.
+
+Otsukare Jimusho is a dashboard that runs only on your own PC. It launches the real `claude` CLI, receives state through Claude Code **hooks**, and turns it into a game screen. It doesn't scrape terminal output, so the state is accurate. You can open the original terminal and step in at any time.
+
+<p align="center"><img src="docs/images/dashboard.png" alt="Full dashboard: guild and battlefield on top; party, quest, and live log panels below" width="100%"></p>
+
+## Features
+
+### 🛡️ One companion = one Claude Code session
+
+Click the guild building to hire a companion. Pick a class (system prompt), extra role instructions, and a working folder, and a dedicated `claude` session starts for that companion. It can also create a separate git worktree for them.
+
+<table>
+  <tr>
+    <td align="center"><img src="packs/quest-guild/portraits/scout.png" width="80"><br><b>Researcher</b><br><sub>Research · source notes</sub></td>
+    <td align="center"><img src="packs/quest-guild/portraits/mage.png" width="80"><br><b>Analyst</b><br><sub>Data analysis · insights</sub></td>
+    <td align="center"><img src="packs/quest-guild/portraits/tinkerer.png" width="80"><br><b>Developer</b><br><sub>Build · run · test</sub></td>
+    <td align="center"><img src="packs/quest-guild/portraits/guardian.png" width="80"><br><b>Writer</b><br><sub>Docs · reports</sub></td>
+  </tr>
+</table>
+
+Send a companion home and call them back later, and `--resume` picks up the previous conversation where it left off.
+
+### ⚔️ Every tool call is a battle
+
+The moment an agent uses a tool, the hero attacks, and the monster changes depending on what that tool does. The log keeps human-readable lines like "Editing auth.js".
+
+<p align="center"><img src="packs/quest-guild/atlases/monsters.png" alt="Investigation Slime, Implementation Golem, Testing Moth, Documentation Mimic" width="384"></p>
+
+| Monster | When it appears |
+|---|---|
+| Investigation Slime | Reading files, searching, web research |
+| Implementation Golem | Editing code, running general commands |
+| Testing Moth | Test, build, and lint commands |
+| Documentation Mimic | Writing documents such as `.md` and `.txt` |
+
+Heroes strike different poses for each situation, too. They cast a spell while thinking or tidying their memory, stagger when a tool fails, and cheer when the work is done. When they go home, they fall asleep.
+
+<p align="center"><img src="packs/quest-guild/atlases/adventurer_poses.png" alt="Cast, hurt, cheer, and sleep poses of the four heroes" width="384"></p>
+
+### ❗ Tells you right away when it needs you
+
+When a permission request, a question, a plan approval, or an input request from an external tool (MCP) arrives, a speech bubble pops up over the hero and the `확인 필요` (Needs attention) counter at the top goes up. The request is shown in concrete terms, like `Bash: git push origin …`, and you can **approve or deny** it right in the browser.
+
+<p align="center"><img src="docs/images/permission.png" alt="Confirmation card 'Bash: git push origin feat/token-refresh — allow this to run?' with approve and deny buttons" width="620"></p>
+
+### ❤️ HP = remaining context, 🧚 summons = subagents
+
+The HP bar over each hero shows **how much of the context window is left**. It shifts from green to yellow to red, so you can see it coming before the conversation fills up.
+
+When an agent calls a subagent, that class's summon appears beside the hero and fights alongside them, then vanishes in a puff of smoke when the job is done. Call several and a counter like `×2` appears.
+
+<p align="center"><img src="docs/images/battle.png" alt="Heroes with different HP bars, a rune owl summon beside the mage, and monsters on the right" width="100%"></p>
+
+<p align="center"><img src="packs/quest-guild/atlases/summons.png" alt="Wind Fox, Clockwork Crab, Rune Owl, Shield Turtle" width="384"><br><sub>Wind Fox (Researcher) · Clockwork Crab (Developer) · Rune Owl (Analyst) · Shield Turtle (Writer)</sub></p>
+
+### 📜 Result review and rewards
+
+When a run ends, the Results tab collects **the agent's final summary** and **the list of files written or edited in this quest**. You can download the files directly. Check them and press `의뢰 완료` (Complete quest) to award +5 XP. Because the end of a run and human review are tracked separately, unreviewed results stay under `결과 검토` (Review results) at the top.
+
+<p align="center"><img src="docs/images/results.png" alt="Needs-review card: quest title, agent summary, and review button" width="620"></p>
+
+### ⏳ Queues, interrupts, and the real terminal
+
+- **Queue:** Give more quests to a busy companion and they pile up in a queue, delivered one at a time. If you interrupt the work or it stops on an API error, the queue **pauses** automatically. The wrong next quest won't fire off right away; check things over and press `재개` (Resume) to continue.
+- **Quest draft autosave:** Quests you're writing are saved in the browser automatically. Even if the connection drops, the same quest won't be submitted twice.
+- **Original terminal:** The `터미널` (Terminal) button opens the original Claude Code screen so you can type directly (xterm.js).
+- **Live log:** Every companion's actions stream by line by line. You can filter to just the selected companion.
+- **Reduced motion:** You can tone down movement and effects. It also follows your OS "reduce motion" setting.
+- **Mobile:** Open it on a phone and the screen splits into Party, Quest, Results, and Log tabs.
+
+### 🎨 Swap the whole theme with asset packs
+
+Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), not by code. Hero, monster, and summon sprites, UI frames, backgrounds, and even "which effect plays for which hook" are all defined in JSON. Dress it up in whatever world you like, from a cyberpunk office to a space fleet. Effects are built by combining small steps such as effects, attacks, projectiles, hits, monster spawns, and poses.
+
+→ Pack structure and contract: [`packs/README.md`](packs/README.md) · Default pack: [`packs/quest-guild/`](packs/quest-guild/)
+
+## Quick start
+
+Requirements: **Node.js 20 or later**, and the [`claude` CLI](https://code.claude.com/docs) on your PATH (logged in)
+
+```bash
+git clone https://github.com/Otsukare_Jimusho/Otsukare_Jimusho.git
+cd Otsukare_Jimusho
+npm install
+npm start          # → http://localhost:4777
+```
+
+1. Open `http://localhost:4777` in your browser.
+2. Click the **guild building** on the left to hire a companion. Choose a name, class, and working folder.
+3. Write a task in the quest box below and press `＋ 과업 의뢰` (Post quest) to start the battle.
+
+| Environment variable | Description |
+|---|---|
+| `PORT` | Server port (default `4777`) |
+| `CLAUDE_BIN` | Path to the `claude` executable |
+| `JIMUSHO_PACK` | Asset pack id to use (can also be set with `{"pack": "<id>"}` in `data/settings.json`) |
+
+> In a folder you haven't used before, Claude Code may show a "trust this folder" prompt. If no start signal arrives within 10 seconds, the companion is marked with `❗`; open `터미널` (Terminal) to handle it.
+
+## How it works
+
+```
+Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ──  claude (1 companion = 1 PTY)
+  game screen + xterm.js              ▲      ▲                          │
+                                      │      └─ POST /hook ── hooks/emit.js ◀──┤ Claude Code hooks
+                                      └──── POST /status ── hooks/statusline.js ◀┘ status line (context %)
+```
+
+- **Execution:** Each companion runs the real `claude` in a PTY. Quests are delivered by pasting them into stdin, and you can jump in at any time through a terminal window attached to the same PTY.
+- **State:** At launch, hooks are injected with `--settings` so every event is sent to the server. Screen output is never parsed.
+  - 20 hooks that change state: permission requests, external tool input, memory compaction, subagents, to-dos, and more. The list lives in `server/hook-events.js`.
+  - 8 hooks used only as effect cues
+  - Moments when no hook fires (approving, denying, or pressing Esc directly in the terminal) are inferred from key input.
+- **HP:** The same settings register a status line script (`hooks/statusline.js`). This script sends context usage (`context_window.used_percentage`) to the server.
+- **Effects:** The server broadcasts every event as `{ type: 'cue', event, variant }`. The screen (`public/pack-engine.js`) plays the steps listed under `events` in the active asset pack.
+- **Storage:** Companion settings, session IDs, and queues are saved to `data/agents.json`, and the 30 most recent results to `data/tasks.json`.
+
+## Good to know
+
+- **Local only.** The server listens only on `127.0.0.1` and checks the WebSocket Origin and a hook token. Still, your companions are **Claude Code with real permissions**, so use it only in an environment you trust.
+- **No progress percentage.** Not even the agent knows how much work remains. Instead, it shows the tool call count and elapsed time.
+- **The approve and deny buttons press terminal keys (Enter, Esc) for you.** Behavior may change if the Claude Code UI changes.
+- **The result summary is the agent's last message.** It is not a guarantee that the work succeeded. Files created by commands (Bash) aren't collected automatically, and file links point to the current file in the working folder, not a copy from the time of the run.
+- **The terminal status line of companions launched by the app is replaced with this app's.** Claude Code sessions you run yourself are not affected.
+- **Stopping the server also ends your companions' sessions.** Call them back and the conversation continues.
+- **Quest drafts are saved only in this browser.** They won't be restored if you clear browser data or the address you connect to changes.
+
+## Development
+
+```bash
+npm test
+```
+
+The tests use a fake process and fake hooks instead of the real Claude Code, and don't touch user data. They cover quest submission and deduplication, reconnect and restart persistence, permission and input requests, interrupts and queue pausing, summons, context HP, results, rewards and file downloads, and asset pack validation. They need an environment that can open local ports and PTYs. For checking the screen, you can pin the hook token by setting `JIMUSHO_HOOK_TOKEN` (testing only).
+
+<details>
+<summary><b>Screen layout notes</b> (background, placement, and sprite rules)</summary>
+
+- **Background:** The background (default pack `ui/field-bg.png`, 1774×887) sits behind the page at its original aspect ratio.
+  - If the screen is wider than the background, it is centered with black letterboxing on both sides.
+  - If it is taller, it scales up to 1.2× (`MAX_ZOOM` in `public/app.js`) and crops the overflowing right edge of the battlefield to reduce the bottom letterbox.
+  - At 900px wide or less, the battlefield becomes a box with the background's aspect ratio that holds the whole background.
+- **Placement:** Units stand in a 3·2·3 formation on the grass between the top bar and the bottom panels (`layoutScene`/`slotsFor`).
+  - Beyond 8 units, the same pattern repeats.
+  - They shrink a little as more rows fill up, down to at most 30% smaller.
+  - If you change the background, adjust the pack's `scene.size`, `scene.grassTop` (where the grass starts), and `scene.houseRight` (right edge of the guild building).
+- **Sprites:** 96×96 frames with the foot anchor at (48, 84). They are drawn crisp with `image-rendering: pixelated`.
+  - Class mapping: Researcher = scout, Developer = tinkerer, Analyst = mage, Writer = guardian. Change it in the pack's `heroes.<class id>`.
+  - The class list lives in `server/classes.js`.
+- **Tools → effects:** The rules that turn tool calls into attack types, monsters, and log lines live in `server/describe.js`.
+- **UI frames:** Panels, the top bar, and buttons are drawn from images in the pack's `ui` section with 9-slice `border-image`. The server injects them as `--skin-*` CSS variables via `/pack/skin.css`.
+  - The original frames are in `packs/quest-guild/ui/originals/`.
+  - The image generation prompts are in `packs/quest-guild/PROMPTS.md`.
+
+</details>
+
+## License
+
+The licenses below apply to every version of this repository, including past commits.
+
+| Scope | License |
+|---|---|
+| Source code and docs, and the packs' JSON and documentation files | [MIT](LICENSE) |
+| Images (PNG) in the default asset pack `packs/quest-guild`, and the screenshots and demo GIF in `docs/images` that contain that art | [CC BY-NC-SA 4.0](packs/quest-guild/LICENSE) |
+
+You may use and modify the asset pack art non-commercially with attribution. Modified art must be shared under the same license. For commercial use, please contact the copyright holder.
+
+<div align="center">
+<sub>Thanks for your hard work today — お疲れ様です! 🍵</sub>
+</div>
