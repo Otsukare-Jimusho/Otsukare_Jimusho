@@ -500,7 +500,28 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .result-card .t-head { flex-wrap: wrap; }
 .result-card details { margin: 8px 0; }
 .result-card summary { cursor: pointer; color: #c2d1c0; padding: 4px 0; }
-.result-summary { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }
+.result-summary { overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; }
+/* 의뢰 결과 마크다운 (public/markdown.js) */
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md .md-table { margin: 0 0 8px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 12px 0 6px; line-height: 1.35; color: var(--accent-2); }
+.md h1 { font-size: 1.3em; } .md h2 { font-size: 1.2em; } .md h3 { font-size: 1.1em; } .md h4, .md h5, .md h6 { font-size: 1em; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li + li { margin-top: 2px; }
+.md li > ul, .md li > ol { margin: 2px 0 0; }
+.md .task-item { list-style: none; margin-left: -1.2em; }
+.md .task-item input { width: auto; margin: 0 4px 0 0; vertical-align: -2px; }
+.md code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; background: #1c211f; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
+.md pre { background: #1c211f; border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; overflow-x: auto; line-height: 1.45; }
+.md pre code { background: none; border: 0; padding: 0; white-space: pre; overflow-wrap: normal; }
+.md blockquote { border-left: 3px solid var(--border-hi); padding: 2px 0 2px 10px; color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+.md a { color: var(--accent-2); text-decoration: underline; }
+.md .md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: .95em; }
+.md th, .md td { border: 1px solid var(--border); padding: 3px 8px; vertical-align: top; }
+.md th { background: var(--panel-2); text-align: left; }
 .artifact-list { padding-left: 20px; overflow-wrap: anywhere; }
 .subtask-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .subtask-list li.done { opacity: .6; text-decoration: line-through; }
