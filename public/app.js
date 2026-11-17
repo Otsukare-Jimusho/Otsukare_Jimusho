@@ -1,5 +1,6 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
+import { renderMarkdown } from './markdown.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
@@ -477,8 +478,8 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const resultsBig = $('#results-dialog').open; // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
     const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
     // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
-    const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n') || t('result.noSummary');
-    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${resultsBig ? ' open' : ''}><summary>${T('result.details')}</summary><p class="result-summary">${esc(summaryOf(d))}</p>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
+    const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
+    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${resultsBig ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
   }
