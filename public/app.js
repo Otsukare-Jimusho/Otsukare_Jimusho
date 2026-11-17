@@ -106,9 +106,12 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         lanes.get(m.id)?.remove();
         lanes.delete(m.id);
         if (state.selected === m.id) state.selected = state.agents.keys().next().value ?? null;
+        if (merge.id === m.id && $('#merge-dialog').open) $('#merge-dialog').close();
         renderAll();
         break;
       case 'folderPicked': onFolderPicked(m); break;
+      case 'mergeInfo': onMergeInfo(m); break;
+      case 'mergeResult': onMergeResult(m); break;
       case 'jobs':
         state.jobs = m.jobs;
         if ($('#hire-dialog').open) renderJobPicker();
@@ -136,6 +139,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         break;
       }
       case 'error':
+        if (m.requestId && m.requestId === merge.reqId) { merge.reqId = null; merge.busy = false; setMergeStatus(m.message, 'bad'); renderMerge(); }
         if (m.requestId) for (const [id, pending] of Object.entries(state.pending)) {
           if (pending.requestId === m.requestId) delete state.pending[id];
         }
@@ -154,6 +158,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     renderConnection();
     renderSelection();
     applyView();
+    if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
   }
 
   function renderStats() {
@@ -451,7 +456,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)
       : a.status === 'waiting' ? request('req.permAria', 'req.permTitle', 'req.checkTerminal', 'req.permHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.permOpen')}</button><button class="btn small" data-act="approve" data-online>${T('req.approve')}</button><button class="btn small" data-act="deny" data-online>${T('req.deny')}</button>`) : '');
-    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn" data-act="edit" data-online>${T('ctl.edit')}</button><button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
+    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn" data-act="edit" data-online>${T('ctl.edit')}</button>${a.worktree ? `<button class="btn" data-act="merge" data-online title="${esc(a.worktree.branch)}">${T('ctl.merge')}</button>` : ''}<button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
     const subtasks = a.currentTask?.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.done).length;
     const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
@@ -543,9 +548,14 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       case 'confirmTask': return send({ type: 'confirmTask', id, taskId: btn.dataset.taskId });
       case 'terminal': return openTerminal(id);
       case 'edit': return openHire(id);
-      case 'fire':
-        if (confirm(t('ctl.fireConfirm', { name: a.name }))) send({ type: 'fire', id });
+      case 'merge': return openMerge(id);
+      case 'fire': {
+        if (!confirm(t('ctl.fireConfirm', { name: a.name }))) return;
+        // worktree 동료는 폴더와 브랜치도 지울지 묻는다 (병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
+        const cleanup = !!a.worktree && confirm(t('ctl.fireCleanupConfirm', { branch: a.worktree.branch, path: a.worktree.path }));
+        send({ type: 'fire', id, cleanup });
         return;
+      }
       case 'cancelQueued': return send({ type: 'cancelQueued', id, queueId: btn.dataset.qid });
       default: return send({ type: btn.dataset.act, id });
     }
@@ -623,6 +633,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     renderAll();
     renderLogs();
     if ($('#hire-dialog').open) renderHire();
+    if ($('#merge-dialog').open) { const s = $('#merge-status'); if (s.msg) s.textContent = tx(s.msg); }
   };
   $('#new-logs').onclick = () => { $('#log').scrollTop = $('#log').scrollHeight; state.unread = 0; updateLogButton(); };
   $('#log').addEventListener('scroll', () => { if ($('#log').scrollHeight - $('#log').scrollTop - $('#log').clientHeight < 32) { state.unread = 0; updateLogButton(); } });
@@ -752,6 +763,115 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (msg.error) return toast(tx(msg.error));
     if (msg.path) $('#hire-cwd').value = msg.path; // 취소하면 입력값을 그대로 둔다
   }
+
+  // ───────── worktree 병합 창 ─────────
+  // 동료 브랜치(jimusho/*)를 고른 브랜치에 병합한다. 서버가 커밋·바뀐 파일·커밋 안 된 변경·충돌 예측을 보내 주고(mergeInfo),
+  // 충돌이 예상되면 그 동료에게 '대상 브랜치를 합치고 충돌을 해결해 줘' 의뢰를 맡길 수 있다.
+  const MERGE_BUSY = ['booting', 'working', 'waiting'];
+  const merge = { id: null, reqId: null, info: null, busy: false, commitDirty: true };
+  const newReq = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  // msg: 문자열 또는 메시지 객체 (언어를 바꾸면 다시 번역한다)
+  function setMergeStatus(msg, cls = '') {
+    const el = $('#merge-status');
+    el.msg = msg; el.textContent = tx(msg); el.className = `merge-status ${cls}`;
+  }
+  function requestMergeInfo(target) {
+    merge.reqId = newReq('merge-info');
+    merge.busy = true;
+    renderMerge();
+    if (!send({ type: 'mergePreview', id: merge.id, target, requestId: merge.reqId })) { merge.reqId = null; merge.busy = false; renderMerge(); }
+  }
+  function openMerge(id) {
+    if (!state.connected) return toast(t('toast.waitConn'));
+    Object.assign(merge, { id, info: null, commitDirty: true });
+    $('#merge-fire').checked = false;
+    setMergeStatus('');
+    $('#merge-dialog').showModal();
+    requestMergeInfo('');
+  }
+  function onMergeInfo(msg) {
+    if (msg.requestId !== merge.reqId) return;
+    merge.reqId = null; merge.busy = false; merge.info = msg.info;
+    renderMerge();
+  }
+  function onMergeResult(msg) {
+    if (msg.requestId !== merge.reqId) return;
+    merge.reqId = null; merge.busy = false;
+    const r = msg.result;
+    if (!r.ok) {
+      setMergeStatus(r.message, 'bad');
+      return requestMergeInfo(merge.info?.target || ''); // 충돌 파일·새 상태를 다시 보여 준다
+    }
+    const done = { k: 'merge.done', p: { target: merge.info?.target || '', commit: r.commit, count: r.ahead } };
+    toast(tx(done));
+    if ($('#merge-fire').checked) { $('#merge-dialog').close(); return; }
+    setMergeStatus(done, 'good');
+    requestMergeInfo(merge.info?.target || '');
+  }
+  function renderMerge() {
+    const a = state.agents.get(merge.id);
+    if (!a) return;
+    const T = (key, params) => esc(t(key, params));
+    $('#merge-heading').textContent = t('merge.titleOf', { name: a.name });
+    $('#merge-branch').textContent = a.worktree?.branch || '';
+    const info = merge.info;
+    const sel = $('#merge-target');
+    const options = info ? [...(info.target && !info.branches.includes(info.target) ? [info.target] : []), ...info.branches] : [];
+    setHTML(sel, (info?.target ? '' : `<option value="">${T('merge.pickTarget')}</option>`) + options.map((b) => `<option value="${esc(b)}"${b === info.target ? ' selected' : ''}>${esc(b)}</option>`).join(''));
+    sel.disabled = merge.busy || !info;
+    const busyAgent = MERGE_BUSY.includes(a.status);
+    const box = (cls, html) => `<div class="merge-box ${cls}">${html}</div>`;
+    const list = (items) => `<ul class="merge-list">${items.join('')}</ul>`;
+    let html = '';
+    if (!info) html = `<p class="hint">${T('merge.loading')}</p>`;
+    else if (info.branchMissing) html = box('bad', `<p>${T('merge.branchMissing', { branch: info.branch })}</p>`);
+    else if (!info.target || info.targetMissing) html = box('warn', `<p>${T('merge.pickTarget')}</p>`);
+    else {
+      html += `<p class="merge-summary"><span>${T('merge.commits', { count: info.ahead })}</span><span>${T('merge.files', { count: info.fileCount })} <span class="add">+${info.insertions}</span> <span class="del">−${info.deletions}</span></span>${info.behind ? `<span class="hint">${T('merge.behind', { count: info.behind, target: info.target })}</span>` : ''}</p>`;
+      if (info.dirtyCount) html += box('warn', `<p>${T('merge.dirty', { count: info.dirtyCount })}</p>${list(info.dirty.map((d) => `<li><span>${esc(d.code)}</span><span>${esc(d.path)}</span></li>`))}<label class="check"><input type="checkbox" id="merge-commit-dirty"${merge.commitDirty ? ' checked' : ''}> <span>${T('merge.commitDirty')}</span></label>`);
+      if (info.conflicts?.length) html += box('bad', `<p>${T('merge.conflicts', { count: info.conflicts.length, target: info.target })}</p>${list(info.conflicts.map((f) => `<li><span>⚔️</span><span>${esc(f)}</span></li>`))}<p class="hint">${T('merge.conflictHint', { name: a.name })}</p><div class="row"><button type="button" class="btn small primary" data-merge-act="resolve" data-online>${T('merge.resolve', { name: a.name })}</button></div>`);
+      else if (info.predicted && info.ahead) html += box('good', `<p>${T(info.dirtyCount ? 'merge.cleanCommitted' : 'merge.clean')}</p>`);
+      if (info.targetDirty) html += box('bad', `<p>${T('merge.targetDirty', { target: info.target, path: info.targetPath })}</p>`);
+      if (!info.ahead && !info.dirtyCount) html += box('', `<p>${T('merge.nothing', { target: info.target })}</p>`);
+      if (info.commits.length) html += `<details><summary>${T('merge.commitList', { count: info.ahead })}</summary>${list(info.commits.map((c) => `<li><span>${esc(c.hash)}</span><span>${esc(c.subject)}</span></li>`))}</details>`;
+      if (info.files.length) html += `<details><summary>${T('merge.fileList', { count: info.fileCount })}</summary>${list(info.files.map((f) => `<li><span>${f.add == null ? 'bin' : `+${f.add} −${f.del}`}</span><span>${esc(f.path)}</span></li>`))}</details>`;
+      html += `<p class="hint">${info.targetPath ? T('merge.intoCheckout', { path: info.targetPath }) : T('merge.intoRef', { target: info.target })}</p>`;
+    }
+    if (busyAgent) html += box('warn', `<p>${T('merge.agentBusy', { name: a.name })}</p>`);
+    setHTML($('#merge-body'), html);
+    const canMerge = !!info && !info.branchMissing && !!info.target && !info.targetMissing && !info.targetDirty && !info.conflicts?.length
+      && info.ahead + (merge.commitDirty ? info.dirtyCount : 0) > 0 && !(info.dirtyCount && !merge.commitDirty) && !busyAgent && !merge.busy;
+    $('#merge-submit').toggleAttribute('data-unavailable', !canMerge);
+    $('#merge-refresh').toggleAttribute('data-unavailable', merge.busy);
+    renderConnection();
+  }
+  $('#merge-body').addEventListener('change', (e) => {
+    if (e.target.id === 'merge-commit-dirty') { merge.commitDirty = e.target.checked; renderMerge(); }
+  });
+  $('#merge-body').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-merge-act=resolve]') || !merge.info?.target) return;
+    const a = state.agents.get(merge.id);
+    if (send({ type: 'resolveConflicts', id: merge.id, target: merge.info.target })) {
+      toast(t('merge.resolveSent', { name: a?.name || '' }));
+      $('#merge-dialog').close();
+    }
+  });
+  $('#merge-target').onchange = (e) => { setMergeStatus(''); requestMergeInfo(e.target.value); };
+  $('#merge-refresh').onclick = () => requestMergeInfo(merge.info?.target || '');
+  $('#merge-close').onclick = () => $('#merge-dialog').close();
+  $('#merge-dialog').addEventListener('close', () => { merge.id = null; merge.reqId = null; merge.busy = false; });
+  $('#merge-submit').onclick = () => {
+    const info = merge.info;
+    const a = state.agents.get(merge.id);
+    if (!info?.target || !a || merge.busy) return;
+    const fireAfter = $('#merge-fire').checked;
+    if (fireAfter && !confirm(t('merge.fireConfirm', { name: a.name, branch: info.branch }))) return;
+    merge.reqId = newReq('merge');
+    merge.busy = true;
+    setMergeStatus({ k: 'merge.running', p: { target: info.target } });
+    renderMerge();
+    if (!send({ type: 'mergeWorktree', id: merge.id, target: info.target, commitDirty: merge.commitDirty, fireAfter, requestId: merge.reqId })) { merge.reqId = null; merge.busy = false; renderMerge(); }
+  };
 
   // 실시간 로그 크게 보기: 패널의 로그 영역(#log-wrap)을 모달로 옮겼다가 닫으면 되돌린다 (스크롤·필터·새 로그 상태 유지)
   function moveLog(target) {

@@ -4,7 +4,6 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, renameSync } from 'node:fs';
 import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import pty from 'node-pty';
 import { describeTool, permissionDetail, short } from './describe.js';
@@ -12,6 +11,7 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,6 +65,8 @@ function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
   try {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
+      // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
+      if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
       agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
@@ -86,8 +88,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
-    ({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -254,6 +256,7 @@ function summon(a) {
     clearTimeout(rt.bootTimer);
     clearTimeout(rt.settleTimer);
     runtime.delete(a.id);
+    try { rt.afterExit?.(); } catch (e) { console.error(e); }
     if (a.currentTask) finishTask(a, 'interrupted');
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
     // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
@@ -653,12 +656,42 @@ function slugify(s) {
   return s.toLowerCase().replace(/[^a-z0-9가-힣]+/g, '-').replace(/^-|-$/g, '') || 'agent';
 }
 
-function makeWorktree(dir, name) {
-  const top = execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-  const slug = `${slugify(name)}-${randomBytes(2).toString('hex')}`;
-  const wt = join(dirname(top), `${basename(top)}-worktrees`, slug);
-  execFileSync('git', ['-C', top, 'worktree', 'add', '-b', `jimusho/${slug}`, wt], { encoding: 'utf8', stdio: 'pipe' });
-  return wt;
+// 병합·정리는 동료가 파일을 고치는 동안에는 하지 않는다
+const MERGE_BUSY = new Set(['booting', 'working', 'waiting']);
+
+// 해고할 때 worktree 폴더와 브랜치 정리. 병합 안 된 커밋이 있는 브랜치는 남긴다 (git branch -d)
+// Windows에서는 막 끝난 claude 프로세스가 폴더를 잠깐 붙잡고 있을 수 있어 한 번 더 시도한다
+function cleanupWorktree(name, wt, retry = true) {
+  const res = removeWorktree(wt);
+  if (!res.removed && retry) return void setTimeout(() => cleanupWorktree(name, wt, false), 2000);
+  if (res.removed && res.branchDeleted) log(null, '🧹', m('log.wtRemoved', { name, branch: wt.branch }));
+  else if (res.removed) log(null, '🧹', m('log.wtBranchKept', { name, branch: wt.branch }), 'warn');
+  else log(null, '⚠️', m('log.wtRemoveFail', { name, error: res.error || '' }), 'error');
+}
+
+function fireAgent(a, cleanup) {
+  const rt = runtime.get(a.id);
+  const wt = cleanup ? a.worktree : null;
+  if (rt) {
+    rt.dismissed = true; rt.fired = true;
+    if (wt) rt.afterExit = () => cleanupWorktree(a.name, wt); // 세션이 폴더를 쓰는 동안에는 지울 수 없다
+    rt.pty.kill();
+  }
+  agents.delete(a.id);
+  saveAgents();
+  broadcast({ type: 'agentRemoved', id: a.id });
+  log(null, '👋', m('log.fired', { name: a.name }));
+  if (wt && !rt) cleanupWorktree(a.name, wt);
+}
+
+// 병합 결과 이유 코드 → 화면 문장
+function mergeFailMsg(res, a, target) {
+  switch (res.reason) {
+    case 'conflict': return m('mergeFail.conflict', { count: res.files.length });
+    case 'targetDirty': return m('mergeFail.targetDirty', { target, path: res.targetPath });
+    case 'git': return m('mergeFail.git', { error: res.error });
+    default: return m(`mergeFail.${res.reason}`, { branch: a.worktree.branch, target });
+  }
 }
 
 // Enter가 승인이 아니라 선택지 고르기·입력 제출이 되는 대기 종류
@@ -712,15 +745,16 @@ function handle(ws, msg) {
       const profile = readProfile(msg);
       if (profile.error) return err(profile.error);
       const { name } = profile;
-      let cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
+      const cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
+      let worktree; // { path, repo, branch, base } — 나중에 병합·정리할 때 쓴다
       try {
         if (!statSync(cwd).isDirectory()) return err(m('err.notDirectory'));
-        if (msg.worktree) cwd = makeWorktree(cwd, name);
+        if (msg.worktree) worktree = createWorktree(cwd, `${slugify(name)}-${randomBytes(2).toString('hex')}`);
       } catch (e) {
         return err(m('err.cwdPrepare', { error: e.stderr?.toString() || e.message }));
       }
       const agent = {
-        id: randomUUID(), ...profile, cwd,
+        id: randomUUID(), ...profile, cwd: worktree?.path || cwd, ...(worktree && { worktree }),
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
         status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
       };
@@ -762,14 +796,48 @@ function handle(ws, msg) {
       if (rt) { rt.dismissed = true; rt.pty.kill(); }
       break;
     }
-    case 'fire': {
-      if (!a) return;
-      const rt = runtime.get(a.id);
-      if (rt) { rt.dismissed = true; rt.fired = true; rt.pty.kill(); }
-      agents.delete(a.id);
-      saveAgents();
-      broadcast({ type: 'agentRemoved', id: a.id });
-      log(null, '👋', m('log.fired', { name: a.name }));
+    case 'fire':
+      if (a) fireAgent(a, !!msg.cleanup);
+      break;
+    case 'mergePreview': {
+      // 병합 창: 커밋·바뀐 파일·커밋 안 된 변경·충돌 예측
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      try {
+        const target = String(msg.target || '').trim() || defaultTarget(a.worktree);
+        ws.send(JSON.stringify({ type: 'mergeInfo', id: a.id, requestId: msg.requestId, info: inspectWorktree(a.worktree, target) }));
+      } catch (e) { return err(m('mergeFail.git', { error: e.stderr?.toString() || e.message })); }
+      break;
+    }
+    case 'mergeWorktree': {
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      if (MERGE_BUSY.has(a.status)) return err(m('err.mergeBusy', { name: a.name }));
+      const target = String(msg.target || '').trim();
+      const { branch } = a.worktree;
+      const res = mergeWorktree(a.worktree, target, {
+        commitDirty: !!msg.commitDirty,
+        commitMessage: t('merge.commitMsg', { name: a.name }),
+        message: t('merge.mergeMsg', { branch, target, name: a.name }),
+      });
+      const reason = res.ok ? null : mergeFailMsg(res, a, target);
+      ws.send(JSON.stringify({ type: 'mergeResult', id: a.id, requestId: msg.requestId, result: { ...res, message: reason } }));
+      if (res.committed) log(a.id, '💾', m('log.wtCommitted', { name: a.name, commit: res.committed }));
+      if (!res.ok) { log(a.id, '⚠️', m('log.mergeFailed', { name: a.name, target, reason }), 'warn'); break; }
+      log(a.id, '🔀', m('log.merged', { name: a.name, branch, target, count: res.ahead, commit: res.commit }), 'success');
+      cue(a, 'app.confirm');
+      if (msg.fireAfter) fireAgent(a, true);
+      break;
+    }
+    case 'resolveConflicts': {
+      // 충돌 해결은 그 동료에게 의뢰로 맡긴다: 자기 브랜치에 대상 브랜치를 합치고 충돌을 풀어 커밋 → 다시 병합하면 깨끗하다
+      if (!a?.worktree) return err(m('err.noWorktree'));
+      const target = String(msg.target || '').trim();
+      if (!target) return err(m('mergeFail.targetMissing', { branch: a.worktree.branch, target }));
+      a.queue.push({ id: randomUUID(), text: t('merge.resolvePrompt', { target, branch: a.worktree.branch }) });
+      if (!saveAgents()) { a.queue.pop(); return err(m('err.saveFailed')); }
+      log(a.id, '📮', m('log.resolveOrdered', { name: a.name, target }));
+      if (!runtime.get(a.id)) summon(a);
+      pushAgent(a);
+      flushQueue(a);
       break;
     }
     case 'order': {
