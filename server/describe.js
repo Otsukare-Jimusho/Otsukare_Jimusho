@@ -1,7 +1,7 @@
 // hook 이벤트를 게임 로그 문장과 "공격 종류"로 바꾸는 매핑 계층.
 // 화면 연출은 여기서 나온 kind 값만 보고 결정한다 (도구가 늘어도 이 파일만 고치면 됨).
 // text·waitingMessage는 메시지 객체 m(키, 값)이고 화면이 현재 언어로 번역한다 (public/i18n.js의 tool.*, wait.*)
-import { m } from '../public/i18n.js';
+import { m, clip } from '../public/i18n.js';
 
 const short = (s, n = 60) => {
   if (s == null) return '';
@@ -32,9 +32,9 @@ function describe(toolName, input) {
     case 'Read':
       return { kind: 'read', icon: '📖', text: m('tool.read', { file: base(input.file_path) }), monster: 'investigation' };
     case 'Glob':
-      return { kind: 'search', icon: '🗺️', text: m('tool.glob', { pattern: short(input.pattern, 40) }), monster: 'investigation' };
+      return { kind: 'search', icon: '🗺️', text: m('tool.glob', { pattern: clip(input.pattern, 40) }), monster: 'investigation' };
     case 'Grep':
-      return { kind: 'search', icon: '🔎', text: m('tool.grep', { pattern: short(input.pattern, 40) }), monster: 'investigation' };
+      return { kind: 'search', icon: '🔎', text: m('tool.grep', { pattern: clip(input.pattern, 40) }), monster: 'investigation' };
     case 'Edit':
     case 'MultiEdit':
       return { kind: 'write', icon: '✏️', text: m('tool.edit', { file: base(input.file_path) }), monster: docOrCode(input.file_path) };
@@ -44,16 +44,16 @@ function describe(toolName, input) {
       return { kind: 'write', icon: '📓', text: m('tool.notebook'), monster: 'implementation' };
     case 'Bash':
       return {
-        kind: 'run', icon: '⚙️', text: m('tool.bash', { cmd: short(input.description || input.command, 50) }),
+        kind: 'run', icon: '⚙️', text: m('tool.bash', { cmd: clip(input.description || input.command, 50) }),
         monster: TEST_CMD.test(input.command || '') ? 'testing' : 'implementation',
       };
     case 'WebSearch':
-      return { kind: 'search', icon: '🌐', text: m('tool.webSearch', { query: short(input.query, 40) }), monster: 'investigation' };
+      return { kind: 'search', icon: '🌐', text: m('tool.webSearch', { query: clip(input.query, 40) }), monster: 'investigation' };
     case 'WebFetch':
-      return { kind: 'read', icon: '📡', text: m('tool.webFetch', { url: short(input.url, 40) }), monster: 'investigation' };
+      return { kind: 'read', icon: '📡', text: m('tool.webFetch', { url: clip(input.url, 40) }), monster: 'investigation' };
     case 'Task':
     case 'Agent':
-      return { kind: 'delegate', icon: '🧚', text: m('tool.delegate', { desc: short(input.description, 40) }) };
+      return { kind: 'delegate', icon: '🧚', text: m('tool.delegate', { desc: clip(input.description, 40) }) };
     case 'AskUserQuestion': {
       const q = Array.isArray(input.questions) ? input.questions[0]?.question : input.question;
       return { kind: 'ask', icon: '❓', text: m('tool.ask'), waitingKind: 'question', waitingMessage: q ? short(q, 200) : m('wait.answerQuestion') };
@@ -71,10 +71,11 @@ function describe(toolName, input) {
 }
 
 // 권한 대화상자에 띄울 구체적인 요청 내용 (예: "Bash: rm -rf build")
-export function permissionDetail(toolName, input = {}) {
+// n: 대상의 최대 길이 (로그 원문 보기용으로는 Infinity를 넘긴다)
+export function permissionDetail(toolName, input = {}, n = 120) {
   const target = input.command || input.file_path || input.notebook_path || input.url || input.pattern || input.query || input.description;
   const name = toolName?.startsWith('mcp__') ? toolName.split('__').slice(1).join('/') : toolName || 'tool';
-  return target ? `${name}: ${short(target, 120)}` : name;
+  return target ? `${name}: ${n === Infinity ? String(target).trim() : short(target, n)}` : name;
 }
 
 export { short };

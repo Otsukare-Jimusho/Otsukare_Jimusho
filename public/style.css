@@ -506,7 +506,8 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .subtask-list li.done { opacity: .6; text-decoration: line-through; }
 .queue-paused .hint { margin: 4px 0 0; }
 a { color: #c7d7bd; }
-.log-filter { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.log-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.log-filter { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
 .log li { grid-template-columns: auto auto minmax(0, 1fr); overflow-wrap: anywhere; }
 .new-logs { align-self: center; margin-top: 6px; }
 .party { flex-wrap: wrap; overflow-y: auto; align-content: flex-start; }
@@ -560,8 +561,9 @@ body { grid-template-columns: minmax(0, 1fr); }
 .log-modal-title { font-weight: 800; }
 .log-modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px 14px 12px; }
 .log-modal .log { font-size: 14px; gap: 6px; }
+.log-modal .log li > span:last-child { white-space: pre-wrap; } /* 원문의 줄바꿈을 살린다 */
 /* 팝업 공통 입력 스타일(.modal input/label)이 로그 필터 체크박스를 늘리지 않게 되돌린다 */
-.log-modal .log-filter { display: flex; font-size: 12px; margin-bottom: 8px; }
+.log-modal .log-filter { display: flex; font-size: 12px; }
 .log-modal .log-filter input { width: auto; margin: 0; padding: 0; }
 
 /* ── worktree 병합 팝업 ── */

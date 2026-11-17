@@ -130,6 +130,8 @@ const DICT = {
     'log.title': '💬 실시간 로그', 'log.expand': '⛶ 크게', 'log.expandLabel': '로그 크게 보기', 'log.expandTitle': '크게 보기',
     'log.filter': '선택한 동료만', 'log.aria': '활동 기록', 'log.new': '새 로그', 'log.newCount': '새 로그 {count}개 ↓',
     'log.modalHint': '새 기록이 실시간으로 추가돼요', 'common.close': '닫기 ✕',
+    'log.clear': '🧹 지우기', 'log.clearLabel': '로그 지우기',
+    'log.clearConfirm': '실시간 로그를 모두 지울까요?', 'log.clearAgentConfirm': '{name}의 로그를 지울까요?',
 
     // 영웅·몬스터 표시
     'hero.hpUnknown': '컨텍스트 측정 전', 'hero.hp': 'HP {hp}% (컨텍스트 {used}% 사용)',
@@ -209,6 +211,8 @@ const DICT = {
     'log.elicitationResult': '{name}: 외부 도구 입력 {result}',
     'elicit.accept': '제출', 'elicit.decline': '거절', 'elicit.cancel': '취소', 'elicit.done': '완료',
     'log.stalled': '{name}의 실행이 신호 없이 멈춰 있어 중단으로 정리했어요',
+    'log.commandNoTurn': '{name}: 명령 "{text}"은(는) 작업 없이 끝났어요. 결과는 터미널에서 확인해 주세요',
+    'log.notStarted': '{name}: 의뢰 "{text}"이(가) 시작되지 않아 대기로 돌렸어요. 터미널을 확인해 주세요',
     'log.compacted': '{name}: 기억 정리를 마쳤어요',
     'log.summoned': '{name}이(가) 소환수를 불렀어요{suffix}', 'log.summonDone': '{name}의 소환수가 임무를 마쳤어요{suffix}',
     'log.todoDone': '{name}: 할 일 완료 — {subject} ({done}/{total})',
@@ -230,6 +234,7 @@ const DICT = {
     'log.ordered': '{name}에게 과업을 의뢰했어요: "{text}"', 'log.orderedQueued': '{name}에게 과업을 의뢰했어요 (대기열): "{text}"',
     'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
     'pause.interrupted': '작업 중단',
+    'pause.notStarted': '의뢰가 시작되지 않음',
     'stopFail.rate_limit': '사용량 한도 초과', 'stopFail.overloaded': '서버 과부하', 'stopFail.authentication_failed': '인증 실패',
     'stopFail.oauth_org_not_allowed': '조직 접근 거부', 'stopFail.billing_error': '결제 오류', 'stopFail.invalid_request': '잘못된 요청',
     'stopFail.model_not_found': '모델을 찾을 수 없음', 'stopFail.server_error': '서버 오류',
@@ -400,6 +405,8 @@ const DICT = {
     'log.filter': 'Selected teammate only', 'log.aria': 'Activity log', 'log.new': 'New logs',
     'log.newCount': '{count} new {count, plural, one {log} other {logs}} ↓',
     'log.modalHint': 'New entries appear in real time', 'common.close': 'Close ✕',
+    'log.clear': '🧹 Clear', 'log.clearLabel': 'Clear the log',
+    'log.clearConfirm': 'Clear the entire live log?', 'log.clearAgentConfirm': "Clear {name}'s log entries?",
 
     'hero.hpUnknown': 'Context not measured yet', 'hero.hp': 'HP {hp}% ({used}% of context used)',
     'hero.title': '{name} ({cls}) — {status} · {hp}',
@@ -472,6 +479,8 @@ const DICT = {
     'log.elicitationResult': '{name}: external tool input {result}',
     'elicit.accept': 'submitted', 'elicit.decline': 'declined', 'elicit.cancel': 'cancelled', 'elicit.done': 'completed',
     'log.stalled': "{name}'s run stalled without a signal, so it was marked as interrupted",
+    'log.commandNoTurn': '{name}: the command "{text}" finished without starting a run. Check the terminal for its output',
+    'log.notStarted': '{name}: the quest "{text}" never started, so it was set back to idle. Please check the terminal',
     'log.compacted': '{name}: finished tidying up memory',
     'log.summoned': '{name} called a summon{suffix}', 'log.summonDone': "{name}'s summon finished its mission{suffix}",
     'log.todoDone': '{name}: to-do done — {subject} ({done}/{total})',
@@ -493,6 +502,7 @@ const DICT = {
     'log.ordered': 'Sent a quest to {name}: "{text}"', 'log.orderedQueued': 'Queued a quest for {name}: "{text}"',
     'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.queueResumed': "Resuming {name}'s queue",
     'pause.interrupted': 'work interrupted',
+    'pause.notStarted': 'the quest never started',
     'stopFail.rate_limit': 'usage limit reached', 'stopFail.overloaded': 'server overloaded', 'stopFail.authentication_failed': 'authentication failed',
     'stopFail.oauth_org_not_allowed': 'organization access denied', 'stopFail.billing_error': 'billing error', 'stopFail.invalid_request': 'invalid request',
     'stopFail.model_not_found': 'model not found', 'stopFail.server_error': 'server error',
@@ -559,22 +569,34 @@ export function setLang(l) {
 // 메시지 객체 만들기 (서버 → 화면)
 export const m = (k, p) => (p ? { k, p } : { k });
 export const isMsg = (v) => !!v && typeof v === 'object' && typeof v.k === 'string';
+// 줄인 글: 길면 { c: 줄인 글, f: 원문 } — 보통은 c를 보여 주고, 원문 보기(실시간 로그 크게 보기)에서는 f를 보여 준다
+export const CLIP_MAX = 4000; // 원문도 너무 길면 이만큼만 남긴다 (로그 300개가 메모리·전송에 부담되지 않게)
+export function clip(s, n = 60) {
+  if (s == null) return '';
+  const full = String(s).trim();
+  const c = full.replace(/\s+/g, ' ');
+  if (c.length <= n) return c;
+  return { c: c.slice(0, n - 1) + '…', f: full.length > CLIP_MAX ? full.slice(0, CLIP_MAX - 1) + '…' : full };
+}
+const isClip = (v) => !!v && typeof v === 'object' && typeof v.c === 'string' && typeof v.f === 'string';
 
 // '{count, plural, one {…} other {…}}' 형태의 간단한 복수형과 '{name}' 치환을 지원한다
-function format(str, params, lang) {
+function format(str, params, lang, full) {
   return str.replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key, one, other) => (Number(params[key]) === 1 ? one : other))
-    .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang) : all));
+    .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang, full) : all));
 }
 
-export function t(key, params = {}, lang = current) {
+// full: true면 clip()으로 줄인 값을 원문으로 보여 준다
+export function t(key, params = {}, lang = current, full = false) {
   const str = DICT[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
-  return str == null ? key : format(str, params || {}, lang);
+  return str == null ? key : format(str, params || {}, lang, full);
 }
 
-// 화면에 보일 값: 메시지 객체 → 번역, 그 밖의 값 → 문자열
-export function tx(v, lang = current) {
+// 화면에 보일 값: 메시지 객체 → 번역, 줄인 글 → 줄인 글(full이면 원문), 그 밖의 값 → 문자열
+export function tx(v, lang = current, full = false) {
   if (v == null) return '';
-  if (isMsg(v)) return t(v.k, v.p, lang);
+  if (isMsg(v)) return t(v.k, v.p, lang, full);
+  if (isClip(v)) return full ? v.f : v.c;
   return String(v);
 }
 
