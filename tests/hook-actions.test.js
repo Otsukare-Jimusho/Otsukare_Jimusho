@@ -7,6 +7,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { permissionDetail } from '../server/describe.js';
+import { tx } from '../public/i18n.js';
+
+// 서버는 화면 문장을 메시지 객체로 보낸다 → 한국어로 번역해서 비교한다
+const ko = (v) => tx(v, 'ko');
 
 const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,9 +81,9 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     a = await hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' } });
     assert.equal(a.status, 'waiting');
     assert.equal(a.waitingKind, 'permission');
-    assert.match(a.waitingMessage, /Bash: rm -rf build/);
+    assert.match(ko(a.waitingMessage), /Bash: rm -rf build/);
     a = await hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
-    assert.match(a.waitingMessage, /rm -rf build/);
+    assert.match(ko(a.waitingMessage), /rm -rf build/);
     a = await send({ type: 'approve' });
     assert.equal(a.status, 'working');
     a = await hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'late' });
@@ -100,7 +104,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     // ⑦ 외부 도구 입력 요청: 승인 버튼(Enter)은 무시, 결과가 오면 대기 해제
     a = await hook({ hook_event_name: 'Elicitation', mcp_server_name: 'my-mcp', message: '토큰을 입력해 주세요', mode: 'form' });
     assert.equal(a.waitingKind, 'elicitation');
-    assert.match(a.waitingMessage, /my-mcp: 토큰/);
+    assert.match(ko(a.waitingMessage), /my-mcp: 토큰/);
     ws.send(JSON.stringify({ type: 'approve', id }));
     await sleep(100);
     assert.equal(messages.filter((m) => m.type === 'agent' && m.agent.id === id).at(-1).agent.status, 'waiting');
@@ -129,7 +133,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     // 3순위: 기억 정리, 소환수, 할 일, 작업 위치
     a = await hook({ hook_event_name: 'PreCompact', trigger: 'auto' });
     assert.equal(a.compacting, true);
-    assert.match(a.action.text, /기억을 정리/);
+    assert.match(ko(a.action.text), /기억을 정리/);
     a = await hook({ hook_event_name: 'PostCompact', trigger: 'auto' });
     assert.equal(a.compacting, false);
     assert.deepEqual(a.context, { used: null, size: 200000 }, '정리 직후 사용률은 다시 잴 때까지 모름');
@@ -142,7 +146,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     const dupTo = messages.length;
     a = await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub-2', agent_type: 'Plan' });
     assert.deepEqual(a.subagents.map((x) => x.id), ['sub-1', 'sub-2'], '같은 소환수는 한 번만 센다');
-    assert.ok(!messages.slice(beforeStray).some((m) => (m.type === 'cue' && m.event === 'SubagentStop') || (m.type === 'log' && /임무를 마쳤어요/.test(m.entry.text))), '부른 적 없는 소환수의 퇴장 없음');
+    assert.ok(!messages.slice(beforeStray).some((m) => (m.type === 'cue' && m.event === 'SubagentStop') || (m.type === 'log' && /임무를 마쳤어요/.test(ko(m.entry.text)))), '부른 적 없는 소환수의 퇴장 없음');
     assert.equal(messages.slice(dupFrom, dupTo).filter((m) => m.type === 'cue' && m.event === 'SubagentStart').length, 0, '중복 시작은 등장 연출 없음');
     await hook({ hook_event_name: 'SubagentStop', agent_id: 'sub-2', agent_type: 'Plan' });
     a = await hook({ hook_event_name: 'SubagentStop', agent_id: 'sub-1', agent_type: 'Explore' });
@@ -196,7 +200,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     await wait((m) => m.type === 'orderAccepted' && m.requestId === 'r2');
     a = await hook({ hook_event_name: 'StopFailure', error: 'rate_limit' });
     assert.equal(a.status, 'idle');
-    assert.equal(a.queuePaused.reason, '사용량 한도 초과');
+    assert.equal(ko(a.queuePaused.reason), '사용량 한도 초과');
     // 대기열을 비우면 일시정지도 풀린다
     a = await send({ type: 'cancelQueued', queueId: a.queue[0].id });
     assert.equal(a.queuePaused, null);

@@ -36,6 +36,8 @@ packs/
 
 ### sprites
 
+> **다국어:** 화면에 보이는 값(`name`, 몬스터 `name`, 로고 `alt`, 배지·이펙트의 `text`)은 문자열이나 언어별 객체로 쓸 수 있습니다. 예: `"name": { "ko": "조사 슬라임", "en": "Investigation Slime" }`. 화면은 현재 언어 → `en` → `ko` 순서로 고르고, 문자열이면 언어와 상관없이 그대로 씁니다.
+
 ```json
 "fx.slash": { "src": "sprites/effects/slash.png", "size": [96, 96], "origin": [48, 48] },
 "fx.spark": { "src": "sprites/effects/spark_sheet.png", "frames": 6, "fps": 12, "loop": false }
@@ -83,7 +85,7 @@ packs/
 "investigation": { "sprite": "monster.investigation", "name": "조사 슬라임" }
 ```
 
-`name`은 몬스터 이름표와 툴팁에 쓰입니다. 팩에 없는 키는 `monsters`의 첫 항목으로 그립니다.
+`name`은 몬스터 이름표와 툴팁에 쓰입니다. 언어별 객체(`{ "ko": …, "en": … }`)로 줄 수 있습니다. 팩에 없는 키는 `monsters`의 첫 항목으로 그립니다.
 
 ### states (지속 표현)
 

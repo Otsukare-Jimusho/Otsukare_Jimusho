@@ -3,6 +3,8 @@
 // 터미널 상태줄에는 짧은 요약을 출력한다. 대시보드가 꺼져 있어도 빠르게 끝낸다.
 const agentId = process.env.JIMUSHO_AGENT_ID;
 const port = process.env.JIMUSHO_PORT;
+// 상태줄 문장은 서버가 넘겨 준 언어(JIMUSHO_LANG)를 따른다. 자주 실행되므로 사전 모듈 대신 두 문장만 둔다
+const en = process.env.JIMUSHO_LANG !== 'ko';
 
 let raw = '';
 process.stdin.setEncoding('utf8');
@@ -13,7 +15,7 @@ process.stdin.on('end', async () => {
   const cw = data.context_window || {};
   const used = typeof cw.used_percentage === 'number' ? cw.used_percentage : null;
   const model = data.model?.display_name;
-  process.stdout.write([model && `[${model}]`, used != null ? `컨텍스트 ${Math.round(used)}% 사용` : '컨텍스트 측정 전'].filter(Boolean).join(' ') + '\n');
+  process.stdout.write([model && `[${model}]`, used != null ? (en ? `Context ${Math.round(used)}% used` : `컨텍스트 ${Math.round(used)}% 사용`) : (en ? 'Context not measured yet' : '컨텍스트 측정 전')].filter(Boolean).join(' ') + '\n');
   if (agentId && port) {
     try {
       await fetch(`http://127.0.0.1:${port}/status`, {

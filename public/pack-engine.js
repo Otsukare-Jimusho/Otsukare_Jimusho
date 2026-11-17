@@ -5,12 +5,14 @@
 //   fx · strike · projectile · react · monster(spawn|despawn|swap) · pose(일회성 영웅 포즈)
 // 대상(at·target·from·to): hero · monster · summon(소환수가 나와 있을 때, 없으면 영웅 자리)
 
+import { t, loc } from './i18n.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const first = (obj) => obj[Object.keys(obj)[0]];
 
 export async function loadPack() {
   const res = await fetch('/pack/manifest.json', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`에셋 팩을 불러오지 못했어요 (${res.status})`);
+  if (!res.ok) throw new Error(t('toast.packLoad', { status: res.status }));
   return res.json();
 }
 
@@ -39,7 +41,7 @@ export function createEngine(pack, { scene, isQuiet }) {
     return `<img class="spr ${cls}" src="${s.url}" alt="" draggable="false">`;
   }
   // 스프라이트가 없으면 text로 대체, 둘 다 없으면 빈 문자열
-  const visualHTML = (spec, cls = '') => (spec?.sprite && sprites[spec.sprite] ? spriteHTML(spec.sprite, cls) : spec?.text ? esc(spec.text) : '');
+  const visualHTML = (spec, cls = '') => (spec?.sprite && sprites[spec.sprite] ? spriteHTML(spec.sprite, cls) : spec?.text ? esc(loc(spec.text)) : ''); // text는 문자열 또는 { ko, en }
 
   function preload() {
     for (const s of Object.values(sprites)) new Image().src = s.url;
@@ -83,7 +85,7 @@ export function createEngine(pack, { scene, isQuiet }) {
     const on = !!key && subs.length > 0;
     if (on) {
       el.dataset.count = subs.length > 1 ? `×${subs.length}` : '';
-      el.title = subs.map((x) => x.type || '소환수').join(', ');
+      el.title = subs.map((x) => x.type || t('summon.default')).join(', ');
     }
     if (on === el.classList.contains('on')) return;
     clearTimeout(lane.summonTimer);
@@ -226,7 +228,7 @@ export function createEngine(pack, { scene, isQuiet }) {
       return s ? `<img src="${s.url}" alt="${esc(alt)}" draggable="false">` : '';
     },
     monsterHTML: (key) => spriteHTML(monster(key).sprite),
-    monsterName: (key) => monster(key).name,
+    monsterName: (key) => loc(monster(key).name),
     scene: pack.scene || { size: [2, 1], grassTop: 40, houseRight: 0 },
   };
 }

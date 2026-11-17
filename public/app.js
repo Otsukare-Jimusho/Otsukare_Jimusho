@@ -1,20 +1,19 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
+import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmtTime = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const fmtTime = (ms) => new Date(ms).toLocaleTimeString(LOCALES[getLang()], { hour: '2-digit', minute: '2-digit', hour12: false });
   const fmtDur = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-  const STATUS = {
-    offline: { label: '퇴근', color: '#6b7280' },
-    booting: { label: '출근 중', color: '#93c5fd' },
-    idle: { label: '대기', color: '#34d399' },
-    working: { label: '작업 중', color: '#8ba8a0' },
-    waiting: { label: '확인 필요', color: '#fbbf24' },
-  };
+  // 상태 이름은 현재 언어로 읽는다 (label은 getter)
+  const STATUS = Object.fromEntries(Object.entries({
+    offline: '#6b7280', booting: '#93c5fd', idle: '#34d399', working: '#8ba8a0', waiting: '#fbbf24',
+  }).map(([k, color]) => [k, { color, get label() { return t(`status.${k}`); } }]));
+  const clsLabel = (k) => (hasKey(`class.${k}`) ? t(`class.${k}`) : tx(state.classes[k]?.label ?? k));
   // 그림·연출은 모두 활성 에셋 팩(public/pack-engine.js)이 정한다. 몬스터 = 지금 처리 중인 하위 작업(서버 describe.js의 계약 키)
   let engine = null;
   const portraitImg = (cls, alt = '') => engine?.portraitHTML(cls, alt) || '';
@@ -23,15 +22,17 @@ import { loadPack, createEngine } from './pack-engine.js';
   function readLocal(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
   }
+  // 언어: 저장한 선택 → 브라우저 언어 → 영어
+  setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
   const state = { classes: {}, agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
-    orderView: 'order', panel: 'order', logAgent: false, unread: 0,
+    orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
   function persistDrafts() {
     try {
       localStorage.setItem('jimusho.drafts', JSON.stringify(state.drafts));
       localStorage.setItem('jimusho.pending', JSON.stringify(state.pending));
-    } catch { $('#order-feedback').textContent = '이 브라우저에서는 초안을 저장할 수 없어요. 창을 닫기 전에 복사해 주세요.'; }
+    } catch { $('#order-feedback').textContent = t('order.draftUnsaved'); }
   }
   const setHTML = (el, html) => { if (el.renderedHTML !== html) { el.innerHTML = html; el.renderedHTML = html; } };
   const lanes = new Map(); // id -> { hero, monster, action, refs, pos, timers } (pack-engine이 연출에 사용)
@@ -40,28 +41,29 @@ import { loadPack, createEngine } from './pack-engine.js';
   // ───────── 연결 ─────────
   function connect() {
     ws = new WebSocket(`ws://${location.host}`);
-    ws.onopen = () => setConn('동기화 중…', '');
-    ws.onclose = () => { setConn('연결 끊김 — 재시도 중…', 'bad'); setTimeout(connect, 1500); };
+    ws.onopen = () => setConn('conn.syncing', '');
+    ws.onclose = () => { setConn('conn.lost', 'bad'); setTimeout(connect, 1500); };
     ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   }
   const send = (msg) => {
     if (!state.connected || ws?.readyState !== 1) {
-      if (!['resize', 'attach', 'ptyInput'].includes(msg.type)) toast('연결을 기다려 주세요. 작성한 의뢰는 보관되어 있어요.');
+      if (!['resize', 'attach', 'ptyInput', 'setLang'].includes(msg.type)) toast(t('toast.waitConn'));
       return false;
     }
     try { ws.send(JSON.stringify(msg)); return true; }
-    catch { setConn('연결 끊김 — 재시도 중…', 'bad'); return false; }
+    catch { setConn('conn.lost', 'bad'); return false; }
   };
-  function setConn(text, cls) {
+  function setConn(key, cls) {
     state.connected = cls === 'ok';
-    const el = $('#conn'); el.textContent = text; el.className = `conn ${cls}`;
+    state.conn = { key, cls };
+    const el = $('#conn'); el.textContent = t(key); el.className = `conn ${cls}`;
     renderConnection();
   }
   function renderConnection() {
     document.querySelectorAll('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
     const pending = state.pending[state.selected];
     const order = document.querySelector('[data-act=order]');
-    if (order) { order.disabled = !state.connected || !!pending; order.textContent = pending ? '접수 확인 중…' : '＋ 과업 의뢰'; }
+    if (order) { order.disabled = !state.connected || !!pending; order.textContent = t(pending ? 'order.pending' : 'order.submit'); }
     const retry = document.querySelector('[data-act=retryOrder]');
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
   }
@@ -69,7 +71,8 @@ import { loadPack, createEngine } from './pack-engine.js';
   function onMessage(m) {
     switch (m.type) {
       case 'snapshot':
-        setConn('연결됨', 'ok');
+        setConn('conn.ok', 'ok');
+        send({ type: 'setLang', lang: getLang() }); // 서버도 이 언어로 에이전트 직업 지시·상태줄을 만든다
         state.classes = m.classes;
         state.defaultCwd = m.defaultCwd;
         state.doneTasks = m.doneTasks;
@@ -120,7 +123,7 @@ import { loadPack, createEngine } from './pack-engine.js';
         }
         delete state.pending[m.id];
         persistDrafts();
-        $('#order-feedback').textContent = '과업을 접수했어요. 진행 중이면 대기열에 보관됩니다.';
+        $('#order-feedback').textContent = t('order.accepted');
         renderConnection();
         break;
       }
@@ -128,7 +131,7 @@ import { loadPack, createEngine } from './pack-engine.js';
         if (m.requestId) for (const [id, pending] of Object.entries(state.pending)) {
           if (pending.requestId === m.requestId) delete state.pending[id];
         }
-        persistDrafts(); renderConnection(); toast(m.message); break;
+        persistDrafts(); renderConnection(); toast(tx(m.message)); break;
     }
   }
 
@@ -163,16 +166,15 @@ import { loadPack, createEngine } from './pack-engine.js';
     const list = [...state.agents.values()];
     $('#party-count').textContent = `(${list.length})`;
     $('#party').innerHTML = list.map((a) => {
-      const c = state.classes[a.cls] || {};
       const st = STATUS[a.status];
       return `<button type="button" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="card ${a.id === state.selected ? 'selected' : ''} ${a.status === 'offline' ? 'off' : ''}" data-id="${a.id}">
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
-        <div class="portrait">${portraitImg(a.cls, c.label)}</div>
+        <div class="portrait">${portraitImg(a.cls, clsLabel(a.cls))}</div>
         <div class="name">${esc(a.name)}</div>
-        <div class="sub">${esc(c.label)}</div>
-        <div class="sub status-label">${st.label}${a.queue.length ? ` · 대기 ${a.queue.length}` : ''}</div>
+        <div class="sub">${esc(clsLabel(a.cls))}</div>
+        <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
       </button>`;
-    }).join('') + `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>에이전트 고용</span></button>`;
+    }).join('') + `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`;
   }
 
   // ───────── 장면 배치 ─────────
@@ -313,7 +315,6 @@ import { loadPack, createEngine } from './pack-engine.js';
 
   function updateLane(lane, a) {
     const { refs, hero, monster, action, pos } = lane;
-    const c = state.classes[a.cls] || {};
     const st = STATUS[a.status];
     place(hero, pos.hx, pos.hy);
     place(monster, pos.mx, pos.my);
@@ -341,9 +342,9 @@ import { loadPack, createEngine } from './pack-engine.js';
     refs.bar.style.width = `${hp}%`;
     refs.bar.style.background = hp > 50 ? '#4ade80' : hp > 20 ? '#facc15' : '#ef4444';
     refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
-    const hpText = used == null ? '컨텍스트 측정 전' : `HP ${hp}% (컨텍스트 ${used}% 사용)`;
+    const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
-    hero.title = `${a.name} (${c.label}) — ${st.label} · ${hpText}`;
+    hero.title = t('hero.title', { name: a.name, cls: clsLabel(a.cls), status: st.label, hp: hpText });
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -359,12 +360,12 @@ import { loadPack, createEngine } from './pack-engine.js';
       }
       const monName = engine?.monsterName(key) || '';
       refs.mArt.setAttribute('aria-label', monName);
-      monster.title = a.currentTask?.text ? `${monName} — 과업: ${a.currentTask.text}` : monName;
+      monster.title = a.currentTask?.text ? t('mon.task', { monster: monName, text: a.currentTask.text }) : monName;
       // 남은 작업량을 알 수 없으므로 가상의 체력/진행률은 표시하지 않는다.
-      refs.mPlate.textContent = `${monName} · ${a.status === 'waiting' ? '확인 대기' : '진행 중'}`;
-      action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${a.waitingMessage || '확인이 필요해요'}` : a.action?.text || '';
+      refs.mPlate.textContent = `${monName} · ${t(a.status === 'waiting' ? 'mon.waiting' : 'mon.fighting')}`;
+      action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${tx(a.waitingMessage) || t('mon.needsCheck')}` : tx(a.action?.text);
     } else {
-      action.textContent = a.status === 'booting' ? '출근 준비 중…' : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} 대기열 ${a.queue.length}건${a.queuePaused ? ' · 일시정지' : ''}` : '';
+      action.textContent = a.status === 'booting' ? t('lane.booting') : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}` : '';
     }
   }
 
@@ -372,10 +373,10 @@ import { loadPack, createEngine } from './pack-engine.js';
     const a = state.agents.get(state.selected);
     const title = $('#quest-title');
     if (a?.currentTask) {
-      title.textContent = `📋 과업: ${a.currentTask.text}`;
+      title.textContent = t('quest.current', { text: a.currentTask.text });
       title.title = a.currentTask.text;
     } else {
-      title.textContent = a ? `📋 ${a.name} — 진행 중인 과업 없음` : '📋 과업을 선택하거나 의뢰해 보세요';
+      title.textContent = a ? t('quest.none', { name: a.name }) : t('quest.pick');
       title.title = '';
     }
     updateTimers();
@@ -385,18 +386,18 @@ import { loadPack, createEngine } from './pack-engine.js';
     const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
     $('#recept-bubble').classList.toggle('hidden', waiting.length === 0);
     $('#guild-msg').textContent = waiting.length
-      ? `${waiting.map((a) => a.name).join(', ')}이(가) 확인을 기다리고 있어요!`
-      : !state.agents.size ? '어서 오세요! 동료를 고용해 보세요.'
-      : [...state.agents.values()].some((a) => a.status === 'working') ? '모두 열심히 일하는 중이에요.'
-      : [...state.agents.values()].every((a) => a.status === 'offline') ? '모두 퇴근했어요. 과업을 의뢰하면 자동으로 출근해요.'
-      : '동료들이 다음 과업을 기다리고 있어요.';
+      ? t('guild.waiting', { names: waiting.map((a) => a.name).join(', '), count: waiting.length })
+      : !state.agents.size ? t('guild.welcome')
+      : [...state.agents.values()].some((a) => a.status === 'working') ? t('guild.working')
+      : [...state.agents.values()].every((a) => a.status === 'offline') ? t('guild.allOff')
+      : t('guild.idle');
   }
 
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.cls)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(a.action?.text || (a.status === 'waiting' ? '요청 내용을 확인해 주세요' : '새 의뢰를 기다리고 있어요'))}</span>`
-      : '<strong>첫 동료를 고용해 보세요</strong><span>동료 선택 → 과업 의뢰 → 결과 확인</span>';
+      ? `${thumbHTML(a.cls)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault'))}</span>`
+      : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
   function applyView() {
@@ -406,7 +407,7 @@ import { loadPack, createEngine } from './pack-engine.js';
     document.querySelectorAll('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.orderView === state.orderView));
     document.body.classList.toggle('quiet-motion', state.quiet);
     $('#btn-motion').setAttribute('aria-pressed', state.quiet);
-    $('#btn-motion').textContent = state.quiet ? '연출 최소' : '연출 기본';
+    $('#btn-motion').textContent = t(state.quiet ? 'top.motionQuiet' : 'top.motionNormal');
   }
 
   function renderOrder() {
@@ -414,42 +415,47 @@ import { loadPack, createEngine } from './pack-engine.js';
     const a = state.agents.get(state.selected);
     $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
     if (!a) {
-      body.innerHTML = '<p class="hint">동료를 고용하고 첫 과업을 맡겨 보세요.</p><button class="btn primary" id="btn-hire-first" data-online>＋ 첫 동료 고용</button>';
-      body.dataset.for = ''; $('#results-body').innerHTML = '<p class="hint">실행이 끝나면 결과가 여기에 모여요.</p>'; return;
+      body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;
+      body.dataset.for = ''; $('#results-body').innerHTML = `<p class="hint">${esc(t('result.emptyNoAgent'))}</p>`; return;
     }
     if (body.dataset.for !== a.id) {
       body.dataset.for = a.id;
       body.innerHTML = `
         <div data-slot="permission"></div>
-        <label class="input-label" for="order-text">${esc(a.name)}에게 맡길 일</label>
-        <textarea id="order-text" rows="3" maxlength="20000" placeholder="목표와 원하는 결과물을 적어 주세요. 예: README를 읽고 실행 방법을 정리해 줘."></textarea>
+        <label class="input-label" for="order-text">${esc(t('order.label', { name: a.name }))}</label>
+        <textarea id="order-text" rows="3" maxlength="20000" placeholder="${esc(t('order.placeholder'))}"></textarea>
         <div class="row order-actions">
-          <button class="btn primary" data-act="order" data-online>＋ 과업 의뢰</button>
-          <button class="btn small" data-act="retryOrder" data-online hidden>접수 다시 확인</button>
-          <button class="btn" data-act="terminal" data-online>터미널</button>
+          <button class="btn primary" data-act="order" data-online>${esc(t('order.submit'))}</button>
+          <button class="btn small" data-act="retryOrder" data-online hidden>${esc(t('order.retry'))}</button>
+          <button class="btn" data-act="terminal" data-online>${esc(t('order.terminal'))}</button>
           <span class="agent-controls" data-slot="controls"></span>
         </div>
-        <p class="hint input-help">⌘/Ctrl+Enter로 의뢰 · 초안 자동 저장</p>
+        <p class="hint input-help">${esc(t('order.help'))}</p>
         <div data-slot="detail"></div>`;
       $('#order-text').value = state.drafts[a.id] || '';
     }
     const permission = body.querySelector('[data-slot=permission]');
+    const T = (key, params) => esc(t(key, params));
+    const request = (aria, title, message, hint, buttons) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
     setHTML(permission, a.status === 'waiting' && a.waitingKind === 'elicitation'
-      ? `<section class="task waiting" aria-label="입력 요청"><strong>📝 외부 도구가 입력을 요청했어요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">입력은 터미널에서 해 주세요. 취소하면 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 입력하기</button><button class="btn small" data-act="deny" data-online>취소</button></div></section>`
+      ? request('req.elicitAria', 'req.elicitTitle', 'req.checkTerminal', 'req.elicitHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.elicitOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.cancel')}</button>`)
       : a.status === 'waiting' && a.waitingKind === 'question'
-      ? `<section class="task waiting" aria-label="질문"><strong>❓ 질문에 답해 주세요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 질문을 확인해 주세요.')}</p><p class="hint">선택지는 터미널에서 골라 주세요. 거절하면 질문을 건너뛰도록 Esc를 전달합니다.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>터미널에서 답하기</button><button class="btn small" data-act="deny" data-online>건너뛰기</button></div></section>`
-      : a.status === 'waiting' ? `<section class="task waiting" aria-label="확인 요청"><strong>확인이 필요해요</strong><p class="request-message">${esc(a.waitingMessage || '터미널에서 요청 내용을 확인해 주세요.')}</p><p class="hint">승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.</p><div class="row"><button class="btn primary" data-act="terminal" data-online>요청 자세히 보기</button><button class="btn small" data-act="approve" data-online>승인</button><button class="btn small" data-act="deny" data-online>거절</button></div></section>` : '');
-    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? '<button class="btn warn" data-act="interrupt" data-online>작업 중단</button>' : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${a.status === 'offline' ? '출근' : '퇴근'}</button><button class="btn danger" data-act="fire" data-online>동료 해고</button>`);
+      ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)
+      : a.status === 'waiting' ? request('req.permAria', 'req.permTitle', 'req.checkTerminal', 'req.permHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.permOpen')}</button><button class="btn small" data-act="approve" data-online>${T('req.approve')}</button><button class="btn small" data-act="deny" data-online>${T('req.deny')}</button>`) : '');
+    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
     const subtasks = a.currentTask?.subtasks || [];
-    const doneSubtasks = subtasks.filter((t) => t.done).length;
-    const taskMeta = a.currentTask ? [`도구 ${a.currentTask.tools}회`, subtasks.length && `할 일 ${doneSubtasks}/${subtasks.length}`, a.subagents?.length && `🧚 소환수 ${a.subagents.length}`].filter(Boolean).join(' · ') : '';
-    let html = a.currentTask ? `<div class="section-label">진행 중 · ${esc(a.action?.text || '작업 중')}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((t) => `<li class="${t.done ? 'done' : ''}">${t.done ? '✅' : '▫️'} ${esc(t.subject || '할 일')}</li>`).join('')}</ul>` : ''}</div>` : '';
-    if (!a.currentTask && a.subagents?.length) html += `<p class="hint">🧚 소환수 ${a.subagents.length}명이 아직 임무 중이에요.</p>`;
-    if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>⏸️ 대기열 일시정지</strong><button class="btn primary small" data-act="resumeQueue" data-online>재개</button></div><p class="hint">${esc(a.queuePaused.reason)} 뒤로 다음 과업을 보내지 않았어요. 터미널에서 상태를 확인한 뒤 재개해 주세요.</p></div>`;
-    if (a.queue.length) html += '<div class="section-label">대기열</div>' + a.queue.map((q) => `<div class="task"><div class="t-head"><span>접수됨 · 대기 중</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>취소</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
+    const doneSubtasks = subtasks.filter((s) => s.done).length;
+    const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
+    let html = a.currentTask ? `<div class="section-label">${T('task.running', { text: tx(a.action?.text) || t('task.workingDefault') })}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((s) => `<li class="${s.done ? 'done' : ''}">${s.done ? '✅' : '▫️'} ${esc(s.subject || t('task.todoDefault'))}</li>`).join('')}</ul>` : ''}</div>` : '';
+    if (!a.currentTask && a.subagents?.length) html += `<p class="hint">${T('task.summonsLeft', { count: a.subagents.length })}</p>`;
+    if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>${T('queue.paused')}</strong><button class="btn primary small" data-act="resumeQueue" data-online>${T('queue.resume')}</button></div><p class="hint">${T('queue.pausedHint', { reason: a.queuePaused.reason })}</p></div>`;
+    if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
-    const tasks = state.doneTasks.filter((t) => t.agentId === a.id);
-    const resultHTML = tasks.length ? tasks.map((t) => `<article class="task result-card ${t.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${({ review: '결과 확인 필요', done: '완료 확인됨', interrupted: '중단됨', replaced: '다른 지시로 전환됨', failed: '실행 실패' })[t.result] || '실행 종료'}</strong><span>${fmtTime(t.endedAt)} · ${fmtDur(t.endedAt - t.startedAt)}</span></div><p class="task-text">${esc(t.text)}</p><details><summary>결과 요약과 파일</summary><p class="result-summary">${esc(t.summary || '에이전트가 결과 요약을 전달하지 않았어요. 터미널에서 실행 결과를 확인해 주세요.')}</p>${(t.files || []).length ? '<p class="hint">편집한 파일 · 링크는 현재 파일을 다운로드합니다.</p><ul class="artifact-list">' + t.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(t.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : '<p class="hint">기록된 편집 파일이 없어요. 명령으로 생성한 파일은 작업 폴더에서 확인해 주세요.</p>'}</details><div class="row">${t.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${t.id}" data-online>결과 확인 · 의뢰 완료 (+5 경험치)</button>` : ''}<button class="btn small" data-act="terminal" data-online>터미널 보기</button></div></article>`).join('') : '<p class="hint">실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.</p>';
+    const tasks = state.doneTasks.filter((d) => d.agentId === a.id);
+    const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
+    // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
+    const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n') || t('result.noSummary');
+    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details><summary>${T('result.details')}</summary><p class="result-summary">${esc(summaryOf(d))}</p>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
   }
@@ -457,17 +463,17 @@ import { loadPack, createEngine } from './pack-engine.js';
   function updateTimers() {
     for (const el of document.querySelectorAll('[data-since]')) el.textContent = `⏱ ${fmtDur(Date.now() - Number(el.dataset.since))}`;
     const a = state.agents.get(state.selected);
-    $('#quest-meta').textContent = a?.currentTask ? `⚔️ 도구 ${a.currentTask.tools}회 · ⏱ ${fmtDur(Date.now() - a.currentTask.startedAt)}` : '';
+    $('#quest-meta').textContent = a?.currentTask ? t('quest.meta', { tools: a.currentTask.tools, time: fmtDur(Date.now() - a.currentTask.startedAt) }) : '';
   }
   setInterval(updateTimers, 1000);
 
   function updateLogButton() {
     $('#new-logs').hidden = !state.unread;
-    $('#new-logs').textContent = `새 로그 ${state.unread}개 ↓`;
+    $('#new-logs').textContent = t('log.newCount', { count: state.unread });
   }
   function appendLog(e) {
     const li = document.createElement('li');
-    li.innerHTML = `<time>[${fmtTime(e.t)}]</time><span>${esc(e.icon)}</span><span class="${esc(e.level)}">${esc(e.text)}</span>`;
+    li.innerHTML = `<time>[${fmtTime(e.t)}]</time><span>${esc(e.icon)}</span><span class="${esc(e.level)}">${esc(tx(e.text))}</span>`;
     $('#log').appendChild(li);
   }
   function renderLogs() {
@@ -528,7 +534,7 @@ import { loadPack, createEngine } from './pack-engine.js';
       case 'confirmTask': return send({ type: 'confirmTask', id, taskId: btn.dataset.taskId });
       case 'terminal': return openTerminal(id);
       case 'fire':
-        if (confirm(`${a.name}을(를) 해고할까요? 실행 중인 세션도 종료됩니다.`)) send({ type: 'fire', id });
+        if (confirm(t('ctl.fireConfirm', { name: a.name }))) send({ type: 'fire', id });
         return;
       case 'cancelQueued': return send({ type: 'cancelQueued', id, queueId: btn.dataset.qid });
       default: return send({ type: btn.dataset.act, id });
@@ -538,7 +544,7 @@ import { loadPack, createEngine } from './pack-engine.js';
   document.addEventListener('input', (e) => {
     if (e.target.id === 'order-text' && state.selected) {
       state.drafts[state.selected] = e.target.value; persistDrafts();
-      $('#order-feedback').textContent = '초안을 저장했어요.';
+      $('#order-feedback').textContent = t('order.draftSaved');
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -552,14 +558,14 @@ import { loadPack, createEngine } from './pack-engine.js';
     const text = ta?.value.trim(), id = state.selected;
     if (!text || !id || state.pending[id]) return;
     state.drafts[id] = ta.value;
-    if (!state.connected) { persistDrafts(); toast('연결이 끊겨 있어요. 초안을 보관했어요.'); return; }
+    if (!state.connected) { persistDrafts(); toast(t('toast.offlineDraft')); return; }
     // 확인 응답 전에는 내용을 지우지 않는다. 재연결 시 동일 ID로 재전송한다.
     const pending = { requestId: crypto.randomUUID(), text, createdAt: Date.now() };
     state.drafts[id] = text;
     state.pending[id] = pending;
     persistDrafts();
     send({ type: 'order', id, ...pending });
-    $('#order-feedback').textContent = '서버의 접수 확인을 기다리고 있어요. 초안은 보관 중입니다.';
+    $('#order-feedback').textContent = t('order.waitingAck');
     renderConnection();
   }
 
@@ -581,6 +587,32 @@ import { loadPack, createEngine } from './pack-engine.js';
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
   };
+  // 언어 전환: 고정 문구(data-i18n)를 다시 채우고 화면을 모두 다시 그린다. 서버 메시지는 키로 받아 두었으므로 기존 로그도 바뀐다
+  function applyStatic() {
+    document.documentElement.lang = getLang();
+    document.title = t('app.title');
+    for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+    for (const [key, attr] of [['i18nPlaceholder', 'placeholder'], ['i18nAria', 'aria-label'], ['i18nTitle', 'title']]) {
+      for (const el of document.querySelectorAll(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) el.setAttribute(attr, t(el.dataset[key]));
+    }
+    $('#btn-lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
+    $('#conn').textContent = t(state.conn.key);
+    const logo = $('#logo-img');
+    logo.alt = loc(engine?.pack.ui?.logo?.alt) || t('app.logoAlt');
+    const a = state.agents.get(term.id);
+    if (a) $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(t('term.titleOf', { name: a.name }))}`;
+    else $('#term-title').textContent = t('term.title');
+  }
+  $('#btn-lang').onclick = () => {
+    setLang(getLang() === 'ko' ? 'en' : 'ko');
+    try { localStorage.setItem('jimusho.lang', JSON.stringify(getLang())); } catch {}
+    send({ type: 'setLang', lang: getLang() });
+    applyStatic();
+    $('#order-body').dataset.for = ''; // 의뢰 입력란도 새 언어로 다시 만든다 (초안은 state.drafts에서 복원)
+    renderAll();
+    renderLogs();
+    if ($('#hire-dialog').open) openHire();
+  };
   $('#new-logs').onclick = () => { $('#log').scrollTop = $('#log').scrollHeight; state.unread = 0; updateLogButton(); };
   $('#log').addEventListener('scroll', () => { if ($('#log').scrollHeight - $('#log').scrollTop - $('#log').clientHeight < 32) { state.unread = 0; updateLogButton(); } });
   $('#log-filter').onchange = (e) => { state.logAgent = e.target.checked; renderLogs(); };
@@ -588,12 +620,12 @@ import { loadPack, createEngine } from './pack-engine.js';
   // 고용 모달
   let pickedClass = 'researcher';
   function openHire() {
-    if (!state.connected) { toast('연결 후 동료를 고용할 수 있어요.'); return; }
+    if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
     const picker = $('#class-picker');
-    picker.innerHTML = Object.entries(state.classes).map(([k, c]) =>
-      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(c.label)}</button>`).join('');
+    picker.innerHTML = Object.keys(state.classes).map((k) =>
+      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(clsLabel(k))}</button>`).join('');
     $('#hire-cwd').value = $('#hire-cwd').value || state.defaultCwd;
-    $('#hire-dialog').showModal();
+    if (!$('#hire-dialog').open) $('#hire-dialog').showModal();
   }
   $('#class-picker').addEventListener('click', (e) => {
     const opt = e.target.closest('.class-opt');
@@ -603,7 +635,7 @@ import { loadPack, createEngine } from './pack-engine.js';
   });
   $('#hire-cancel').onclick = () => $('#hire-dialog').close();
   $('#hire-form').addEventListener('submit', (e) => {
-    if (!state.connected) { e.preventDefault(); toast('연결을 기다려 주세요. 입력은 유지했어요.'); return; }
+    if (!state.connected) { e.preventDefault(); toast(t('toast.waitConnInput')); return; }
     const f = new FormData(e.target);
     send({ type: 'hire', name: f.get('name'), cls: pickedClass, role: f.get('role'), cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
     e.target.reset();
@@ -636,8 +668,8 @@ import { loadPack, createEngine } from './pack-engine.js';
   function openTerminal(id) {
     const a = state.agents.get(id);
     if (!a) return;
-    if (a.status === 'offline') return toast(`${a.name}은(는) 퇴근 상태예요. 먼저 출근시켜 주세요.`);
-    $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(a.name)}의 터미널`;
+    if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
+    $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(t('term.titleOf', { name: a.name }))}`;
     $('#term-dialog').showModal();
     ensureXterm();
     term.id = id;
@@ -654,6 +686,7 @@ import { loadPack, createEngine } from './pack-engine.js';
   // Esc는 Claude Code에서 '중단' 키라서, 모달이 닫히지 않고 터미널로 전달되게 한다
   $('#term-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
+  applyStatic();
   applyView();
   renderConnection();
   // 에셋 팩을 먼저 불러온 뒤 연결한다 (그림·연출·장면 비율이 모두 팩에 있음)
@@ -664,7 +697,7 @@ import { loadPack, createEngine } from './pack-engine.js';
     engine = createEngine(pack, { scene: $('#scene'), isQuiet: () => state.quiet });
     engine.preload();
     const logo = $('#logo-img');
-    if (pack.ui?.logo?.url) { logo.src = pack.ui.logo.url; logo.alt = pack.ui.logo.alt; logo.hidden = false; }
+    if (pack.ui?.logo?.url) { logo.src = pack.ui.logo.url; logo.alt = loc(pack.ui.logo.alt) || t('app.logoAlt'); logo.hidden = false; }
     layoutScene();
     connect();
   });

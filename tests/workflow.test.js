@@ -135,7 +135,7 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
         await rename(tasksFile, tasksFile + '.backup'); await mkdir(tasksFile);
         const failedAt = client.messages.length;
         client.send({ type: 'confirmTask', id, taskId: review.id });
-        await client.wait((m) => m.type === 'error' && m.message.includes('완료 기록'), failedAt);
+        await client.wait((m) => m.type === 'error' && m.message?.k === 'err.doneSave', failedAt);
         assert.equal(JSON.parse(await readFile(agentsFile))[0].xp, 5);
         await rmdir(tasksFile); await rename(tasksFile + '.backup', tasksFile);
       }

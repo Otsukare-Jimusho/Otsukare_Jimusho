@@ -3,77 +3,79 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>오츠카레 사무소</title>
+  <title>Otsukare Jimusho</title>
   <link rel="stylesheet" href="/vendor/xterm.css" />
   <link rel="stylesheet" href="/style.css" />
   <!-- 활성 에셋 팩의 UI 스킨 (버튼·패널·상단 바·배경 이미지와 9-slice 수치) -->
   <link rel="stylesheet" href="/pack/skin.css" />
 </head>
+<!-- 화면 문구는 public/i18n.js 사전의 키로 넣는다: data-i18n(글자), data-i18n-placeholder·-aria(aria-label)·-title(속성) -->
 <body>
   <!-- 페이지 전체 배경 장면: 배경 에셋 + 에이전트/몬스터 유닛 (좌표는 이미지 기준 %) -->
   <div class="scene-clip" id="scene-clip">
     <div class="scene" id="scene">
-      <button class="guild-spot" id="guild-spot" aria-label="AI 에이전트 길드에서 에이전트 고용"></button>
-      <div class="hire-hint">🤝 클릭해서 동료 고용</div>
+      <button class="guild-spot" id="guild-spot" data-i18n-aria="scene.guildSpot"></button>
+      <div class="hire-hint" data-i18n="scene.hireHint"></div>
       <div class="recept-bubble hidden" id="recept-bubble">❗</div>
     </div>
   </div>
   <header class="topbar">
-    <h1 class="logo"><img id="logo-img" alt="오츠카레 사무소 (Otukare! Jimusho)" draggable="false" hidden></h1>
-    <div class="conn" id="conn" role="status">연결 중…</div>
+    <h1 class="logo"><img id="logo-img" alt="" draggable="false" hidden></h1>
+    <div class="conn" id="conn" role="status"></div>
     <div class="stats">
-      <div class="stat"><span>⚔️</span><b id="stat-active">0</b><small>/<span id="stat-total">0</span> 작업 중</small></div>
-      <button class="stat" id="btn-waiting" disabled><span>!</span><b id="waiting-count">0</b><small>확인 필요</small></button>
-      <button class="stat" id="btn-reviews" disabled><span>▤</span><b id="review-count">0</b><small>결과 검토</small></button>
-      <div class="stat"><span>🏆</span><b id="stat-done">0</b><small>완료</small></div>
+      <div class="stat"><span>⚔️</span><b id="stat-active">0</b><small>/<span id="stat-total">0</span> <span data-i18n="top.active"></span></small></div>
+      <button class="stat" id="btn-waiting" disabled><span>!</span><b id="waiting-count">0</b><small data-i18n="top.waiting"></small></button>
+      <button class="stat" id="btn-reviews" disabled><span>▤</span><b id="review-count">0</b><small data-i18n="top.reviews"></small></button>
+      <div class="stat"><span>🏆</span><b id="stat-done">0</b><small data-i18n="top.done"></small></div>
     </div>
-    <button class="btn small motion-button" id="btn-motion" aria-pressed="false">연출 기본</button>
+    <button class="btn small lang-button" id="btn-lang" data-i18n-title="top.langSwitch" data-i18n-aria="top.langSwitch"></button>
+    <button class="btn small motion-button" id="btn-motion" aria-pressed="false"></button>
   </header>
 
   <main class="main">
     <section class="stage">
       <div class="stage-head frame">
-        <div class="quest-title" id="quest-title">📋 과업을 선택하거나 의뢰해 보세요</div>
+        <div class="quest-title" id="quest-title"></div>
         <div class="quest-meta" id="quest-meta"></div>
-        <button class="btn small primary" id="btn-hire-2" data-online>＋ 에이전트 고용</button>
+        <button class="btn small primary" id="btn-hire-2" data-online data-i18n="quest.hire"></button>
       </div>
       <div class="field-zone" id="field-zone">
-        <div class="empty-field" id="empty-field">🌾 아직 전장에 아무도 없어요 — 길드에서 동료를 고용해 보세요</div>
-        <p class="guild-msg" id="guild-msg">어서 오세요! 동료를 고용해 보세요.</p>
+        <div class="empty-field" id="empty-field" data-i18n="scene.empty"></div>
+        <p class="guild-msg" id="guild-msg"></p>
       </div>
     </section>
   </main>
 
   <section class="bottom">
-    <div class="selection-summary" id="selection-summary" aria-live="polite"><strong>동료를 선택해 주세요</strong></div>
-    <nav class="workspace-tabs" aria-label="작업 영역">
-      <button class="btn" data-panel="party" aria-pressed="false">파티</button>
-      <button class="btn" data-panel="order" data-view="order" aria-pressed="true">의뢰</button>
-      <button class="btn" data-panel="order" data-view="results" aria-pressed="false">결과</button>
-      <button class="btn" data-panel="log" aria-pressed="false">로그</button>
+    <div class="selection-summary" id="selection-summary" aria-live="polite"></div>
+    <nav class="workspace-tabs" data-i18n-aria="tabs.label">
+      <button class="btn" data-panel="party" aria-pressed="false" data-i18n="tabs.party"></button>
+      <button class="btn" data-panel="order" data-view="order" aria-pressed="true" data-i18n="tabs.order"></button>
+      <button class="btn" data-panel="order" data-view="results" aria-pressed="false" data-i18n="tabs.results"></button>
+      <button class="btn" data-panel="log" aria-pressed="false" data-i18n="tabs.log"></button>
     </nav>
     <div class="panel frame party-panel">
-      <h2>🛡️ 에이전트 파티 <span id="party-count">(0)</span></h2>
+      <h2><span data-i18n="party.title"></span> <span id="party-count">(0)</span></h2>
       <div class="party" id="party"></div>
     </div>
 
     <div class="panel frame order-panel">
-      <div class="order-heading"><h2>📜 의뢰와 결과 <span class="target" id="order-target"></span></h2>
-        <div class="order-tabs" aria-label="의뢰와 결과 전환"><button class="btn small" data-order-view="order" aria-pressed="true">의뢰</button><button class="btn small" data-order-view="results" aria-pressed="false">결과</button></div>
+      <div class="order-heading"><h2><span data-i18n="order.title"></span> <span class="target" id="order-target"></span></h2>
+        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button></div>
       </div>
       <div class="order-body" id="order-body">
-        <p class="hint">파티에서 에이전트를 선택하세요.</p>
+        <p class="hint" data-i18n="order.pickAgent"></p>
       </div>
       <div class="results-body" id="results-body"></div>
       <p class="order-feedback" id="order-feedback" role="status" aria-live="polite"></p>
     </div>
 
     <div class="panel frame log-panel">
-      <div class="log-heading"><h2>💬 실시간 로그</h2><button class="btn small" id="btn-log-expand" aria-label="로그 크게 보기" title="크게 보기">⛶ 크게</button></div>
+      <div class="log-heading"><h2 data-i18n="log.title"></h2><button class="btn small" id="btn-log-expand" data-i18n="log.expand" data-i18n-aria="log.expandLabel" data-i18n-title="log.expandTitle"></button></div>
       <div class="log-wrap" id="log-wrap">
-        <label class="log-filter"><input type="checkbox" id="log-filter"> 선택한 동료만</label>
-        <ul class="log" id="log" aria-label="활동 기록"></ul>
-        <button class="btn small new-logs" id="new-logs" hidden>새 로그</button>
+        <label class="log-filter"><input type="checkbox" id="log-filter"> <span data-i18n="log.filter"></span></label>
+        <ul class="log" id="log" data-i18n-aria="log.aria"></ul>
+        <button class="btn small new-logs" id="new-logs" hidden data-i18n="log.new"></button>
       </div>
     </div>
   </section>
@@ -81,20 +83,20 @@
   <!-- 고용 모달 -->
   <dialog id="hire-dialog" class="modal">
     <form method="dialog" id="hire-form">
-      <h3>🤝 새 에이전트 고용</h3>
-      <label>이름 <input name="name" maxlength="20" required placeholder="예: 리서처봇" /></label>
-      <div class="field-label">직업</div>
+      <h3 data-i18n="hire.title"></h3>
+      <label><span data-i18n="hire.name"></span> <input name="name" maxlength="20" required data-i18n-placeholder="hire.namePlaceholder" /></label>
+      <div class="field-label" data-i18n="hire.class"></div>
       <div class="class-picker" id="class-picker"></div>
-      <label>추가 역할 지시 <small>(선택)</small>
-        <textarea name="role" rows="3" placeholder="예: 항상 한국어로 답하고, 결과는 report/ 폴더에 저장해."></textarea>
+      <label><span data-i18n="hire.role"></span> <small data-i18n="hire.optional"></small>
+        <textarea name="role" rows="3" data-i18n-placeholder="hire.rolePlaceholder"></textarea>
       </label>
-      <label>작업 폴더
+      <label><span data-i18n="hire.cwd"></span>
         <input name="cwd" id="hire-cwd" />
       </label>
-      <label class="check"><input type="checkbox" name="worktree" /> 별도 git worktree 만들기 <small>(같은 저장소를 여러 에이전트가 고칠 때 충돌 방지)</small></label>
+      <label class="check"><input type="checkbox" name="worktree" /> <span data-i18n="hire.worktree"></span> <small data-i18n="hire.worktreeHint"></small></label>
       <div class="modal-actions">
-        <button type="button" class="btn" value="cancel" id="hire-cancel">취소</button>
-        <button type="submit" class="btn primary" data-online>고용하기</button>
+        <button type="button" class="btn" value="cancel" id="hire-cancel" data-i18n="hire.cancel"></button>
+        <button type="submit" class="btn primary" data-online data-i18n="hire.submit"></button>
       </div>
     </form>
   </dialog>
@@ -102,9 +104,9 @@
   <!-- 실시간 로그 모달 (패널의 로그 목록을 그대로 옮겨 와 크게 보여준다) -->
   <dialog id="log-dialog" class="modal term-modal log-modal">
     <div class="term-head">
-      <span class="log-modal-title">💬 실시간 로그</span>
-      <span class="term-hint">새 기록이 실시간으로 추가돼요</span>
-      <button class="btn small" id="log-close">닫기 ✕</button>
+      <span class="log-modal-title" data-i18n="log.title"></span>
+      <span class="term-hint" data-i18n="log.modalHint"></span>
+      <button class="btn small" id="log-close" data-i18n="common.close"></button>
     </div>
     <div class="log-modal-body" id="log-modal-body"></div>
   </dialog>
@@ -112,9 +114,9 @@
   <!-- 터미널 모달 -->
   <dialog id="term-dialog" class="modal term-modal">
     <div class="term-head">
-      <span id="term-title">터미널</span>
-      <span class="term-hint">직접 입력하면 에이전트 터미널로 그대로 전달돼요</span>
-      <button class="btn small" id="term-close">닫기 ✕</button>
+      <span id="term-title"></span>
+      <span class="term-hint" data-i18n="term.hint"></span>
+      <button class="btn small" id="term-close" data-i18n="common.close"></button>
     </div>
     <div id="term"></div>
   </dialog>

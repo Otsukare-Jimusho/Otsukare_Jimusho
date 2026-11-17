@@ -85,6 +85,6 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   assert.deepEqual(r.pack.events.Stop.noTask.map((s) => s.pose), ['cheer']);
   assert.equal(r.pack.states.working.byAction.dreaming, undefined);
   assert.ok(r.warnings.some((w) => w.includes('byAction.read.pose')));
-  assert.ok(r.warnings.some((w) => w.includes('팩 폴더 밖')));
-  assert.ok(r.warnings.some((w) => w.includes('파일 없음')));
+  assert.ok(r.warnings.some((w) => w.includes('outside the pack folder')));
+  assert.ok(r.warnings.some((w) => w.includes('file not found')));
 });

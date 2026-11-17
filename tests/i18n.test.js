@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { t, tx, loc, m, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
+import { CLASSES } from '../server/classes.js';
+
+const root = resolve(import.meta.dirname, '..');
+const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js'];
+// 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
+const DYNAMIC = ['class.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
+
+test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
+  const ko = dictKeys('ko').sort();
+  for (const lang of LANGS) {
+    assert.deepEqual(dictKeys(lang).sort(), ko, `${lang} 사전 키가 ko와 다름`);
+    for (const k of dictKeys(lang)) assert.ok(t(k, {}, lang).trim(), `${lang}.${k} 비어 있음`);
+  }
+  // 같은 키는 두 언어에서 같은 치환자를 써야 한다
+  const params = (s) => [...s.matchAll(/\{(\w+)[},]/g)].map((x) => x[1]).sort();
+  for (const k of ko) {
+    const raw = (lang) => t(k, new Proxy({}, { has: () => false }), lang);
+    assert.deepEqual([...new Set(params(raw('en')))], [...new Set(params(raw('ko')))], `${k} 치환자 불일치`);
+  }
+});
+
+test('코드가 쓰는 키는 사전에 있고, 사전의 키는 코드가 쓴다', async () => {
+  const code = (await Promise.all(SOURCES.map((f) => readFile(resolve(root, f), 'utf8')))).join('\n');
+  const keys = new Set(dictKeys('en'));
+  const used = new Set([...code.matchAll(/(?:\b[mtT]\(|data-i18n(?:-\w+)?=|request\()\s*['"`]([a-z]+\.[A-Za-z_]+)['"`]/g)].map((x) => x[1]));
+  for (const k of code.matchAll(/['"]((?:result|req)\.[A-Za-z]+)['"]/g)) used.add(k[1]);
+  for (const k of used) assert.ok(keys.has(k), `사전에 없는 키: ${k}`);
+  for (const k of keys) {
+    if (DYNAMIC.some((p) => k.startsWith(p))) continue;
+    assert.ok(used.has(k) || code.includes(`'${k}'`), `쓰지 않는 키: ${k}`);
+  }
+  for (const cls of Object.keys(CLASSES)) assert.ok(keys.has(`class.${cls}`) && keys.has(`prompt.${cls}`), `직업 ${cls} 번역 누락`);
+});
+
+test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', () => {
+  const before = getLang();
+  try {
+    setLang('en');
+    assert.equal(tx(m('log.hired', { name: 'Bo', cls: m('class.writer') })), 'Hired a new teammate: Bo (Writer)!');
+    assert.equal(tx(m('log.hired', { name: '보', cls: m('class.writer') }), 'ko'), '새 동료 보(라이터)을(를) 고용했어요!');
+    assert.equal(t('task.tools', { count: 1 }), '1 tool call');
+    assert.equal(t('task.tools', { count: 3 }), '3 tool calls');
+    assert.equal(tx('예전 로그 문장'), '예전 로그 문장');
+    assert.equal(tx(null), '');
+    assert.equal(loc({ ko: '조사 슬라임', en: 'Investigation Slime' }), 'Investigation Slime');
+    assert.equal(loc({ ko: '조사 슬라임' }), '조사 슬라임');
+    assert.equal(loc('Slime'), 'Slime');
+    assert.equal(normalizeLang('ko-KR'), 'ko');
+    assert.equal(normalizeLang('en_US'.replace('_', '-')), 'en');
+    assert.equal(normalizeLang('fr'), null);
+    assert.equal(setLang('fr'), 'en', '모르는 언어는 무시');
+  } finally { setLang(before); }
+});

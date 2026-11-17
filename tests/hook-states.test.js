@@ -7,6 +7,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { describeTool } from '../server/describe.js';
+import { tx } from '../public/i18n.js';
+
+const ko = (v) => tx(v, 'ko');
 
 const project = resolve(import.meta.dirname, '..');
 
@@ -80,7 +83,7 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
     a = await hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'npm test' }, error: 'Command exited with non-zero status code 1', is_interrupt: false });
     assert.equal(a.status, 'working');
     assert.equal(a.action.kind, 'fail');
-    assert.match(a.action.text, /non-zero/);
+    assert.match(ko(a.action.text), /non-zero/);
     assert.equal(a.currentTask.failures, 1);
 
     // 1) API 오류로 턴 종료: Stop 없이도 대기 상태로 돌아오고 과업은 실패로 기록
@@ -89,7 +92,7 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
     assert.equal(a.currentTask, null);
     assert.equal(a.action, null);
     const failed = (await doneTask('failed')).doneTasks[0];
-    assert.match(failed.summary, /사용량 한도 초과/);
+    assert.equal(ko(failed.failReason), '사용량 한도 초과');
     assert.match(failed.summary, /429/);
 
     // 터미널 Esc 중단: Stop hook 없이도 과업을 중단으로 정리

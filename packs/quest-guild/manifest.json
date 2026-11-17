@@ -1,6 +1,6 @@
 {
   "id": "quest-guild",
-  "name": "퀘스트 길드",
+  "name": { "ko": "퀘스트 길드", "en": "Quest Guild" },
   "version": "1.0.0",
   "contract": 1,
   "author": "Otsukare Jimusho",
@@ -60,10 +60,10 @@
   },
 
   "monsters": {
-    "investigation": { "sprite": "monster.investigation", "name": "조사 슬라임" },
-    "implementation": { "sprite": "monster.implementation", "name": "구현 골렘" },
-    "testing": { "sprite": "monster.testing", "name": "테스트 나방" },
-    "documentation": { "sprite": "monster.documentation", "name": "문서화 미믹" }
+    "investigation": { "sprite": "monster.investigation", "name": { "ko": "조사 슬라임", "en": "Investigation Slime" } },
+    "implementation": { "sprite": "monster.implementation", "name": { "ko": "구현 골렘", "en": "Implementation Golem" } },
+    "testing": { "sprite": "monster.testing", "name": { "ko": "테스트 나방", "en": "Testing Moth" } },
+    "documentation": { "sprite": "monster.documentation", "name": { "ko": "문서화 미믹", "en": "Documentation Mimic" } }
   },
 
   "states": {
@@ -179,6 +179,6 @@
       "chipDanger": { "src": "ui/buttons/chip-danger.png", "slice": "18 16 fill", "width": "6px" },
       "chipWarn": { "src": "ui/buttons/warn.png", "slice": "24 22 fill", "width": "6px" }
     },
-    "logo": { "src": "ui/logo.png", "alt": "오츠카레 사무소 (Otukare! Jimusho)" }
+    "logo": { "src": "ui/logo.png", "alt": { "ko": "오츠카레 사무소 (Otukare! Jimusho)", "en": "Otsukare Jimusho (Otukare! Jimusho)" } }
   }
 }

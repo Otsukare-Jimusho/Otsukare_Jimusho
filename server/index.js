@@ -11,6 +11,7 @@ import { describeTool, permissionDetail, short } from './describe.js';
 import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
 import { resolveActivePack, skinCss } from './packs.js';
 import { CLASSES } from './classes.js';
+import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -30,13 +31,21 @@ mkdirSync(DEFAULT_CWD, { recursive: true });
 
 // ───────────────────────── 에셋 팩 ─────────────────────────
 // 우선순위: JIMUSHO_PACK 환경 변수 → data/settings.json의 pack → 기본 팩. 깨진 팩은 경고 후 기본 팩으로 돌아간다
-function wantedPack() {
-  if (process.env.JIMUSHO_PACK) return process.env.JIMUSHO_PACK;
-  try { return JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')).pack; } catch { return null; }
+function readSettings() {
+  try { return JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch { return {}; }
 }
+function wantedPack() {
+  return process.env.JIMUSHO_PACK || readSettings().pack || null;
+}
+
+// 서버 언어 (에이전트 직업 지시·상태줄·콘솔·팩 검증 문장). 화면으로 가는 문장은 메시지 키로 보내고 화면이 번역한다.
+// 우선순위: JIMUSHO_LANG → data/settings.json의 lang(화면에서 언어를 바꾸면 저장) → 시스템 로캘 → 영어
+setLang(normalizeLang(process.env.JIMUSHO_LANG) || normalizeLang(readSettings().lang)
+  || normalizeLang(Intl.DateTimeFormat().resolvedOptions().locale) || 'en');
+
 const activePack = resolveActivePack(PACKS_DIR, wantedPack());
-if (activePack) console.log(`🎨 에셋 팩: ${activePack.name} (${activePack.id}@${activePack.version})`);
-else console.warn('⚠️ 사용할 수 있는 에셋 팩이 없어요. packs/quest-guild를 확인해 주세요.');
+if (activePack) console.log(t('console.pack', { name: loc(activePack.name), id: activePack.id, version: activePack.version }));
+else console.warn(t('console.noPack'));
 const activeSkin = skinCss(activePack);
 
 // ───────────────────────── 상태 ─────────────────────────
@@ -55,11 +64,11 @@ function loadAgents() {
       agents.set(a.id, { ...a, status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
-    console.error('agents.json 읽기 실패:', e.message);
+    console.error(t('console.readFail', { file: 'agents.json' }), e.message);
   }
   if (existsSync(TASK_FILE)) {
     try { doneTasks.push(...JSON.parse(readFileSync(TASK_FILE, 'utf8')).slice(0, 30)); }
-    catch (e) { console.error('tasks.json 읽기 실패:', e.message); }
+    catch (e) { console.error(t('console.readFail', { file: 'tasks.json' }), e.message); }
   }
 }
 
@@ -73,7 +82,7 @@ function saveAgents() {
     renameSync(`${DATA_FILE}.tmp`, DATA_FILE);
     return true;
   } catch (e) {
-    console.error('agents.json 저장 실패:', e.message);
+    console.error(t('console.saveFail', { file: 'agents.json' }), e.message);
     return false;
   }
 }
@@ -83,7 +92,7 @@ function saveTasks() {
     writeFileSync(`${TASK_FILE}.tmp`, JSON.stringify(doneTasks, null, 2));
     renameSync(`${TASK_FILE}.tmp`, TASK_FILE);
     return true;
-  } catch (e) { console.error('과업 저장 실패:', e.message); return false; }
+  } catch (e) { console.error(t('console.saveFail', { file: 'tasks.json' }), e.message); return false; }
 }
 
 function publicAgent(a) {
@@ -101,6 +110,7 @@ const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
 // 화면 연출 신호. event는 hook 이름(또는 app.*), variant로 같은 이벤트 안의 연출을 나눈다 (packs/README.md)
 const cue = (a, event, variant = null, ctx = {}) => broadcast({ type: 'cue', id: a.id, event, variant, ctx });
 
+// text: 메시지 객체 m(키, 값) — 화면이 현재 언어로 번역한다 (public/i18n.js)
 function log(agentId, icon, text, level = 'info') {
   const entry = { id: randomUUID(), t: Date.now(), agentId, icon, text, level };
   logs.push(entry);
@@ -111,7 +121,7 @@ function log(agentId, icon, text, level = 'info') {
 function snapshot() {
   return {
     type: 'snapshot',
-    classes: Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, { label: v.label, color: v.color }])),
+    classes: Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, { label: m(`class.${k}`), color: v.color }])),
     agents: [...agents.values()].map(publicAgent),
     logs,
     doneTasks,
@@ -141,14 +151,14 @@ function onStatus(a, st) {
 function summon(a) {
   if (runtime.get(a.id)?.pty) return;
   if (!existsSync(a.cwd)) {
-    log(a.id, '⚠️', `${a.name}의 작업 폴더가 없어요: ${a.cwd}`, 'error');
+    log(a.id, '⚠️', m('log.noCwd', { name: a.name, cwd: a.cwd }), 'error');
     return;
   }
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
 
-  const cls = CLASSES[a.cls] || CLASSES.developer;
-  const systemPrompt = [cls.prompt, a.role].filter(Boolean).join('\n');
+  // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
+  const systemPrompt = [t(`prompt.${CLASSES[a.cls] ? a.cls : 'developer'}`), a.role].filter(Boolean).join('\n');
   const args = [
     '--settings', JSON.stringify(hookSettings()),
     '--append-system-prompt', systemPrompt,
@@ -156,7 +166,7 @@ function summon(a) {
     ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),
   ];
 
-  const env = { ...process.env, JIMUSHO_AGENT_ID: a.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  const env = { ...process.env, JIMUSHO_AGENT_ID: a.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   // 이 서버를 Claude Code 안에서 띄운 경우, 부모 세션 정보(CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_CHILD_SESSION 등)가
   // 상속되면 에이전트가 '자식 세션'으로 취급되어 대화 기록이 저장되지 않는다 → 독립 세션이 되도록 모두 제거
   for (const k of Object.keys(env)) {
@@ -167,7 +177,7 @@ function summon(a) {
   try {
     p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 34, cwd: a.cwd, env });
   } catch (e) {
-    log(a.id, '💥', `${a.name} 소환 실패: ${e.message}`, 'error');
+    log(a.id, '💥', m('log.summonFail', { name: a.name, error: e.message }), 'error');
     return;
   }
 
@@ -178,7 +188,7 @@ function summon(a) {
   a.waitingMessage = null;
   saveAgents();
   pushAgent(a);
-  log(a.id, '🚪', `${a.name}이(가) 길드에 출근했어요`);
+  log(a.id, '🚪', m('log.arrived', { name: a.name }));
   cue(a, 'app.summon');
 
   p.onData((d) => {
@@ -200,16 +210,16 @@ function summon(a) {
     a.waitingMessage = null;
     pushAgent(a);
     cue(a, 'app.offline', rt.dismissed || exitCode === 0 ? 'dismissed' : 'crashed');
-    if (rt.dismissed || exitCode === 0) log(a.id, '🌙', `${a.name}이(가) 퇴근했어요`);
-    else log(a.id, '💥', `${a.name}의 프로세스가 비정상 종료됐어요 (종료 코드 ${exitCode})`, 'error');
+    if (rt.dismissed || exitCode === 0) log(a.id, '🌙', m('log.left', { name: a.name }));
+    else log(a.id, '💥', m('log.crashed', { name: a.name, code: exitCode }), 'error');
   });
 
   // SessionStart hook이 오지 않으면 (폴더 신뢰 확인 등) 사람 확인이 필요한 상태로 표시
   rt.bootTimer = setTimeout(() => {
     if (a.status === 'booting') {
-      setWaiting(a, 'permission', '터미널에서 확인이 필요할 수 있어요 (폴더 신뢰 등)');
+      setWaiting(a, 'permission', m('wait.bootCheck'));
       pushAgent(a);
-      log(a.id, '❗', `${a.name}: ${a.waitingMessage}`, 'warn');
+      log(a.id, '❗', m('log.says', { name: a.name, text: a.waitingMessage }), 'warn');
     }
   }, 10000);
 }
@@ -227,7 +237,7 @@ function flushQueue(a) {
   if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !runtime.get(a.id)) return;
   const next = a.queue.shift();
   a.status = 'working';
-  a.action = { kind: 'think', icon: '💭', text: '지시를 읽고 있어요' };
+  a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
   saveAgents();
   writePrompt(a, next.text);
   pushAgent(a);
@@ -245,12 +255,9 @@ function finishTask(a, result) {
 }
 
 // ───────────────────────── hook 처리 ─────────────────────────
-const STOP_FAILURE_LABELS = {
-  rate_limit: '사용량 한도 초과', overloaded: '서버 과부하', authentication_failed: '인증 실패',
-  oauth_org_not_allowed: '조직 접근 거부', billing_error: '결제 오류', invalid_request: '잘못된 요청',
-  model_not_found: '모델을 찾을 수 없음', server_error: '서버 오류', max_output_tokens: '출력 길이 한도 초과',
-  unknown: '알 수 없는 오류',
-};
+// 실패 이유 (i18n 키 stopFail.<error>). 모르는 오류 코드는 그대로 보여 준다
+const STOP_FAILURES = ['rate_limit', 'overloaded', 'authentication_failed', 'oauth_org_not_allowed', 'billing_error',
+  'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens', 'unknown'];
 
 // 사람 확인 대기 상태로 바꾸거나 푼다. 풀 때는 과업이 있으면 작업 중, 없으면 대기로 돌아간다
 function setWaiting(a, kind, message) {
@@ -265,11 +272,12 @@ function clearWaiting(a) {
 }
 
 // 대기열에 남은 과업이 있을 때만 일시정지한다 (빈 대기열에 걸린 정지 표시가 다음 의뢰를 막지 않게)
+// reason: 메시지 객체 (저장되므로 화면이 그때그때 번역한다)
 function pauseQueue(a, reason) {
   if (!a.queue.length) return;
   a.queuePaused = { reason, at: Date.now() };
   saveAgents();
-  log(a.id, '⏸️', `${a.name}의 대기열 ${a.queue.length}건을 일시정지했어요 (${reason}). 확인 후 재개해 주세요.`, 'warn');
+  log(a.id, '⏸️', m('log.queuePaused', { name: a.name, count: a.queue.length, reason }), 'warn');
 }
 
 // 사람이 멈췄거나(Esc·중단 버튼·거절) 턴이 hook 없이 끝났을 때 과업을 중단으로 정리한다
@@ -279,7 +287,7 @@ function endInterrupted(a, icon, text) {
   a.waitingKind = null; a.waitingMessage = null;
   a.subagents = []; a.compacting = false;
   log(a.id, icon, text, 'warn');
-  pauseQueue(a, '작업 중단');
+  pauseQueue(a, m('pause.interrupted'));
 }
 
 // 실행이 계속되고 있다는 증거가 되는 hook (도구 결과 hook은 Esc 직후 늦게 올 수 있어 제외)
@@ -303,10 +311,7 @@ function settleAfterEsc(a, icon, text, cancelOnProgress = false) {
   }, 1200);
 }
 
-const SESSION_END_LABELS = {
-  clear: '대화를 비우고 새로 시작해요', resume: '다른 대화로 전환해요', logout: '로그아웃해서 세션이 끝났어요',
-  prompt_input_exit: '세션을 종료했어요', other: '세션이 끝났어요',
-};
+const SESSION_END_REASONS = ['clear', 'resume', 'logout', 'prompt_input_exit', 'other'];
 
 function onHook(a, ev) {
   const name = ev.hook_event_name;
@@ -334,7 +339,7 @@ function onHook(a, ev) {
       // 새 대화는 컨텍스트가 비어 있다 (이어서 하는 대화는 상태줄이 첫 응답 뒤 알려 준다)
       if (ev.source === 'clear' || (ev.source === 'startup' && !a.hasHistory)) a.context = { used: 0, size: a.context?.size ?? null };
       if (ev.source !== 'compact') {
-        log(a.id, '☀️', `${a.name} 준비 완료${({ resume: ' (이전 대화 이어서)', clear: ' (새 대화)', fork: ' (대화 분기)' })[ev.source] || ''}`);
+        log(a.id, '☀️', m(({ resume: 'log.readyResume', clear: 'log.readyClear', fork: 'log.readyFork' })[ev.source] || 'log.ready', { name: a.name }));
       }
       break;
     }
@@ -345,10 +350,10 @@ function onHook(a, ev) {
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
-      a.action = { kind: 'think', icon: '💭', text: '작전을 세우고 있어요' };
+      a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      log(a.id, '📜', `${a.name}이(가) 과업을 받았어요: "${short(ev.prompt, 50)}"`);
+      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: short(ev.prompt, 50) }));
       break;
     }
     case 'PreToolUse': {
@@ -376,7 +381,7 @@ function onHook(a, ev) {
         const relative = absolute.startsWith(a.cwd + sep) ? absolute.slice(a.cwd.length + 1).split(sep).join('/') : null;
         if (relative && !a.currentTask.files.includes(relative)) a.currentTask.files.push(relative);
       }
-      log(a.id, d.icon, `${a.name}: ${d.text}`);
+      log(a.id, d.icon, m('log.says', { name: a.name, text: d.text }));
       break;
     }
     case 'PostToolUse': {
@@ -384,7 +389,7 @@ function onHook(a, ev) {
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
-      a.action = { kind: 'think', icon: '💭', text: '결과를 살펴보고 있어요' };
+      a.action = { kind: 'think', icon: '💭', text: m('action.reviewing') };
       break;
     }
     case 'PostToolUseFailure': {
@@ -392,7 +397,7 @@ function onHook(a, ev) {
       variant = ev.is_interrupt ? 'interrupt' : 'fail';
       if (ev.is_interrupt) {
         // 터미널에서 Esc로 중단하면 Stop hook이 오지 않는다 → 여기서 과업을 정리해 '작업 중'에 갇히지 않게 한다
-        endInterrupted(a, '✋', `${a.name}의 작업이 중단됐어요`);
+        endInterrupted(a, '✋', m('log.interrupted', { name: a.name }));
         break;
       }
       const d = describeTool(ev.tool_name, ev.tool_input);
@@ -403,14 +408,14 @@ function onHook(a, ev) {
       if (askKind) {
         // 질문 건너뛰기·계획 반려는 도구 실패가 아니라 사람의 선택이다
         variant = 'skip';
-        const text = askKind === 'plan' ? '계획이 반려돼 다시 세우고 있어요' : '질문을 건너뛰었어요';
+        const text = m(askKind === 'plan' ? 'action.planRejected' : 'action.questionSkipped');
         a.action = { kind: 'skip', icon: '⏭️', text };
-        log(a.id, '⏭️', `${a.name}: ${text}`);
+        log(a.id, '⏭️', m('log.says', { name: a.name, text }));
         break;
       }
       a.currentTask.failures = (a.currentTask.failures || 0) + 1;
-      a.action = { kind: 'fail', icon: '💢', text: `실패: ${short(ev.error || d.text, 50)}` };
-      log(a.id, '💢', `${a.name}: ${d.text} — 실패 (${short(ev.error, 60)})`, 'warn');
+      a.action = { kind: 'fail', icon: '💢', text: m('action.failed', { error: ev.error ? short(ev.error, 50) : d.text }) };
+      log(a.id, '💢', m('log.toolFailed', { name: a.name, text: d.text, error: short(ev.error, 60) }), 'warn');
       break;
     }
     case 'PermissionRequest': {
@@ -419,8 +424,8 @@ function onHook(a, ev) {
       if (rt) rt.dialogHookSeen = true;
       if (a.status === 'waiting' && (a.waitingKind === 'question' || a.waitingKind === 'plan')) break;
       const detail = permissionDetail(ev.tool_name, ev.tool_input);
-      setWaiting(a, 'permission', `${detail} — 실행을 허용할까요?`);
-      log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(detail, 80)}`, 'warn');
+      setWaiting(a, 'permission', m('wait.allowRun', { detail }));
+      log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(detail, 80) }), 'warn');
       break;
     }
     case 'PermissionDenied': {
@@ -430,9 +435,9 @@ function onHook(a, ev) {
       const detail = permissionDetail(ev.tool_name, ev.tool_input);
       if (a.currentTask) {
         a.status = 'working';
-        a.action = { kind: 'fail', icon: '🚫', text: `자동 거절: ${short(detail, 40)}` };
+        a.action = { kind: 'fail', icon: '🚫', text: m('action.autoDenied', { detail: short(detail, 40) }) };
       }
-      log(a.id, '🚫', `${a.name}: 자동으로 거절됐어요 — ${short(detail, 60)}${ev.reason ? ` (${short(ev.reason, 60)})` : ''}`, 'warn');
+      log(a.id, '🚫', m(ev.reason ? 'log.autoDeniedReason' : 'log.autoDenied', { name: a.name, detail: short(detail, 60), reason: short(ev.reason, 60) }), 'warn');
       break;
     }
     case 'Elicitation': {
@@ -440,14 +445,14 @@ function onHook(a, ev) {
       variant = ev.mode || null;
       if (rt) rt.dialogHookSeen = true;
       const server = ev.mcp_server_name ? `${ev.mcp_server_name}: ` : '';
-      setWaiting(a, 'elicitation', `${server}${short(ev.message || '입력이 필요해요', 200)}`);
-      log(a.id, '📝', `${a.name}: 외부 도구가 입력을 요청했어요 — ${short(server + (ev.message || ''), 60)}`, 'warn');
+      setWaiting(a, 'elicitation', ev.message ? `${server}${short(ev.message, 200)}` : ev.mcp_server_name ? m('log.says', { name: ev.mcp_server_name, text: m('wait.inputNeeded') }) : m('wait.inputNeeded'));
+      log(a.id, '📝', m('log.elicitation', { name: a.name, detail: short(server + (ev.message || ''), 60) }), 'warn');
       break;
     }
     case 'ElicitationResult': {
       variant = ev.action || null;
       if (a.waitingKind === 'elicitation') clearWaiting(a);
-      log(a.id, '📝', `${a.name}: 외부 도구 입력 ${({ accept: '제출', decline: '거절', cancel: '취소' })[ev.action] || '완료'}`);
+      log(a.id, '📝', m('log.elicitationResult', { name: a.name, result: m(`elicit.${['accept', 'decline', 'cancel'].includes(ev.action) ? ev.action : 'done'}`) }));
       break;
     }
     case 'Notification': {
@@ -456,43 +461,43 @@ function onHook(a, ev) {
       variant = 'other';
       const isPermission = type ? type === 'permission_prompt' : /permission|approv|허용|권한/i.test(msg);
       if (a.status === 'waiting' && a.waitingKind === 'question') {
-        log(a.id, '❓', `${a.name}: ${short(msg, 60)}`); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
+        log(a.id, '❓', m('log.says', { name: a.name, text: short(msg, 60) })); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
       } else if (isPermission) {
         variant = 'permission';
         // PermissionRequest가 이미 구체적인 내용으로 대기 상태를 만들었으면 알림은 무시한다 (늦은 알림이 승인 뒤 대기를 되살리지 않게)
         if (!rt?.dialogHookSeen) {
           setWaiting(a, 'permission', msg);
-          log(a.id, '❗', `${a.name}: 승인이 필요해요 — ${short(msg, 60)}`, 'warn');
+          log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(msg, 60) }), 'warn');
         }
       } else if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {
         variant = 'elicitation';
-        if (!rt?.dialogHookSeen) setWaiting(a, 'elicitation', msg || '외부 도구가 입력을 요청했어요');
+        if (!rt?.dialogHookSeen) setWaiting(a, 'elicitation', msg || m('wait.elicitation'));
       } else if (type === 'elicitation_complete' || type === 'elicitation_response') {
         variant = 'elicitation';
         if (a.waitingKind === 'elicitation') clearWaiting(a);
       } else if (type === 'idle_prompt') {
         variant = 'idle';
         // 입력창이 한동안 비어 있다는 알림 = 턴이 끝났다. hook 없이 끝난 턴(터미널에서 거절 등)으로 '작업 중'에 갇혔으면 정리한다
-        if (a.status === 'working' && a.currentTask) endInterrupted(a, '💤', `${a.name}의 실행이 신호 없이 멈춰 있어 중단으로 정리했어요`);
-        else log(a.id, '💤', `${a.name}: ${short(msg, 60)}`);
+        if (a.status === 'working' && a.currentTask) endInterrupted(a, '💤', m('log.stalled', { name: a.name }));
+        else log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
       } else {
-        log(a.id, '💤', `${a.name}: ${short(msg, 60)}`);
+        log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
       }
       break;
     }
     case 'PreCompact': {
       variant = ev.trigger || null;
       a.compacting = true;
-      a.action = { kind: 'think', icon: '🗂️', text: ev.trigger === 'auto' ? '대화가 길어져 기억을 정리하고 있어요' : '기억을 정리하고 있어요' };
-      log(a.id, '🗂️', `${a.name}: ${a.action.text}`);
+      a.action = { kind: 'think', icon: '🗂️', text: m(ev.trigger === 'auto' ? 'action.compactingAuto' : 'action.compacting') };
+      log(a.id, '🗂️', m('log.says', { name: a.name, text: a.action.text }));
       break;
     }
     case 'PostCompact': {
       variant = ev.trigger || null;
       a.compacting = false;
       if (a.context) a.context = { used: null, size: a.context.size }; // 정리 직후 사용률은 다음 응답 때 상태줄이 다시 알려 준다
-      a.action = a.currentTask ? { kind: 'think', icon: '💭', text: '정리한 기억으로 작업을 이어가요' } : null;
-      log(a.id, '🗂️', `${a.name}: 기억 정리를 마쳤어요`);
+      a.action = a.currentTask ? { kind: 'think', icon: '💭', text: m('action.afterCompact') } : null;
+      log(a.id, '🗂️', m('log.compacted', { name: a.name }));
       break;
     }
     case 'SubagentStart': {
@@ -502,7 +507,7 @@ function onHook(a, ev) {
       // 다시 온 시작 이벤트는 등장 연출도 다시 틀지 않는다
       if (!ev.agent_id || a.subagents.some((s) => s.id === ev.agent_id)) return;
       a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
-      log(a.id, '🧚', `${a.name}이(가) 소환수를 불렀어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
+      log(a.id, '🧚', m('log.summoned', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       break;
     }
     case 'SubagentStop': {
@@ -510,7 +515,7 @@ function onHook(a, ev) {
       // 시작을 보지 못한 서브에이전트(앱이 부른 적 없는 내부 에이전트 등)의 종료는 무시한다: 로그·퇴장 연출 없음
       if (!(a.subagents || []).some((s) => s.id === ev.agent_id)) return;
       a.subagents = a.subagents.filter((s) => s.id !== ev.agent_id);
-      log(a.id, '🧚', `${a.name}의 소환수가 임무를 마쳤어요${ev.agent_type ? ` (${ev.agent_type})` : ''}`);
+      log(a.id, '🧚', m('log.summonDone', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       break;
     }
     case 'TaskCreated':
@@ -523,13 +528,13 @@ function onHook(a, ev) {
       if (ev.task_subject) sub.subject = short(ev.task_subject, 80);
       if (name === 'TaskCompleted') {
         sub.done = true;
-        log(a.id, '✅', `${a.name}: 할 일 완료 — ${sub.subject} (${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length})`);
+        log(a.id, '✅', m('log.todoDone', { name: a.name, subject: sub.subject, done: t.subtasks.filter((s) => s.done).length, total: t.subtasks.length }));
       }
       break;
     }
     case 'CwdChanged': {
       a.currentCwd = ev.new_cwd || ev.cwd || null;
-      if (a.currentCwd) log(a.id, '📂', `${a.name}의 작업 위치가 바뀌었어요: ${a.currentCwd}`);
+      if (a.currentCwd) log(a.id, '📂', m('log.cwdChanged', { name: a.name, cwd: a.currentCwd }));
       break;
     }
     case 'Stop': {
@@ -543,7 +548,7 @@ function onHook(a, ev) {
       a.compacting = false;
       if (a.currentTask) {
         a.currentTask.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : '';
-        log(a.id, '📦', `${a.name}의 실행이 끝났어요. 결과를 확인해 주세요.`, 'success');
+        log(a.id, '📦', m('log.runDone', { name: a.name }), 'success');
         finishTask(a, 'review');
         saveAgents();
       }
@@ -557,12 +562,14 @@ function onHook(a, ev) {
       a.waitingKind = null;
       a.waitingMessage = null;
       a.compacting = false;
-      const reason = STOP_FAILURE_LABELS[ev.error] || ev.error || '알 수 없는 오류';
+      const reason = STOP_FAILURES.includes(ev.error) || !ev.error ? m(`stopFail.${ev.error || 'unknown'}`) : String(ev.error);
       if (a.currentTask) {
-        a.currentTask.summary = `${reason}로 실행이 중단됐어요.${ev.error_details ? `\n${short(ev.error_details, 500)}` : ''}${typeof ev.last_assistant_message === 'string' ? `\n${ev.last_assistant_message.slice(0, 2000)}` : ''}`;
+        // 실패 이유는 따로 두고 화면이 '…때문에 실행이 중단됐어요' 문장으로 번역한다. summary에는 오류 상세와 마지막 응답만 담는다
+        a.currentTask.failReason = reason;
+        a.currentTask.summary = [ev.error_details && short(ev.error_details, 500), typeof ev.last_assistant_message === 'string' && ev.last_assistant_message.slice(0, 2000)].filter(Boolean).join('\n');
         finishTask(a, 'failed');
       }
-      log(a.id, '💥', `${a.name}의 실행이 실패했어요: ${reason}`, 'error');
+      log(a.id, '💥', m('log.runFailed', { name: a.name, reason }), 'error');
       pauseQueue(a, reason); // 같은 오류로 다음 과업까지 실패하지 않도록 사람이 확인한 뒤 재개한다
       break;
     }
@@ -574,7 +581,7 @@ function onHook(a, ev) {
       a.action = null; a.monster = null;
       a.waitingKind = null; a.waitingMessage = null;
       a.subagents = []; a.compacting = false; a.currentCwd = null;
-      log(a.id, '📕', `${a.name}: ${SESSION_END_LABELS[ev.reason] || SESSION_END_LABELS.other}`);
+      log(a.id, '📕', m('log.says', { name: a.name, text: m(`sessionEnd.${SESSION_END_REASONS.includes(ev.reason) ? ev.reason : 'other'}`) }));
       break;
     }
   }
@@ -609,7 +616,7 @@ function approved(a) {
   const kind = a.waitingKind;
   clearWaiting(a);
   if (runtime.get(a.id)) runtime.get(a.id).dialogHookSeen = true; // 늦게 온 권한 알림이 대기 상태를 되살리지 않게
-  log(a.id, '✅', `${a.name}: ${kind === 'plan' ? '계획을 승인했어요' : '요청을 승인했어요'}`);
+  log(a.id, '✅', m(kind === 'plan' ? 'log.approvedPlan' : 'log.approvedRequest', { name: a.name }));
   pushAgent(a);
 }
 
@@ -618,29 +625,30 @@ function escSent(a, wasWaiting) {
   if (wasWaiting) {
     const kind = a.waitingKind;
     clearWaiting(a);
-    if (a.currentTask) a.action = { kind: 'think', icon: '✋', text: kind === 'question' ? '질문을 건너뛰었어요' : '요청을 거절했어요' };
+    if (a.currentTask) a.action = { kind: 'think', icon: '✋', text: m(kind === 'question' ? 'action.questionSkipped' : 'action.requestDenied') };
     pushAgent(a);
-    settleAfterEsc(a, '✋', `${a.name}: ${kind === 'question' ? '질문을 건너뛰고' : '요청을 거절하고'} 실행을 멈췄어요`, true);
+    settleAfterEsc(a, '✋', m(kind === 'question' ? 'log.escQuestion' : 'log.escDeny', { name: a.name }), true);
   } else {
-    settleAfterEsc(a, '✋', `${a.name}의 작업을 멈췄어요`);
+    settleAfterEsc(a, '✋', m('log.stopped', { name: a.name }));
   }
 }
 
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
+  // message: 메시지 객체 (화면이 번역한다)
   const err = (message) => ws.send(JSON.stringify({ type: 'error', message, requestId: msg.requestId }));
 
   switch (msg.type) {
     case 'hire': {
       const name = String(msg.name || '').trim().slice(0, 20);
-      if (!name) return err('이름을 입력해 주세요');
-      if (!CLASSES[msg.cls]) return err('알 수 없는 직업이에요');
+      if (!name) return err(m('err.nameRequired'));
+      if (!CLASSES[msg.cls]) return err(m('err.unknownClass'));
       let cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
       try {
-        if (!statSync(cwd).isDirectory()) return err('작업 폴더가 디렉터리가 아니에요');
+        if (!statSync(cwd).isDirectory()) return err(m('err.notDirectory'));
         if (msg.worktree) cwd = makeWorktree(cwd, name);
       } catch (e) {
-        return err(`작업 폴더 준비 실패: ${e.stderr?.toString() || e.message}`);
+        return err(m('err.cwdPrepare', { error: e.stderr?.toString() || e.message }));
       }
       const agent = {
         id: randomUUID(), name, cls: msg.cls, role: String(msg.role || '').slice(0, 2000), cwd,
@@ -650,7 +658,7 @@ function handle(ws, msg) {
       agents.set(agent.id, agent);
       saveAgents();
       pushAgent(agent);
-      log(agent.id, '🎉', `새 동료 ${name}(${CLASSES[msg.cls].label})을(를) 고용했어요!`, 'success');
+      log(agent.id, '🎉', m('log.hired', { name, cls: m(`class.${msg.cls}`) }), 'success');
       summon(agent);
       break;
     }
@@ -669,14 +677,14 @@ function handle(ws, msg) {
       agents.delete(a.id);
       saveAgents();
       broadcast({ type: 'agentRemoved', id: a.id });
-      log(null, '👋', `${a.name}이(가) 파티를 떠났어요`);
+      log(null, '👋', m('log.fired', { name: a.name }));
       break;
     }
     case 'order': {
-      if (!a) return err('에이전트를 찾을 수 없어요. 초안은 보관했어요.');
+      if (!a) return err(m('err.agentNotFoundDraft'));
       const text = String(msg.text || '').trim();
       const requestId = String(msg.requestId || '').slice(0, 100);
-      if (!text || text.length > 20000 || !requestId) return err('의뢰 내용과 요청 ID를 확인해 주세요 (최대 20,000자).');
+      if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
       a.orderReceipts ||= [];
       const accepted = a.orderReceipts.find((r) => r.requestId === requestId);
       if (accepted) {
@@ -688,10 +696,10 @@ function handle(ws, msg) {
       a.orderReceipts.push({ requestId, queueId: item.id });
       if (!saveAgents()) {
         a.queue.pop(); a.orderReceipts.pop();
-        return err('저장에 실패했어요. 초안을 유지했으니 다시 시도해 주세요.');
+        return err(m('err.saveFailed'));
       }
       ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: item.id }));
-      log(a.id, '📮', `${a.name}에게 과업을 의뢰했어요${a.status === 'idle' ? '' : ' (대기열)'}: "${short(text, 40)}"`);
+      log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: short(text, 40) }));
       if (!runtime.get(a.id)) summon(a);
       pushAgent(a);
       flushQueue(a);
@@ -706,7 +714,7 @@ function handle(ws, msg) {
         a.xp += 5; a.rewardedTasks.push(task.id);
         if (!saveAgents()) {
           a.xp -= 5; a.rewardedTasks.pop();
-          return err('보상 저장에 실패했어요. 다시 시도해 주세요.');
+          return err(m('err.rewardSave'));
         }
       }
       task.result = 'done';
@@ -714,9 +722,9 @@ function handle(ws, msg) {
       if (!saveTasks()) {
         task.result = 'review'; delete task.confirmedAt;
         pushAgent(a);
-        return err('보상은 기록했지만 완료 기록 저장에 실패했어요. 다시 확인하면 중복 보상 없이 완료 처리됩니다.');
+        return err(m('err.doneSave'));
       }
-      log(a.id, '🏆', `${a.name}의 결과 확인 완료! +5 경험치`, 'success');
+      log(a.id, '🏆', m('log.confirmed', { name: a.name }), 'success');
       pushAgent(a);
       cue(a, 'app.confirm');
       broadcast({ type: 'doneTasks', doneTasks });
@@ -733,7 +741,7 @@ function handle(ws, msg) {
       if (!a?.queuePaused) return;
       a.queuePaused = null;
       saveAgents();
-      log(a.id, '▶️', `${a.name}의 대기열을 다시 진행해요`);
+      log(a.id, '▶️', m('log.queueResumed', { name: a.name }));
       if (!runtime.get(a.id)) summon(a);
       pushAgent(a);
       flushQueue(a);
@@ -767,6 +775,17 @@ function handle(ws, msg) {
       // 터미널에서 직접 답한 경우도 hook이 없으니 키 입력으로 추정한다 (Esc 단독 = 거절·중단, Enter = 권한·계획 승인)
       if (data === '\x1b' && (a.status === 'working' || a.status === 'waiting')) escSent(a, a.status === 'waiting');
       else if (data === '\r' && a.status === 'waiting' && !NO_ENTER_KINDS.has(a.waitingKind)) { approved(a); }
+      break;
+    }
+    case 'setLang': {
+      // 화면에서 언어를 바꾸면 서버 언어도 따라 바꾸고 저장한다 (다음 출근부터 직업 지시·상태줄에 적용)
+      const lang = normalizeLang(msg.lang);
+      if (!lang || lang === getLang()) return;
+      setLang(lang);
+      try {
+        mkdirSync(DATA_DIR, { recursive: true });
+        writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), lang }, null, 2));
+      } catch (e) { console.error(t('console.saveFail', { file: 'settings.json' }), e.message); }
       break;
     }
     case 'resize': {
@@ -804,7 +823,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(204).end();
       const a = agents.get(req.headers['x-agent-id']);
       if (!a) return;
-      try { onHook(a, JSON.parse(body)); } catch (e) { console.error('hook 처리 오류:', e); pushAgent(a); }
+      try { onHook(a, JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
     });
     return;
   }
@@ -820,7 +839,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(204).end();
       const a = agents.get(req.headers['x-agent-id']);
       if (!a) return;
-      try { onStatus(a, JSON.parse(body)); } catch (e) { console.error('상태줄 처리 오류:', e); }
+      try { onStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); }
     });
     return;
   }
@@ -878,13 +897,13 @@ wss = new WebSocketServer({
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify(snapshot()));
   ws.on('message', (raw) => {
-    try { handle(ws, JSON.parse(raw)); } catch (e) { console.error('메시지 처리 오류:', e); if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'error', message: '요청 처리에 실패했어요. 입력을 확인하고 다시 시도해 주세요.' })); }
+    try { handle(ws, JSON.parse(raw)); } catch (e) { console.error(t('console.messageError'), e); if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'error', message: m('err.request') })); }
   });
 });
 
 loadAgents();
 server.listen(PORT, HOST, () => {
-  console.log(`🏰 오츠카레 사무소: http://localhost:${PORT}`);
+  console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
 });
 
 function shutdown() {
