@@ -11,6 +11,7 @@ import { describeTool, permissionDetail, short } from './describe.js';
 import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
 import { resolveActivePack, skinCss } from './packs.js';
 import { CLASSES } from './classes.js';
+import { pickFolder } from './pick-folder.js';
 import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -633,12 +634,28 @@ function escSent(a, wasWaiting) {
   }
 }
 
+let folderPicking = false; // 폴더 선택 창이 열려 있는 동안 true
+
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
   // message: 메시지 객체 (화면이 번역한다)
   const err = (message) => ws.send(JSON.stringify({ type: 'error', message, requestId: msg.requestId }));
 
   switch (msg.type) {
+    case 'pickFolder': {
+      // 고용 화면의 찾아보기: 이 컴퓨터의 기본 폴더 선택 창을 띄운다 (한 번에 하나만)
+      const reply = (data) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'folderPicked', requestId: msg.requestId, ...data }));
+      if (folderPicking) return reply({ error: m('err.pickBusy') });
+      folderPicking = true;
+      // 입력한 경로가 없으면 존재하는 가장 가까운 상위 폴더에서 시작한다
+      let start = resolve(String(msg.path || '').trim() || DEFAULT_CWD);
+      while (!existsSync(start) && dirname(start) !== start) start = dirname(start);
+      pickFolder({ start, title: t('dir.title') })
+        .then((path) => reply({ path }))
+        .catch((e) => reply({ error: m('err.pickFailed', { error: e.message }) }))
+        .finally(() => { folderPicking = false; });
+      return;
+    }
     case 'hire': {
       const name = String(msg.name || '').trim().slice(0, 20);
       if (!name) return err(m('err.nameRequired'));

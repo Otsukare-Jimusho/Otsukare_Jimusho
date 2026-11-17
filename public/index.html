@@ -90,9 +90,12 @@
       <label><span data-i18n="hire.role"></span> <small data-i18n="hire.optional"></small>
         <textarea name="role" rows="3" data-i18n-placeholder="hire.rolePlaceholder"></textarea>
       </label>
-      <label><span data-i18n="hire.cwd"></span>
+      <label for="hire-cwd" data-i18n="hire.cwd"></label>
+      <div class="cwd-row">
         <input name="cwd" id="hire-cwd" />
-      </label>
+        <!-- 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄운다 (브라우저는 전체 경로를 알려 주지 않으므로) -->
+        <button type="button" class="btn small" id="dir-pick" data-online data-i18n="dir.browse"></button>
+      </div>
       <label class="check"><input type="checkbox" name="worktree" /> <span data-i18n="hire.worktree"></span> <small data-i18n="hire.worktreeHint"></small></label>
       <div class="modal-actions">
         <button type="button" class="btn" value="cancel" id="hire-cancel" data-i18n="hire.cancel"></button>

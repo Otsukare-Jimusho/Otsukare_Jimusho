@@ -387,6 +387,10 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
   margin: -6px 6px -4px 2px; border: 2px solid var(--border); background: #222725; }
 .thumb img { width: 48px; height: 48px; margin: -6px 0 0 -9px; image-rendering: pixelated; display: block; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* 작업 폴더 입력 + 찾아보기 */
+.cwd-row { display: flex; gap: 6px; align-items: center; margin: 4px 0 10px; }
+.cwd-row input { flex: 1; min-width: 0; }
+.cwd-row .btn { flex-shrink: 0; }
 
 .term-modal { width: min(1100px, 96vw); height: min(720px, 90vh); padding: 0; overflow: hidden; }
 .term-modal[open] { display: flex; flex-direction: column; }

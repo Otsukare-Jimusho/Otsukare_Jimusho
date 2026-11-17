@@ -108,6 +108,7 @@ const DICT = {
     'hire.cwd': '작업 폴더', 'hire.worktree': '별도 git worktree 만들기',
     'hire.worktreeHint': '(같은 저장소를 여러 에이전트가 고칠 때 충돌 방지)',
     'hire.cancel': '취소', 'hire.submit': '고용하기',
+    'dir.browse': '📁 찾아보기', 'dir.opening': '선택 창 여는 중…', 'dir.title': '에이전트 작업 폴더 선택',
 
     // 터미널
     'term.title': '터미널', 'term.titleOf': '{name}의 터미널',
@@ -184,6 +185,8 @@ const DICT = {
     // 서버 오류 응답
     'err.nameRequired': '이름을 입력해 주세요', 'err.unknownClass': '알 수 없는 직업이에요',
     'err.notDirectory': '작업 폴더가 디렉터리가 아니에요', 'err.cwdPrepare': '작업 폴더 준비 실패: {error}',
+    'err.pickFailed': '폴더 선택 창을 열지 못했어요. 경로를 직접 입력해 주세요. ({error})',
+    'err.pickBusy': '폴더 선택 창이 이미 열려 있어요. 작업 표시줄에서 확인해 주세요.',
     'err.agentNotFoundDraft': '에이전트를 찾을 수 없어요. 초안은 보관했어요.',
     'err.orderInvalid': '의뢰 내용과 요청 ID를 확인해 주세요 (최대 20,000자).',
     'err.saveFailed': '저장에 실패했어요. 초안을 유지했으니 다시 시도해 주세요.',
@@ -312,6 +315,7 @@ const DICT = {
     'hire.cwd': 'Working folder', 'hire.worktree': 'Create a separate git worktree',
     'hire.worktreeHint': '(avoids conflicts when several agents edit the same repository)',
     'hire.cancel': 'Cancel', 'hire.submit': 'Hire',
+    'dir.browse': '📁 Browse', 'dir.opening': 'Opening picker…', 'dir.title': 'Choose the agent working folder',
 
     'term.title': 'Terminal', 'term.titleOf': "{name}'s terminal",
     'term.hint': "What you type goes straight to the agent's terminal",
@@ -382,6 +386,8 @@ const DICT = {
 
     'err.nameRequired': 'Please enter a name', 'err.unknownClass': 'Unknown class',
     'err.notDirectory': 'The working folder is not a directory', 'err.cwdPrepare': 'Failed to prepare the working folder: {error}',
+    'err.pickFailed': "Couldn't open the folder picker. Please type the path instead. ({error})",
+    'err.pickBusy': 'A folder picker is already open. Check your taskbar.',
     'err.agentNotFoundDraft': "Couldn't find that agent. Your draft is kept.",
     'err.orderInvalid': 'Check the quest text and request ID (max 20,000 characters).',
     'err.saveFailed': 'Saving failed. Your draft is kept — please try again.',

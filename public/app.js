@@ -75,6 +75,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         send({ type: 'setLang', lang: getLang() }); // 서버도 이 언어로 에이전트 직업 지시·상태줄을 만든다
         state.classes = m.classes;
         state.defaultCwd = m.defaultCwd;
+        if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
         state.logs = m.logs;
@@ -105,6 +106,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         if (state.selected === m.id) state.selected = state.agents.keys().next().value ?? null;
         renderAll();
         break;
+      case 'folderPicked': onFolderPicked(m); break;
       case 'log': addLog(m.entry); break;
       case 'cue': engine?.play(m, lanes.get(m.id), state.agents.get(m.id)); break;
       case 'doneTasks':
@@ -642,6 +644,28 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     send({ type: 'hire', name: f.get('name'), cls: pickedClass, role: f.get('role'), cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
     e.target.reset();
   });
+
+  // 작업 폴더 찾아보기: 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄우고 고른 경로를 돌려준다 (server/pick-folder.js)
+  const folderPick = { reqId: null };
+  function setPicking(on) {
+    const btn = $('#dir-pick');
+    btn.toggleAttribute('data-unavailable', on); // 연결 상태가 바뀌어도 선택 창이 열린 동안은 계속 잠근다
+    btn.disabled = on || !state.connected;
+    btn.textContent = t(on ? 'dir.opening' : 'dir.browse');
+  }
+  $('#dir-pick').onclick = () => {
+    if (!state.connected || folderPick.reqId) return;
+    folderPick.reqId = `pick-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setPicking(true);
+    send({ type: 'pickFolder', path: $('#hire-cwd').value.trim() || state.defaultCwd, requestId: folderPick.reqId });
+  };
+  function onFolderPicked(msg) {
+    if (msg.requestId !== folderPick.reqId) return;
+    folderPick.reqId = null;
+    setPicking(false);
+    if (msg.error) return toast(tx(msg.error));
+    if (msg.path) $('#hire-cwd').value = msg.path; // 취소하면 입력값을 그대로 둔다
+  }
 
   // 실시간 로그 크게 보기: 패널의 로그 영역(#log-wrap)을 모달로 옮겼다가 닫으면 되돌린다 (스크롤·필터·새 로그 상태 유지)
   function moveLog(target) {
