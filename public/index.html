@@ -61,7 +61,7 @@
 
     <div class="panel frame order-panel">
       <div class="order-heading"><h2><span data-i18n="order.title"></span> <span class="target" id="order-target"></span></h2>
-        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button></div>
+        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button><button class="btn small" id="btn-results-expand" data-i18n="log.expand" data-i18n-aria="result.expandLabel" data-i18n-title="log.expandTitle"></button></div>
       </div>
       <div class="order-body" id="order-body">
         <p class="hint" data-i18n="order.pickAgent"></p>
@@ -132,6 +132,16 @@
         <button type="submit" class="btn primary" id="hire-submit" data-online data-i18n="hire.submit"></button>
       </div>
     </form>
+  </dialog>
+
+  <!-- 의뢰 결과 모달 (패널의 결과 목록을 그대로 옮겨 와 크게 보여준다) -->
+  <dialog id="results-dialog" class="modal term-modal results-modal">
+    <div class="term-head">
+      <span class="log-modal-title"><span data-i18n="result.title"></span> <span class="target" id="results-target"></span></span>
+      <span class="term-hint" data-i18n="result.modalHint"></span>
+      <button class="btn small" id="results-close" data-i18n="common.close"></button>
+    </div>
+    <div class="log-modal-body" id="results-modal-body"></div>
   </dialog>
 
   <!-- 실시간 로그 모달 (패널의 로그 목록을 그대로 옮겨 와 크게 보여준다) -->

@@ -727,6 +727,7 @@ function handle(ws, msg) {
       agents.set(agent.id, agent);
       saveAgents();
       pushAgent(agent);
+      ws.send(JSON.stringify({ type: 'hired', id: agent.id })); // 고용한 창에서만 새 에이전트를 바로 선택한다
       log(agent.id, '🎉', m('log.hired', { name, cls: jobLabel(profile.job) }), 'success');
       if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
       summon(agent);
