@@ -2,6 +2,7 @@
   "name": "otsukare-jimusho",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "PTY로 Claude Code 에이전트를 실행하고 게임처럼 지켜보는 대시보드 프로토타입",
   "type": "module",
   "scripts": {
