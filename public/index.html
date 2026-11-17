@@ -73,7 +73,10 @@
     <div class="panel frame log-panel">
       <div class="log-heading"><h2 data-i18n="log.title"></h2><button class="btn small" id="btn-log-expand" data-i18n="log.expand" data-i18n-aria="log.expandLabel" data-i18n-title="log.expandTitle"></button></div>
       <div class="log-wrap" id="log-wrap">
-        <label class="log-filter"><input type="checkbox" id="log-filter"> <span data-i18n="log.filter"></span></label>
+        <div class="log-tools">
+          <label class="log-filter"><input type="checkbox" id="log-filter"> <span data-i18n="log.filter"></span></label>
+          <button class="btn small" id="btn-log-clear" data-i18n="log.clear" data-i18n-aria="log.clearLabel" data-i18n-title="log.clearLabel"></button>
+        </div>
         <ul class="log" id="log" data-i18n-aria="log.aria"></ul>
         <button class="btn small new-logs" id="new-logs" hidden data-i18n="log.new"></button>
       </div>

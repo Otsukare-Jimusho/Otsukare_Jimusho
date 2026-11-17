@@ -12,7 +12,7 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
-import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
+import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -234,7 +234,7 @@ function summon(a) {
     return;
   }
 
-  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -253,6 +253,7 @@ function summon(a) {
   p.onExit(({ exitCode }) => {
     clearTimeout(rt.bootTimer);
     clearTimeout(rt.settleTimer);
+    clearTimeout(rt.startTimer);
     runtime.delete(a.id);
     if (a.currentTask) finishTask(a, 'interrupted');
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
@@ -286,14 +287,34 @@ function writePrompt(a, text) {
   return true;
 }
 
+// 의뢰를 넣은 뒤 이 시간 안에 시작 신호(START_HOOKS)가 없으면 턴이 시작되지 않은 것으로 본다
+// (/compact·/cost 같은 내장 명령은 모델 턴이 아니어서 UserPromptSubmit·Stop이 오지 않고, "Not enough messages"처럼 곧바로 끝나기도 한다)
+const START_TIMEOUT_MS = Number(process.env.JIMUSHO_START_TIMEOUT_MS) || 10000;
+const START_HOOKS = new Set(['UserPromptSubmit', 'PreCompact', 'SessionEnd', 'SessionStart', 'PermissionRequest', 'Elicitation']);
+
 function flushQueue(a) {
-  if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !runtime.get(a.id)) return;
+  const rt = runtime.get(a.id);
+  if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !rt) return;
   const next = a.queue.shift();
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
   saveAgents();
   writePrompt(a, next.text);
   pushAgent(a);
+  clearTimeout(rt.startTimer);
+  rt.startTimer = setTimeout(() => {
+    rt.startTimer = null;
+    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (a.status !== 'working' || a.currentTask || a.compacting) return;
+    // 시작되지 않은 의뢰가 '작업 중'으로 남아 대기열을 막지 않게 대기로 돌린다
+    a.status = 'idle'; a.action = null; a.monster = null;
+    const slash = next.text.startsWith('/');
+    log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
+    // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
+    if (!slash) pauseQueue(a, m('pause.notStarted'));
+    pushAgent(a);
+    flushQueue(a);
+  }, START_TIMEOUT_MS);
 }
 
 function finishTask(a, result) {
@@ -370,6 +391,7 @@ function onHook(a, ev) {
   const name = ev.hook_event_name;
   const rt = runtime.get(a.id);
   if (rt && PROGRESS_HOOKS.has(name)) rt.progressSeq++;
+  if (rt && START_HOOKS.has(name)) { clearTimeout(rt.startTimer); rt.startTimer = null; }
   if (PASSIVE_HOOKS.includes(name)) {
     // 받기만 하는 이벤트: 상태·로그는 그대로 두고 연출 신호만 보낸다
     cue(a, name, ev.trigger || ev.source || null, ev.tool_name ? { tool: ev.tool_name } : {});
@@ -406,7 +428,7 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: short(ev.prompt, 50) }));
+      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
       break;
     }
     case 'PreToolUse': {
@@ -468,7 +490,7 @@ function onHook(a, ev) {
       }
       a.currentTask.failures = (a.currentTask.failures || 0) + 1;
       a.action = { kind: 'fail', icon: '💢', text: m('action.failed', { error: ev.error ? short(ev.error, 50) : d.text }) };
-      log(a.id, '💢', m('log.toolFailed', { name: a.name, text: d.text, error: short(ev.error, 60) }), 'warn');
+      log(a.id, '💢', m('log.toolFailed', { name: a.name, text: d.text, error: clip(ev.error, 60) }), 'warn');
       break;
     }
     case 'PermissionRequest': {
@@ -478,7 +500,7 @@ function onHook(a, ev) {
       if (a.status === 'waiting' && (a.waitingKind === 'question' || a.waitingKind === 'plan')) break;
       const detail = permissionDetail(ev.tool_name, ev.tool_input);
       setWaiting(a, 'permission', m('wait.allowRun', { detail }));
-      log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(detail, 80) }), 'warn');
+      log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: clip(permissionDetail(ev.tool_name, ev.tool_input, Infinity), 80) }), 'warn');
       break;
     }
     case 'PermissionDenied': {
@@ -490,7 +512,7 @@ function onHook(a, ev) {
         a.status = 'working';
         a.action = { kind: 'fail', icon: '🚫', text: m('action.autoDenied', { detail: short(detail, 40) }) };
       }
-      log(a.id, '🚫', m(ev.reason ? 'log.autoDeniedReason' : 'log.autoDenied', { name: a.name, detail: short(detail, 60), reason: short(ev.reason, 60) }), 'warn');
+      log(a.id, '🚫', m(ev.reason ? 'log.autoDeniedReason' : 'log.autoDenied', { name: a.name, detail: clip(permissionDetail(ev.tool_name, ev.tool_input, Infinity), 60), reason: clip(ev.reason, 60) }), 'warn');
       break;
     }
     case 'Elicitation': {
@@ -499,7 +521,7 @@ function onHook(a, ev) {
       if (rt) rt.dialogHookSeen = true;
       const server = ev.mcp_server_name ? `${ev.mcp_server_name}: ` : '';
       setWaiting(a, 'elicitation', ev.message ? `${server}${short(ev.message, 200)}` : ev.mcp_server_name ? m('log.says', { name: ev.mcp_server_name, text: m('wait.inputNeeded') }) : m('wait.inputNeeded'));
-      log(a.id, '📝', m('log.elicitation', { name: a.name, detail: short(server + (ev.message || ''), 60) }), 'warn');
+      log(a.id, '📝', m('log.elicitation', { name: a.name, detail: clip(server + (ev.message || ''), 60) }), 'warn');
       break;
     }
     case 'ElicitationResult': {
@@ -514,13 +536,13 @@ function onHook(a, ev) {
       variant = 'other';
       const isPermission = type ? type === 'permission_prompt' : /permission|approv|허용|권한/i.test(msg);
       if (a.status === 'waiting' && a.waitingKind === 'question') {
-        log(a.id, '❓', m('log.says', { name: a.name, text: short(msg, 60) })); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
+        log(a.id, '❓', m('log.says', { name: a.name, text: clip(msg, 60) })); // 질문 대기 중 알림이 질문 내용을 덮어쓰지 않게 한다
       } else if (isPermission) {
         variant = 'permission';
         // PermissionRequest가 이미 구체적인 내용으로 대기 상태를 만들었으면 알림은 무시한다 (늦은 알림이 승인 뒤 대기를 되살리지 않게)
         if (!rt?.dialogHookSeen) {
           setWaiting(a, 'permission', msg);
-          log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: short(msg, 60) }), 'warn');
+          log(a.id, '❗', m('log.needsApproval', { name: a.name, detail: clip(msg, 60) }), 'warn');
         }
       } else if (type === 'elicitation_dialog' || type === 'elicitation_url_dialog') {
         variant = 'elicitation';
@@ -532,9 +554,13 @@ function onHook(a, ev) {
         variant = 'idle';
         // 입력창이 한동안 비어 있다는 알림 = 턴이 끝났다. hook 없이 끝난 턴(터미널에서 거절 등)으로 '작업 중'에 갇혔으면 정리한다
         if (a.status === 'working' && a.currentTask) endInterrupted(a, '💤', m('log.stalled', { name: a.name }));
-        else log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
+        else {
+          // 시작되지 않은 의뢰(내장 명령 등)로 과업 없이 '작업 중'에 남아 있으면 대기로 돌린다
+          if (a.status === 'working' && !a.compacting) { a.status = 'idle'; a.action = null; a.monster = null; }
+          log(a.id, '💤', m('log.says', { name: a.name, text: clip(msg, 60) }));
+        }
       } else {
-        log(a.id, '💤', m('log.says', { name: a.name, text: short(msg, 60) }));
+        log(a.id, '💤', m('log.says', { name: a.name, text: clip(msg, 60) }));
       }
       break;
     }
@@ -550,6 +576,8 @@ function onHook(a, ev) {
       a.compacting = false;
       if (a.context) a.context = { used: null, size: a.context.size }; // 정리 직후 사용률은 다음 응답 때 상태줄이 다시 알려 준다
       a.action = a.currentTask ? { kind: 'think', icon: '💭', text: m('action.afterCompact') } : null;
+      // 의뢰로 넣은 /compact는 턴이 아니어서 Stop이 오지 않는다 → 과업이 없으면 여기서 대기로 돌린다 (뒤에서 대기열을 이어 간다)
+      if (!a.currentTask && a.status === 'working') { a.status = 'idle'; a.monster = null; }
       log(a.id, '🗂️', m('log.compacted', { name: a.name }));
       break;
     }
@@ -581,7 +609,7 @@ function onHook(a, ev) {
       if (ev.task_subject) sub.subject = short(ev.task_subject, 80);
       if (name === 'TaskCompleted') {
         sub.done = true;
-        log(a.id, '✅', m('log.todoDone', { name: a.name, subject: sub.subject, done: t.subtasks.filter((s) => s.done).length, total: t.subtasks.length }));
+        log(a.id, '✅', m('log.todoDone', { name: a.name, subject: ev.task_subject ? clip(ev.task_subject, 80) : sub.subject, done: t.subtasks.filter((s) => s.done).length, total: t.subtasks.length }));
       }
       break;
     }
@@ -645,7 +673,7 @@ function onHook(a, ev) {
     monster: a.monster || null,
     monsterChanged: !!(prevMonster && a.monster && prevMonster !== a.monster),
   });
-  if (name === 'Stop' || name === 'SessionStart' || name === 'PostCompact') flushQueue(a);
+  if (name === 'Stop' || name === 'SessionStart' || name === 'PostCompact' || (name === 'Notification' && variant === 'idle')) flushQueue(a);
 }
 
 // ───────────────────────── 클라이언트 명령 ─────────────────────────
@@ -791,7 +819,7 @@ function handle(ws, msg) {
         return err(m('err.saveFailed'));
       }
       ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: item.id }));
-      log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: short(text, 40) }));
+      log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: clip(text, 40) }));
       if (!runtime.get(a.id)) summon(a);
       pushAgent(a);
       flushQueue(a);
@@ -867,6 +895,14 @@ function handle(ws, msg) {
       // 터미널에서 직접 답한 경우도 hook이 없으니 키 입력으로 추정한다 (Esc 단독 = 거절·중단, Enter = 권한·계획 승인)
       if (data === '\x1b' && (a.status === 'working' || a.status === 'waiting')) escSent(a, a.status === 'waiting');
       else if (data === '\r' && a.status === 'waiting' && !NO_ENTER_KINDS.has(a.waitingKind)) { approved(a); }
+      break;
+    }
+    case 'clearLogs': {
+      // 실시간 로그 지우기: agentId가 있으면 그 동료의 기록만, 없으면 전부 지운다
+      const agentId = typeof msg.agentId === 'string' ? msg.agentId : null;
+      const kept = agentId ? logs.filter((e) => e.agentId !== agentId) : [];
+      logs.splice(0, logs.length, ...kept);
+      broadcast({ type: 'logsCleared', agentId });
       break;
     }
     case 'setLang': {

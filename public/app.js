@@ -114,6 +114,10 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         if ($('#hire-dialog').open) renderJobPicker();
         break;
       case 'log': addLog(m.entry); break;
+      case 'logsCleared':
+        state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
+        renderLogs();
+        break;
       case 'cue': engine?.play(m, lanes.get(m.id), state.agents.get(m.id)); break;
       case 'doneTasks':
         state.doneTasks = m.doneTasks;
@@ -482,7 +486,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   }
   function appendLog(e) {
     const li = document.createElement('li');
-    li.innerHTML = `<time>[${fmtTime(e.t)}]</time><span>${esc(e.icon)}</span><span class="${esc(e.level)}">${esc(tx(e.text))}</span>`;
+    li.innerHTML = `<time>[${fmtTime(e.t)}]</time><span>${esc(e.icon)}</span><span class="${esc(e.level)}">${esc(tx(e.text, undefined, $('#log-dialog').open))}</span>`; // 크게 보기 창에서는 줄이지 않은 원문
     $('#log').appendChild(li);
   }
   function renderLogs() {
@@ -627,6 +631,13 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   $('#new-logs').onclick = () => { $('#log').scrollTop = $('#log').scrollHeight; state.unread = 0; updateLogButton(); };
   $('#log').addEventListener('scroll', () => { if ($('#log').scrollHeight - $('#log').scrollTop - $('#log').clientHeight < 32) { state.unread = 0; updateLogButton(); } });
   $('#log-filter').onchange = (e) => { state.logAgent = e.target.checked; renderLogs(); };
+  // 로그 지우기: '선택한 동료만'이 켜져 있으면 보이는 그 동료의 기록만, 아니면 전부 지운다 (서버 기록도 함께)
+  $('#btn-log-clear').onclick = () => {
+    const a = state.logAgent ? state.agents.get(state.selected) : null;
+    if (state.logAgent && !a) return;
+    if (!confirm(a ? t('log.clearAgentConfirm', { name: a.name }) : t('log.clearConfirm'))) return;
+    send({ type: 'clearLogs', agentId: a ? a.id : null });
+  };
 
   // ───────── 고용·정보 수정 창 ─────────
   // 직업과 캐릭터를 따로 고른다.
@@ -759,6 +770,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     // DOM을 옮기면 스크롤이 처음으로 돌아가므로 '맨 아래에서 떨어진 거리'를 기억해 되살린다
     const fromBottom = ul.scrollHeight - ul.scrollTop - ul.clientHeight;
     target.appendChild($('#log-wrap'));
+    // 크게 보기에서는 원문, 패널에서는 줄인 글로 다시 그린다 (스크롤 위치는 아래에서 되살린다)
+    ul.innerHTML = '';
+    state.logs.filter((e) => !state.logAgent || e.agentId === state.selected).forEach(appendLog);
     ul.scrollTop = fromBottom < 32 ? ul.scrollHeight : ul.scrollHeight - ul.clientHeight - fromBottom;
   }
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
