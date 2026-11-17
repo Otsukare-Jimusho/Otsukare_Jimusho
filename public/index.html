@@ -137,6 +137,23 @@
     </form>
   </dialog>
 
+  <!-- worktree 병합 모달: 동료 브랜치(jimusho/*)를 고른 브랜치에 합친다. 내용은 서버가 보낸 정보로 app.js가 채운다 -->
+  <dialog id="merge-dialog" class="modal merge-modal">
+    <h3 id="merge-heading" data-i18n="merge.title"></h3>
+    <div class="merge-target">
+      <code id="merge-branch"></code> <span aria-hidden="true">→</span>
+      <select id="merge-target" data-i18n-aria="merge.target" data-i18n-title="merge.target"></select>
+      <button type="button" class="btn small" id="merge-refresh" data-online data-i18n="merge.refresh"></button>
+    </div>
+    <div id="merge-body"><p class="hint" data-i18n="merge.loading"></p></div>
+    <label class="check"><input type="checkbox" id="merge-fire" /> <span data-i18n="merge.fireAfter"></span></label>
+    <p class="merge-status" id="merge-status" role="status" aria-live="polite"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="merge-close" data-i18n="common.close"></button>
+      <button type="button" class="btn primary" id="merge-submit" data-online data-i18n="merge.submit"></button>
+    </div>
+  </dialog>
+
   <!-- 실시간 로그 모달 (패널의 로그 목록을 그대로 옮겨 와 크게 보여준다) -->
   <dialog id="log-dialog" class="modal term-modal log-modal">
     <div class="term-head">

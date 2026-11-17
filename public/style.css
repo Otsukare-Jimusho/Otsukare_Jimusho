@@ -565,3 +565,28 @@ body { grid-template-columns: minmax(0, 1fr); }
 /* 팝업 공통 입력 스타일(.modal input/label)이 로그 필터 체크박스를 늘리지 않게 되돌린다 */
 .log-modal .log-filter { display: flex; font-size: 12px; }
 .log-modal .log-filter input { width: auto; margin: 0; padding: 0; }
+
+/* ── worktree 병합 팝업 ── */
+.merge-modal { width: min(600px, 94vw); }
+.merge-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13px; }
+.merge-target code, .merge-modal code { background: #1c211f; border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; font-size: 12px; overflow-wrap: anywhere; }
+.merge-target select { background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 100%; }
+.merge-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; font-size: 13px; }
+.merge-summary .add { color: var(--good); }
+.merge-summary .del { color: var(--bad); }
+.merge-box { background: #1c211f; border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; }
+.merge-box.warn { border-color: var(--warn); }
+.merge-box.bad { border-color: var(--bad); }
+.merge-box.good { border-color: var(--good); }
+.merge-box p { margin: 0 0 6px; }
+.merge-box .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.merge-box label.check { margin: 6px 0 0; }
+.merge-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 150px; overflow-y: auto; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+.merge-list li { display: flex; gap: 8px; padding: 1px 0; }
+.merge-list li > :first-child { flex: none; color: var(--muted); min-width: 4.5em; }
+.merge-list li > :last-child { overflow-wrap: anywhere; }
+.merge-modal details { margin-bottom: 8px; font-size: 13px; }
+.merge-modal details summary { cursor: pointer; }
+.merge-status { min-height: 1.2em; margin: 4px 0; font-size: 13px; }
+.merge-status.bad { color: var(--bad); }
+.merge-status.good { color: var(--good); }
