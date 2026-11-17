@@ -163,7 +163,8 @@ const DICT = {
 
     // 터미널
     'term.title': '터미널', 'term.titleOf': '{name}의 터미널',
-    'term.hint': '직접 입력하면 에이전트 터미널로 그대로 전달돼요',
+    'term.hint': '직접 입력하면 에이전트 터미널로 그대로 전달돼요 · 선택 후 Ctrl+C 복사 · Ctrl+V 붙여넣기 · 우클릭 복사/붙여넣기',
+    'term.copied': '복사했어요', 'term.copyFail': '복사하지 못했어요', 'term.pasteFail': '클립보드를 읽지 못했어요. Ctrl+V로 붙여넣어 주세요',
     'term.offline': '{name}은(는) 퇴근 상태예요. 먼저 출근시켜 주세요.',
 
     // 토스트
@@ -436,7 +437,8 @@ const DICT = {
     'dir.browse': '📁 Browse', 'dir.opening': 'Opening picker…', 'dir.title': 'Choose the agent working folder',
 
     'term.title': 'Terminal', 'term.titleOf': "{name}'s terminal",
-    'term.hint': "What you type goes straight to the agent's terminal",
+    'term.hint': "What you type goes straight to the agent's terminal · Select, then Ctrl+C to copy · Ctrl+V to paste · Right-click to copy/paste",
+    'term.copied': 'Copied', 'term.copyFail': "Couldn't copy", 'term.pasteFail': "Couldn't read the clipboard. Paste with Ctrl+V instead",
     'term.offline': '{name} is off duty. Clock them in first.',
 
     'toast.waitConn': 'Please wait for the connection. Your quest draft is kept.',
