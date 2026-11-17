@@ -376,12 +376,46 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .modal label.check { display: flex; gap: 6px; align-items: flex-start; }
 .modal label.check input { width: auto; margin-top: 3px; }
 .modal small { color: var(--muted); }
-.field-label { font-size: 13px; margin-bottom: 6px; }
-.class-picker { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
-.class-opt { background: var(--panel-2); border: 2px solid var(--border); border-radius: 4px; padding: 6px; text-align: center; cursor: pointer; }
-.class-opt.on { border-color: var(--border-hi); background: #3c4a3e; }
-.class-opt .pick-art { display: block; width: 56px; height: 56px; margin: 0 auto 2px; overflow: hidden; }
-.class-opt .pick-art img { width: 96px; height: 96px; margin: -18px 0 0 -20px; image-rendering: pixelated; }
+.field-label { font-size: 13px; margin-bottom: 6px; padding: 0; }
+.modal { max-height: 92vh; overflow-y: auto; }
+.modal .hint { margin: -6px 0 10px; }
+/* 고용과 정보 수정이 같은 창을 쓴다 */
+.modal:not(.editing) .edit-only, .modal.editing .hire-only { display: none; }
+.pick-group { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+
+/* 직업: 기본 직업 · 내 직업 · 직접 만들기 칩 */
+.job-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.job-chip { display: inline-flex; align-items: stretch; background: var(--panel-2); border: 2px solid var(--border); border-radius: 4px; }
+.job-chip.on { border-color: var(--border-hi); background: #3c4a3e; }
+.job-chip button { background: none; border: 0; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.job-opt { padding: 5px 10px; }
+.job-chip.on .job-opt { font-weight: 700; }
+.job-del { padding: 0 7px 0 2px; color: var(--muted) !important; font-size: 15px !important; line-height: 1; }
+.job-del:hover, .job-del:focus-visible { color: var(--bad) !important; }
+.job-sep { font-size: 11px; color: var(--muted); padding: 0 2px 0 6px; border-left: 1px solid var(--border); }
+.job-preview { background: #1c211f; border: 1px dashed var(--border); border-radius: 4px; padding: 8px 10px; }
+.job-preview p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--accent-2); }
+.job-custom { background: #1c211f; border: 1px solid var(--border); border-radius: 4px; padding: 10px 10px 2px; }
+.job-custom label > small:last-child { display: block; margin-top: 3px; }
+
+/* 캐릭터: 큰 미리보기 + 초상화 목록 (팩의 캐릭터 수만큼 늘어난다) */
+.character-row { display: flex; gap: 10px; align-items: stretch; }
+.character-stage { flex: 0 0 112px; height: 136px; align-self: flex-start; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  background: linear-gradient(#26302b, #1c211f 70%, #2f3b2f 70%); border: 2px solid var(--border); border-radius: 4px; padding-bottom: 6px; overflow: hidden; }
+.character-stage .spr { width: 112px; height: 112px; display: block; margin-bottom: -12px; animation: stage-bob 1.6s ease-in-out infinite; }
+.character-stage .char-name { font-size: 12px; font-weight: 700; position: relative; }
+@keyframes stage-bob { 50% { transform: translateY(-3px); } }
+.character-picker { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; max-height: 196px; overflow-y: auto; align-content: start; }
+.char-opt { background: var(--panel-2); border: 2px solid var(--border); border-radius: 4px; padding: 4px 2px; text-align: center; cursor: pointer; color: inherit; font: inherit; font-size: 12px; }
+.char-opt.on { border-color: var(--border-hi); background: #3c4a3e; font-weight: 700; }
+.char-opt .pick-art { display: block; width: 56px; height: 56px; margin: 0 auto 2px; overflow: hidden; }
+.char-opt .pick-art img { width: 96px; height: 96px; margin: -18px 0 0 -20px; image-rendering: pixelated; }
+.char-opt .char-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quiet-motion .character-stage .spr { animation: none; }
+@media (max-width: 480px) {
+  .character-stage { flex-basis: 84px; height: 112px; }
+  .character-stage .spr { width: 84px; height: 84px; }
+}
 /* 의뢰 대상·터미널 제목 옆 작은 썸네일 */
 .thumb { display: inline-block; width: 30px; height: 30px; overflow: hidden; vertical-align: middle;
   margin: -6px 6px -4px 2px; border: 2px solid var(--border); background: #222725; }

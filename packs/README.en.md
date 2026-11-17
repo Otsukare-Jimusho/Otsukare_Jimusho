@@ -27,7 +27,7 @@ packs/
 | `contract` | Required | `1` |
 | `sampling` | | `nearest` (default, pixel art) or `smooth` |
 | `sprites` | Required | Sprite key → file |
-| `heroes` | Required | Class id → sprite keys |
+| `heroes` | Required | Character id → name and sprite keys |
 | `monsters` | Required | Monster key → sprite key and name |
 | `states` | | Persistent look per agent state |
 | `events` | | cue → effect steps |
@@ -53,26 +53,24 @@ See [`quest-guild/manifest.json`](quest-guild/manifest.json) for a full example.
   - With `loop: true` it repeats; otherwise it plays once and stops on the last frame.
   - Portraits and the logo must be single images.
 
-### heroes (contract keys: class ids)
+### heroes (characters)
 
-| Class id | Default pack |
-|---|---|
-| `researcher` | Scout |
-| `analyst` | Mage |
-| `developer` | Tinkerer |
-| `writer` | Guardian |
+Character ids are free-form. Users can pick any character in the pack regardless of the job, and there is no limit on how many characters a pack has.
 
 ```json
-"researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" }
+"scout": { "name": { "ko": "정찰자", "en": "Scout" }, "aliases": ["researcher"], "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" }
 ```
+
+- `name` (optional): Name shown in the character picker. Defaults to the id.
+- `aliases` (optional): Other ids that point to this character (array of strings). List a built-in job id (`researcher`, `analyst`, `developer`, `writer`) to suggest this character when that job is picked; agents saved under the old contract (job id = character key) are also drawn with it. Default pack: scout = `researcher`, mage = `analyst`, tinkerer = `developer`, guardian = `writer`.
 
 - `idle`, `attack`: Idle pose and attack pose
 - `portrait`: Head-and-shoulders portrait (96×96) used on party cards, the hire dialog, and terminal titles
-- `strikeFx`: Per-class hit effect, referenced in event steps as `"$hero.strikeFx"`
+- `strikeFx`: Per-character hit effect, referenced in event steps as `"$hero.strikeFx"`
 - Extra poses (optional): `cast` (casting, thinking), `hurt` (taking a hit), `cheer` (cheering), `sleep` (sleeping). Used by a `states` `pose` or an event `pose` step. Poses without art are drawn with the idle pose.
 - `summon` (optional): Summon sprite. While at least one subagent (`SubagentStart` to `SubagentStop`) is working, it stands small behind the hero, with `×N` added when there are two or more. The engine handles the appear and disappear animations. If omitted, nothing is shown. Referenced in event steps as `"$hero.summon"`.
 
-Classes the pack doesn't define are drawn with the first entry in `heroes`.
+Characters the pack doesn't define (by key or alias) are drawn with the first entry in `heroes`.
 
 ### monsters (contract keys: subtask types)
 

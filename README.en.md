@@ -34,7 +34,9 @@ Otsukare Jimusho is a dashboard that runs only on your own PC. It launches the r
 
 ### 🛡️ One companion = one Claude Code session
 
-Click the guild building to hire a companion. Pick a class (system prompt), extra role instructions, and a working folder, and a dedicated `claude` session starts for that companion. It can also create a separate git worktree for them.
+Click the guild building to hire a companion. Pick a job (system prompt), a character (look), extra instructions, and a working folder, and a dedicated `claude` session starts for that companion. It can also create a separate git worktree for them.
+
+Jobs and characters are chosen separately. Besides the built-in jobs (Researcher, Analyst, Developer, Writer), **Create your own** lets you write any job name and instructions, and **My jobs** keeps them for the next hire. Any character in the pack can be picked regardless of the job. After hiring, **✏️ Edit profile** in the quest panel changes the name, job, character, and extra instructions (the look changes right away; instructions apply from the next clock-in).
 
 <table>
   <tr>
@@ -74,7 +76,7 @@ When a permission request, a question, a plan approval, or an input request from
 
 The HP bar over each hero shows **how much of the context window is left**. It shifts from green to yellow to red, so you can see it coming before the conversation fills up.
 
-When an agent calls a subagent, that class's summon appears beside the hero and fights alongside them, then vanishes in a puff of smoke when the job is done. Call several and a counter like `×2` appears.
+When an agent calls a subagent, that character's summon appears beside the hero and fights alongside them, then vanishes in a puff of smoke when the job is done. Call several and a counter like `×2` appears.
 
 <p align="center"><img src="docs/images/battle.en.png" alt="Heroes with different HP bars, a rune owl summon beside the mage, and monsters on the right" width="100%"></p>
 
@@ -113,7 +115,7 @@ npm start          # → http://localhost:4777
 ```
 
 1. Open `http://localhost:4777` in your browser.
-2. Click the **guild building** on the left to hire a companion. Choose a name, class, and working folder.
+2. Click the **guild building** on the left to hire a companion. Choose a name, job, character, and working folder.
 3. Write a task in the quest box below and press `＋ Send quest` to start the battle.
 
 | Environment variable | Description |
@@ -172,8 +174,9 @@ The tests use a fake process and fake hooks instead of the real Claude Code, and
   - They shrink a little as more rows fill up, down to at most 30% smaller.
   - If you change the background, adjust the pack's `scene.size`, `scene.grassTop` (where the grass starts), and `scene.houseRight` (right edge of the guild building).
 - **Sprites:** 96×96 frames with the foot anchor at (48, 84). They are drawn crisp with `image-rendering: pixelated`.
-  - Class mapping: Researcher = scout, Developer = tinkerer, Analyst = mage, Writer = guardian. Change it in the pack's `heroes.<class id>`.
-  - The class list lives in `server/classes.js`.
+  - Jobs and characters are independent. Each agent stores a `job` (built-in `{ preset }` or custom `{ name, prompt }`) and a `hero` (a character id from the pack's `heroes`).
+  - Built-in jobs and job handling live in `server/jobs.js`. Saved jobs are kept in `data/jobs.json`.
+  - Picking a built-in job suggests the pack character that lists that job id in `aliases` (Researcher = scout, Developer = tinkerer, Analyst = mage, Writer = guardian).
 - **Tools → effects:** The rules that turn tool calls into attack types, monsters, and log lines live in `server/describe.js`.
 - **UI frames:** Panels, the top bar, and buttons are drawn from images in the pack's `ui` section with 9-slice `border-image`. The server injects them as `--skin-*` CSS variables via `/pack/skin.css`.
   - The original frames are in `packs/quest-guild/ui/originals/`.

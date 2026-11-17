@@ -13,18 +13,19 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   const STATUS = Object.fromEntries(Object.entries({
     offline: '#6b7280', booting: '#93c5fd', idle: '#34d399', working: '#8ba8a0', waiting: '#fbbf24',
   }).map(([k, color]) => [k, { color, get label() { return t(`status.${k}`); } }]));
-  const clsLabel = (k) => (hasKey(`class.${k}`) ? t(`class.${k}`) : tx(state.classes[k]?.label ?? k));
+  // 직업(job)과 캐릭터(hero)는 따로 정한다 (server/jobs.js). 기본 직업은 언어별 이름, 사용자 직업은 적은 이름 그대로
+  const jobLabel = (job) => (job?.preset ? (hasKey(`class.${job.preset}`) ? t(`class.${job.preset}`) : job.preset) : job?.name || '');
   // 그림·연출은 모두 활성 에셋 팩(public/pack-engine.js)이 정한다. 몬스터 = 지금 처리 중인 하위 작업(서버 describe.js의 계약 키)
   let engine = null;
-  const portraitImg = (cls, alt = '') => engine?.portraitHTML(cls, alt) || '';
-  const thumbHTML = (cls) => `<span class="thumb">${portraitImg(cls)}</span>`;
+  const portraitImg = (hero, alt = '') => engine?.portraitHTML(hero, alt) || '';
+  const thumbHTML = (hero) => `<span class="thumb">${portraitImg(hero)}</span>`;
 
   function readLocal(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { classes: {}, agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -73,7 +74,8 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       case 'snapshot':
         setConn('conn.ok', 'ok');
         send({ type: 'setLang', lang: getLang() }); // 서버도 이 언어로 에이전트 직업 지시·상태줄을 만든다
-        state.classes = m.classes;
+        state.jobPresets = m.jobPresets || [];
+        state.jobs = m.jobs || [];
         state.defaultCwd = m.defaultCwd;
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
@@ -107,6 +109,10 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         renderAll();
         break;
       case 'folderPicked': onFolderPicked(m); break;
+      case 'jobs':
+        state.jobs = m.jobs;
+        if ($('#hire-dialog').open) renderJobPicker();
+        break;
       case 'log': addLog(m.entry); break;
       case 'cue': engine?.play(m, lanes.get(m.id), state.agents.get(m.id)); break;
       case 'doneTasks':
@@ -171,9 +177,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       const st = STATUS[a.status];
       return `<button type="button" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="card ${a.id === state.selected ? 'selected' : ''} ${a.status === 'offline' ? 'off' : ''}" data-id="${a.id}">
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
-        <div class="portrait">${portraitImg(a.cls, clsLabel(a.cls))}</div>
+        <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
         <div class="name">${esc(a.name)}</div>
-        <div class="sub">${esc(clsLabel(a.cls))}</div>
+        <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
       </button>`;
     }).join('') + `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`;
@@ -295,7 +301,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         scene.append(hero, monster, action);
         const q = (el, s) => el.querySelector(s);
         lane = {
-          hero, monster, action, cls: null, monKey: null, fighting: false, timers: new Set(),
+          hero, monster, action, heroKey: null, monKey: null, fighting: false, timers: new Set(),
           remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
           refs: {
             bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
@@ -332,9 +338,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (lane.active && !active) engine?.cancel(lane);
     lane.active = active;
     hero.classList.toggle('selected', a.id === state.selected);
-    if (lane.cls !== a.cls) {
-      refs.avatar.innerHTML = engine?.heroHTML(a.cls) || '';
-      lane.cls = a.cls;
+    if (lane.heroKey !== a.hero) {
+      refs.avatar.innerHTML = engine?.heroHTML(a.hero) || '';
+      lane.heroKey = a.hero;
     }
     engine?.applyState(lane, a);
     refs.plate.textContent = a.name;
@@ -347,7 +353,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
-    hero.title = t('hero.title', { name: a.name, cls: clsLabel(a.cls), status: st.label, hp: hpText });
+    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText });
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -399,7 +405,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.cls)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault'))}</span>`
+      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault'))}</span>`
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
@@ -445,7 +451,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)
       : a.status === 'waiting' ? request('req.permAria', 'req.permTitle', 'req.checkTerminal', 'req.permHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.permOpen')}</button><button class="btn small" data-act="approve" data-online>${T('req.approve')}</button><button class="btn small" data-act="deny" data-online>${T('req.deny')}</button>`) : '');
-    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
+    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn" data-act="edit" data-online>${T('ctl.edit')}</button><button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
     const subtasks = a.currentTask?.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.done).length;
     const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
@@ -536,6 +542,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       }
       case 'confirmTask': return send({ type: 'confirmTask', id, taskId: btn.dataset.taskId });
       case 'terminal': return openTerminal(id);
+      case 'edit': return openHire(id);
       case 'fire':
         if (confirm(t('ctl.fireConfirm', { name: a.name }))) send({ type: 'fire', id });
         return;
@@ -603,7 +610,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const logo = $('#logo-img');
     logo.alt = loc(engine?.pack.ui?.logo?.alt) || t('app.logoAlt');
     const a = state.agents.get(term.id);
-    if (a) $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(t('term.titleOf', { name: a.name }))}`;
+    if (a) $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
     else $('#term-title').textContent = t('term.title');
   }
   $('#btn-lang').onclick = () => {
@@ -615,34 +622,113 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     layoutScene(); // 언어별 배경은 크기·건물 위치가 달라 배치를 다시 계산한다
     renderAll();
     renderLogs();
-    if ($('#hire-dialog').open) openHire();
+    if ($('#hire-dialog').open) renderHire();
   };
   $('#new-logs').onclick = () => { $('#log').scrollTop = $('#log').scrollHeight; state.unread = 0; updateLogButton(); };
   $('#log').addEventListener('scroll', () => { if ($('#log').scrollHeight - $('#log').scrollTop - $('#log').clientHeight < 32) { state.unread = 0; updateLogButton(); } });
   $('#log-filter').onchange = (e) => { state.logAgent = e.target.checked; renderLogs(); };
 
-  // 고용 모달
-  let pickedClass = 'researcher';
-  function openHire() {
+  // ───────── 고용·정보 수정 창 ─────────
+  // 직업과 캐릭터를 따로 고른다.
+  //  - 직업: 기본 직업(preset) · 내가 저장한 직업(saved) · 직접 만들기(custom, 이름과 지시를 자유롭게)
+  //  - 캐릭터: 활성 팩의 heroes 아무거나. 직접 고르기 전에는 기본 직업에 어울리는 캐릭터(팩 aliases)를 추천한다
+  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false };
+  function openHire(editId = null) {
     if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
-    const picker = $('#class-picker');
-    picker.innerHTML = Object.keys(state.classes).map((k) =>
-      `<button type="button" aria-pressed="${k === pickedClass}" class="class-opt ${k === pickedClass ? 'on' : ''}" data-cls="${k}"><span class="pick-art">${portraitImg(k)}</span>${esc(clsLabel(k))}</button>`).join('');
-    $('#hire-cwd').value = $('#hire-cwd').value || state.defaultCwd;
+    const f = $('#hire-form');
+    if (editId || hire.editId) { f.reset(); hire.job = { kind: 'preset', id: null }; hire.hero = null; hire.heroTouched = false; } // 고용 ↔ 수정을 오가면 입력을 비운다
+    hire.editId = editId;
+    const a = editId && state.agents.get(editId);
+    if (a) {
+      f.elements.name.value = a.name;
+      f.elements.role.value = a.role || '';
+      if (a.job?.preset) hire.job = { kind: 'preset', id: a.job.preset };
+      else {
+        const saved = state.jobs.find((j) => j.name === a.job?.name);
+        hire.job = saved ? { kind: 'saved', id: saved.id } : { kind: 'custom' };
+        $('#job-name').value = a.job?.name || '';
+        $('#job-prompt').value = a.job?.prompt || '';
+      }
+      hire.hero = engine?.heroKey(a.hero) ?? a.hero;
+      hire.heroTouched = true;
+    }
+    if (!hire.job.id && hire.job.kind === 'preset') hire.job.id = state.jobPresets[0];
+    if (!$('#hire-cwd').value) $('#hire-cwd').value = state.defaultCwd;
+    renderHire();
     if (!$('#hire-dialog').open) $('#hire-dialog').showModal();
+    f.elements.name.focus();
   }
-  $('#class-picker').addEventListener('click', (e) => {
-    const opt = e.target.closest('.class-opt');
+  function renderHire() {
+    const editing = !!hire.editId;
+    $('#hire-dialog').classList.toggle('editing', editing);
+    for (const [sel, key] of [['#hire-heading', editing ? 'hire.editTitle' : 'hire.title'], ['#hire-submit', editing ? 'hire.save' : 'hire.submit']]) {
+      $(sel).dataset.i18n = key; $(sel).textContent = t(key);
+    }
+    renderJobPicker();
+    renderCharacterPicker();
+  }
+  function renderJobPicker() {
+    if (hire.job.kind === 'saved' && !state.jobs.some((j) => j.id === hire.job.id)) hire.job = { kind: 'custom' }; // 다른 창에서 지운 직업
+    const on = (kind, id) => hire.job.kind === kind && (kind === 'custom' || hire.job.id === id);
+    const chip = (kind, id, label, extra = '') => `<span class="job-chip ${on(kind, id) ? 'on' : ''}"><button type="button" class="job-opt" aria-pressed="${on(kind, id)}" data-job-kind="${kind}"${id ? ` data-job-id="${esc(id)}"` : ''}>${esc(label)}</button>${extra}</span>`;
+    const presets = state.jobPresets.map((k) => chip('preset', k, jobLabel({ preset: k }))).join('');
+    const saved = state.jobs.map((j) => chip('saved', j.id, j.name,
+      `<button type="button" class="job-del" data-del-job="${esc(j.id)}" aria-label="${esc(t('hire.deleteJob', { name: j.name }))}" title="${esc(t('hire.deleteJob', { name: j.name }))}">×</button>`)).join('');
+    $('#job-picker').innerHTML = presets
+      + (saved ? `<span class="job-sep">${esc(t('hire.savedJobs'))}</span>${saved}` : '')
+      + chip('custom', null, t('hire.customJob'));
+    const preset = hire.job.kind === 'preset';
+    $('#job-preview').hidden = !preset;
+    if (preset) $('#job-preview-text').textContent = t(`prompt.${hire.job.id}`);
+    $('#job-custom').hidden = preset;
+    $('#job-name').required = !preset;
+  }
+  function renderCharacterPicker() {
+    const keys = engine?.heroKeys() || [];
+    if (!hire.heroTouched && hire.job.kind === 'preset') hire.hero = engine?.heroKey(hire.job.id); // 기본 직업의 추천 캐릭터
+    if (!keys.includes(hire.hero)) hire.hero = keys[0] ?? null;
+    $('#character-picker').innerHTML = keys.map((k) =>
+      `<button type="button" role="radio" aria-checked="${k === hire.hero}" class="char-opt ${k === hire.hero ? 'on' : ''}" data-hero="${esc(k)}"><span class="pick-art">${portraitImg(k)}</span><span class="char-name">${esc(engine.heroName(k))}</span></button>`).join('');
+    $('#character-stage').innerHTML = hire.hero ? `${engine.heroPoseHTML(hire.hero, 'idle')}<span class="char-name">${esc(engine.heroName(hire.hero))}</span>` : '';
+  }
+  $('#job-picker').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del-job]');
+    if (del) {
+      const j = state.jobs.find((x) => x.id === del.dataset.delJob);
+      if (j && confirm(t('hire.deleteJobConfirm', { name: j.name }))) send({ type: 'deleteJob', jobId: j.id });
+      return;
+    }
+    const opt = e.target.closest('.job-opt');
     if (!opt) return;
-    pickedClass = opt.dataset.cls;
-    for (const o of $('#class-picker').querySelectorAll('.class-opt')) { o.classList.toggle('on', o === opt); o.setAttribute('aria-pressed', o === opt); }
+    hire.job = { kind: opt.dataset.jobKind, id: opt.dataset.jobId };
+    const saved = hire.job.kind === 'saved' && state.jobs.find((x) => x.id === hire.job.id);
+    if (saved) { $('#job-name').value = saved.name; $('#job-prompt').value = saved.prompt; } // 고른 직업을 바탕으로 고쳐 쓸 수 있다
+    renderJobPicker();
+    renderCharacterPicker();
+    if (hire.job.kind === 'custom') $('#job-name').focus();
+  });
+  $('#character-picker').addEventListener('click', (e) => {
+    const opt = e.target.closest('.char-opt');
+    if (!opt) return;
+    hire.hero = opt.dataset.hero;
+    hire.heroTouched = true;
+    renderCharacterPicker();
+    $(`#character-picker [data-hero="${CSS.escape(hire.hero)}"]`)?.focus();
   });
   $('#hire-cancel').onclick = () => $('#hire-dialog').close();
   $('#hire-form').addEventListener('submit', (e) => {
     if (!state.connected) { e.preventDefault(); toast(t('toast.waitConnInput')); return; }
     const f = new FormData(e.target);
-    send({ type: 'hire', name: f.get('name'), cls: pickedClass, role: f.get('role'), cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
+    const custom = hire.job.kind !== 'preset';
+    const profile = {
+      name: f.get('name'), role: f.get('role'), hero: hire.hero,
+      job: custom ? { name: f.get('jobName'), prompt: f.get('jobPrompt') } : { preset: hire.job.id },
+      saveJob: custom && f.get('saveJob') === 'on',
+    };
+    if (hire.editId) send({ type: 'updateAgent', id: hire.editId, ...profile });
+    else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
     e.target.reset();
+    hire.heroTouched = false;
   });
 
   // 작업 폴더 찾아보기: 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄우고 고른 경로를 돌려준다 (server/pick-folder.js)
@@ -695,7 +781,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const a = state.agents.get(id);
     if (!a) return;
     if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
-    $('#term-title').innerHTML = `${thumbHTML(a.cls)}${esc(t('term.titleOf', { name: a.name }))}`;
+    $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
     $('#term-dialog').showModal();
     ensureXterm();
     term.id = id;

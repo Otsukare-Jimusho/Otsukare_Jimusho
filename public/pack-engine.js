@@ -20,7 +20,9 @@ export function createEngine(pack, { scene, isQuiet }) {
   const sprites = pack.sprites || {};
   document.body.dataset.sampling = pack.sampling === 'smooth' ? 'smooth' : 'nearest';
 
-  const hero = (cls) => pack.heroes[cls] || first(pack.heroes);
+  // 캐릭터 id → 팩 영웅. 키가 없으면 aliases(예전 직업 id 등)로 찾고, 그래도 없으면 첫 캐릭터
+  const heroKey = (key) => (pack.heroes[key] ? key : Object.keys(pack.heroes).find((k) => pack.heroes[k].aliases?.includes(key)) || Object.keys(pack.heroes)[0]);
+  const hero = (key) => pack.heroes[heroKey(key)] || {};
   // 영웅 포즈 → 아바타 안 스프라이트 클래스 (style.css가 보이는 포즈를 고른다)
   const POSE_CLASS = { idle: 'idle', attack: 'atk', cast: 'p-cast', hurt: 'p-hurt', cheer: 'p-cheer', sleep: 'p-sleep' };
   // 팩에 그림이 없는 포즈는 대기 포즈로 그린다
@@ -63,7 +65,7 @@ export function createEngine(pack, { scene, isQuiet }) {
   function applyState(lane, agent) {
     const st = lookFor(agent);
     lane.hero.classList.remove(...[...lane.hero.classList].filter((c) => c.startsWith('pose-') || c.startsWith('motion-')));
-    lane.hero.classList.add(`pose-${drawablePose(agent.cls, st.pose)}`);
+    lane.hero.classList.add(`pose-${drawablePose(agent.hero, st.pose)}`);
     if (st.motion && st.motion !== 'none') lane.hero.classList.add(`motion-${st.motion}`);
     const b = badgeFor(agent);
     const html = visualHTML(b);
@@ -76,7 +78,7 @@ export function createEngine(pack, { scene, isQuiet }) {
   function applySummon(lane, agent) {
     const el = lane.refs.summon;
     if (!el) return;
-    const key = hero(agent.cls).summon;
+    const key = hero(agent.hero).summon;
     if (lane.summonKey !== key) {
       el.firstElementChild.innerHTML = key ? spriteHTML(key) : '';
       lane.summonKey = key;
@@ -198,7 +200,7 @@ export function createEngine(pack, { scene, isQuiet }) {
 
   function play(cue, lane, agent) {
     if (!lane?.pos || isQuiet()) return;
-    const h = hero(agent?.cls);
+    const h = hero(agent?.hero);
     const ctx = { ...cue.ctx, hero: h, monsterDef: monster(cue.ctx?.monster || agent?.monster) };
     for (const s of stepsFor(cue.event, cue.variant)) {
       if (!passes(s.when, ctx)) continue;
@@ -222,9 +224,14 @@ export function createEngine(pack, { scene, isQuiet }) {
   return {
     pack,
     preload, applyState, play, cancel, spriteHTML,
-    heroHTML: (cls) => Object.entries(POSE_CLASS).map(([pose, c]) => (hero(cls)[pose] ? spriteHTML(hero(cls)[pose], c) : '')).join(''),
-    portraitHTML: (cls, alt = '') => {
-      const s = sprites[hero(cls).portrait];
+    heroHTML: (key) => Object.entries(POSE_CLASS).map(([pose, c]) => (hero(key)[pose] ? spriteHTML(hero(key)[pose], c) : '')).join(''),
+    // 캐릭터 선택 화면용: 팩의 캐릭터 id 목록, 실제로 그려질 캐릭터 id, 이름
+    heroKeys: () => Object.keys(pack.heroes),
+    heroKey,
+    heroName: (key) => loc(hero(key).name) || heroKey(key),
+    heroPoseHTML: (key, pose = 'idle') => (hero(key)[pose] ? spriteHTML(hero(key)[pose]) : ''),
+    portraitHTML: (key, alt = '') => {
+      const s = sprites[hero(key).portrait];
       return s ? `<img src="${s.url}" alt="${esc(alt)}" draggable="false">` : '';
     },
     monsterHTML: (key) => spriteHTML(monster(key).sprite),

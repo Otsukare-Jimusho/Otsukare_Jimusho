@@ -83,13 +83,42 @@
   <!-- 고용 모달 -->
   <dialog id="hire-dialog" class="modal">
     <form method="dialog" id="hire-form">
-      <h3 data-i18n="hire.title"></h3>
+      <!-- 고용과 정보 수정이 같은 창을 쓴다 (수정할 때는 작업 폴더 칸을 숨긴다) -->
+      <h3 id="hire-heading" data-i18n="hire.title"></h3>
+      <p class="hint edit-only" data-i18n="hire.editHint"></p>
       <label><span data-i18n="hire.name"></span> <input name="name" maxlength="20" required data-i18n-placeholder="hire.namePlaceholder" /></label>
-      <div class="field-label" data-i18n="hire.class"></div>
-      <div class="class-picker" id="class-picker"></div>
+
+      <!-- 직업: 기본 직업 · 내가 저장한 직업 · 직접 만들기. 캐릭터와는 따로 고른다 -->
+      <fieldset class="pick-group">
+        <legend class="field-label" data-i18n="hire.class"></legend>
+        <div class="job-picker" id="job-picker"></div>
+        <div class="job-preview" id="job-preview">
+          <small data-i18n="hire.presetPreview"></small>
+          <p id="job-preview-text"></p>
+        </div>
+        <div class="job-custom" id="job-custom" hidden>
+          <label><span data-i18n="hire.jobName"></span> <input name="jobName" id="job-name" maxlength="20" data-i18n-placeholder="hire.jobNamePlaceholder" /></label>
+          <label><span data-i18n="hire.jobPrompt"></span> <small data-i18n="hire.optional"></small>
+            <textarea name="jobPrompt" id="job-prompt" rows="3" maxlength="2000" data-i18n-placeholder="hire.jobPromptPlaceholder"></textarea>
+            <small data-i18n="hire.jobPromptHint"></small>
+          </label>
+          <label class="check"><input type="checkbox" name="saveJob" id="job-save" /> <span data-i18n="hire.saveJob"></span></label>
+        </div>
+      </fieldset>
+
+      <!-- 캐릭터: 활성 에셋 팩의 heroes 전체. 직업과 상관없이 아무 모습이나 고른다 -->
+      <fieldset class="pick-group">
+        <legend class="field-label"><span data-i18n="hire.character"></span> <small data-i18n="hire.characterHint"></small></legend>
+        <div class="character-row">
+          <div class="character-stage" id="character-stage" aria-hidden="true"></div>
+          <div class="character-picker" id="character-picker" role="radiogroup" data-i18n-aria="hire.character"></div>
+        </div>
+      </fieldset>
+
       <label><span data-i18n="hire.role"></span> <small data-i18n="hire.optional"></small>
-        <textarea name="role" rows="3" data-i18n-placeholder="hire.rolePlaceholder"></textarea>
+        <textarea name="role" rows="2" data-i18n-placeholder="hire.rolePlaceholder"></textarea>
       </label>
+      <div class="hire-only">
       <label for="hire-cwd" data-i18n="hire.cwd"></label>
       <div class="cwd-row">
         <input name="cwd" id="hire-cwd" />
@@ -97,9 +126,10 @@
         <button type="button" class="btn small" id="dir-pick" data-online data-i18n="dir.browse"></button>
       </div>
       <label class="check"><input type="checkbox" name="worktree" /> <span data-i18n="hire.worktree"></span> <small data-i18n="hire.worktreeHint"></small></label>
+      </div>
       <div class="modal-actions">
         <button type="button" class="btn" value="cancel" id="hire-cancel" data-i18n="hire.cancel"></button>
-        <button type="submit" class="btn primary" data-online data-i18n="hire.submit"></button>
+        <button type="submit" class="btn primary" id="hire-submit" data-online data-i18n="hire.submit"></button>
       </div>
     </form>
   </dialog>

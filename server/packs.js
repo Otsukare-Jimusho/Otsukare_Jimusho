@@ -95,7 +95,12 @@ export function loadPack(packsDir, id) {
   for (const [k, h] of Object.entries(m.heroes)) {
     if (!isObj(h)) continue;
     // summon: 서브에이전트가 일하는 동안 영웅 곁에 나타나는 소환수 (선택)
-    heroes[k] = { portrait: ref(h.portrait, `heroes.${k}.portrait`), strikeFx: ref(h.strikeFx, `heroes.${k}.strikeFx`), summon: ref(h.summon, `heroes.${k}.summon`) };
+    // name: 캐릭터 선택 화면에 보일 이름 (없으면 키). aliases: 같은 캐릭터를 가리키는 다른 id (예전 계약의 직업 id 등)
+    heroes[k] = { name: label(h.name, k), portrait: ref(h.portrait, `heroes.${k}.portrait`), strikeFx: ref(h.strikeFx, `heroes.${k}.strikeFx`), summon: ref(h.summon, `heroes.${k}.summon`) };
+    if (h.aliases != null) {
+      if (Array.isArray(h.aliases) && h.aliases.every((x) => typeof x === 'string')) heroes[k].aliases = h.aliases;
+      else warnings.push(t('pack.aliases', { where: `heroes.${k}.aliases` }));
+    }
     for (const pose of HERO_POSES) heroes[k][pose] = ref(h[pose], `heroes.${k}.${pose}`);
   }
   const monsters = {};

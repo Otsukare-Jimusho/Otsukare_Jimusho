@@ -4,7 +4,7 @@ import { mkdtemp, cp, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadPack, resolveActivePack, skinCss, PRIMITIVES, BUTTON_SLOTS } from '../server/packs.js';
-import { CLASSES } from '../server/classes.js';
+import { JOB_PRESETS, resolveHero } from '../server/jobs.js';
 import { MONSTER_KEYS } from '../server/describe.js';
 import { ALL_CUES } from '../server/hook-events.js';
 
@@ -16,10 +16,12 @@ test('기본 팩 quest-guild가 경고 없이 계약 v1을 통과한다', async 
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
   const p = r.pack;
-  // 모든 직업과 몬스터 계약 키에 그림이 있다
-  for (const cls of Object.keys(CLASSES)) {
-    for (const k of ['idle', 'attack', 'cast', 'hurt', 'cheer', 'sleep', 'portrait', 'strikeFx', 'summon']) assert.ok(p.sprites[p.heroes[cls]?.[k]], `heroes.${cls}.${k}`);
+  // 모든 캐릭터에 모든 포즈·초상화·이름이 있고, 기본 직업마다 그 직업을 별칭으로 가진 추천 캐릭터가 하나씩 있다
+  for (const [key, h] of Object.entries(p.heroes)) {
+    for (const k of ['idle', 'attack', 'cast', 'hurt', 'cheer', 'sleep', 'portrait', 'strikeFx', 'summon']) assert.ok(p.sprites[h[k]], `heroes.${key}.${k}`);
+    assert.ok(h.name.ko && h.name.en, `heroes.${key}.name`);
   }
+  for (const job of Object.keys(JOB_PRESETS)) assert.ok(resolveHero(p, job), `기본 직업 ${job}의 추천 캐릭터`);
   for (const key of MONSTER_KEYS) assert.ok(p.sprites[p.monsters[key]?.sprite], `monsters.${key}`);
   // 원본 manifest의 이벤트 이름·동작이 모두 알려진 것이다 (오타 검출)
   const raw = JSON.parse(await readFile(join(PACKS, 'quest-guild', 'manifest.json'), 'utf8'));
@@ -68,8 +70,9 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   m.events.PreCompact = [{ do: 'explode' }, { do: 'fx', sprite: 'fx.defeat', at: 'hero' }];
   m.events.NoSuchHook = [];
   // 추가 포즈는 선택: 없으면 경고 없이 null(엔진이 대기 포즈로 그림), 없는 스프라이트를 가리키면 경고
-  for (const pose of ['cast', 'hurt', 'cheer', 'sleep', 'summon']) delete m.heroes.analyst[pose];
-  m.heroes.writer.cheer = 'hero.nope';
+  for (const pose of ['cast', 'hurt', 'cheer', 'sleep', 'summon']) delete m.heroes.mage[pose];
+  m.heroes.guardian.cheer = 'hero.nope';
+  m.heroes.tinkerer.aliases = 'developer'; // 별칭은 문자열 배열이어야 한다
   m.events.Stop.noTask = [{ do: 'pose', pose: 'dance' }, { do: 'pose', pose: 'cheer' }];
   m.states.working.byAction.dreaming = { pose: 'cast' };
   m.states.working.byAction.read = { pose: 'moonwalk' };
@@ -78,14 +81,16 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   assert.equal(r.ok, true);
   assert.equal(r.pack.sprites['fx.slash'], undefined);
   assert.equal(r.pack.sprites['fx.hit'], undefined);
-  assert.equal(r.pack.heroes.researcher.strikeFx, null);
+  assert.equal(r.pack.heroes.scout.strikeFx, null);
   assert.deepEqual(r.pack.events.PreCompact.default.map((s) => s.do), ['fx']);
   assert.equal(r.pack.events.NoSuchHook, undefined);
-  assert.equal(r.pack.heroes.analyst.cast, null);
-  assert.equal(r.pack.heroes.analyst.summon, null);
+  assert.equal(r.pack.heroes.mage.cast, null);
+  assert.equal(r.pack.heroes.mage.summon, null);
   assert.ok(!r.warnings.some((w) => /heroes\.analyst\.(cast|hurt|cheer|sleep|summon)/.test(w)));
-  assert.equal(r.pack.heroes.writer.cheer, null);
-  assert.ok(r.warnings.some((w) => w.includes('heroes.writer.cheer')));
+  assert.equal(r.pack.heroes.guardian.cheer, null);
+  assert.ok(r.warnings.some((w) => w.includes('heroes.guardian.cheer')));
+  assert.equal(r.pack.heroes.tinkerer.aliases, undefined);
+  assert.ok(r.warnings.some((w) => w.includes('heroes.tinkerer.aliases')));
   assert.deepEqual(r.pack.events.Stop.noTask.map((s) => s.pose), ['cheer']);
   assert.equal(r.pack.states.working.byAction.dreaming, undefined);
   assert.ok(r.warnings.some((w) => w.includes('byAction.read.pose')));

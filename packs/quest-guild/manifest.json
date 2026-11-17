@@ -53,10 +53,10 @@
   },
 
   "heroes": {
-    "researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "cast": "hero.scout.cast", "hurt": "hero.scout.hurt", "cheer": "hero.scout.cheer", "sleep": "hero.scout.sleep", "portrait": "portrait.scout", "strikeFx": "fx.slash", "summon": "summon.wind_fox" },
-    "analyst": { "idle": "hero.mage.idle", "attack": "hero.mage.attack", "cast": "hero.mage.cast", "hurt": "hero.mage.hurt", "cheer": "hero.mage.cheer", "sleep": "hero.mage.sleep", "portrait": "portrait.mage", "strikeFx": "fx.hit", "summon": "summon.rune_owl" },
-    "developer": { "idle": "hero.tinkerer.idle", "attack": "hero.tinkerer.attack", "cast": "hero.tinkerer.cast", "hurt": "hero.tinkerer.hurt", "cheer": "hero.tinkerer.cheer", "sleep": "hero.tinkerer.sleep", "portrait": "portrait.tinkerer", "strikeFx": "fx.slash", "summon": "summon.clockwork_crab" },
-    "writer": { "idle": "hero.guardian.idle", "attack": "hero.guardian.attack", "cast": "hero.guardian.cast", "hurt": "hero.guardian.hurt", "cheer": "hero.guardian.cheer", "sleep": "hero.guardian.sleep", "portrait": "portrait.guardian", "strikeFx": "fx.slash", "summon": "summon.bulwark_tortoise" }
+    "scout": { "name": { "ko": "정찰자", "en": "Scout" }, "aliases": ["researcher"], "idle": "hero.scout.idle", "attack": "hero.scout.attack", "cast": "hero.scout.cast", "hurt": "hero.scout.hurt", "cheer": "hero.scout.cheer", "sleep": "hero.scout.sleep", "portrait": "portrait.scout", "strikeFx": "fx.slash", "summon": "summon.wind_fox" },
+    "mage": { "name": { "ko": "마법사", "en": "Mage" }, "aliases": ["analyst"], "idle": "hero.mage.idle", "attack": "hero.mage.attack", "cast": "hero.mage.cast", "hurt": "hero.mage.hurt", "cheer": "hero.mage.cheer", "sleep": "hero.mage.sleep", "portrait": "portrait.mage", "strikeFx": "fx.hit", "summon": "summon.rune_owl" },
+    "tinkerer": { "name": { "ko": "기술자", "en": "Tinkerer" }, "aliases": ["developer"], "idle": "hero.tinkerer.idle", "attack": "hero.tinkerer.attack", "cast": "hero.tinkerer.cast", "hurt": "hero.tinkerer.hurt", "cheer": "hero.tinkerer.cheer", "sleep": "hero.tinkerer.sleep", "portrait": "portrait.tinkerer", "strikeFx": "fx.slash", "summon": "summon.clockwork_crab" },
+    "guardian": { "name": { "ko": "수호자", "en": "Guardian" }, "aliases": ["writer"], "idle": "hero.guardian.idle", "attack": "hero.guardian.attack", "cast": "hero.guardian.cast", "hurt": "hero.guardian.hurt", "cheer": "hero.guardian.cheer", "sleep": "hero.guardian.sleep", "portrait": "portrait.guardian", "strikeFx": "fx.slash", "summon": "summon.bulwark_tortoise" }
   },
 
   "monsters": {

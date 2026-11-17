@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { t, tx, loc, m, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
-import { CLASSES } from '../server/classes.js';
+import { JOB_PRESETS } from '../server/jobs.js';
 
 const root = resolve(import.meta.dirname, '..');
-const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js'];
+const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js'];
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
@@ -34,7 +34,7 @@ test('코드가 쓰는 키는 사전에 있고, 사전의 키는 코드가 쓴�
     if (DYNAMIC.some((p) => k.startsWith(p))) continue;
     assert.ok(used.has(k) || code.includes(`'${k}'`), `쓰지 않는 키: ${k}`);
   }
-  for (const cls of Object.keys(CLASSES)) assert.ok(keys.has(`class.${cls}`) && keys.has(`prompt.${cls}`), `직업 ${cls} 번역 누락`);
+  for (const cls of Object.keys(JOB_PRESETS)) assert.ok(keys.has(`class.${cls}`) && keys.has(`prompt.${cls}`), `직업 ${cls} 번역 누락`);
 });
 
 test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', () => {

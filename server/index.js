@@ -10,7 +10,7 @@ import pty from 'node-pty';
 import { describeTool, permissionDetail, short } from './describe.js';
 import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
 import { resolveActivePack, skinCss } from './packs.js';
-import { CLASSES } from './classes.js';
+import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
 import { m, t, loc, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
@@ -21,6 +21,7 @@ const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'cl
 const DATA_DIR = join(ROOT, 'data');
 const DATA_FILE = join(DATA_DIR, 'agents.json');
 const TASK_FILE = join(DATA_DIR, 'tasks.json');
+const JOBS_FILE = join(DATA_DIR, 'jobs.json'); // 사용자가 저장한 직업 목록
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 const PACKS_DIR = join(ROOT, 'packs');
 const DEFAULT_CWD = join(ROOT, 'workspace');
@@ -55,6 +56,8 @@ const agents = new Map();
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
+const savedJobs = []; // 사용자가 저장해 두고 고용할 때 다시 고르는 직업 { id, name, prompt }
+const MAX_SAVED_JOBS = 30;
 const MAX_LOGS = 300;
 const MAX_BUFFER = 256 * 1024;
 
@@ -62,7 +65,7 @@ function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
   try {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
-      agents.set(a.id, { ...a, status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
+      agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -71,12 +74,20 @@ function loadAgents() {
     try { doneTasks.push(...JSON.parse(readFileSync(TASK_FILE, 'utf8')).slice(0, 30)); }
     catch (e) { console.error(t('console.readFail', { file: 'tasks.json' }), e.message); }
   }
+  if (existsSync(JOBS_FILE)) {
+    try {
+      for (const j of JSON.parse(readFileSync(JOBS_FILE, 'utf8'))) {
+        const job = normalizeJob(j);
+        if (job && !job.preset && typeof j.id === 'string') savedJobs.push({ id: j.id, ...job });
+      }
+    } catch (e) { console.error(t('console.readFail', { file: 'jobs.json' }), e.message); }
+  }
 }
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
-    ({ id, name, cls, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
+    ({ id, name, job, hero, role, cwd, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -94,6 +105,45 @@ function saveTasks() {
     renameSync(`${TASK_FILE}.tmp`, TASK_FILE);
     return true;
   } catch (e) { console.error(t('console.saveFail', { file: 'tasks.json' }), e.message); return false; }
+}
+
+function saveJobs() {
+  try {
+    writeFileSync(`${JOBS_FILE}.tmp`, JSON.stringify(savedJobs, null, 2));
+    renameSync(`${JOBS_FILE}.tmp`, JOBS_FILE);
+    return true;
+  } catch (e) { console.error(t('console.saveFail', { file: 'jobs.json' }), e.message); return false; }
+}
+
+// 같은 이름의 직업은 하나만 둔다 (다시 저장하면 지시를 새로 적은 것으로 바꾼다)
+function storeJob(job) {
+  const same = savedJobs.find((j) => j.name === job.name);
+  const before = same?.prompt;
+  if (same) same.prompt = job.prompt;
+  else if (savedJobs.length >= MAX_SAVED_JOBS) return false;
+  else savedJobs.push({ id: randomUUID(), name: job.name, prompt: job.prompt });
+  if (!saveJobs()) {
+    if (same) same.prompt = before; else savedJobs.pop();
+    return false;
+  }
+  broadcast({ type: 'jobs', jobs: savedJobs });
+  return true;
+}
+
+// 화면이 보낸 고용·수정 값 → { name, job, hero, role } 또는 { error }
+// 예전 형식(cls 하나)은 그 기본 직업 + 팩에서 그 직업 id를 별칭으로 가진 캐릭터로 받는다
+function readProfile(msg) {
+  const name = String(msg.name || '').trim().slice(0, 20);
+  if (!name) return { error: m('err.nameRequired') };
+  const job = normalizeJob(msg.job ?? (msg.cls ? { preset: msg.cls } : null));
+  if (!job) return { error: m(msg.job?.preset || msg.cls ? 'err.unknownClass' : 'err.jobNameRequired') };
+  const wanted = msg.hero ?? msg.cls ?? null;
+  let hero;
+  if (activePack) {
+    hero = resolveHero(activePack, wanted) || (msg.hero == null ? Object.keys(activePack.heroes)[0] : null);
+    if (!hero) return { error: m('err.unknownHero') };
+  } else hero = isHeroId(wanted) ? wanted : null;
+  return { name, job, hero, role: String(msg.role || '').slice(0, 2000) };
 }
 
 function publicAgent(a) {
@@ -122,7 +172,9 @@ function log(agentId, icon, text, level = 'info') {
 function snapshot() {
   return {
     type: 'snapshot',
-    classes: Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, { label: m(`class.${k}`), color: v.color }])),
+    jobPresets: Object.keys(JOB_PRESETS),
+    jobs: savedJobs,
+    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX },
     agents: [...agents.values()].map(publicAgent),
     logs,
     doneTasks,
@@ -159,7 +211,7 @@ function summon(a) {
   if (!a.hasHistory) a.sessionId = randomUUID();
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
-  const systemPrompt = [t(`prompt.${CLASSES[a.cls] ? a.cls : 'developer'}`), a.role].filter(Boolean).join('\n');
+  const systemPrompt = [jobPrompt(a.job, t), a.role].filter(Boolean).join('\n');
   const args = [
     '--settings', JSON.stringify(hookSettings()),
     '--append-system-prompt', systemPrompt,
@@ -347,7 +399,7 @@ function onHook(a, ev) {
     case 'UserPromptSubmit': {
       if (a.currentTask) finishTask(a, 'replaced');
       a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
-      a.monster = CLASSES[a.cls]?.defaultMonster || null; // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      a.monster = jobMonster(a.job); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
@@ -657,9 +709,9 @@ function handle(ws, msg) {
       return;
     }
     case 'hire': {
-      const name = String(msg.name || '').trim().slice(0, 20);
-      if (!name) return err(m('err.nameRequired'));
-      if (!CLASSES[msg.cls]) return err(m('err.unknownClass'));
+      const profile = readProfile(msg);
+      if (profile.error) return err(profile.error);
+      const { name } = profile;
       let cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
       try {
         if (!statSync(cwd).isDirectory()) return err(m('err.notDirectory'));
@@ -668,15 +720,38 @@ function handle(ws, msg) {
         return err(m('err.cwdPrepare', { error: e.stderr?.toString() || e.message }));
       }
       const agent = {
-        id: randomUUID(), name, cls: msg.cls, role: String(msg.role || '').slice(0, 2000), cwd,
+        id: randomUUID(), ...profile, cwd,
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
         status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
       };
       agents.set(agent.id, agent);
       saveAgents();
       pushAgent(agent);
-      log(agent.id, '🎉', m('log.hired', { name, cls: m(`class.${msg.cls}`) }), 'success');
+      log(agent.id, '🎉', m('log.hired', { name, cls: jobLabel(profile.job) }), 'success');
+      if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
       summon(agent);
+      break;
+    }
+    case 'updateAgent': {
+      // 이름·직업·캐릭터·추가 지시 바꾸기. 모습은 바로 바뀌고, 지시는 다음 출근부터 적용된다 (시스템 프롬프트는 시작할 때 넣음)
+      if (!a) return err(m('err.agentNotFoundDraft'));
+      const profile = readProfile(msg);
+      if (profile.error) return err(profile.error);
+      const before = { name: a.name, job: a.job, hero: a.hero, role: a.role };
+      Object.assign(a, profile);
+      if (!saveAgents()) { Object.assign(a, before); return err(m('err.saveFailed')); }
+      if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
+      pushAgent(a);
+      const promptChanged = JSON.stringify([before.job, before.role]) !== JSON.stringify([a.job, a.role]);
+      log(a.id, '✏️', m(promptChanged && runtime.get(a.id) ? 'log.updatedNextShift' : 'log.updated', { name: a.name }));
+      break;
+    }
+    case 'deleteJob': {
+      const i = savedJobs.findIndex((j) => j.id === msg.jobId);
+      if (i < 0) return;
+      const [gone] = savedJobs.splice(i, 1);
+      if (!saveJobs()) { savedJobs.splice(i, 0, gone); return err(m('err.jobSave')); }
+      broadcast({ type: 'jobs', jobs: savedJobs });
       break;
     }
     case 'summon':

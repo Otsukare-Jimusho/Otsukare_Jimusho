@@ -27,7 +27,7 @@ packs/
 | `contract` | 필수 | `1` |
 | `sampling` | | `nearest`(기본, 픽셀 아트)나 `smooth` |
 | `sprites` | 필수 | 스프라이트 키 → 파일 |
-| `heroes` | 필수 | 직업 id → 스프라이트 키 |
+| `heroes` | 필수 | 캐릭터 id → 이름과 스프라이트 키 |
 | `monsters` | 필수 | 몬스터 키 → 스프라이트 키와 이름 |
 | `states` | | 에이전트 상태별 지속 표현 |
 | `events` | | cue → 연출 단계 |
@@ -53,26 +53,24 @@ packs/
   - `loop: true`면 반복하고, 아니면 한 번 재생 후 마지막 프레임에서 멈춥니다.
   - 초상화와 로고는 한 장짜리 이미지여야 합니다.
 
-### heroes (계약 키: 직업 id)
+### heroes (캐릭터)
 
-| 직업 id | 기본 팩 |
-|---|---|
-| `researcher` | 정찰자 |
-| `analyst` | 마법사 |
-| `developer` | 기술자 |
-| `writer` | 수호자 |
+캐릭터 id는 자유입니다. 사용자는 직업과 상관없이 팩의 캐릭터 중 아무거나 고를 수 있고, 캐릭터 수에도 제한이 없습니다.
 
 ```json
-"researcher": { "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" }
+"scout": { "name": { "ko": "정찰자", "en": "Scout" }, "aliases": ["researcher"], "idle": "hero.scout.idle", "attack": "hero.scout.attack", "portrait": "portrait.scout", "strikeFx": "fx.slash" }
 ```
+
+- `name`(선택): 캐릭터 선택 화면에 보일 이름. 없으면 id를 씁니다.
+- `aliases`(선택): 이 캐릭터를 가리키는 다른 id 목록(문자열 배열). 기본 직업 id(`researcher`, `analyst`, `developer`, `writer`)를 넣으면 그 직업을 고를 때 이 캐릭터를 추천하고, 예전 계약(직업 id = 캐릭터 키)으로 저장된 에이전트도 이 캐릭터로 그립니다. 기본 팩: 정찰자=`researcher`, 마법사=`analyst`, 기술자=`developer`, 수호자=`writer`.
 
 - `idle`, `attack`: 대기 포즈와 공격 포즈
 - `portrait`: 파티 카드, 고용 창, 터미널 제목에 쓰는 머리와 어깨 초상화(96×96)
-- `strikeFx`: 이벤트 단계에서 `"$hero.strikeFx"`로 참조하는 직업별 타격 이펙트
+- `strikeFx`: 이벤트 단계에서 `"$hero.strikeFx"`로 참조하는 캐릭터별 타격 이펙트
 - 추가 포즈(선택): `cast`(시전·생각), `hurt`(피격), `cheer`(환호), `sleep`(수면). `states`의 `pose`나 이벤트의 `pose` 단계에서 씁니다. 그림이 없는 포즈는 대기 포즈로 그립니다.
 - `summon`(선택): 소환수 스프라이트. 서브에이전트(`SubagentStart`~`SubagentStop`)가 하나라도 일하는 동안 영웅 뒤쪽에 작게 서 있고, 둘 이상이면 `×N`을 붙입니다. 나타날 때·사라질 때 애니메이션은 엔진이 맡습니다. 없으면 표시하지 않습니다. 이벤트 단계에서는 `"$hero.summon"`으로 참조합니다.
 
-팩에 없는 직업은 `heroes`의 첫 항목으로 그립니다.
+팩에 없는 캐릭터(키와 별칭 모두 없음)는 `heroes`의 첫 항목으로 그립니다.
 
 ### monsters (계약 키: 하위 작업 종류)
 
