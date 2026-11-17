@@ -654,6 +654,29 @@ function handle(ws, msg) {
       summon(agent);
       break;
     }
+    case 'updateAgent': {
+      // 이름·직업·역할 지시·작업 폴더 수정. 시스템 프롬프트와 폴더는 프로세스 시작 때 정해지므로 다음 출근부터 적용된다
+      if (!a) return err('에이전트를 찾을 수 없어요');
+      const name = String(msg.name || '').trim().slice(0, 20);
+      if (!name) return err('이름을 입력해 주세요');
+      if (!CLASSES[msg.cls]) return err('알 수 없는 직업이에요');
+      const cwd = resolve(String(msg.cwd || '').trim() || a.cwd);
+      if (cwd !== a.cwd) {
+        try { if (!statSync(cwd).isDirectory()) return err('작업 폴더가 디렉터리가 아니에요'); }
+        catch { return err(`작업 폴더를 찾을 수 없어요: ${cwd}`); }
+      }
+      const role = String(msg.role ?? '').slice(0, 2000);
+      const changed = [name !== a.name && '이름', msg.cls !== a.cls && '직업', role !== (a.role || '') && '역할 지시', cwd !== a.cwd && '작업 폴더'].filter(Boolean);
+      if (!changed.length) return;
+      // Claude Code 세션 기록은 작업 폴더별로 저장되어 다른 폴더에서는 resume할 수 없다 → 새 세션으로 시작
+      if (cwd !== a.cwd) { a.hasHistory = false; a.sessionId = randomUUID(); }
+      Object.assign(a, { name, cls: msg.cls, role, cwd });
+      saveAgents();
+      pushAgent(a);
+      const running = runtime.get(a.id)?.pty;
+      log(a.id, '🛠️', `${name}의 설정을 바꿨어요 (${changed.join(', ')})${running && changed.some((c) => c !== '이름') ? ' · 다음 출근부터 적용돼요' : ''}`, 'success');
+      break;
+    }
     case 'summon':
       if (a) summon(a);
       break;
