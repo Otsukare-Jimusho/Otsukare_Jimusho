@@ -35,7 +35,13 @@ export function jobPrompt(job, t) {
   return job?.prompt || t('prompt.custom', { name: job?.name || '' });
 }
 
-export const jobMonster = (job) => JOB_PRESETS[job?.preset]?.defaultMonster || null;
+// 사용자 직업(또는 팩에 없는 기본 몬스터)은 팩의 첫 몬스터로 대신한다 — null이면 첫 과업에 몬스터가 안 그려진다
+export function jobMonster(job, pack = null) {
+  const key = JOB_PRESETS[job?.preset]?.defaultMonster || null;
+  const keys = pack?.monsters ? Object.keys(pack.monsters) : [];
+  if (!keys.length) return key;
+  return key && pack.monsters[key] ? key : keys[0];
+}
 
 export const isHeroId = (v) => typeof v === 'string' && HERO_RE.test(v);
 

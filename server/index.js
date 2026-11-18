@@ -424,7 +424,7 @@ function onHook(a, ev) {
     case 'UserPromptSubmit': {
       if (a.currentTask) finishTask(a, 'replaced');
       a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
-      a.monster = jobMonster(a.job); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
