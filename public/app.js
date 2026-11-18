@@ -375,7 +375,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     monster.classList.toggle('gone', !fighting);
     if (fighting) {
       const key = a.monster;
-      if (lane.monKey !== key) {
+      if (lane.monKey !== key || !refs.mArt.firstChild) { // 키가 처음부터 비어 있어도(null === null) 한 번은 그린다
         // 교체 연출은 팩의 PreToolUse 이벤트(monster swap)가 맡는다
         refs.mArt.innerHTML = engine?.monsterHTML(key) || '';
         lane.monKey = key;

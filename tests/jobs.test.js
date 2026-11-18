@@ -25,6 +25,11 @@ test('직업: 이름·지시·기본 몬스터', () => {
   assert.match(jobPrompt({ name: 'QA', prompt: '' }, (k, p) => t(k, p, 'en')), /party's QA\./);
   assert.equal(jobMonster({ preset: 'writer' }), 'documentation');
   assert.equal(jobMonster({ name: 'QA', prompt: '' }), null);
+  // 팩이 있으면 사용자 직업도 팩의 첫 몬스터로 첫 과업을 시작한다
+  const pack = { monsters: { slime: {}, documentation: {} } };
+  assert.equal(jobMonster({ name: 'QA', prompt: '' }, pack), 'slime');
+  assert.equal(jobMonster({ preset: 'writer' }, pack), 'documentation');
+  assert.equal(jobMonster({ preset: 'developer' }, pack), 'slime');
 });
 
 test('캐릭터: 팩 키 또는 별칭으로 찾는다', () => {
