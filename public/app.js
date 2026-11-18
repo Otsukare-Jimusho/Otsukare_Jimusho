@@ -309,6 +309,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
           <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
+        monster.dataset.id = a.id; // 더블클릭하면 이 몬스터와 싸우는(작업 중인) 동료의 터미널을 연다
         monster.innerHTML = `<div class="hpbar"><span class="bar"><i></i></span></div><div class="mon-art" role="img"></div><div class="plate"></div>`;
         const action = document.createElement('div');
         action.className = 'action-text';
@@ -557,13 +558,22 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (state.logAgent) renderLogs();
   }
 
+  let lastUnitClick = { id: null, at: 0 };
   document.addEventListener('click', (e) => {
     const panelButton = e.target.closest('button[data-panel]');
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
-    const card = e.target.closest('.card[data-id], .hero[data-id]');
-    if (card) return select(card.dataset.id);
+    const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
+    if (card) {
+      // 첫 클릭의 select()가 카드를 다시 그려 노드가 바뀌므로 dblclick 대신 같은 동료를 연달아 눌렀는지로 판정한다
+      const id = card.dataset.id, now = Date.now();
+      const isDouble = lastUnitClick.id === id && now - lastUnitClick.at < 400;
+      lastUnitClick = isDouble ? { id: null, at: 0 } : { id, at: now };
+      if (state.selected !== id) select(id);
+      if (isDouble) openTerminal(id, { big: true });
+      return;
+    }
     if (e.target.closest('#btn-hire, #btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
     const btn = e.target.closest('[data-act]');
@@ -990,10 +1000,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
     term.xt.focus();
   }
-  function openTerminal(id) {
+  function openTerminal(id, { big = false } = {}) {
     const a = state.agents.get(id);
     if (!a) return;
     if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
+    $('#term-dialog').classList.toggle('big', big); // 필드에서 더블클릭으로 열면 화면 가득 크게
     $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
     $('#term-dialog').showModal();
     ensureXterm();

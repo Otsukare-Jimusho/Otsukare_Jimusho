@@ -428,6 +428,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 
 .term-modal { width: min(1100px, 96vw); height: min(720px, 90vh); padding: 0; overflow: hidden; }
 .term-modal[open] { display: flex; flex-direction: column; }
+.term-modal.big { width: 98vw; height: 96vh; max-height: 96vh; }
+.monster:not(.gone) { cursor: pointer; }
 .term-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 2px solid var(--border); }
 .term-head #term-title { font-weight: 800; }
 .term-hint { color: var(--muted); font-size: 12px; flex: 1; }
