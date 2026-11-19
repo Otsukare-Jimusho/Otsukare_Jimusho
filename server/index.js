@@ -14,6 +14,7 @@ import { pickFolder } from './pick-folder.js';
 import { summonArgs } from './summon-args.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
+import { createInjector } from './hook-inject.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,6 +56,8 @@ const activeSkin = skinCss(activePack);
 // ───────────────────────── 상태 ─────────────────────────
 /** @type {Map<string, any>} */
 const agents = new Map();
+// 방 규칙 주입(/hook 응답·/hook-ack). dev2 방 저장소가 들어오면 effectiveFor를 그쪽 헬퍼 effectiveFor(a)로 바꾼다
+const injector = createInjector({ effectiveFor: () => null, lang: getLang });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
@@ -69,7 +72,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
+      agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -213,6 +216,7 @@ function summon(a) {
   }
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
+  injector.restore(a); // 같은 대화면 확인된 방 규칙 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
   const args = summonArgs(a, { settings: hookSettings(), t });
@@ -1064,10 +1068,36 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
     req.on('end', () => {
-      res.writeHead(204).end();
       const a = agents.get(req.headers['x-agent-id']);
+      let ev = null;
+      try { ev = JSON.parse(body); } catch {}
+      // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
+      let reply = { status: 204 };
+      try { if (a && ev) reply = injector.reply(a, ev); } catch (e) { console.error(t('console.hookError'), e); }
+      if (reply.status === 200) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
+      } else res.writeHead(204).end();
       if (!a) return;
-      try { onHook(a, JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+      try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+    });
+    return;
+  }
+
+  // emit.js가 주입 블록을 stdout에 쓴 뒤 보내는 확인. 모르는 nonce도 204(멱등)
+  if (req.method === 'POST' && url.pathname === '/hook-ack') {
+    if (req.headers['x-jimusho-token'] !== HOOK_TOKEN) {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
+    // 갱신·저장·push를 끝낸 뒤 204 (emit.js가 0.5초에서 끊거나 응답 쓰기가 실패해도 반영은 이미 끝나 있다)
+    req.on('end', () => {
+      const a = agents.get(req.headers['x-agent-id']);
+      try {
+        if (a && injector.ack(a, JSON.parse(body)?.nonce)) { saveAgents(); pushAgent(a); }
+      } catch {}
+      try { res.writeHead(204).end(); } catch {}
     });
     return;
   }

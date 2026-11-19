@@ -1,6 +1,7 @@
 // Claude Code hook 이벤트 목록과 에이전트 실행 시 넘기는 --settings 생성.
 // 모든 hook은 hooks/emit.js로 대시보드에 전달되고, 서버는 각 이벤트를 화면 연출 신호(cue)로 내보낸다.
-// emit.js는 항상 stdout 없이 exit 0 하므로 권한 대화상자·elicitation 등 Claude Code 기본 동작은 바뀌지 않는다.
+// emit.js는 항상 exit 0 한다. stdout은 방 규칙 주입 3종(SessionStart·UserPromptSubmit·SubagentStart)의
+// additionalContext 외에는 쓰지 않으므로 권한 대화상자·elicitation 등 Claude Code 기본 동작은 바뀌지 않는다.
 
 // 상태를 바꾸는 이벤트 (server/index.js onHook에서 처리)
 export const ACTIVE_HOOKS = [
