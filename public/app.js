@@ -184,7 +184,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#btn-reviews').disabled = !reviews.length;
   }
 
-  // ───────── 파티: 카드 X(바로 해고) · 일괄 해고/퇴근 ─────────
+  // ───────── 파티: 카드 ✏️(정보 수정) · 일괄 해고/퇴근 ─────────
   // 일괄 처리 모드: null(평소) | 'fire' | 'dismiss'. 체크한 동료 id는 party.picked
   const party = { mode: null, picked: new Set() };
   // 퇴근은 출근한(오프라인이 아닌) 동료만 대상
@@ -197,21 +197,21 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
 
   function renderPartyTools() {
     const T = (key, params) => esc(t(key, params));
-    const tools = $('#party-tools');
-    if (!party.mode) {
-      tools.innerHTML = state.agents.size
-        ? `<button class="btn small" data-party="mode" data-mode="dismiss" data-online>${T('party.dismissMode')}</button><button class="btn small danger" data-party="mode" data-mode="fire" data-online>${T('party.fireMode')}</button>`
-        : '';
-      return;
-    }
+    // 머리 오른쪽: 모드 버튼 두 개는 항상 같은 자리에 둔다 (누른 모드는 눌린 모양, 다시 누르면 취소)
+    const modeBtn = (mode, cls, key) => `<button class="btn small ${cls}" data-party="mode" data-mode="${mode}" aria-pressed="${party.mode === mode}" data-online>${T(key)}</button>`;
+    $('#party-tools').innerHTML = state.agents.size ? modeBtn('dismiss', '', 'party.dismissMode') + modeBtn('fire', 'danger', 'party.fireMode') : '';
+    // 고르는 중에는 머리 아래 막대에 안내 한 줄 + 실행 버튼 한 줄을 둔다 (좁은 패널에서도 줄이 섞이지 않게)
+    const bar = $('#party-bar');
+    bar.hidden = !party.mode;
+    if (!party.mode) { bar.innerHTML = ''; return; }
     const fire = party.mode === 'fire';
     const n = party.picked.size;
     const anyEligible = [...state.agents.values()].some(partyEligible);
     const kind = fire ? 'danger' : 'warn';
-    tools.innerHTML = `<span class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</span>`
+    bar.innerHTML = `<p class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</p><div class="party-actions">`
       + `<button class="btn small ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
       + `<button class="btn small ${kind}" data-party="all" data-online${anyEligible ? '' : ' data-unavailable'}>${T(fire ? 'party.fireAll' : 'party.dismissAll')}</button>`
-      + `<button class="btn small" data-party="cancel">${T('party.cancel')}</button>`;
+      + `<button class="btn small" data-party="cancel">${T('party.cancel')}</button></div>`;
   }
 
   // 한 명 해고 (worktree 동료는 폴더와 브랜치도 지울지 묻는다. 병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
@@ -246,8 +246,8 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
 
   // 파티 패널 클릭 처리. 처리했으면 true
   function handlePartyClick(e) {
-    const x = e.target.closest('[data-fire-x]');
-    if (x) { const a = state.agents.get(x.dataset.fireX); if (a) fireOne(a); return true; }
+    const edit = e.target.closest('[data-edit-agent]');
+    if (edit) { if (state.agents.has(edit.dataset.editAgent)) openHire(edit.dataset.editAgent); return true; }
     const tool = e.target.closest('[data-party]');
     if (tool) {
       const act = tool.dataset.party;
@@ -284,11 +284,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       const st = STATUS[a.status];
       const eligible = partyEligible(a), picked = party.picked.has(a.id);
       const pickLabel = esc(t('party.pick', { name: a.name }));
-      const fireLabel = esc(t('party.fireX', { name: a.name }));
-      // 카드 안에 버튼(X)을 넣으려고 카드는 div[role=button]으로 그린다 (button 안에 button은 둘 수 없다)
+      const editLabel = esc(t('party.editX', { name: a.name }));
+      // 카드 안에 버튼(✏️ 정보 수정)을 넣으려고 카드는 div[role=button]으로 그린다 (button 안에 button은 둘 수 없다)
       const corner = party.mode
         ? `<span class="card-pick"><input type="checkbox" tabindex="-1" ${picked ? 'checked' : ''} ${eligible ? '' : 'disabled'} aria-label="${pickLabel}"></span>`
-        : `<button type="button" class="card-x" data-fire-x="${a.id}" data-online title="${fireLabel}" aria-label="${fireLabel}">✕</button>`;
+        : `<button type="button" class="card-edit" data-edit-agent="${a.id}" data-online title="${editLabel}" aria-label="${editLabel}">✏️</button>`;
       const cls = ['card', a.id === state.selected && 'selected', a.status === 'offline' && 'off', picked && 'picked', party.mode && !eligible && 'ineligible'].filter(Boolean).join(' ');
       return `<div role="button" tabindex="0" aria-pressed="${party.mode ? picked : a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}">
         ${corner}
@@ -668,7 +668,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
-    // 파티 패널의 ✕(바로 해고)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
+    // 파티 패널의 ✏️(정보 수정)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
     if (handlePartyClick(e)) return;
     const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
     if (card) {
