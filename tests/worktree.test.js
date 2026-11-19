@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from '../server/worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, pendingWork } from '../server/worktree.js';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
 
@@ -116,4 +116,16 @@ test('정리: 병합된 브랜치는 지우고, 병합 안 된 브랜치는 forc
   const res = removeWorktree(open);
   assert.ok(res.removed && !res.branchDeleted && res.error);
   assert.ok(removeWorktree(open, { force: true }).branchDeleted);
+});
+
+test('병합 대기 요약: 합칠 커밋·커밋 안 된 변경을 세고, 병합하면 0으로 돌아간다', (t) => {
+  const dir = repo(t);
+  const wt = createWorktree(dir, 'pending');
+  assert.deepEqual(pendingWork(wt), { target: 'main', ahead: 0, dirty: 0, branchMissing: false }, '갓 만든 worktree는 병합할 게 없다');
+  commit(wt.path, 'b.txt', 'new\n', 'add b');
+  writeFileSync(join(wt.path, 'c.txt'), 'draft');
+  assert.deepEqual(pendingWork(wt), { target: 'main', ahead: 1, dirty: 1, branchMissing: false });
+  assert.equal(mergeWorktree(wt, 'main', { commitDirty: true }).ok, true);
+  assert.deepEqual(pendingWork(wt), { target: 'main', ahead: 0, dirty: 0, branchMissing: false });
+  assert.equal(pendingWork({ ...wt, branch: 'jimusho/gone' }).branchMissing, true);
 });
