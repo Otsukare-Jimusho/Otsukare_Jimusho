@@ -30,13 +30,18 @@ setInterval(() => {}, 1 << 30);
 `;
 
 // 정리: node_modules junction을 먼저 끊고 지운다 (rm이 링크를 따라가 실제 node_modules를 건드리지 않게, Node 버전에 기대지 않는다)
+// node-pty conpty_console_list_agent.js 오류 블록을 이루는 줄: 해당 코드 줄, 캐럿, 오류 문구, 스택, 빈 줄, Node.js 버전
+const NOISE_LINE = /^\s*$|^\s*\^+\s*$|^\s+at |getConsoleProcessList|^Error: AttachConsole failed\s*$|^Node\.js v\d/;
 export function stripNoise(stderr) {
   const lines = String(stderr).split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     if (/conpty_console_list_agent\.js/.test(lines[i])) {
-      // 스택 블록은 "Node.js vNN" 줄에서 끝난다
-      while (i < lines.length && !/^Node\.js v\d/.test(lines[i])) i++;
+      // 소음 블록 모양의 줄만 건너뛴다. 그 밖의 줄을 만나면 즉시 멈추고 그 줄은 남긴다
+      // (conpty agent는 별도 프로세스라 서버 stderr와 줄이 섞이거나 "Node.js v" 줄 없이 잘릴 수 있다)
+      let j = i + 1;
+      while (j < lines.length && j - i <= 20 && NOISE_LINE.test(lines[j])) j++;
+      i = j - 1;
       continue;
     }
     if (!lines[i].trim() || /^\(node:\d+\) \w*Warning|--trace-warnings/.test(lines[i])) continue;

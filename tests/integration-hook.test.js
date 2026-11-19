@@ -1,13 +1,14 @@
 // G1 수용 시나리오 자동 검증 (기획서 v4 7장·5장 S1~S3) — 실제 server/index.js + 가짜 claude + 실제 hooks/emit.js
 // qa는 실제 앱 검수, 이 파일은 자동화. 하네스: tests/helpers/server-harness.js
 import test from 'node:test';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { startServer, INJECT_EVENTS, sleep, removeDir, stripNoise } from './helpers/server-harness.js';
 
 // 연결 단계별 스위치 — 해당 머지가 feat/map에 들어오면 true로 바꾼다
 const ROOMS_WS = true;      // dev2: 방 WS 메시지·saveAgents 세 필드·publicAgent.rulesPending (9ae2cd7)
 const INJECT_WIRED = false; // dev4: /hook 주입 응답·/hook-ack·출근 시 injected 복원
-const LOBBY_FILL = false;   // dev2: publicAgent가 roomId ?? 'lobby'로 채움
+const LOBBY_FILL = true;    // dev2: publicAgent가 roomId ?? 'lobby'로 채움 (2553e14)
 const injectSkip = ROOMS_WS && INJECT_WIRED ? false : 'dev4 /hook 주입 연결 머지 후 활성화';
 const legacySkip = LOBBY_FILL ? false : "dev2 publicAgent roomId ?? 'lobby' 머지 후 활성화";
 const roomsSkip = ROOMS_WS ? false : 'dev2 방 연결 머지 후 활성화';
@@ -248,7 +249,7 @@ test('S3: injectedRecord는 다른 대화(sessionId)로 출근하면 복원하�
   const h = await startServer({
     lang: 'ko',
     data: {
-      'agents.json': [{ id: 'a1', name: '새대화', job: { preset: 'developer' }, role: '', sessionId: 's-old', hasHistory: false, xp: 0, createdAt: 1, queue: [], roomId: 'lobby',
+      'agents.json': [{ id: 'a1', name: '새대화', job: { preset: 'developer' }, role: '', sessionId: 's-old', hasHistory: false, xp: 0, createdAt: 1, queue: [], roomId: 'lobby', cwd: tmpdir(),
         injectedRecord: { sessionId: 's-old', roomId: 'r_gone', rulesRev: 1, text: '[오츠카레 사무소 · 방 규칙 · 옛방 · v1]' } }],
     },
   });
@@ -285,7 +286,7 @@ test('기존 데이터(roomId 없는 동료)도 공개 상태에 roomId·rulesPe
 test('저장 → 서버 재기동 → roomId·injectedRecord·recordedPrompt가 그대로 유지된다 (saveAgents 화이트리스트)', { timeout: 60000, skip: roomsSkip }, async () => {
   const room = { id: 'r_keep', name: '보존방', rules: '결론 먼저.', rulesRev: 2, prevRules: '예전', order: 1, createdAt: 1, deletedAt: null };
   const seeded = {
-    id: 'k1', name: '보존', job: { preset: 'developer' }, role: '존댓말', sessionId: 's-keep', hasHistory: true, xp: 0, createdAt: 1, queue: [],
+    id: 'k1', name: '보존', job: { preset: 'developer' }, role: '존댓말', sessionId: 's-keep', hasHistory: true, xp: 0, createdAt: 1, queue: [], cwd: tmpdir(),
     roomId: 'r_keep',
     injectedRecord: { sessionId: 's-keep', roomId: 'r_keep', rulesRev: 2, text: '[오츠카레 사무소 · 방 규칙 · 보존방 · v2]' },
     recordedPrompt: { sessionId: 's-keep', parts: { job: { preset: 'developer' }, role: '존댓말' }, text: '…', at: 1 },
@@ -368,8 +369,14 @@ test('방 WS(계약 3.6): 만들기·규칙·이동·삭제와 rulesPending 계�
 });
 
 test('하네스: errors는 node 경고와 Windows node-pty 종료 소음만 뺀다', async () => {
-  const noise = ['C:/x/node-pty/lib/conpty_console_list_agent.js:13', 'var c = g(p);', '   ^', 'Error: AttachConsole failed', '    at Object.<anonymous> (x)', 'Node.js v24.12.0'].join('\n');
+  const noise = ['C:/x/node-pty/lib/conpty_console_list_agent.js:13', 'var consoleProcessList = getConsoleProcessList(shellPid);', '   ^', 'Error: AttachConsole failed', '    at Object.<anonymous> (x)', 'Node.js v24.12.0'].join('\n');
   assert.equal(stripNoise(noise), '');
   assert.equal(stripNoise(`(node:12) ExperimentalWarning: x\n진짜 오류\n${noise}\n그 뒤 오류`), '진짜 오류\n그 뒤 오류');
   assert.equal(stripNoise('Error: EADDRINUSE'), 'Error: EADDRINUSE');
+  // "Node.js v" 줄 없이 잘리고 서버의 진짜 오류가 끼어든 경우 → 진짜 오류와 그 스택은 남는다 (qa 재현)
+  assert.equal(
+    stripNoise('C:/x/conpty_console_list_agent.js:13\nError: AttachConsole failed\nTypeError: real bug (no Node.js line)\n    at handle (server/index.js:900)'),
+    'TypeError: real bug (no Node.js line)\n    at handle (server/index.js:900)');
+  // 소음 블록 한가운데 끼어든 줄도 남는다
+  assert.equal(stripNoise(['C:/x/conpty_console_list_agent.js:13', 'var consoleProcessList = getConsoleProcessList(shellPid);', '서버 오류: 저장 실패', '   ^', 'Node.js v24.12.0'].join('\n')), '서버 오류: 저장 실패\n   ^\nNode.js v24.12.0');
 });
