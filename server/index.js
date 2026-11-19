@@ -12,7 +12,7 @@ import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
 import { summonArgs } from './summon-args.js';
-import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog } from './recorded-prompt.js';
+import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
@@ -20,7 +20,7 @@ import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
-import { rulesPending } from './inject-state.js';
+import { rulesPending, promptPending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -63,7 +63,7 @@ const activeSkin = skinCss(activePack);
 /** @type {Map<string, any>} */
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
-const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
+const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
@@ -81,7 +81,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null });
+      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null, promptInjected: null });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -102,8 +102,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, recordedPrompt }) =>
-    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, recordedPrompt }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, recordedPrompt }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, recordedPrompt }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileAtomic(DATA_FILE, JSON.stringify(keep, null, 2));
@@ -160,10 +160,11 @@ function readProfile(msg) {
 }
 
 function publicAgent(a) {
-  // offered·launchPrompt·launchParts·injectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5)
-  const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, recordedPrompt, ...rest } = a;
+  // offered·launchPrompt·launchParts·injectedRecord·promptInjectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5·5장)
+  const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, promptInjectedRecord, recordedPrompt, ...rest } = a;
   return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
-    recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a) };
+    recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
+    promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -224,11 +225,11 @@ function summon(a, { fresh = false } = {}) {
     log(a.id, '⚠️', m('log.noCwd', { name: a.name, cwd: a.cwd }), 'error');
     return;
   }
-  const prev = { hasHistory: a.hasHistory, sessionId: a.sessionId, recordedPrompt: a.recordedPrompt };
+  const prev = { hasHistory: a.hasHistory, sessionId: a.sessionId, recordedPrompt: a.recordedPrompt, injected: a.injected, promptInjected: a.promptInjected };
   if (fresh) a.hasHistory = false;
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
-  injector.restore(a); // 같은 대화면 확인된 방 규칙 주입을 되살린다(새 대화면 null)
+  injector.restore(a); // 같은 대화면 확인된 방 규칙·지시 변경 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
   const args = summonArgs(a, { settings: hookSettings(), t });
@@ -972,6 +973,12 @@ function handle(ws, msg) {
     }
     case 'summon':
       if (a) summon(a);
+      break;
+    case 'newConversation':
+      // 지금까지의 대화를 잇지 않고 새 대화로 출근한다 (지시를 처음부터 새로 받는다). 출근 중이면 퇴근부터
+      if (!a) return;
+      if (runtime.get(a.id)) return err(m('agent.err.freshOnline', { name: a.name }));
+      summon(a, { fresh: true });
       break;
     case 'dismiss': {
       const rt = runtime.get(a?.id);
