@@ -1,7 +1,7 @@
 // 오츠카레 사무소 - Claude Code 에이전트를 PTY로 띄우고 hooks 이벤트로 상태를 받아 게임 화면에 중계하는 로컬 서버.
 import http from 'node:http';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, statSync, realpathSync } from 'node:fs';
 import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -380,11 +380,28 @@ function finishTask(a, result) {
   const t = a.currentTask;
   if (!t) return;
   const done = { ...t, cwd: a.cwd, agentId: a.id, endedAt: Date.now(), result };
+  // 다시 연 과업(reopenLastTask)이면 같은 id 항목을 최신 결과로 바꾼다 → 결과 검토에는 한 건만
+  const prev = doneTasks.findIndex((x) => x.id === done.id);
+  if (prev >= 0) doneTasks.splice(prev, 1);
   doneTasks.unshift(done);
   if (doneTasks.length > 30) doneTasks.pop();
   a.currentTask = null;
+  const rt = runtime.get(a.id);
+  if (rt) rt.lastTaskId = done.id; // 같은 출근 동안 백그라운드 완료 알림이 오면 이 과업을 다시 연다
   saveTasks();
   broadcast({ type: 'doneTasks', doneTasks });
+}
+
+// 백그라운드 서브에이전트 완료 알림처럼 사람 의뢰가 아닌 메시지로 턴이 다시 시작될 때:
+// 이번 출근에 이 동료가 마지막으로 끝낸 과업을 같은 id로 다시 연다(새 과업·로그·XP 없음).
+// 요약은 다음 Stop의 최신 결과로 바뀌고, 도구 수·파일은 이어서 쌓인다. 결과 검토 항목은 끝날 때까지 그대로 둔다
+function reopenLastTask(a, rt) {
+  const id = rt?.lastTaskId;
+  const prev = id ? doneTasks.find((x) => x.id === id && x.agentId === a.id) : null;
+  if (!prev) return false;
+  const { cwd, agentId, endedAt, result, confirmedAt, failReason, ...task } = prev;
+  a.currentTask = { ...task, files: [...(task.files || [])], subtasks: [...(task.subtasks || [])], tools: task.tools || 0 };
+  return true;
 }
 
 // ───────────────────────── hook 처리 ─────────────────────────
@@ -489,7 +506,11 @@ function onHook(a, ev) {
         if (a.currentTask) finishTask(a, 'replaced');
         a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
         a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
-      } else if (!a.monster) a.monster = jobMonster(a.job, activePack);
+      } else {
+        // 과업 도중이면 그대로 잇고, 쉬는 중이면 이번 출근의 마지막 과업을 다시 연다(없으면 과업 없이 처리)
+        if (!a.currentTask) reopenLastTask(a, rt);
+        if (!a.monster) a.monster = jobMonster(a.job, activePack);
+      }
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
@@ -1118,7 +1139,7 @@ function handle(ws, msg) {
       setLang(lang);
       try {
         mkdirSync(DATA_DIR, { recursive: true });
-        writeFileSync(SETTINGS_FILE, JSON.stringify({ ...readSettings(), lang }, null, 2));
+        writeFileAtomic(SETTINGS_FILE, JSON.stringify({ ...readSettings(), lang }, null, 2));
       } catch (e) { console.error(t('console.saveFail', { file: 'settings.json' }), e.message); }
       break;
     }

@@ -1,7 +1,7 @@
 // F-3: UserPromptSubmit으로 들어오는 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
+import { resolve, join } from 'node:path';
 import { isSystemPrompt } from '../server/system-prompt.js';
 import { startServer } from './helpers/server-harness.js';
 
@@ -39,7 +39,7 @@ const seed = { id: 'a1', name: '검증', job: { preset: 'developer' }, role: '',
 const ups = (prompt) => ({ hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt });
 const taskLogs = (h) => h.messages.filter((x) => x.type === 'log' && x.entry.text?.k === 'log.taskReceived');
 
-test('서버: 시스템 메시지는 과업을 바꾸거나 만들지 않고 로그도 없다. 방 규칙 주입 판정은 그대로', { timeout: 30000 }, async () => {
+test('서버(출근 없음): 시스템 메시지는 새 과업·로그를 만들지 않고, 되살릴 과업이 없으면 과업 없이 처리. 방 규칙 주입 판정은 그대로', { timeout: 30000 }, async () => {
   const h = await startServer({ data: { 'agents.json': [seed], 'rooms.json': ROOMS } });
   try {
     // 사람 의뢰 → 새 과업 + 로그 (주입 대상이면 200)
@@ -57,7 +57,8 @@ test('서버: 시스템 메시지는 과업을 바꾸거나 만들지 않고 로
     assert.equal(a.status, 'working');
     assert.equal(taskLogs(h).length, 1);
 
-    // 과업 끝 → 쉬는 중에 작업 알림 → 일은 하지만(working) 과업은 없다 → Stop은 과업 없이 끝난다
+    // 과업 끝 → 쉬는 중에 작업 알림. 이 동료는 출근(runtime) 없이 hook만 받으므로 되살릴 "이번 출근의 마지막 과업"이 없다
+    // → 일은 하지만(working) 과업은 없다 → Stop은 과업 없이 끝난다 (출근 중 흐름은 아래 테스트)
     from = h.messages.length;
     await h.postHook('a1', { hook_event_name: 'Stop', session_id: 's1', last_assistant_message: '완료' });
     await h.agentAfter('a1', (x) => x.status === 'idle' && x.currentTask == null, from);
@@ -77,6 +78,86 @@ test('서버: 시스템 메시지는 과업을 바꾸거나 만들지 않고 로
     await h.postHook('a1', ups('다음 일'));
     await h.agentAfter('a1', (x) => x.currentTask?.text === '다음 일');
     assert.equal(taskLogs(h).length, 2);
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
+
+// 백그라운드 서브에이전트: ① 사람 의뢰 → "기다리는 중"으로 Stop ② 완료 알림 ③ 진짜 결과로 Stop
+test('서버(출근 중): 완료 알림은 이번 출근의 마지막 과업을 같은 id로 다시 열고, 결과 검토에는 최신 결과 한 건만 남는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id, run } = await h.hire({ name: '백그라운드' });
+    const sid = h.agent(id).sessionId;
+    const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
+    const say = (prompt) => hook({ hook_event_name: 'UserPromptSubmit', prompt });
+    const stop = async (msg) => {
+      const from = h.messages.length;
+      await hook({ hook_event_name: 'Stop', last_assistant_message: msg });
+      await h.agentAfter(id, (x) => x.status === 'idle' && x.currentTask == null, from);
+      return h.messages.filter((x) => x.type === 'doneTasks').at(-1).doneTasks.filter((t) => t.agentId === id);
+    };
+    const tool = (name, file) => hook({ hook_event_name: 'PreToolUse', tool_name: name, tool_input: file ? { file_path: join(run.cwd, file) } : { command: 'ls' }, cwd: run.cwd });
+    const logs = (k) => h.messages.filter((x) => x.type === 'log' && x.entry.agentId === id && x.entry.text?.k === k).length;
+
+    // ① 사람 의뢰 T1: 도구 2번, 파일 1개 → 서브에이전트를 띄우고 "기다리는 중"으로 끝
+    await say('보고서 써 줘');
+    const t1 = (await h.agentAfter(id, (x) => x.currentTask?.text === '보고서 써 줘')).currentTask;
+    await tool('Bash');
+    await tool('Write', 'draft.md');
+    let done = await stop('서브에이전트 답을 기다리는 중이에요');
+    assert.equal(done.length, 1);
+    assert.equal(done[0].id, t1.id);
+    assert.equal(done[0].summary, '서브에이전트 답을 기다리는 중이에요');
+
+    // ② 완료 알림 → 같은 id로 다시 열린다(새 과업 로그 없음), 상태 working, 도구·파일은 이어서
+    let from = h.messages.length;
+    await say('<task-notification><task-id>b1</task-id><status>completed</status></task-notification>');
+    let a = await h.agentAfter(id, (x) => x.status === 'working', from);
+    assert.equal(a.currentTask?.id, t1.id, '같은 과업을 다시 열어야 함');
+    assert.equal(a.currentTask.text, '보고서 써 줘');
+    assert.equal(a.currentTask.tools, 2);
+    assert.deepEqual(a.currentTask.files, ['draft.md']);
+    assert.equal(logs('log.taskReceived'), 1);
+    await tool('Edit', 'report.md');
+
+    // ③ 진짜 결과로 Stop → 결과 검토 항목은 한 건, 요약은 ③의 결과, 도구·파일 누적, 검토 대기
+    done = await stop('최종 보고서를 report.md에 썼어요');
+    assert.equal(done.length, 1, '결과 검토에는 한 건만');
+    assert.equal(done[0].id, t1.id);
+    assert.equal(done[0].summary, '최종 보고서를 report.md에 썼어요');
+    assert.equal(done[0].result, 'review');
+    assert.equal(done[0].tools, 3);
+    assert.deepEqual(done[0].files, ['draft.md', 'report.md']);
+
+    // 확인 → XP +5. 그 뒤 알림이 한 번 더 와서 다시 열리고 끝나도, 다시 확인할 때 XP는 늘지 않는다
+    const xp0 = h.agent(id).xp;
+    from = h.messages.length;
+    h.send({ type: 'confirmTask', id, taskId: t1.id });
+    assert.equal((await h.agentAfter(id, (x) => x.xp === xp0 + 5, from)).xp, xp0 + 5);
+    await say('<agent-message from="sub">추가로 하나 더 찾았어요</agent-message>');
+    await h.agentAfter(id, (x) => x.currentTask?.id === t1.id);
+    done = await stop('보고서에 하나 더 넣었어요');
+    assert.equal(done.length, 1);
+    assert.equal(done[0].summary, '보고서에 하나 더 넣었어요');
+    assert.equal(done[0].result, 'review', '새 결과는 다시 검토 대기');
+    from = h.messages.length;
+    h.send({ type: 'confirmTask', id, taskId: t1.id });
+    await h.wait((x) => x.type === 'doneTasks' && x.doneTasks.find((t) => t.id === t1.id)?.result === 'done', from);
+    assert.equal(h.agent(id).xp, xp0 + 5, 'XP는 한 번만');
+    const saved = (await h.readData('agents.json')).find((x) => x.id === id);
+    assert.deepEqual(saved.rewardedTasks, [t1.id], '보상 기록도 한 번만');
+    assert.equal((await h.readData('tasks.json')).filter((t) => t.id === t1.id).length, 1, '저장된 완료 과업도 한 건');
+    assert.equal(logs('log.taskReceived'), 1);
+
+    // 퇴근 뒤 다시 출근하면 "이번 출근의 마지막 과업"이 없다 → 알림은 과업 없이 처리
+    await h.dismiss(id);
+    await h.summon(id);
+    from = h.messages.length;
+    await say('<task-notification><status>completed</status></task-notification>');
+    a = await h.agentAfter(id, (x) => x.status === 'working', from);
+    assert.equal(a.currentTask, null);
     assert.equal(h.errors, '');
   } finally {
     await h.close();
