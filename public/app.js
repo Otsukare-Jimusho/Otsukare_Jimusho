@@ -167,6 +167,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     renderSelection();
     applyView();
     if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
+    if ($('#reviews-dialog').open) renderReviews(); // 의뢰 완료를 누르거나 새 결과가 오면 팝업도 바로 갱신
   }
 
   function renderStats() {
@@ -410,6 +411,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
           <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
+        monster.dataset.id = a.id; // 더블클릭하면 이 몬스터와 싸우는(작업 중인) 동료의 터미널을 연다
         monster.innerHTML = `<div class="hpbar"><span class="bar"><i></i></span></div><div class="mon-art" role="img"></div><div class="plate"></div>`;
         const action = document.createElement('div');
         action.className = 'action-text';
@@ -562,7 +564,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const permission = body.querySelector('[data-slot=permission]');
     const T = (key, params) => esc(t(key, params));
     const request = (aria, title, message, hint, buttons) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
-    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'elicitation'
+    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'trust'
+      ? request('req.trustAria', 'req.trustTitle', 'req.trustTitle', 'req.trustHint', `<button class="btn primary" data-act="approve" data-online>${T('req.trustYes')}</button><button class="btn small" data-act="deny" data-online>${T('req.trustNo')}</button><button class="btn small" data-act="terminal" data-online>${T('req.permOpen')}</button>`)
+      : a.status === 'waiting' && a.waitingKind === 'elicitation'
       ? request('req.elicitAria', 'req.elicitTitle', 'req.checkTerminal', 'req.elicitHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.elicitOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.cancel')}</button>`)
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)
@@ -578,12 +582,34 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     setHTML(body.querySelector('[data-slot=detail]'), html);
     const tasks = state.doneTasks.filter((d) => d.agentId === a.id);
     const resultsBig = $('#results-dialog').open; // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
-    const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
-    // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
-    const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
-    const resultHTML = tasks.length ? tasks.map((d) => `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${resultsBig ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${(d.files || []).length ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>' : `<p class="hint">${T('result.noFiles')}</p>`}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${d.id}" data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal" data-online>${T('result.terminal')}</button></div></article>`).join('') : `<p class="hint">${T('result.empty')}</p>`;
+    const resultHTML = tasks.length ? tasks.map((d) => resultCardHTML(d, { open: resultsBig })).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
+  }
+
+  // 의뢰 결과 카드 한 장. 의뢰 패널·결과 크게 보기·결과 검토 팝업이 같이 쓴다.
+  // agentId를 주면 버튼이 '선택된 동료'가 아니라 그 동료를 대상으로 동작한다 (여러 동료의 결과를 한 화면에 모을 때)
+  const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
+  // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
+  const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
+  function resultCardHTML(d, { open = false, agentId = '' } = {}) {
+    const T = (key, params) => esc(t(key, params));
+    const target = agentId ? ` data-agent-id="${esc(agentId)}"` : '';
+    const files = (d.files || []).length
+      ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
+      : `<p class="hint">${T('result.noFiles')}</p>`;
+    return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
+  }
+
+  // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다 (동료별로 묶음)
+  function renderReviews() {
+    const groups = [...state.agents.values()]
+      .map((a) => ({ a, tasks: state.doneTasks.filter((d) => d.agentId === a.id && d.result === 'review') }))
+      .filter((g) => g.tasks.length);
+    const total = groups.reduce((n, g) => n + g.tasks.length, 0);
+    $('#reviews-count').textContent = total ? t('review.count', { count: total, agents: groups.length }) : '';
+    setHTML($('#reviews-body'), groups.length ? groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
+    renderConnection();
   }
 
   function updateTimers() {
@@ -636,19 +662,29 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (state.logAgent) renderLogs();
   }
 
+  let lastUnitClick = { id: null, at: 0 };
   document.addEventListener('click', (e) => {
     const panelButton = e.target.closest('button[data-panel]');
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
+    // 파티 패널의 ✕(바로 해고)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
     if (handlePartyClick(e)) return;
-    const card = e.target.closest('.card[data-id], .hero[data-id]');
-    if (card) return select(card.dataset.id);
+    const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
+    if (card) {
+      // 첫 클릭의 select()가 카드를 다시 그려 노드가 바뀌므로 dblclick 대신 같은 동료를 연달아 눌렀는지로 판정한다
+      const id = card.dataset.id, now = Date.now();
+      const isDouble = lastUnitClick.id === id && now - lastUnitClick.at < 400;
+      lastUnitClick = isDouble ? { id: null, at: 0 } : { id, at: now };
+      if (state.selected !== id) select(id);
+      if (isDouble) openTerminal(id, { big: true });
+      return;
+    }
     if (e.target.closest('#btn-hire, #btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
-    const id = state.selected;
+    const id = btn.dataset.agentId || state.selected; // 결과 검토 팝업의 버튼은 카드 주인을 대상으로 한다
     const a = state.agents.get(id);
     if (!a) return;
     switch (btn.dataset.act) {
@@ -705,12 +741,14 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#order-body').scrollTop = 0;
     $('#order-body [data-slot=permission] button')?.focus();
   };
+  // 결과 검토: 모든 동료의 확인 대기 결과를 팝업 하나에 크게 모아 보여 준다
   $('#btn-reviews').onclick = () => {
-    const tasks = state.doneTasks.filter((t) => t.result === 'review' && state.agents.has(t.agentId));
-    if (!tasks.length) return;
-    const index = tasks.findIndex((t) => t.agentId === state.selected);
-    state.panel = 'order'; state.orderView = 'results'; select(tasks[(index + 1) % tasks.length].agentId);
+    if (!state.doneTasks.some((t) => t.result === 'review' && state.agents.has(t.agentId))) return;
+    renderReviews();
+    $('#reviews-dialog').showModal();
+    $('#reviews-body').scrollTop = 0;
   };
+  $('#reviews-close').onclick = () => $('#reviews-dialog').close();
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
@@ -1063,10 +1101,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
     term.xt.focus();
   }
-  function openTerminal(id) {
+  function openTerminal(id, { big = false } = {}) {
     const a = state.agents.get(id);
     if (!a) return;
     if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
+    $('#term-dialog').classList.toggle('big', big); // 필드에서 더블클릭으로 열면 화면 가득 크게
     $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
     $('#term-dialog').showModal();
     ensureXterm();

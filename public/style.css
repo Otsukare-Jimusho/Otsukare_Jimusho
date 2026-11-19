@@ -445,6 +445,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 
 .term-modal { width: min(1100px, 96vw); height: min(720px, 90vh); padding: 0; overflow: hidden; }
 .term-modal[open] { display: flex; flex-direction: column; }
+.term-modal.big { width: 98vw; height: 96vh; max-height: 96vh; }
+.monster:not(.gone) { cursor: pointer; }
 .term-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 2px solid var(--border); }
 .term-head #term-title { font-weight: 800; }
 .term-hint { color: var(--muted); font-size: 12px; flex: 1; }
@@ -606,6 +608,13 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .results-modal .result-card { padding: 12px 14px; }
 .results-modal .log-modal-title { flex: 1; }
 @media (max-width: 600px) { .results-modal .term-hint { display: none; } }
+/* 결과 검토 팝업: 모든 동료의 확인 대기 결과를 동료별로 묶어 크게 보여 준다 */
+.reviews-modal { width: min(1280px, 96vw); height: min(880px, 92vh); }
+.reviews-modal .log-modal-body { overflow-y: auto; gap: 18px; padding: 14px 18px 18px; }
+.review-group { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+.review-agent { display: flex; align-items: center; gap: 8px; margin: 0; padding-bottom: 6px; border-bottom: 1px solid #3a423d; font-size: 16px; position: sticky; top: -14px; z-index: 1; background: #202522; padding-top: 6px; }
+.review-agent small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: auto; }
+.reviews-modal .result-summary { font-size: 15px; }
 .log-modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 10px 14px 12px; }
 .log-modal .log { font-size: 14px; gap: 6px; }
 .log-modal .log li > span:last-child { white-space: pre-wrap; } /* 원문의 줄바꿈을 살린다 */
