@@ -4,7 +4,7 @@
 //  - 서버 계약(업무 계획 3.5·3.6): state.rooms(snapshot.rooms / {type:'rooms'}), 에이전트 공개 필드
 //    roomId · rulesPending · promptState · injected · recordedPrompt. 저장 후 적용 인원은 화면이 rooms+agents로 계산한다
 //  - 이 파일 최상위에서는 DOM을 만지지 않는다 (순수 함수는 node 테스트에서 불러 쓴다)
-import { t } from './i18n.js';
+import { t, tx } from './i18n.js';
 
 export const LOBBY_ID = 'lobby';
 export const RULES_MAX = 4000; // server/rooms.js와 같은 값
@@ -312,25 +312,40 @@ function saveSettings() {
     if (rules !== (room.rules ?? '')) msg.rules = rules;
   }
   if (!('name' in msg) && !('rules' in msg)) { settings.notice = t('room.noChange'); updateSettingsStatus(room); return; }
-  if (!ctx.send({ type: 'updateRoom', roomId: room.id, ...msg })) return;
-  startPending({ kind: 'save', rev: room.rulesRev ?? 0, rules: msg.rules, name: msg.name, rulesChanged: 'rules' in msg });
+  sendPending({ type: 'updateRoom', roomId: room.id, ...msg }, { kind: 'save', rev: room.rulesRev ?? 0, name: msg.name, rulesChanged: 'rules' in msg });
 }
 
 function revertRules() {
   const room = currentRoom();
   if (!room || room.prevRules == null || settings.pending) return;
-  if (!ctx.send({ type: 'revertRoomRules', roomId: room.id })) return;
-  startPending({ kind: 'revert', rev: room.rulesRev ?? 0, rulesChanged: true });
+  sendPending({ type: 'revertRoomRules', roomId: room.id }, { kind: 'revert', rev: room.rulesRev ?? 0, rulesChanged: true });
 }
 
-// 서버는 저장 결과를 따로 보내지 않는다 → 다음 rooms 방송에서 rev(또는 이름)가 바뀐 것을 보고 안내한다.
-// 실패하면 서버 오류 토스트(app.js)가 뜨고, 5초 뒤 대기를 푼다
-function startPending(p) {
+// 서버는 성공 결과를 따로 보내지 않는다 → 다음 rooms 방송에서 rev(또는 이름)가 바뀐 것을 보고 안내한다.
+// 실패하면 서버가 같은 requestId로 {type:'error'}를 돌려준다 → onRoomError가 바로 대기를 풀고 패널에 이유를 보여 준다.
+// 응답이 아예 없으면(연결 끊김 등) 5초 뒤 대기를 푼다
+let reqSeq = 0;
+function sendPending(msg, p) {
+  p.requestId = `room-${Date.now()}-${++reqSeq}`;
+  if (!ctx.send({ ...msg, requestId: p.requestId })) return;
   clearTimeout(settings.timer);
   settings.pending = p;
   settings.notice = t('room.saving');
   settings.timer = setTimeout(() => { if (settings.pending === p) { settings.pending = null; settings.notice = ''; refreshRoomUI(); } }, 5000);
   updateSettingsStatus(currentRoom());
+}
+// app.js의 error 처리에서 부른다. 이 패널이 보낸 요청의 오류면 대기를 풀고 알맞은 칸 아래에 이유를 적는다. 처리했으면 true
+export function onRoomError(m) {
+  const p = settings.pending;
+  if (!p || !m?.requestId || m.requestId !== p.requestId) return false;
+  clearTimeout(settings.timer);
+  settings.pending = null;
+  settings.notice = '';
+  const msg = tx(m.message);
+  const box = String(m.message?.k || '').startsWith('room.err.name') ? $('#room-name-err') : $('#room-rules-err') || $('#room-name-err');
+  if (box) box.textContent = msg;
+  updateSettingsStatus(currentRoom());
+  return true;
 }
 function checkPendingSave() {
   const p = settings.pending, room = currentRoom();
