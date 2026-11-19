@@ -69,6 +69,7 @@ test('파티 칩: 방 이름, 로비 표시, 새 규칙 대기와 규칙 해제 
     assert.equal(chipModel({ roomId: 'r_pay', promptPending: true }, ROOMS).pending, 'prompt');
     assert.equal(chipModel({ roomId: 'r_pay', rulesPending: true, promptPending: true }, ROOMS).pending, 'rules');
     assert.equal(chipModel({ roomId: 'r_pay', promptPending: false }, ROOMS).pending, null);
+    assert.equal(chipModel({ roomId: 'r_pay', promptPending: true, promptState: 'current' }, ROOMS).pending, 'promptRevert', '되돌림 대기');
   });
 });
 
@@ -87,11 +88,17 @@ test('받는 지시 보기 1.5: 바뀐 지시 대기·적용·다음 출근·되
   // 퇴근 중: 예전 주입(🍉)은 지금 값과 다름 → 다음 출근 때, 그리고 [새 대화로 출근]
   const off = promptViewModel({ ...base, status: 'offline', promptPending: false, promptInjected: { parts: { ...now, role: '🍉' }, text: 'x' } }, ROOMS);
   assert.deepEqual([off.job.change, off.job.fresh], ['nextShift', 'button']);
+  // 퇴근 중에는 promptInjected를 보지 않는다(PM 결정): 지금 값과 같은 주입이 남아 있어도 nextShift
   const offApplied = promptViewModel({ ...base, status: 'offline', promptPending: false, promptInjected: inj }, ROOMS);
-  assert.deepEqual([offApplied.job.change, offApplied.job.fresh], ['applied', 'button']);
+  assert.deepEqual([offApplied.job.change, offApplied.job.fresh, offApplied.job.injectedText], ['nextShift', 'button', undefined]);
   // 되돌림: current인데 예전 주입이 남아 있어 대기 → 'revert', 버튼 없음
-  const rv = promptViewModel({ ...old, recordedPrompt: rec, promptState: 'current', status: 'idle', promptPending: true, promptInjected: inj }, ROOMS);
+  const cur = { ...old, recordedPrompt: rec, promptState: 'current' };
+  const rv = promptViewModel({ ...cur, status: 'idle', promptPending: true, promptInjected: inj }, ROOMS);
   assert.deepEqual([rv.job.change, rv.job.fresh], ['revert', null]);
+  // 퇴근 중에 되돌림 → 다음 출근 때 알린다. 주입이 없으면 안내 없음
+  assert.equal(promptViewModel({ ...cur, status: 'offline', promptPending: false, promptInjected: inj }, ROOMS).job.change, 'nextShiftRevert');
+  assert.equal(promptViewModel({ ...cur, status: 'offline', promptPending: false, promptInjected: null }, ROOMS).job.change, null);
+  assert.equal(promptViewModel({ ...cur, status: 'idle', promptPending: false, promptInjected: null }, ROOMS).job.change, null);
   // unknown: 주입 안내 없음, 퇴근 중이면 버튼, 출근 중이면 안내
   assert.deepEqual(((j) => [j.change, j.fresh])(promptViewModel({ ...now, promptState: 'unknown', status: 'offline' }, ROOMS).job), [null, 'button']);
   assert.deepEqual(((j) => [j.change, j.fresh])(promptViewModel({ ...now, promptState: 'unknown', status: 'booting' }, ROOMS).job), [null, 'online']);

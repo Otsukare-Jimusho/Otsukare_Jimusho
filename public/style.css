@@ -733,7 +733,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .room-chip:hover { border-color: var(--border-hi); }
 .card .room-chip.pending { color: var(--muted); border-style: dashed; white-space: normal; } /* 회색: 할 일이 아니라 상태 안내. 좁은 카드에서는 두 줄로 */
-.card .room-chip .room-chip-wait { display: inline-block; white-space: nowrap; }
+.card .room-chip .room-chip-wait { display: inline-block; max-width: 100%; overflow-wrap: anywhere; } /* 한 덩어리로 다음 줄에 가되, 그래도 넘치면 줄바꿈 */
 .card .room-chip.lobby { opacity: .55; }
 .card .room-chip:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 1px; }
 

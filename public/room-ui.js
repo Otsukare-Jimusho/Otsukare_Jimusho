@@ -69,11 +69,12 @@ export function summaryText(kind, roomId, agents, rev) {
 }
 
 // 파티 카드 칩 상태. pending: null | 'rules'(새 규칙 대기) | 'release'(규칙 해제 대기 — 로비로 옮겼거나 방 규칙을 비움)
-//   | 'prompt'(바뀐 직업·추가 지시 대기, 1.5). ↻는 rulesPending || promptPending. 둘 다면 방 규칙 쪽 문구를 보인다
+//   | 'prompt'(바뀐 직업·추가 지시 대기) | 'promptRevert'(원래 지시로 되돌림 대기) — 1.5
+//   ↻는 rulesPending || promptPending. 둘 다면 칩 문구는 방 규칙 쪽 (툴팁은 roomChipHTML이 둘 다 적는다)
+export const promptPendingKind = (agent) => (!agent?.promptPending ? null : agent.promptState === 'current' ? 'promptRevert' : 'prompt');
 export function chipModel(agent, rooms) {
   const room = roomOfAgent(agent, rooms);
-  const pending = agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release')
-    : agent?.promptPending ? 'prompt' : null;
+  const pending = agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release') : promptPendingKind(agent);
   return { lobby: room.id === LOBBY_ID, name: roomName(room), pending };
 }
 
@@ -94,10 +95,13 @@ export function savedPromptOf(agent) {
 // 받는 지시 보기 내용
 //  job: 직업·추가 지시 ({ state, text, change, fresh }) · room: 받은 방 규칙 ({ text } | null) · pending: 대기 중인 새 규칙
 //  job.change (1.5, 업무 계획 5.1·5.6):
-//    'pending'   — 출근 중, 바뀐 지시를 다음 의뢰부터 덧붙인다 (promptPending)
+//    출근 중:
+//    'pending'   — 바뀐 지시를 다음 의뢰부터 덧붙인다 (promptPending)
 //    'applied'   — 바뀐 지시를 대화에 덧붙여 따르는 중 (promptInjected.parts가 지금 저장값과 같음) · injectedText에 본문
-//    'nextShift' — 퇴근 중, 다음 출근 때 덧붙인다
 //    'revert'    — 원래 지시로 되돌렸고, 덧붙였던 지시를 무시하라는 안내가 다음 의뢰에 나간다
+//    퇴근 중 (promptInjected는 보지 않는다 — 다음 출근 때 SessionStart가 다시 판단, PM 결정 11-19):
+//    'nextShift'       — stale: 다음 출근 때 덧붙인다
+//    'nextShiftRevert' — current인데 덧붙인 지시가 남아 있음: 다음 출근 때 원래 지시로 되돌린다고 알린다
 //  job.fresh: 'button'(퇴근 중 → [새 대화로 출근]) | 'online'(출근 중 → 퇴근한 뒤 가능) | null — unknown·stale일 때만
 export function promptViewModel(agent, rooms, savedPrompt = savedPromptOf(agent)) {
   const rec = agent?.recordedPrompt;
@@ -107,10 +111,13 @@ export function promptViewModel(agent, rooms, savedPrompt = savedPromptOf(agent)
   const offline = agent?.status === 'offline';
   job.change = null;
   if (job.state === 'stale') {
-    if (agent?.promptPending) job.change = 'pending';
+    if (offline) job.change = 'nextShift';
+    else if (agent?.promptPending) job.change = 'pending';
     else if (pi && sameParts(pi.parts, agent)) Object.assign(job, { change: 'applied', injectedText: pi.text || '' });
-    else if (offline) job.change = 'nextShift';
-  } else if (job.state === 'current' && agent?.promptPending) job.change = 'revert';
+  } else if (job.state === 'current') {
+    if (offline) job.change = pi ? 'nextShiftRevert' : null;
+    else if (agent?.promptPending) job.change = 'revert';
+  }
   job.fresh = job.state === 'current' ? null : offline ? 'button' : 'online';
   const inj = agent?.injected?.text ? agent.injected : null;
   let pending = null;
@@ -167,9 +174,12 @@ export function refreshRoomUI() {
 export function roomChipHTML(agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms);
-  const TIP = { rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip' };
-  const WAIT = { rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt' };
-  const tip = c.pending ? t(TIP[c.pending]) : t('party.roomChipOpen', { name: agent.name });
+  const TIP = { rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip', promptRevert: 'party.roomChipPromptRevertTip' };
+  const WAIT = { rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt', promptRevert: 'party.roomChipPromptRevert' };
+  // 방 규칙과 지시가 둘 다 대기 중이면 칩 문구는 방 규칙 쪽, 툴팁에는 둘 다
+  const pk = promptPendingKind(agent);
+  const tips = c.pending ? [TIP[c.pending], pk && pk !== c.pending && TIP[pk]].filter(Boolean) : [];
+  const tip = tips.length ? tips.map((k) => t(k)).join('\n') : t('party.roomChipOpen', { name: agent.name });
   const wait = c.pending ? t(WAIT[c.pending]) : '';
   const label = wait ? `${esc(c.name)} · <span class="room-chip-wait">${esc(wait)}</span>` : esc(c.name);
   return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${wait ? ` · ${wait}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
@@ -452,7 +462,7 @@ function renderPromptView() {
   const room = roomOfAgent(a, ctx.state.rooms);
   const pre = (s) => `<pre class="prompt-text">${esc(s || t('prompt.view.empty'))}</pre>`;
   const note = (key, cls = '') => `<p class="prompt-note${cls}">${esc(t(key))}</p>`;
-  const CHANGE = { pending: 'prompt.view.changePending', applied: 'prompt.view.changeApplied', nextShift: 'prompt.view.changeNextShift', revert: 'prompt.view.changeRevert' };
+  const CHANGE = { pending: 'prompt.view.changePending', applied: 'prompt.view.changeApplied', nextShift: 'prompt.view.changeNextShift', revert: 'prompt.view.changeRevert', nextShiftRevert: 'prompt.view.changeNextShiftRevert' };
   const jobNote = (vm.job.state === 'stale' ? note('prompt.view.stale', ' warn') : vm.job.state === 'unknown' ? note('prompt.view.unknown') : '')
     + (vm.job.change ? note(CHANGE[vm.job.change], vm.job.change === 'applied' ? ' ok' : '') : '');
   const sub = (key) => `<h5 class="prompt-sub">${esc(t(key))}</h5>`;
