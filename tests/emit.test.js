@@ -89,6 +89,22 @@ for (const name of ['SessionStart', 'UserPromptSubmit']) {
   });
 }
 
+test('계약 3.4(a): stdout은 JSON 한 줄뿐 — 끝 줄바꿈·추가 출력 없음, 서버 본문 서식과 무관하게 정규화', async () => {
+  const ctx = '[규칙] v1\n=== 방 규칙 시작 ===\n"따옴표" \\ 🍊\n=== 방 규칙 끝 ===';
+  const pretty = JSON.stringify({ hookSpecificOutput: { additionalContext: ctx, hookEventName: 'UserPromptSubmit' } }, null, 2) + '\n';
+  const s = await fakeServer(() => ({ status: 200, body: pretty, headers: { 'x-jimusho-nonce': 'n' } }));
+  try {
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
+    const want = JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: ctx } });
+    assert.equal(r.stdout, want);
+    assert.ok(!r.stdout.endsWith('\n'));
+    assert.equal(r.stdout.split('\n').length, 1);
+    assert.equal(r.stderr, '');
+  } finally {
+    await s.close();
+  }
+});
+
 test('SubagentStart: nonce 헤더가 없으면 출력만 하고 ack하지 않는다', async () => {
   const s = await fakeServer(() => ({ status: 200, body: ok('SubagentStart') }));
   try {

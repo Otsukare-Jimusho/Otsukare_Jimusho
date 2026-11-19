@@ -3,8 +3,10 @@
 //  - 확인·입력은 브라우저 confirm()/prompt() 대신 앱 안의 작은 창(#map-ask)을 쓴다
 //  - 위쪽 순수 함수는 DOM을 쓰지 않아 node 테스트에서 바로 불러 쓴다 (tests/map.test.js)
 import { t, getLang } from './i18n.js';
+// 로비 id·방 표시 이름(로비 null → room.lobby)과 방 설정·받는 지시 보기 창은 public/room-ui.js(dev6)와 같이 쓴다
+import { LOBBY_ID, roomName, openRoomSettings, openPromptView } from './room-ui.js';
 
-export const LOBBY_ID = 'lobby';
+export { LOBBY_ID, roomName };
 export const NAME_MAX = 20; // grapheme (server/rooms.js와 같은 규칙)
 
 const graphemes = (s) => {
@@ -12,8 +14,6 @@ const graphemes = (s) => {
   return [...s].length;
 };
 
-// 방 표시 이름: 로비의 name null은 언어별 기본 이름
-export const roomName = (room) => (room?.id === LOBBY_ID && !room?.name ? t('map.lobby') : room?.name || '');
 // 규칙이 있는 방 (로비에는 규칙 칸이 없다)
 export const hasRules = (room) => !!room && room.id !== LOBBY_ID && !room.deletedAt && !!String(room.rules ?? '').trim();
 
@@ -172,7 +172,8 @@ export function createMap(deps) {
         const here = roomIdOf(a, all) === r.id;
         return `<button type="button" role="menuitem" class="map-menu-item move${here ? ' here' : ''}" data-map-move="${esc(r.id)}"${here ? ' disabled aria-current="true"' : ''}>`
           + `<span class="move-name">${hasRules(r) ? '📜 ' : ''}${esc(roomName(r))}</span><small class="move-preview">${esc(movePreviewText(a, r, all))}</small></button>`;
-      }).join('');
+      }).join('')
+        + `<hr class="map-menu-sep"><button type="button" role="menuitem" class="map-menu-item" data-map-prompt="${esc(a.id)}">${esc(t('map.viewPrompt'))}</button>`;
     }
     if (menu.renderedHTML !== html) {
       const focused = document.activeElement && menu.contains(document.activeElement) ? [...menu.querySelectorAll('button')].indexOf(document.activeElement) : -1;
@@ -231,14 +232,6 @@ export function createMap(deps) {
   toastEl.addEventListener('mouseenter', () => clearTimeout(ui.undo?.timer));
   toastEl.addEventListener('mouseleave', () => { if (ui.undo) ui.undo.timer = setTimeout(hideToast, 4000); });
 
-  async function openSettings(roomId) {
-    try {
-      const mod = await import('./room-ui.js');
-      if (typeof mod.openRoomSettings !== 'function') throw new Error('no openRoomSettings');
-      mod.openRoomSettings(roomId);
-    } catch { showToast(t('map.settingsUnavailable')); }
-  }
-
   // ───────── 이벤트 ─────────
   body.addEventListener('click', (e) => {
     const roomMenu = e.target.closest('[data-map-room-menu]');
@@ -267,13 +260,15 @@ export function createMap(deps) {
       if (!move.disabled) deps.send({ type: 'moveAgent', id: spec.agentId, roomId: move.dataset.mapMove });
       return closeMenu();
     }
+    const prompt = e.target.closest('[data-map-prompt]');
+    if (prompt) { closeMenu(); return openPromptView(prompt.dataset.mapPrompt); }
     const act = e.target.closest('[data-map-act]')?.dataset.mapAct;
     if (!act || spec?.kind !== 'room') return;
     const roomId = spec.roomId;
     closeMenu();
     if (act === 'rename') openAsk({ kind: 'rename', roomId });
     else if (act === 'delete') openAsk({ kind: 'delete', roomId });
-    else if (act === 'settings') openSettings(roomId);
+    else if (act === 'settings') openRoomSettings(roomId);
   });
   // 메뉴 안 위아래 화살표로 항목 이동
   menu.addEventListener('keydown', (e) => {

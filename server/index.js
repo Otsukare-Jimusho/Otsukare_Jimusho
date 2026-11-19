@@ -15,6 +15,7 @@ import { summonArgs } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
+import { createInjector } from './hook-inject.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
 import { rulesPending } from './inject-state.js';
@@ -59,6 +60,8 @@ const activeSkin = skinCss(activePack);
 // ───────────────────────── 상태 ─────────────────────────
 /** @type {Map<string, any>} */
 const agents = new Map();
+// 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
+const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), lang: getLang });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
@@ -76,7 +79,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
+      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -160,7 +163,7 @@ function readProfile(msg) {
 function publicAgent(a) {
   // offered·launchPrompt·launchParts·injectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5)
   const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, recordedPrompt, ...rest } = a;
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), rulesPending: rulesPending(a, effectiveFor(a)),
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a) };
 }
 
@@ -223,6 +226,7 @@ function summon(a) {
   }
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
+  injector.restore(a); // 같은 대화면 확인된 방 규칙 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
   const args = summonArgs(a, { settings: hookSettings(), t });
@@ -810,7 +814,7 @@ let folderPicking = false; // 폴더 선택 창이 열려 있는 동안 true
 // ───────────────────────── 방 ─────────────────────────
 const broadcastRooms = () => broadcast({ type: 'rooms', rooms: rooms.list() });
 // 그 방에 실제로 있는 동료 (삭제된 방이면 아직 roomId가 그 방인 동료)
-const roomMembers = (roomId) => [...agents.values()].filter((a) => a.roomId === roomId);
+const roomMembers = (roomId) => [...agents.values()].filter((a) => (a.roomId ?? LOBBY_ID) === roomId); // roomId 없음 = 로비(예전 동료)
 // 화면이 고른 방 → 실제로 둘 방 id. 없거나 지운 방이면 null
 function liveRoomId(roomId) {
   if (roomId == null || roomId === '' || roomId === LOBBY_ID) return LOBBY_ID;
@@ -922,7 +926,7 @@ function handle(ws, msg) {
       if (!a) return err(m('err.agentNotFoundDraft'));
       const roomId = liveRoomId(msg.roomId);
       if (!roomId) return err(m('room.err.notFound'));
-      if (a.roomId === roomId) return;
+      if ((a.roomId ?? LOBBY_ID) === roomId) return;
       const before = a.roomId;
       a.roomId = roomId;
       if (!saveAgents()) { a.roomId = before; return err(m('err.saveFailed')); }
@@ -1146,10 +1150,36 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
     req.on('end', () => {
-      res.writeHead(204).end();
       const a = agents.get(req.headers['x-agent-id']);
+      let ev = null;
+      try { ev = JSON.parse(body); } catch {}
+      // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
+      let reply = { status: 204 };
+      try { if (a && ev) reply = injector.reply(a, ev); } catch (e) { console.error(t('console.hookError'), e); }
+      if (reply.status === 200) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
+      } else res.writeHead(204).end();
       if (!a) return;
-      try { onHook(a, JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+      try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+    });
+    return;
+  }
+
+  // emit.js가 주입 블록을 stdout에 쓴 뒤 보내는 확인. 모르는 nonce도 204(멱등)
+  if (req.method === 'POST' && url.pathname === '/hook-ack') {
+    if (req.headers['x-jimusho-token'] !== HOOK_TOKEN) {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
+    // 갱신·저장·push를 끝낸 뒤 204 (emit.js가 0.5초에서 끊거나 응답 쓰기가 실패해도 반영은 이미 끝나 있다)
+    req.on('end', () => {
+      const a = agents.get(req.headers['x-agent-id']);
+      try {
+        if (a && injector.ack(a, JSON.parse(body)?.nonce)) { saveAgents(); pushAgent(a); }
+      } catch {}
+      try { res.writeHead(204).end(); } catch {}
     });
     return;
   }
