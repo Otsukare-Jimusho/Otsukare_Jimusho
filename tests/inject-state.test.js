@@ -49,7 +49,7 @@ test('nonce Map: add/take, 한 번만 꺼냄, 모르는 nonce는 null', () => {
   const offers = createOffers();
   const n = offers.add({ roomId: 'r1', rulesRev: 3, text: 'T3' });
   assert.match(n, /^[0-9a-f]{32}$/);
-  assert.deepEqual(offers.take(n), { roomId: 'r1', rulesRev: 3, text: 'T3' });
+  assert.deepEqual(offers.take(n), { room: { roomId: 'r1', rulesRev: 3, text: 'T3' } });
   assert.equal(offers.take(n), null, '두 번째 ack는 멱등');
   assert.equal(offers.take('nope'), null);
   assert.equal(offers.take(undefined), null);
@@ -60,7 +60,7 @@ test('nonce Map: offer는 넣은 시점의 사본 (원본을 고쳐도 바뀌지
   const o = { roomId: 'r1', rulesRev: 3, text: 'T3' };
   const n = offers.add(o);
   o.rulesRev = 99;
-  assert.equal(offers.take(n).rulesRev, 3);
+  assert.equal(offers.take(n).room.rulesRev, 3);
 });
 
 test('nonce Map: 겹친 응답은 서로 덮어쓰지 않는다', () => {
@@ -70,8 +70,8 @@ test('nonce Map: 겹친 응답은 서로 덮어쓰지 않는다', () => {
   assert.notEqual(a, b);
   assert.equal(offers.size, 2);
   // b가 먼저 ack, a도 ack — 각자 자기 내용
-  assert.equal(offers.take(b).rulesRev, 4);
-  assert.equal(offers.take(a).rulesRev, 3);
+  assert.equal(offers.take(b).room.rulesRev, 4);
+  assert.equal(offers.take(a).room.rulesRev, 3);
 });
 
 test('늦게 온 옛 ack가 injected를 옛 버전으로 돌려도 rulesPending이 다시 켜져 다음 회차에 재주입된다', () => {
@@ -85,7 +85,7 @@ test('늦게 온 옛 ack가 injected를 옛 버전으로 돌려도 rulesPending�
   assert.equal(agent.injected.rulesRev, 3);
   assert.equal(rulesPending(agent, eff(4)), true);
   const next = overlayContext({ event: 'UserPromptSubmit', effective: eff(4), injected: agent.injected, lang: 'ko' });
-  assert.equal(next.offer.rulesRev, 4);
+  assert.equal(next.offer.room.rulesRev, 4);
 });
 
 test('nonce Map: ttl(기본 1분) 지난 항목은 정리되고 ack도 받지 않는다', () => {
@@ -97,7 +97,7 @@ test('nonce Map: ttl(기본 1분) 지난 항목은 정리되고 ack도 받지 �
   clock += 30_000; // a는 정확히 60초
   assert.equal(offers.prune(), 1);
   assert.equal(offers.take(a), null);
-  assert.equal(offers.take(b).text, 'B');
+  assert.equal(offers.take(b).room.text, 'B');
   // add만 계속해도 쌓이지 않는다
   for (let i = 0; i < 100; i++) { offers.add({ roomId: 'r1', rulesRev: i, text: 'x' }); clock += 1_000; }
   assert.ok(offers.size <= 60);
