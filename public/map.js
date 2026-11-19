@@ -1,4 +1,5 @@
-// 지도 화면(1a): 팩 ui.map 배경 위에 방 카드 격자를 그리고, 방 만들기·이름 바꾸기·삭제(되돌리기)·동료 옮기기를 한다.
+// 지도 화면: 팩 ui.map 배경 위에 방 카드 격자를 그리고, 방 만들기·이름 바꾸기·삭제(되돌리기)·동료 옮기기를 한다.
+//  - 1a: 초상화 → '방 옮기기 ▸' 메뉴(미리보기 줄). 1b: 끌어 놓기 + 이동 토스트(합치기, [규칙 보기] [되돌리기])
 //  - 방 목록은 서버가 snapshot.rooms / {type:'rooms'}로 보내는 전체 목록(삭제된 방 포함)이다 (v4-work-plan 3.6)
 //  - 확인·입력은 브라우저 confirm()/prompt() 대신 앱 안의 작은 창(#map-ask)을 쓴다
 //  - 위쪽 순수 함수는 DOM을 쓰지 않아 node 테스트에서 바로 불러 쓴다 (tests/map.test.js)
@@ -80,6 +81,46 @@ export function deleteConfirmText(room, members) {
   return t(hasRules(room) ? 'map.deleteConfirm' : 'map.deleteConfirmMove', { name, who });
 }
 
+// ───────── 이동 토스트 (1b) ─────────
+// 토스트가 떠 있는 동안 이어진 이동은 한 묶음으로 합친다. batch: [{ agentId, from, to }]
+//  같은 동료를 또 옮기면 처음 방(from)은 두고 to만 바꾸고, 처음 방으로 돌아오면 묶음에서 뺀다
+export function mergeMoves(batch, move) {
+  const out = batch.map((m) => ({ ...m }));
+  const i = out.findIndex((m) => m.agentId === move.agentId);
+  if (i < 0) {
+    if (move.from !== move.to) out.push({ agentId: move.agentId, from: move.from, to: move.to });
+    return out;
+  }
+  out[i].to = move.to;
+  if (out[i].to === out[i].from) out.splice(i, 1);
+  return out;
+}
+// 되돌리기로 보낼 moveAgent 목록. 처음 방이 그사이 지워졌으면 로비로 보낸다
+export function undoMoves(batch, rooms = []) {
+  const alive = (id) => id === LOBBY_ID || (rooms || []).some((r) => r.id === id && !r.deletedAt);
+  return batch.map((m) => ({ id: m.agentId, roomId: alive(m.from) ? m.from : LOBBY_ID }));
+}
+// [규칙 보기]로 열 방: 가장 최근에 규칙 있는 방으로 옮긴 이동의 방. 없으면 null(버튼을 숨긴다)
+export function rulesRoomOf(batch, rooms = []) {
+  for (let i = batch.length - 1; i >= 0; i--) {
+    const r = liveRooms(rooms).find((x) => x.id === batch[i].to);
+    if (hasRules(r)) return r.id;
+  }
+  return null;
+}
+// 토스트 문구. agents: Map(id → agent). 한 명이면 미리보기 줄까지, 여러 명이면 "이름 → 방" 목록
+export function moveToastText(batch, agents, rooms = []) {
+  const live = batch.filter((m) => agents.has(m.agentId));
+  const roomOf = (id) => liveRooms(rooms).find((r) => r.id === id) || { id: LOBBY_ID, name: null };
+  if (live.length === 1) {
+    const [m] = live;
+    const to = roomOf(m.to);
+    // 옮기기 전 자리 기준의 미리보기 (지금 상태로 계산하면 '지금 있는 방'이 되므로)
+    return t('map.movedOne', { name: agents.get(m.agentId).name, room: roomName(to), preview: movePreviewText({ roomId: m.from }, to, rooms) });
+  }
+  return t('map.movedMany', { count: live.length, list: live.map((m) => `${agents.get(m.agentId).name} → ${roomName(roomOf(m.to))}`).join(', ') });
+}
+
 // ───────── 화면 ─────────
 // deps: { send, getAgents():Map, getRooms():[], portraitImg(hero,alt), heroName(hero), statusOf(agent)→{color,label},
 //         openHire(roomId), isConnected() }
@@ -88,7 +129,7 @@ export function createMap(deps) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const dialog = $('#map-dialog'), body = $('#map-body'), menu = $('#map-menu'), ask = $('#map-ask'), toastEl = $('#map-toast');
   // menu: null | { kind:'room', roomId } | { kind:'agent', agentId }
-  const ui = { menu: null, anchor: null, ask: null, undo: null };
+  const ui = { menu: null, anchor: null, ask: null, toast: null };
 
   const rooms = () => deps.getRooms() || [];
   const agents = () => [...deps.getAgents().values()];
@@ -128,6 +169,8 @@ export function createMap(deps) {
     // 열린 메뉴·입력 창의 대상이 사라졌으면 닫고, 아니면 내용을 새로 그린다 (다른 탭의 변경도 rooms 방송이 덮어쓴다)
     if (ui.menu) renderMenu();
     if (ui.ask?.roomId && !findRoom(ui.ask.roomId)) ask.close();
+    if (ui.toast) drawToast(); // 이름·방 이름·언어가 바뀌면 토스트 문구도 따라간다
+    if (drag.on) { if (deps.getAgents().has(drag.id)) markDrag(); else endDrag(); }
   }
 
   // ───────── 팝업 메뉴 (⋯ / 초상화 → 방 옮기기 ▸) ─────────
@@ -220,20 +263,159 @@ export function createMap(deps) {
   }
 
   // ───────── 지도 안 토스트 (모달 위에 보여야 해서 #map-dialog 안에 둔다) ─────────
-  function showToast(text, undoRoom = null) {
-    clearTimeout(ui.undo?.timer);
-    toastEl.innerHTML = `<span>${esc(text)}</span>` + (undoRoom ? `<button type="button" class="btn small" data-map-undo>${esc(t('map.undo'))}</button>` : '');
-    toastEl.hidden = false;
-    ui.undo = { roomId: undoRoom?.id ?? null, timer: setTimeout(hideToast, undoRoom ? 10000 : 4000) };
+  // ui.toast: null | { kind:'msg'|'delete'|'move', text?, roomId?, batch?, left, deadline, timer }
+  //  - msg: 일반 안내 (showToast(text) — map-templates.js도 이 이름으로 부른다)
+  //  - delete: 방 삭제 + [되돌리기]
+  //  - move: 동료 이동 + [규칙 보기] [되돌리기]. 떠 있는 동안 이어진 이동은 합치고 시간을 다시 센다
+  // 마우스를 올려 두거나 토스트 안 버튼에 포커스가 있으면 시간이 멈춘다
+  const TOAST_MS = { msg: 4000, delete: 10000, move: 8000 };
+  const hold = { hover: false, focus: false };
+  const held = () => hold.hover || hold.focus;
+  function startToast(kind, extra) {
+    clearTimeout(ui.toast?.timer);
+    ui.toast = { kind, ...extra, left: TOAST_MS[kind] };
+    drawToast();
+    armToast();
   }
-  function hideToast() { clearTimeout(ui.undo?.timer); ui.undo = null; toastEl.hidden = true; toastEl.innerHTML = ''; }
-  const showUndo = (room) => showToast(t('map.deleted', { name: roomName(room) }), room);
-  // 마우스를 올려 둔 동안은 되돌리기 토스트가 사라지지 않는다
-  toastEl.addEventListener('mouseenter', () => clearTimeout(ui.undo?.timer));
-  toastEl.addEventListener('mouseleave', () => { if (ui.undo) ui.undo.timer = setTimeout(hideToast, 4000); });
+  function armToast() {
+    const tt = ui.toast;
+    if (!tt) return;
+    clearTimeout(tt.timer);
+    if (held()) return;
+    tt.deadline = Date.now() + tt.left;
+    tt.timer = setTimeout(hideToast, tt.left);
+  }
+  function holdToast(key, on) {
+    const tt = ui.toast;
+    const was = held();
+    hold[key] = on;
+    if (!tt || was === held()) return;
+    if (held()) { clearTimeout(tt.timer); tt.left = Math.max(0, tt.deadline - Date.now()); }
+    else { tt.left = Math.max(tt.left, 2000); armToast(); } // 손을 뗀 뒤에도 읽을 시간은 남긴다
+  }
+  function drawToast() {
+    const tt = ui.toast;
+    if (!tt) return;
+    if (tt.kind === 'move') {
+      tt.batch = tt.batch.filter((m) => deps.getAgents().has(m.agentId)); // 그사이 해고된 동료는 뺀다
+      if (!tt.batch.length) return hideToast();
+    }
+    const btn = (attr, key) => `<button type="button" class="btn small" ${attr}>${esc(t(key))}</button>`;
+    let text = tt.text, actions = '';
+    if (tt.kind === 'delete') actions = btn('data-map-undo', 'map.undo');
+    if (tt.kind === 'move') {
+      text = moveToastText(tt.batch, deps.getAgents(), rooms());
+      const rulesRoom = rulesRoomOf(tt.batch, rooms());
+      actions = (rulesRoom ? btn(`data-map-view-rules="${esc(rulesRoom)}"`, 'map.viewRules') : '') + btn('data-map-undo-move', 'map.undo');
+    }
+    const html = `<p class="map-toast-text">${esc(text)}</p>${actions ? `<div class="map-toast-actions">${actions}</div>` : ''}`;
+    if (toastEl.renderedHTML !== html) { toastEl.innerHTML = html; toastEl.renderedHTML = html; }
+    toastEl.classList.toggle('move', tt.kind === 'move');
+    toastEl.hidden = false;
+  }
+  function hideToast() {
+    clearTimeout(ui.toast?.timer);
+    ui.toast = null; hold.focus = false;
+    toastEl.hidden = true; toastEl.innerHTML = ''; toastEl.renderedHTML = '';
+  }
+  const showToast = (text) => startToast('msg', { text });
+  const showUndo = (room) => startToast('delete', { roomId: room.id, text: t('map.deleted', { name: roomName(room) }) });
+  // 동료를 옮기면(메뉴·끌어 놓기 모두) 이동 토스트에 합친다
+  function recordMove(move) {
+    if (ui.toast?.kind !== 'move') return startToast('move', { batch: mergeMoves([], move) });
+    ui.toast.batch = mergeMoves(ui.toast.batch, move);
+    ui.toast.left = TOAST_MS.move;
+    drawToast();
+    armToast();
+  }
+  function moveAgent(agentId, to, { record = true } = {}) {
+    const a = deps.getAgents().get(agentId);
+    if (!a) return;
+    const from = roomIdOf(a, rooms());
+    if (from === to) return;
+    if (deps.send({ type: 'moveAgent', id: agentId, roomId: to }) && record) recordMove({ agentId, from, to });
+  }
+  toastEl.addEventListener('mouseenter', () => holdToast('hover', true));
+  toastEl.addEventListener('mouseleave', () => holdToast('hover', false));
+  toastEl.addEventListener('focusin', () => holdToast('focus', true));
+  toastEl.addEventListener('focusout', (e) => { if (!toastEl.contains(e.relatedTarget)) holdToast('focus', false); });
+
+  // ───────── 끌어 놓기로 옮기기 (1b) ─────────
+  // 마우스·펜만 끈다. 터치는 화면 스크롤과 겹치므로 지금처럼 초상화를 눌러 메뉴로 옮긴다 (키보드도 메뉴)
+  // 6px 넘게 움직여야 끌기가 시작되고, 그보다 짧으면 보통 클릭(메뉴 열기)이다
+  const drag = { id: null, pid: null, x0: 0, y0: 0, on: false, over: null, ghost: null, justDropped: false };
+  const sourceRoom = () => roomIdOf(deps.getAgents().get(drag.id), rooms());
+  function startDrag() {
+    const a = deps.getAgents().get(drag.id);
+    if (!a) return endDrag();
+    closeMenu();
+    drag.on = true;
+    const g = document.createElement('div');
+    g.className = 'map-drag-ghost';
+    g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = `<span class="map-portrait">${deps.portraitImg(a.hero, '')}</span><span class="map-drag-text"><b>${esc(a.name)}</b><small></small></span>`;
+    dialog.append(g);
+    drag.ghost = g;
+    dialog.classList.add('map-dragging');
+    markDrag();
+  }
+  function dragTo(x, y) {
+    const g = drag.ghost;
+    g.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+    const card = document.elementFromPoint(x, y)?.closest?.('.room-card');
+    const roomId = card && body.contains(card) ? card.dataset.room : null;
+    const room = roomId && findRoom(roomId);
+    drag.over = room && roomId !== sourceRoom() ? roomId : null;
+    g.querySelector('small').textContent = room ? `${roomName(room)} · ${movePreviewText(deps.getAgents().get(drag.id), room, rooms())}` : t('map.dragHint');
+    markDrag();
+    // 지도 위아래 끝 가까이 끌면 스크롤 (1·2열 좁은 화면)
+    const b = body.getBoundingClientRect();
+    if (y < b.top + 40) body.scrollTop -= 14;
+    else if (y > b.bottom - 40) body.scrollTop += 14;
+  }
+  // 다시 그려져도(render) 강조가 남게, 상태에서 클래스를 다시 단다
+  function markDrag() {
+    for (const el of body.querySelectorAll('.drop-target, .map-agent.dragging')) el.classList.remove('drop-target', 'dragging');
+    if (!drag.on) return;
+    body.querySelector(`[data-map-agent="${CSS.escape(drag.id)}"]`)?.classList.add('dragging');
+    if (drag.over) body.querySelector(`.room-card[data-room="${CSS.escape(drag.over)}"]`)?.classList.add('drop-target');
+  }
+  function endDrag() {
+    drag.ghost?.remove();
+    Object.assign(drag, { id: null, pid: null, on: false, over: null, ghost: null });
+    dialog.classList.remove('map-dragging');
+    markDrag();
+  }
+  body.addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('[data-map-agent]');
+    if (!btn || e.button !== 0 || e.pointerType === 'touch' || !deps.isConnected()) return;
+    Object.assign(drag, { id: btn.dataset.mapAgent, pid: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, over: null });
+  });
+  addEventListener('pointermove', (e) => {
+    if (!drag.id || e.pointerId !== drag.pid) return;
+    if (!drag.on) {
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
+      startDrag();
+      if (!drag.on) return;
+    }
+    dragTo(e.clientX, e.clientY);
+  });
+  addEventListener('pointerup', (e) => {
+    if (!drag.id || e.pointerId !== drag.pid) return;
+    const { on, over, id } = drag;
+    endDrag();
+    if (!on) return;
+    // 놓은 뒤 따라오는 click이 메뉴를 열지 않게 한 번 막는다
+    drag.justDropped = true;
+    setTimeout(() => { drag.justDropped = false; }, 0);
+    if (over) moveAgent(id, over);
+  });
+  addEventListener('pointercancel', (e) => { if (drag.id && e.pointerId === drag.pid) endDrag(); });
+  body.addEventListener('dragstart', (e) => e.preventDefault()); // 초상화 img의 기본 끌기(HTML5 DnD)가 포인터 이벤트를 끊지 않게
 
   // ───────── 이벤트 ─────────
   body.addEventListener('click', (e) => {
+    if (drag.justDropped) return;
     const roomMenu = e.target.closest('[data-map-room-menu]');
     if (roomMenu) {
       const same = ui.menu?.kind === 'room' && ui.menu.roomId === roomMenu.dataset.mapRoomMenu;
@@ -257,8 +439,10 @@ export function createMap(deps) {
     const spec = ui.menu;
     const move = e.target.closest('[data-map-move]');
     if (move && spec?.kind === 'agent') {
-      if (!move.disabled) deps.send({ type: 'moveAgent', id: spec.agentId, roomId: move.dataset.mapMove });
-      return closeMenu();
+      if (!move.disabled) moveAgent(spec.agentId, move.dataset.mapMove);
+      const back = anchorOf(spec);
+      closeMenu();
+      return back?.focus(); // 키보드로 옮긴 뒤에도 초점이 지도 안에 남게
     }
     const prompt = e.target.closest('[data-map-prompt]');
     if (prompt) { closeMenu(); return openPromptView(prompt.dataset.mapPrompt); }
@@ -279,8 +463,17 @@ export function createMap(deps) {
     e.preventDefault();
   });
   toastEl.addEventListener('click', (e) => {
-    if (!e.target.closest('[data-map-undo]') || !ui.undo?.roomId) return;
-    if (deps.send({ type: 'restoreRoom', roomId: ui.undo.roomId })) hideToast();
+    const tt = ui.toast;
+    if (!tt) return;
+    if (e.target.closest('[data-map-undo]') && tt.kind === 'delete') {
+      if (deps.send({ type: 'restoreRoom', roomId: tt.roomId })) hideToast();
+    } else if (e.target.closest('[data-map-undo-move]') && tt.kind === 'move') {
+      for (const m of undoMoves(tt.batch, rooms())) moveAgent(m.id, m.roomId, { record: false });
+      hideToast();
+    } else {
+      const rules = e.target.closest('[data-map-view-rules]');
+      if (rules) openRoomSettings(rules.dataset.mapViewRules); // 토스트는 남겨 둔다 (규칙을 본 뒤 되돌릴 수 있게)
+    }
   });
   $('#map-close').onclick = close;
   dialog.addEventListener('click', (e) => {
@@ -295,10 +488,14 @@ export function createMap(deps) {
     back?.focus();
     return true;
   };
-  dialog.addEventListener('keydown', (e) => { if (e.key === 'Escape') escMenu(e); });
-  dialog.addEventListener('cancel', escMenu);
-  dialog.addEventListener('close', () => { closeMenu(); hideToast(); });
-  body.addEventListener('scroll', () => closeMenu(), { passive: true });
+  dialog.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (drag.on) { e.preventDefault(); e.stopPropagation(); endDrag(); return; } // 끄는 중 Esc → 끌기만 취소
+    escMenu(e);
+  });
+  dialog.addEventListener('cancel', (e) => { if (drag.on) { e.preventDefault(); endDrag(); } else escMenu(e); });
+  dialog.addEventListener('close', () => { endDrag(); closeMenu(); hideToast(); });
+  body.addEventListener('scroll', () => { if (!drag.on) closeMenu(); }, { passive: true });
   addEventListener('resize', () => { if (ui.menu) place(); });
   $('#map-ask-form').addEventListener('submit', (e) => { e.preventDefault(); submitAsk(); });
   $('#map-ask-name').addEventListener('input', () => { $('#map-ask-error').textContent = ''; });

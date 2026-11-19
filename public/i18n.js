@@ -30,7 +30,7 @@ const DICT = {
     'map.title': '🗺 지도', 'map.hint': 'Esc 또는 바깥을 누르면 닫혀요',
     'map.newRoom': '＋ 방 만들기', 'map.lobbyOnly': '동료가 늘면 방을 나눠 보세요. 예: 개발팀, 콘텐츠팀',
     'map.members': '{count}명', 'map.rulesBadge': '방 규칙이 있어요', 'map.hireHere': '＋ 고용', 'map.roomMenu': '{name} 방 메뉴',
-    'map.emptyRoom': '아직 동료가 없어요', 'map.portraitLabel': '{name} · {status} — 눌러서 방 옮기기',
+    'map.emptyRoom': '아직 동료가 없어요', 'map.portraitLabel': '{name} · {status} — 끌어 놓거나 눌러서 방 옮기기',
     'map.rename': '이름 바꾸기', 'map.settings': '방 설정', 'map.delete': '삭제',
     'map.moveTitle': '방 옮기기 ▸', 'map.moveHere': '지금 있는 방',
     'map.moveFollow': '다음 의뢰부터 {name} 규칙을 따라요', 'map.moveNoRules': '다음 의뢰부터 방 규칙 없이 일해요', 'map.moveNoChange': '규칙 변화 없음',
@@ -42,6 +42,7 @@ const DICT = {
     'map.deleteConfirmMove': "'{name}' 방을 지울까요? {who} 로비로 가요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleteConfirmEmpty': "'{name}' 방을 지울까요? 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleted': "'{name}' 방을 지웠어요.", 'map.undo': '되돌리기', 'map.viewPrompt': '📄 받는 지시 보기',
+    'map.dragHint': '방 카드 위에 놓으세요', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': '{count}명을 옮겼어요: {list}', 'map.viewRules': '📜 규칙 보기',
 
     // 방 저장소 오류 (server/rooms.js)
     'room.err.nameEmpty': '방 이름을 적어 주세요', 'room.err.nameChars': '방 이름에는 줄바꿈과 #을 쓸 수 없어요',
@@ -390,7 +391,7 @@ const DICT = {
     'map.title': '🗺 Map', 'map.hint': 'Press Esc or click outside to close',
     'map.newRoom': '＋ New room', 'map.lobbyOnly': 'As your team grows, split it into rooms. For example: Dev team, Content team',
     'map.members': '{count} {count, plural, one {member} other {members}}', 'map.rulesBadge': 'This room has rules', 'map.hireHere': '＋ Hire', 'map.roomMenu': '{name} room menu',
-    'map.emptyRoom': 'No teammates here yet', 'map.portraitLabel': '{name} · {status} — click to move rooms',
+    'map.emptyRoom': 'No teammates here yet', 'map.portraitLabel': '{name} · {status} — drag or click to move rooms',
     'map.rename': 'Rename', 'map.settings': 'Room settings', 'map.delete': 'Delete',
     'map.moveTitle': 'Move to room ▸', 'map.moveHere': 'Current room',
     'map.moveFollow': 'Follows {name} rules from the next quest', 'map.moveNoRules': 'Works without room rules from the next quest', 'map.moveNoChange': 'no change in rules',
@@ -402,6 +403,7 @@ const DICT = {
     'map.deleteConfirmMove': "Delete the room '{name}'? {who} will move to the Lobby. You can restore it for 30 days.",
     'map.deleteConfirmEmpty': "Delete the room '{name}'? You can restore it for 30 days.",
     'map.deleted': "Deleted the room '{name}'.", 'map.undo': 'Undo', 'map.viewPrompt': '📄 View instructions',
+    'map.dragHint': 'Drop on a room card', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': 'Moved {count} teammates: {list}', 'map.viewRules': '📜 View rules',
 
     'room.err.nameEmpty': 'Enter a room name', 'room.err.nameChars': 'Room names cannot contain line breaks or #',
     'room.err.nameTooLong': 'Room names can be up to {max} characters', 'room.err.nameTaken': "A room named '{name}' already exists",
