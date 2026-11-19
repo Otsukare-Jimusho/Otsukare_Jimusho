@@ -745,6 +745,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .prompt-sec .hint { margin: 0 0 6px; }
 .prompt-note { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .prompt-note.warn { color: var(--warn); }
+.prompt-note.ok { color: var(--good); }
+.prompt-sub { margin: 8px 0 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.prompt-fresh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.prompt-fresh .hint, .prompt-fresh .prompt-note { margin: 0; }
 .prompt-text { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: #0003;
   white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.5; max-height: 40vh; overflow-y: auto; }
 @media (max-width: 600px) { .prompt-modal .term-hint { display: none; } }

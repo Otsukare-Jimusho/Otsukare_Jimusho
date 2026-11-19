@@ -2,7 +2,7 @@
 //  - app.js는 initRoomUI(ctx)로 상태·send·toast·hire를 넘기고, renderAll()에서 refreshRoomUI()를 부른다
 //  - 지도 화면(public/map.js, dev5)은 openRoomSettings(roomId)를 부른다
 //  - 서버 계약(업무 계획 3.5·3.6): state.rooms(snapshot.rooms / {type:'rooms'}), 에이전트 공개 필드
-//    roomId · rulesPending · promptState · injected · recordedPrompt. 저장 후 적용 인원은 화면이 rooms+agents로 계산한다
+//    roomId · rulesPending · promptState · injected · recordedPrompt · promptPending · promptInjected (1.5). 저장 후 적용 인원은 화면이 rooms+agents로 계산한다
 //  - 이 파일 최상위에서는 DOM을 만지지 않는다 (순수 함수는 node 테스트에서 불러 쓴다)
 import { t, tx } from './i18n.js';
 
@@ -69,11 +69,20 @@ export function summaryText(kind, roomId, agents, rev) {
 }
 
 // 파티 카드 칩 상태. pending: null | 'rules'(새 규칙 대기) | 'release'(규칙 해제 대기 — 로비로 옮겼거나 방 규칙을 비움)
+//   | 'prompt'(바뀐 직업·추가 지시 대기, 1.5). ↻는 rulesPending || promptPending. 둘 다면 방 규칙 쪽 문구를 보인다
 export function chipModel(agent, rooms) {
   const room = roomOfAgent(agent, rooms);
-  const pending = !agent?.rulesPending ? null : room.id !== LOBBY_ID && room.rules ? 'rules' : 'release';
+  const pending = agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release')
+    : agent?.promptPending ? 'prompt' : null;
   return { lobby: room.id === LOBBY_ID, name: roomName(room), pending };
 }
+
+// 직업·추가 지시 원본 값 비교 (server/recorded-prompt.js partsOf·sameParts와 같은 규칙: 키 순서 무시)
+const partsOf = (a) => ({ job: a?.job ?? null, role: a?.role || '' });
+const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  : JSON.stringify(v ?? null));
+export const sameParts = (x, y) => stable(partsOf(x || {})) === stable(partsOf(y || {}));
 
 // 지금 저장된 직업·추가 지시 (server/summon-args.js systemPromptOf와 같은 조합, 화면 언어로)
 export function savedPromptOf(agent) {
@@ -83,11 +92,26 @@ export function savedPromptOf(agent) {
 }
 
 // 받는 지시 보기 내용
-//  job: 직업·추가 지시 ({ state, text, saved }) · room: 받은 방 규칙 ({ text } | null) · pending: 대기 중인 새 규칙
+//  job: 직업·추가 지시 ({ state, text, change, fresh }) · room: 받은 방 규칙 ({ text } | null) · pending: 대기 중인 새 규칙
+//  job.change (1.5, 업무 계획 5.1·5.6):
+//    'pending'   — 출근 중, 바뀐 지시를 다음 의뢰부터 덧붙인다 (promptPending)
+//    'applied'   — 바뀐 지시를 대화에 덧붙여 따르는 중 (promptInjected.parts가 지금 저장값과 같음) · injectedText에 본문
+//    'nextShift' — 퇴근 중, 다음 출근 때 덧붙인다
+//    'revert'    — 원래 지시로 되돌렸고, 덧붙였던 지시를 무시하라는 안내가 다음 의뢰에 나간다
+//  job.fresh: 'button'(퇴근 중 → [새 대화로 출근]) | 'online'(출근 중 → 퇴근한 뒤 가능) | null — unknown·stale일 때만
 export function promptViewModel(agent, rooms, savedPrompt = savedPromptOf(agent)) {
   const rec = agent?.recordedPrompt;
   const state = agent?.promptState || (rec ? 'current' : 'unknown');
   const job = state === 'unknown' || !rec ? { state: 'unknown', text: savedPrompt } : { state, text: rec.text || '' };
+  const pi = agent?.promptInjected?.parts ? agent.promptInjected : null;
+  const offline = agent?.status === 'offline';
+  job.change = null;
+  if (job.state === 'stale') {
+    if (agent?.promptPending) job.change = 'pending';
+    else if (pi && sameParts(pi.parts, agent)) Object.assign(job, { change: 'applied', injectedText: pi.text || '' });
+    else if (offline) job.change = 'nextShift';
+  } else if (job.state === 'current' && agent?.promptPending) job.change = 'revert';
+  job.fresh = job.state === 'current' ? null : offline ? 'button' : 'online';
   const inj = agent?.injected?.text ? agent.injected : null;
   let pending = null;
   if (agent?.rulesPending) {
@@ -113,7 +137,10 @@ export function initRoomUI(c) {
   dlg.addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
   // close 이벤트는 비동기로 온다 → 닫자마자 다른 방을 열었으면(지도에서 연달아 열기 등) 새 상태를 지우지 않는다
   dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '' }); });
-  pv.addEventListener('click', (e) => { if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close(); });
+  pv.addEventListener('click', (e) => {
+    if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close();
+    else if (e.target.closest('[data-prompt-fresh]')) startFresh();
+  });
   pv.addEventListener('close', () => { if (!pv.open) view.agentId = null; });
   // 파티 카드의 방 칩: 카드 선택(app.js document 클릭)보다 먼저 받아서 받는 지시 보기를 연다. 일괄 고르기 중에는 카드 동작 그대로
   $('#party').addEventListener('click', (e) => {
@@ -140,8 +167,10 @@ export function refreshRoomUI() {
 export function roomChipHTML(agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms);
-  const tip = c.pending === 'release' ? t('party.roomChipReleaseTip') : c.pending ? t('party.roomChipTip') : t('party.roomChipOpen', { name: agent.name });
-  const wait = c.pending === 'release' ? t('party.roomChipRelease') : c.pending ? t('party.roomChipPending') : '';
+  const TIP = { rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip' };
+  const WAIT = { rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt' };
+  const tip = c.pending ? t(TIP[c.pending]) : t('party.roomChipOpen', { name: agent.name });
+  const wait = c.pending ? t(WAIT[c.pending]) : '';
   const label = wait ? `${esc(c.name)} · <span class="room-chip-wait">${esc(wait)}</span>` : esc(c.name);
   return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${wait ? ` · ${wait}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
 }
@@ -422,8 +451,15 @@ function renderPromptView() {
   const vm = promptViewModel(a, ctx.state.rooms);
   const room = roomOfAgent(a, ctx.state.rooms);
   const pre = (s) => `<pre class="prompt-text">${esc(s || t('prompt.view.empty'))}</pre>`;
-  const jobNote = vm.job.state === 'stale' ? `<p class="prompt-note warn">${esc(t('prompt.view.stale'))}</p>`
-    : vm.job.state === 'unknown' ? `<p class="prompt-note">${esc(t('prompt.view.unknown'))}</p>` : '';
+  const note = (key, cls = '') => `<p class="prompt-note${cls}">${esc(t(key))}</p>`;
+  const CHANGE = { pending: 'prompt.view.changePending', applied: 'prompt.view.changeApplied', nextShift: 'prompt.view.changeNextShift', revert: 'prompt.view.changeRevert' };
+  const jobNote = (vm.job.state === 'stale' ? note('prompt.view.stale', ' warn') : vm.job.state === 'unknown' ? note('prompt.view.unknown') : '')
+    + (vm.job.change ? note(CHANGE[vm.job.change], vm.job.change === 'applied' ? ' ok' : '') : '');
+  const sub = (key) => `<h5 class="prompt-sub">${esc(t(key))}</h5>`;
+  const applied = vm.job.change === 'applied' ? sub('prompt.view.injectedTitle') + pre(vm.job.injectedText) : '';
+  const fresh = vm.job.fresh === 'button'
+    ? `<div class="prompt-fresh"><button type="button" class="btn small" data-prompt-fresh>${esc(t('prompt.view.fresh'))}</button><span class="hint">${esc(t('prompt.view.freshHint'))}</span></div>`
+    : vm.job.fresh === 'online' ? `<div class="prompt-fresh">${note('prompt.view.freshOnline')}</div>` : '';
   let pending = '';
   if (vm.pending?.kind === 'rules') {
     pending = `<section class="prompt-sec pending"><h4>${esc(t('prompt.view.pending', { name: vm.pending.name, rev: vm.pending.rev }))}</h4>
@@ -437,11 +473,21 @@ function renderPromptView() {
       <button type="button" class="btn small" data-prompt-close>${esc(t('common.close'))}</button>
     </div>
     <div class="log-modal-body prompt-body">
-      <section class="prompt-sec"><h4>${esc(t('prompt.view.job'))}</h4>${jobNote}${pre(vm.job.text)}</section>
+      <section class="prompt-sec"><h4>${esc(t('prompt.view.job'))}</h4>${jobNote}${applied ? sub('prompt.view.recordedTitle') : ''}${pre(vm.job.text)}${applied}${fresh}</section>
       <section class="prompt-sec"><h4>${esc(vm.room ? t('prompt.view.room', { rev: vm.room.rev }) : t('prompt.view.roomTitle'))}</h4>
         ${vm.room ? pre(vm.room.text) : `<p class="hint">${esc(t('prompt.view.roomNone'))}</p>`}</section>
       ${pending}
     </div>`;
   if (pv.renderedHTML !== html) { pv.innerHTML = html; pv.renderedHTML = html; }
+  const btn = pv.querySelector('[data-prompt-fresh]');
+  if (btn) btn.disabled = !ctx.state.connected; // app.js renderConnection이 먼저 돌므로 여기서 직접 잠근다
+}
+
+// [새 대화로 출근] (업무 계획 5.5: WS newConversation {id}. 서버는 퇴근 중이 아니면 agent.err.freshOnline 오류)
+function startFresh() {
+  const a = ctx.state.agents.get(view.agentId);
+  if (!a || a.status !== 'offline' || !ctx.state.connected) return;
+  if (!confirm(t('prompt.view.freshConfirm', { name: a.name }))) return;
+  ctx.send({ type: 'newConversation', id: a.id });
 }
 
