@@ -1,0 +1,203 @@
+// 통합 테스트 하네스: 실제 server/index.js를 자식 프로세스로 띄우고, 가짜 claude로 출근시킨다 (실제 claude 없음)
+//  - 프로젝트(server·public·hooks·packs)를 임시 폴더에 복사해서 띄운다 → data/는 그 임시 폴더 안에 생긴다
+//    (index.js는 data 경로를 ROOT/data로 고정하므로 index.js를 고치지 않고 격리한다)
+//  - 포트·토큰·CLAUDE_BIN·언어는 기존 환경변수(PORT, JIMUSHO_HOOK_TOKEN, CLAUDE_BIN, JIMUSHO_LANG)로 바꾼다
+//  - 가짜 claude는 출근할 때 받은 인자·JIMUSHO_* 환경을 로그 파일(JSON 줄)에 적고, 퇴근시킬 때까지 기다린다
+//  - hook은 두 경로로 보낼 수 있다
+//      postHook(): /hook에 바로 POST → 상태 코드·헤더(x-jimusho-nonce)·본문 검사
+//      runEmit():  실제 hooks/emit.js를 가짜 claude가 받은 환경으로 실행 → Claude Code가 받을 stdout 검사
+import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import WebSocket from 'ws';
+
+const project = resolve(import.meta.dirname, '..', '..');
+const win = process.platform === 'win32';
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const FAKE_CLAUDE = `// 가짜 claude: 인자와 JIMUSHO_* 환경을 기록하고, 퇴근(pty kill)될 때까지 기다린다
+import { appendFileSync } from 'node:fs';
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
+appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ at: Date.now(), pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2), env }) + '\\n');
+process.stdout.write('fake claude ready\\r\\n');
+process.stdin.resume();
+setInterval(() => {}, 1 << 30);
+`;
+
+// 정리: node_modules junction을 먼저 끊고 지운다 (rm이 링크를 따라가 실제 node_modules를 건드리지 않게, Node 버전에 기대지 않는다)
+async function removeDir(dir) {
+  await unlink(join(dir, 'node_modules')).catch(() => rmdir(join(dir, 'node_modules')).catch(() => {}));
+  if (existsSync(join(dir, 'node_modules'))) return; // 끊지 못했으면 지우지 않는다 (임시 폴더는 남아도 된다)
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+}
+
+async function freePort() {
+  const s = createServer();
+  s.listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const { port } = s.address();
+  s.close();
+  await once(s, 'close');
+  return port;
+}
+
+// data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
+export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeoutMs = 15000 } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'jimusho-int-'));
+  await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
+  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
+  await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+  await mkdir(join(dir, 'workspace'), { recursive: true });
+  await mkdir(join(dir, 'data'), { recursive: true });
+  for (const [name, value] of Object.entries(data)) {
+    await writeFile(join(dir, 'data', name), typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  }
+
+  const fakeJs = join(dir, 'fake-claude.mjs');
+  await writeFile(fakeJs, FAKE_CLAUDE);
+  const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
+  // Windows: cmd를 거치면 인자의 따옴표가 정확히 보존되지 않을 수 있다 → argv는 참고용, 인자 골든 테스트는 summon-args.test.js가 맡는다
+  await writeFile(fake, win ? `@"${process.execPath}" "${fakeJs}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
+  if (!win) await chmod(fake, 0o755);
+  const fakeLog = join(dir, 'fake-claude.log');
+
+  const token = randomBytes(8).toString('hex');
+  // 한 번 시작해 본다. freePort()가 포트를 닫은 뒤 서버가 바인드하기 전에 다른 테스트가 가져갈 수 있다
+  // → EADDRINUSE면 새 포트로 한 번 더 시도한다
+  async function launch() {
+    const port = await freePort();
+    const server = spawn(process.execPath, ['server/index.js'], {
+      cwd: dir,
+      env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const io = { stdout: '', stderr: '' };
+    server.stdout.on('data', (d) => io.stdout += d);
+    server.stderr.on('data', (d) => io.stderr += d);
+    const exited = once(server, 'exit');
+    const ready = new Promise((ok) => { const f = () => { if (io.stdout.includes('http://')) { server.stdout.off('data', f); ok(); } }; server.stdout.on('data', f); f(); });
+    let startTimer;
+    const timer = new Promise((_, fail) => { startTimer = setTimeout(() => fail(new Error(`server start timeout: ${io.stderr}`)), startTimeoutMs); });
+    try {
+      await Promise.race([ready, timer, exited.then(([code]) => { throw Object.assign(new Error(`server exited ${code}: ${io.stderr}`), { inUse: io.stderr.includes('EADDRINUSE') }); })]);
+      return { port, server, io, exited };
+    } catch (e) {
+      server.kill();
+      throw e;
+    } finally {
+      clearTimeout(startTimer);
+    }
+  }
+  let launched;
+  try {
+    try { launched = await launch(); } catch (e) { if (!e.inUse) throw e; launched = await launch(); }
+  } catch (e) {
+    await removeDir(dir);
+    throw e;
+  }
+  const { port, server, io, exited } = launched;
+  const base = `http://127.0.0.1:${port}`;
+
+  const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+  const messages = [];
+  ws.on('message', (raw) => messages.push(JSON.parse(raw)));
+  await once(ws, 'open');
+
+  const wait = async (pred, from = 0, timeoutMs = 5000) => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const found = messages.slice(from).find(pred);
+      if (found) return found;
+      await sleep(10);
+    }
+    throw new Error(`message missing. last: ${JSON.stringify(messages.slice(-3)).slice(0, 2000)}\nstderr: ${io.stderr}`);
+  };
+  const send = (msg) => { const from = messages.length; ws.send(JSON.stringify(msg)); return from; };
+  const snapshot = () => wait((m) => m.type === 'snapshot');
+  // 마지막으로 받은 이 동료의 공개 상태 (snapshot 또는 agent 메시지)
+  const agent = (id) => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.type === 'agent' && m.agent.id === id) return m.agent;
+      if (m.type === 'snapshot') return m.agents?.find((a) => a.id === id) ?? null;
+    }
+    return null;
+  };
+  const agentAfter = (id, pred, from = 0, timeoutMs) => wait((m) => m.type === 'agent' && m.agent.id === id && pred(m.agent), from, timeoutMs).then((m) => m.agent);
+
+  const fakeRuns = async () => (existsSync(fakeLog) ? (await readFile(fakeLog, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+  async function hire({ name = '테스터', job = { preset: 'developer' }, hero = 'mage', cwd = join(dir, 'workspace'), ...rest } = {}) {
+    const from = send({ type: 'hire', name, job, hero, cwd, ...rest });
+    return (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
+  }
+
+  // 출근: 가짜 claude가 실제로 떠서 기록을 남길 때까지 기다린다 → 그 실행의 기록을 돌려준다
+  async function summon(id, timeoutMs = 10000) {
+    const before = (await fakeRuns()).length;
+    send({ type: 'summon', id });
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const runs = await fakeRuns();
+      const run = runs.slice(before).find((r) => r.env.JIMUSHO_AGENT_ID === id);
+      if (run) return run;
+      await sleep(20);
+    }
+    throw new Error(`fake claude did not start for ${id}. stderr: ${io.stderr}`);
+  }
+
+  async function dismiss(id) {
+    const from = send({ type: 'dismiss', id });
+    return agentAfter(id, (a) => a.status === 'offline', from);
+  }
+
+  // /hook에 바로 POST. 응답 상태·nonce 헤더·본문을 돌려준다
+  async function postHook(id, event, { token: tk = token } = {}) {
+    const res = await fetch(`${base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': tk, 'x-agent-id': id, 'content-type': 'application/json' }, body: JSON.stringify(event) });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch {}
+    return { status: res.status, nonce: res.headers.get('x-jimusho-nonce'), text, json };
+  }
+
+  async function hookAck(id, nonce, { token: tk = token } = {}) {
+    const res = await fetch(`${base}/hook-ack`, { method: 'POST', headers: { 'x-jimusho-token': tk, 'x-agent-id': id, 'content-type': 'application/json' }, body: JSON.stringify({ nonce }) });
+    await res.arrayBuffer();
+    return { status: res.status };
+  }
+
+  // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
+  async function runEmit(run, event) {
+    const child = spawn(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => out += d);
+    child.stderr.on('data', (d) => err += d);
+    const started = Date.now();
+    child.stdin.end(JSON.stringify(event));
+    const [code] = await once(child, 'exit');
+    return { code, stdout: out, stderr: err, ms: Date.now() - started };
+  }
+
+  async function close() {
+    try { ws.close(); } catch {}
+    // 출근 중인 동료를 먼저 퇴근시켜 가짜 claude 프로세스가 남지 않게 한다
+    const snap = messages.find((m) => m.type === 'snapshot');
+    const ids = new Set([...(snap?.agents || []).map((a) => a.id), ...messages.filter((m) => m.type === 'agent').map((m) => m.agent.id)]);
+    for (const r of await fakeRuns().catch(() => [])) {
+      if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
+    }
+    if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
+    await removeDir(dir);
+  }
+
+  return { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, close, get stderr() { return io.stderr; },
+    // node 자체 경고(ExperimentalWarning 등)를 뺀 stderr — 서버가 남긴 진짜 오류만
+    get errors() { return io.stderr.split(/\r?\n/).filter((l) => l.trim() && !/^\(node:\d+\) \w*Warning|--trace-warnings/.test(l)).join('\n'); } };
+}
+
+export const INJECT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'];

@@ -73,6 +73,8 @@ test('삭제 확인창 문구 (기획서 4.4)', () => {
   withLang('ko', () => {
     assert.equal(deleteConfirmText(pay, members), "'결제 모듈' 방을 지울까요? dev1, dev2가 로비로 가고, 다음 의뢰부터 이 방 규칙 없이 일해요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.");
     assert.equal(deleteConfirmText(pay, [{ name: '민준' }]).includes('민준이 로비로'), true, '받침 있으면 이');
+    assert.equal(deleteConfirmText(pay, [{ name: '라이터' }, { name: 'dev1' }]).includes('dev1이 로비로'), true, '숫자 1(일)은 받침');
+    assert.equal(deleteConfirmText(pay, [{ name: 'dev5' }]).includes('dev5가 로비로'), true, '숫자 5(오)는 받침 없음');
     assert.equal(deleteConfirmText(blog, members), "'블로그팀' 방을 지울까요? dev1, dev2가 로비로 가요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.");
     assert.equal(deleteConfirmText(pay, []), "'결제 모듈' 방을 지울까요? 지운 뒤에도 30일 동안 되돌릴 수 있어요.");
   });

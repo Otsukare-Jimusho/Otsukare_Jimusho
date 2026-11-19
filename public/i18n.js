@@ -51,6 +51,7 @@ const DICT = {
     'room.err.notFound': '방을 찾을 수 없어요', 'room.err.deleted': '지운 방이에요. 먼저 되돌려 주세요',
     'room.err.lobbyRules': '로비에는 규칙을 둘 수 없어요', 'room.err.lobbyFixed': '로비는 지우거나 되돌릴 수 없어요',
     'room.err.noPrevRules': '되돌릴 직전 규칙이 없어요',
+    'log.roomRules': "'{room}' 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.roomRulesCleared': "'{room}' 규칙을 비웠어요(v{rev})",
     // 방 설정 패널 · 고용 창 방 선택 (public/room-ui.js)
     'room.lobby': '로비', 'room.field': '방',
     'room.settingsTitle': '⚙ 방 설정 · {name}', 'room.name': '방 이름', 'room.rules': '방 규칙', 'room.ver': '지금 v{rev}',
@@ -360,7 +361,7 @@ const DICT = {
     // 방 규칙 주입 블록 (모델이 읽는 문구 · server/instructions-overlay.js). 기획서 v4 2.4
     'prompt.overlay.rulesHead': '[오츠카레 사무소 · 방 규칙 · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
-    'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 그쪽을 따르세요.',
+    'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
     'prompt.overlay.rulesConflict': '실제로 부딪친 경우에만, 무엇을 따랐는지 결과 보고에 한 줄 적어 주세요.',
     'prompt.overlay.rulesSubagent': '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
     'prompt.overlay.noAck': '이 안내를 받았다고 따로 말할 필요는 없습니다.',
@@ -407,6 +408,7 @@ const DICT = {
     'room.err.notFound': 'Room not found', 'room.err.deleted': 'This room was deleted. Restore it first',
     'room.err.lobbyRules': 'The lobby cannot have rules', 'room.err.lobbyFixed': 'The lobby cannot be deleted or restored',
     'room.err.noPrevRules': 'There are no previous rules to go back to',
+    'log.roomRules': "Updated the rules for '{room}' (v{rev}): '{rules}'", 'log.roomRulesCleared': "Cleared the rules for '{room}' (v{rev})",
     // Room settings panel · room picker in the hire window (public/room-ui.js)
     'room.lobby': 'Lobby', 'room.field': 'Room',
     'room.settingsTitle': '⚙ Room settings · {name}', 'room.name': 'Room name', 'room.rules': 'Room rules', 'room.ver': 'now v{rev}',
@@ -704,7 +706,7 @@ const DICT = {
     // Room-rules injection blocks (read by the model · server/instructions-overlay.js). Plan v4 2.4
     'prompt.overlay.rulesHead': '[Otsukare Jimusho · Room rules · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules blocks still in the conversation, whatever their room or version.',
-    'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with this teammate's own instructions in the system prompt, follow those instead.",
+    'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with this teammate's own instructions in the system prompt, follow those instead without asking the user.",
     'prompt.overlay.rulesConflict': 'Only if they actually conflict, add one line to your report saying which you followed.',
     'prompt.overlay.rulesSubagent': 'When you delegate to a subagent, pass these rules along.',
     'prompt.overlay.noAck': 'No need to acknowledge this notice.',
