@@ -3,13 +3,18 @@
 //  (b) emit.js: 서버가 204(빈 응답)를 주면 stdout이 완전히 비어 있고 ack도 보내지 않는다
 // 골든값은 방 기능을 넣기 전 코드(feat/map f1fb42b)에서 뽑아 리터럴로 고정했다. **이 값을 고쳐서 테스트를 통과시키지 말 것.**
 // 바꿔야 한다면 기획서(v4-final.md 1.3 목표 3 · 5장 S1)를 어기는 변경이므로 PM·qa와 먼저 상의한다.
+//
+// 1.5 갱신 (qa, 11-19 · v4-work-plan.md 5.4): 새 대화(기록 없이 출근)는 시스템 프롬프트에 `## 직업`/`## 추가 지시` 이름표가 붙는다 — 기획서 1.5에서 의도된 변경.
+//  - GOLDEN(이름표 없음)은 그대로 둔다: 기존 대화 resume·unknown·labeled 기록 없는 resume은 지금과 바이트 동일해야 한다.
+//  - GOLDEN_LABELED는 계약 5.4 형식("## 직업\n<직업>" + 추가 지시가 있으면 "\n\n## 추가 지시\n<추가 지시>")으로 qa가 리터럴로 고정했다.
+//    dev1 코드에서 뽑은 값이 아니다. 형식을 바꾸려면 PM·qa와 먼저 상의한다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { summonArgs, systemPromptOf } from '../server/summon-args.js';
+import * as summonMod from '../server/summon-args.js';
 import { t } from '../public/i18n.js';
 
 const EMIT = resolve(import.meta.dirname, '..', 'hooks', 'emit.js');
@@ -46,6 +51,40 @@ const GOLDEN_SHA256 = '255b4580c2812b46a16c15e0638bbfe4a9d8bc57a33d47f337560a8c9
 
 const tl = (lang) => (k, p) => t(k, p, lang);
 
+// 1.5 새 대화용(이름표) 골든 — GOLDEN과 같은 순서·같은 입력. 계약 5.4 형식으로 qa가 고정
+const GOLDEN_LABELED = [
+  ["ko", {"preset":"researcher"}, '', "## 직업\n당신은 이 파티의 리서처입니다. 자료를 조사하고, 출처를 밝혀 핵심을 요약하는 데 집중하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요."],
+  ["ko", {"preset":"researcher"}, ROLE, "## 직업\n당신은 이 파티의 리서처입니다. 자료를 조사하고, 출처를 밝혀 핵심을 요약하는 데 집중하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["ko", {"preset":"analyst"}, '', "## 직업\n당신은 이 파티의 애널리스트입니다. 주어진 자료와 데이터를 분석해 인사이트와 근거를 정리하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요."],
+  ["ko", {"preset":"analyst"}, ROLE, "## 직업\n당신은 이 파티의 애널리스트입니다. 주어진 자료와 데이터를 분석해 인사이트와 근거를 정리하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["ko", {"preset":"developer"}, '', "## 직업\n당신은 이 파티의 개발자입니다. 요청된 기능을 구현하고, 가능하면 직접 실행·테스트해서 확인하세요."],
+  ["ko", {"preset":"developer"}, ROLE, "## 직업\n당신은 이 파티의 개발자입니다. 요청된 기능을 구현하고, 가능하면 직접 실행·테스트해서 확인하세요.\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["ko", {"preset":"writer"}, '', "## 직업\n당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요."],
+  ["ko", {"preset":"writer"}, ROLE, "## 직업\n당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["ko", {"name":"QA","prompt":"테스트를 꼼꼼히"}, '', "## 직업\n테스트를 꼼꼼히"],
+  ["ko", {"name":"QA","prompt":"테스트를 꼼꼼히"}, ROLE, "## 직업\n테스트를 꼼꼼히\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["ko", {"name":"번역가","prompt":""}, '', "## 직업\n당신은 이 파티의 번역가입니다. 그 역할에 맞게 요청을 처리하세요."],
+  ["ko", {"name":"번역가","prompt":""}, ROLE, "## 직업\n당신은 이 파티의 번역가입니다. 그 역할에 맞게 요청을 처리하세요.\n\n## 추가 지시\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"preset":"researcher"}, '', "## Job\nYou are this party's researcher. Focus on investigating sources, citing them, and summarizing the key points. Leave your results as Markdown files in the working folder."],
+  ["en", {"preset":"researcher"}, ROLE, "## Job\nYou are this party's researcher. Focus on investigating sources, citing them, and summarizing the key points. Leave your results as Markdown files in the working folder.\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"preset":"analyst"}, '', "## Job\nYou are this party's analyst. Analyze the given material and data, and lay out the insights and the evidence behind them. Leave your results as Markdown files in the working folder."],
+  ["en", {"preset":"analyst"}, ROLE, "## Job\nYou are this party's analyst. Analyze the given material and data, and lay out the insights and the evidence behind them. Leave your results as Markdown files in the working folder.\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"preset":"developer"}, '', "## Job\nYou are this party's developer. Implement the requested features and, when possible, run and test them yourself to verify."],
+  ["en", {"preset":"developer"}, ROLE, "## Job\nYou are this party's developer. Implement the requested features and, when possible, run and test them yourself to verify.\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"preset":"writer"}, '', "## Job\nYou are this party's writer. Write documents and reports that are easy to read. Leave your results as Markdown files in the working folder."],
+  ["en", {"preset":"writer"}, ROLE, "## Job\nYou are this party's writer. Write documents and reports that are easy to read. Leave your results as Markdown files in the working folder.\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"name":"QA","prompt":"테스트를 꼼꼼히"}, '', "## Job\n테스트를 꼼꼼히"],
+  ["en", {"name":"QA","prompt":"테스트를 꼼꼼히"}, ROLE, "## Job\n테스트를 꼼꼼히\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+  ["en", {"name":"번역가","prompt":""}, '', "## Job\nYou are this party's 번역가. Handle requests the way that role would."],
+  ["en", {"name":"번역가","prompt":""}, ROLE, "## Job\nYou are this party's 번역가. Handle requests the way that role would.\n\n## Extra instructions\n답 끝에 🍊를 붙여 주세요.\n둘째 줄 \"따옴표\" $HOME `tick`"],
+];
+const GOLDEN_LABELED_SHA256 = '243dc95b89f6c35251e1fa8178492e9cd0aff58fc5cd8b1ee8d1833ad169c328';
+
+// 연결 스위치 — dev1(이름표·promptTextOf·labeled 기록) 머지가 feat/map에 들어오면 true. dev1 브랜치에서는 true로 바꿔 돌려 본다
+const LABELED = true;
+const labeledSkip = LABELED ? false : 'dev1 1.5 이름표 머지 후 활성화';
+const { summonArgs, systemPromptOf } = summonMod;
+
 test('S1(a) 골든 리터럴 자체가 변경 전 값 그대로다', () => {
   assert.equal(GOLDEN.length, 24);
   const h = createHash('sha256').update(GOLDEN.map((g) => g[3]).join('\0'), 'utf8').digest('hex');
@@ -59,20 +98,82 @@ test('S1(a) systemPromptOf: 직업 4종·사용자 직업·추가 지시 유무 
   }
 });
 
-test('S1(a) summonArgs: 인자 순서·플래그가 변경 전과 같고 방 관련 인자가 끼지 않는다', () => {
-  const settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node emit.js' }] }] }, statusLine: { type: 'command', command: 'x', padding: 0 } };
+const SETTINGS = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node emit.js' }] }] }, statusLine: { type: 'command', command: 'x', padding: 0 } };
+const argsOf = (name, prompt, a) => [
+  '--settings', JSON.stringify(SETTINGS),
+  '--append-system-prompt', prompt,
+  '-n', name,
+  ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),
+];
+
+test('S1(a) GOLDEN_LABELED 리터럴 자체가 고정값 그대로이고, GOLDEN과 입력이 짝을 이룬다', () => {
+  assert.equal(GOLDEN_LABELED.length, GOLDEN.length);
+  const h = createHash('sha256').update(GOLDEN_LABELED.map((g) => g[3]).join('\0'), 'utf8').digest('hex');
+  assert.equal(h, GOLDEN_LABELED_SHA256);
+  GOLDEN_LABELED.forEach((g, i) => assert.deepEqual(g.slice(0, 3), GOLDEN[i].slice(0, 3), `행 ${i}`));
+});
+
+test('S1(a) systemPromptOf: labeled:false·빈 옵션을 넘겨도 변경 전과 바이트 동일', { skip: labeledSkip }, () => {
   for (const [lang, job, role, want] of GOLDEN) {
-    for (const hasHistory of [false, true]) {
-      // 방 기능 필드가 있어도(로비·없는 방) 결과는 같아야 한다
-      for (const extra of [{}, { roomId: 'lobby' }, { roomId: 'r_missing', injectedRecord: null }]) {
-        const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory, ...extra };
-        assert.deepEqual(summonArgs(a, { settings, t: tl(lang) }), [
-          '--settings', JSON.stringify(settings),
-          '--append-system-prompt', want,
-          '-n', 'dev1',
-          ...(hasHistory ? ['--resume', 'sid-1'] : ['--session-id', 'sid-1']),
-        ]);
+    assert.equal(systemPromptOf({ job, role }, tl(lang), { labeled: false }), want, `${lang} ${JSON.stringify(job)} role=${!!role}`);
+    assert.equal(systemPromptOf({ job, role }, tl(lang), {}), want);
+  }
+});
+
+test('S1(a) 1.5 systemPromptOf(labeled)·promptTextOf: 이름표 골든과 바이트 동일', { skip: labeledSkip }, () => {
+  for (const [lang, job, role, want] of GOLDEN_LABELED) {
+    const msg = `${lang} ${JSON.stringify(job)} role=${!!role}`;
+    const got = systemPromptOf({ job, role }, tl(lang), { labeled: true });
+    assert.equal(Buffer.compare(Buffer.from(got, 'utf8'), Buffer.from(want, 'utf8')), 0, `${msg}\n got: ${JSON.stringify(got)}\nwant: ${JSON.stringify(want)}`);
+    assert.equal(summonMod.promptTextOf({ job, role }, tl(lang)), want, `promptTextOf ${msg}`);
+  }
+});
+
+// 기존 대화(resume): 기록 없음(unknown) · 옛 모양(labeled 필드 없음) · labeled:false · stale 옛 기록 → 이름표 없음, 변경 전과 바이트 동일
+const UNLABELED_RECORDS = (job, role) => [
+  {},
+  { recordedPrompt: null },
+  { recordedPrompt: { sessionId: 'sid-1', parts: { job, role }, text: 'x', at: 1 } },
+  { recordedPrompt: { sessionId: 'sid-1', parts: { job, role }, text: 'x', at: 1, labeled: false } },
+  { recordedPrompt: { sessionId: 'sid-1', parts: { job: { preset: 'writer' }, role: '옛 값' }, text: 'x', at: 1 } },
+];
+
+test('S1(a) summonArgs: 기존 대화 resume은 인자 순서·플래그·프롬프트가 변경 전과 바이트 동일하고 방·지시 관련 인자가 끼지 않는다', () => {
+  for (const [lang, job, role, want] of GOLDEN) {
+    for (const rec of UNLABELED_RECORDS(job, role)) {
+      for (const extra of [{}, { roomId: 'lobby' }, { roomId: 'r_missing', injectedRecord: null }, { promptInjectedRecord: null }]) {
+        const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory: true, ...rec, ...extra };
+        assert.deepEqual(summonArgs(a, { settings: SETTINGS, t: tl(lang) }), argsOf('dev1', want, a), `${lang} ${JSON.stringify(rec)}`);
       }
+    }
+  }
+});
+
+test('S1(a) summonArgs(1.5 이전 기준선): 새 대화도 이름표 없이 변경 전과 같다 — dev1 머지 전까지만', { skip: LABELED ? '1.5에서 의도적으로 바뀜(아래 labeled 테스트로 대체)' : false }, () => {
+  for (const [lang, job, role, want] of GOLDEN) {
+    const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory: false };
+    assert.deepEqual(summonArgs(a, { settings: SETTINGS, t: tl(lang) }), argsOf('dev1', want, a));
+  }
+});
+
+test('S1(a) 1.5 summonArgs: 새 대화(기록 없이 출근)는 이름표 골든, 나머지 인자는 변경 전과 같다', { skip: labeledSkip }, () => {
+  for (const [lang, job, role, want] of GOLDEN_LABELED) {
+    // 새 대화는 남아 있는 기록과 상관없이 항상 labeled
+    for (const rec of [...UNLABELED_RECORDS(job, role), { recordedPrompt: { sessionId: 'sid-0', parts: { job, role }, text: 'x', at: 1, labeled: true } }]) {
+      for (const extra of [{}, { roomId: 'lobby' }, { roomId: 'r_missing', injectedRecord: null }]) {
+        const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory: false, ...rec, ...extra };
+        assert.deepEqual(summonArgs(a, { settings: SETTINGS, t: tl(lang) }), argsOf('dev1', want, a), `${lang} ${JSON.stringify(rec)}`);
+      }
+    }
+  }
+});
+
+test('S1(a) 1.5 summonArgs: 이름표로 시작한 대화의 resume(recordedPrompt.labeled===true)은 계속 이름표, 텍스트는 지금 값', { skip: labeledSkip }, () => {
+  for (const [lang, job, role, want] of GOLDEN_LABELED) {
+    for (const parts of [{ job, role }, { job: { preset: 'writer' }, role: '옛 값' }]) { // current · stale
+      const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory: true,
+        recordedPrompt: { sessionId: 'sid-1', parts, text: 'x', at: 1, labeled: true } };
+      assert.deepEqual(summonArgs(a, { settings: SETTINGS, t: tl(lang) }), argsOf('dev1', want, a), `${lang} ${JSON.stringify(job)}`);
     }
   }
 });

@@ -217,12 +217,15 @@ function onStatus(a, st) {
   pushAgent(a);
 }
 
-function summon(a) {
+// fresh: 기록이 있어도 이어 가지 않고 새 대화(새 세션 ID)로 출근한다 (1.5 "새 대화로 출근", 퇴근 중일 때만 — 확인은 부르는 쪽)
+function summon(a, { fresh = false } = {}) {
   if (runtime.get(a.id)?.pty) return;
   if (!existsSync(a.cwd)) {
     log(a.id, '⚠️', m('log.noCwd', { name: a.name, cwd: a.cwd }), 'error');
     return;
   }
+  const prev = { hasHistory: a.hasHistory, sessionId: a.sessionId, recordedPrompt: a.recordedPrompt };
+  if (fresh) a.hasHistory = false;
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
   injector.restore(a); // 같은 대화면 확인된 방 규칙 주입을 되살린다(새 대화면 null)
@@ -245,6 +248,7 @@ function summon(a) {
     p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 34, cwd: a.cwd, env });
   } catch (e) {
     log(a.id, '💥', m('log.summonFail', { name: a.name, error: e.message }), 'error');
+    if (fresh) Object.assign(a, prev); // 새 대화를 띄우지 못했으면 예전 대화를 잃지 않게 되돌린다
     return;
   }
 
@@ -256,7 +260,7 @@ function summon(a) {
   saveAgents();
   pushAgent(a);
   // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
-  const arrival = arrivalLog(a, effectiveFor(a));
+  const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
   cue(a, 'app.summon');
 
