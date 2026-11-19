@@ -9,8 +9,9 @@ import pty from 'node-pty';
 import { describeTool, permissionDetail, short } from './describe.js';
 import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.js';
 import { resolveActivePack, skinCss } from './packs.js';
-import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
+import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
+import { summonArgs } from './summon-args.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
@@ -214,13 +215,7 @@ function summon(a) {
   if (!a.hasHistory) a.sessionId = randomUUID();
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
-  const systemPrompt = [jobPrompt(a.job, t), a.role].filter(Boolean).join('\n');
-  const args = [
-    '--settings', JSON.stringify(hookSettings()),
-    '--append-system-prompt', systemPrompt,
-    '-n', a.name,
-    ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),
-  ];
+  const args = summonArgs(a, { settings: hookSettings(), t });
 
   const env = { ...process.env, JIMUSHO_AGENT_ID: a.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   // 이 서버를 Claude Code 안에서 띄운 경우, 부모 세션 정보(CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_CHILD_SESSION 등)가
