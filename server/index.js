@@ -16,6 +16,8 @@ import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
+import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
+import { rulesPending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -26,6 +28,7 @@ const DATA_FILE = join(DATA_DIR, 'agents.json');
 const TASK_FILE = join(DATA_DIR, 'tasks.json');
 const JOBS_FILE = join(DATA_DIR, 'jobs.json'); // 사용자가 저장한 직업 목록
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
+const ROOMS_FILE = join(DATA_DIR, 'rooms.json'); // 방(워크스페이스)과 방 규칙 (server/rooms.js)
 const PACKS_DIR = join(ROOT, 'packs');
 const DEFAULT_CWD = join(ROOT, 'workspace');
 // hook 요청이 진짜 우리가 띄운 에이전트에서 왔는지 확인하는 토큰 (서버 실행마다 새로 생성)
@@ -65,6 +68,9 @@ const savedJobs = []; // 사용자가 저장해 두고 고용할 때 다시 고�
 const MAX_SAVED_JOBS = 30;
 const MAX_LOGS = 300;
 const MAX_BUFFER = 256 * 1024;
+const rooms = createRoomStore(ROOMS_FILE);
+// 동료가 지금 따라야 할 방 규칙 (null | { roomId, rulesRev, name, rules }) — 주입 응답 계산과 rulesPending이 같이 쓴다
+const effectiveFor = (a) => effectiveOf(a, rooms);
 
 function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
@@ -93,8 +99,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
-    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, recordedPrompt }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, recordedPrompt }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -154,8 +160,9 @@ function readProfile(msg) {
 }
 
 function publicAgent(a) {
-  const { queue, orderReceipts, rewardedTasks, ...rest } = a;
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })) };
+  // offered·launchPrompt·launchParts·injectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5)
+  const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, ...rest } = a;
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), rulesPending: rulesPending(a, effectiveFor(a)) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -181,8 +188,9 @@ function snapshot() {
     type: 'snapshot',
     jobPresets: Object.keys(JOB_PRESETS),
     jobs: savedJobs,
-    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX },
+    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX },
     agents: [...agents.values()].map(publicAgent),
+    rooms: rooms.list(),
     logs,
     doneTasks,
     defaultCwd: DEFAULT_CWD,
@@ -791,6 +799,32 @@ function escSent(a, wasWaiting) {
 
 let folderPicking = false; // 폴더 선택 창이 열려 있는 동안 true
 
+// ───────────────────────── 방 ─────────────────────────
+const broadcastRooms = () => broadcast({ type: 'rooms', rooms: rooms.list() });
+// 그 방에 실제로 있는 동료 (삭제된 방이면 아직 roomId가 그 방인 동료)
+const roomMembers = (roomId) => [...agents.values()].filter((a) => a.roomId === roomId);
+// 화면이 고른 방 → 실제로 둘 방 id. 없거나 지운 방이면 null
+function liveRoomId(roomId) {
+  if (roomId == null || roomId === '' || roomId === LOBBY_ID) return LOBBY_ID;
+  const room = rooms.get(String(roomId));
+  return room && !room.deletedAt ? room.id : null;
+}
+// 방 저장소를 바꾸는 작업: 실패하면 오류, 저장에 실패하면 메모리를 되돌린다. 성공하면 rooms + 소속 동료 방송
+function roomChange(err, op, roomId) {
+  const undo = rooms.checkpoint();
+  const res = op();
+  if (res.error) return err(res.error), null;
+  if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
+  broadcastRooms();
+  for (const a of roomMembers(roomId ?? res.room?.id)) pushAgent(a);
+  return res;
+}
+// 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…'
+function logRules(room) {
+  if (room.rules) log(null, '📜', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }));
+  else log(null, '📜', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }));
+}
+
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
   // message: 메시지 객체 (화면이 번역한다)
@@ -815,6 +849,8 @@ function handle(ws, msg) {
       const profile = readProfile(msg);
       if (profile.error) return err(profile.error);
       const { name } = profile;
+      const roomId = liveRoomId(msg.roomId);
+      if (!roomId) return err(m('room.err.notFound'));
       const cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
       let worktree; // { path, repo, branch, base } — 나중에 병합·정리할 때 쓴다
       try {
@@ -824,7 +860,7 @@ function handle(ws, msg) {
         return err(m('err.cwdPrepare', { error: e.stderr?.toString() || e.message }));
       }
       const agent = {
-        id: randomUUID(), ...profile, cwd: worktree?.path || cwd, ...(worktree && { worktree }),
+        id: randomUUID(), ...profile, roomId, cwd: worktree?.path || cwd, ...(worktree && { worktree }),
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
         status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
       };
@@ -849,6 +885,39 @@ function handle(ws, msg) {
       pushAgent(a);
       const promptChanged = JSON.stringify([before.job, before.role]) !== JSON.stringify([a.job, a.role]);
       log(a.id, '✏️', m(promptChanged && runtime.get(a.id) ? 'log.updatedNextShift' : 'log.updated', { name: a.name }));
+      break;
+    }
+    case 'createRoom':
+      roomChange(err, () => rooms.create(msg.name));
+      break;
+    case 'updateRoom': {
+      const patch = {};
+      if ('name' in msg) patch.name = msg.name;
+      if ('rules' in msg) patch.rules = msg.rules;
+      const res = roomChange(err, () => rooms.update(String(msg.roomId), patch), String(msg.roomId));
+      if (res?.rulesChanged) logRules(res.room);
+      break;
+    }
+    case 'revertRoomRules': {
+      const res = roomChange(err, () => rooms.revertRules(String(msg.roomId)), String(msg.roomId));
+      if (res?.rulesChanged) logRules(res.room);
+      break;
+    }
+    case 'deleteRoom':
+      roomChange(err, () => rooms.remove(String(msg.roomId)), String(msg.roomId));
+      break;
+    case 'restoreRoom':
+      roomChange(err, () => rooms.restore(String(msg.roomId)), String(msg.roomId));
+      break;
+    case 'moveAgent': {
+      if (!a) return err(m('err.agentNotFoundDraft'));
+      const roomId = liveRoomId(msg.roomId);
+      if (!roomId) return err(m('room.err.notFound'));
+      if (a.roomId === roomId) return;
+      const before = a.roomId;
+      a.roomId = roomId;
+      if (!saveAgents()) { a.roomId = before; return err(m('err.saveFailed')); }
+      pushAgent(a);
       break;
     }
     case 'deleteJob': {
@@ -1176,6 +1245,7 @@ wss.on('connection', (ws) => {
 });
 
 loadAgents();
+if (rooms.purge().length) rooms.save();
 server.listen(PORT, HOST, () => {
   console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
 });
