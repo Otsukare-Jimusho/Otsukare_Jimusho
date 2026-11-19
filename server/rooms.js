@@ -3,10 +3,11 @@
 //  - 삭제는 deletedAt 시각만 남긴다. 서버가 시작할 때 purge()로 30일 지난 것만 지운다
 //  - 모르는 필드(최상위·방 모두)는 그대로 보존한다. pos는 예약 이름
 //  - 변경 함수는 메모리만 바꾼다. 저장은 호출하는 쪽이 save()로 한다 (기획서 v4 4.1·4.2·4.3, 업무 계획 3.1)
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, copyFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { m, t } from '../public/i18n.js';
+import { writeFileAtomic } from './safe-write.js'; // tmp+rename, Windows 잠금(EPERM 등)이면 잠깐 재시도
 
 export const LOBBY_ID = 'lobby';
 export const RULES_MAX = 4000; // 글자(UTF-16 길이). additionalContext 1만 자 한도 안쪽에 머리말까지 들어가게
@@ -200,8 +201,7 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       if (!file) return false;
       try {
         mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2));
-        renameSync(`${file}.tmp`, file);
+        writeFileAtomic(file, JSON.stringify(data, null, 2));
         return true;
       } catch (e) {
         console.error(t('console.saveFail', { file: 'rooms.json' }), e.message);

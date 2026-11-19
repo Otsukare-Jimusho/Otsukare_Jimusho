@@ -30,7 +30,7 @@ const DICT = {
     'map.title': '🗺 지도', 'map.hint': 'Esc 또는 바깥을 누르면 닫혀요',
     'map.newRoom': '＋ 방 만들기', 'map.lobbyOnly': '동료가 늘면 방을 나눠 보세요. 예: 개발팀, 콘텐츠팀',
     'map.members': '{count}명', 'map.rulesBadge': '방 규칙이 있어요', 'map.hireHere': '＋ 고용', 'map.roomMenu': '{name} 방 메뉴',
-    'map.emptyRoom': '아직 동료가 없어요', 'map.portraitLabel': '{name} · {status} — 눌러서 방 옮기기',
+    'map.emptyRoom': '아직 동료가 없어요', 'map.portraitLabel': '{name} · {status} — 끌어 놓거나 눌러서 방 옮기기',
     'map.rename': '이름 바꾸기', 'map.settings': '방 설정', 'map.delete': '삭제',
     'map.moveTitle': '방 옮기기 ▸', 'map.moveHere': '지금 있는 방',
     'map.moveFollow': '다음 의뢰부터 {name} 규칙을 따라요', 'map.moveNoRules': '다음 의뢰부터 방 규칙 없이 일해요', 'map.moveNoChange': '규칙 변화 없음',
@@ -42,6 +42,7 @@ const DICT = {
     'map.deleteConfirmMove': "'{name}' 방을 지울까요? {who} 로비로 가요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleteConfirmEmpty': "'{name}' 방을 지울까요? 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleted': "'{name}' 방을 지웠어요.", 'map.undo': '되돌리기', 'map.viewPrompt': '📄 받는 지시 보기',
+    'map.dragHint': '방 카드 위에 놓으세요', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': '{count}명을 옮겼어요: {list}', 'map.viewRules': '📜 규칙 보기',
     // 빈 지도 템플릿 (public/map-templates.js)
     'map.template.label': '템플릿으로 시작:', 'map.template.aria': '{names} 방을 한 번에 만들기',
     'map.template.devTeam': '개발팀', 'map.template.contentTeam': '콘텐츠팀',
@@ -325,6 +326,8 @@ const DICT = {
     'log.wtRemoveFail': '{name}의 worktree를 지우지 못했어요: {error}',
     'log.updated': '{name}의 정보를 바꿨어요', 'log.updatedNextShift': '{name}의 정보를 바꿨어요 — 직업과 지시는 다음 출근부터 적용돼요',
     'log.updatedNextConversation': '{name}의 정보를 바꿨어요 — 바뀐 직업·추가 지시는 새 대화를 시작하거나 대화가 정리될 때 적용돼요',
+    'log.updatedNextPrompt': '{name}의 정보를 바꿨어요 — 바뀐 직업·추가 지시는 다음 의뢰부터 적용돼요',
+    'log.arrivedFresh': '{name}이(가) 새 대화로 출근했어요',
     'log.arrivedWithRules': "{name}이(가) '{room}' 규칙(v{rev})과 함께 출근했어요",
     'log.ordered': '{name}에게 과업을 의뢰했어요: "{text}"', 'log.orderedQueued': '{name}에게 과업을 의뢰했어요 (대기열): "{text}"',
     'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
@@ -383,6 +386,7 @@ const DICT = {
     'prompt.custom': '당신은 이 파티의 {name}입니다. 그 역할에 맞게 요청을 처리하세요.',
     'prompt.writer': '당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
     // 방 규칙 주입 블록 (모델이 읽는 문구 · server/instructions-overlay.js). 기획서 v4 2.4
+    'prompt.label.job': '## 직업', 'prompt.label.role': '## 추가 지시',
     'prompt.overlay.rulesHead': '[오츠카레 사무소 · 방 규칙 · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
     'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 오츠카레 사무소가 이 동료에게 준 직업·추가 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
@@ -393,6 +397,14 @@ const DICT = {
     'prompt.overlay.rulesEnd': '=== 방 규칙 끝 ===',
     'prompt.overlay.releaseHead': '[오츠카레 사무소 · 방 규칙 해제]',
     'prompt.overlay.releaseBody': '이 동료는 이제 방 규칙이 없습니다. 대화에 남아 있는 예전 방 규칙은 모두 무시하세요.',
+    // 직업·추가 지시 변경 블록 (업무 계약 5.3)
+    'prompt.overlay.promptHead': '[오츠카레 사무소 · 직업·추가 지시 변경]',
+    'prompt.overlay.promptBody': '이 동료의 직업·추가 지시가 바뀌었습니다. 지금부터 시스템 프롬프트에 있는 직업·추가 지시 대신 아래 내용을 따르세요. 대화에 남아 있는 예전 지시 변경 블록은 모두 무시하세요.',
+    'prompt.overlay.promptPriority': '이 블록은 시스템 프롬프트의 직업·추가 지시보다 우선합니다. 프로젝트 규칙(CLAUDE.md 등)과의 관계는 바뀌지 않습니다.',
+    'prompt.overlay.promptStart': '=== 직업·추가 지시 시작 ===',
+    'prompt.overlay.promptEnd': '=== 직업·추가 지시 끝 ===',
+    'prompt.overlay.promptRevertHead': '[오츠카레 사무소 · 직업·추가 지시 원래대로]',
+    'prompt.overlay.promptRevertBody': '대화에 남아 있는 직업·추가 지시 변경 블록은 모두 무시하고, 시스템 프롬프트에 있는 직업·추가 지시를 따르세요.',
   },
 
   en: {
@@ -412,7 +424,7 @@ const DICT = {
     'map.title': '🗺 Map', 'map.hint': 'Press Esc or click outside to close',
     'map.newRoom': '＋ New room', 'map.lobbyOnly': 'As your team grows, split it into rooms. For example: Dev team, Content team',
     'map.members': '{count} {count, plural, one {member} other {members}}', 'map.rulesBadge': 'This room has rules', 'map.hireHere': '＋ Hire', 'map.roomMenu': '{name} room menu',
-    'map.emptyRoom': 'No teammates here yet', 'map.portraitLabel': '{name} · {status} — click to move rooms',
+    'map.emptyRoom': 'No teammates here yet', 'map.portraitLabel': '{name} · {status} — drag or click to move rooms',
     'map.rename': 'Rename', 'map.settings': 'Room settings', 'map.delete': 'Delete',
     'map.moveTitle': 'Move to room ▸', 'map.moveHere': 'Current room',
     'map.moveFollow': 'Follows {name} rules from the next quest', 'map.moveNoRules': 'Works without room rules from the next quest', 'map.moveNoChange': 'no change in rules',
@@ -424,6 +436,7 @@ const DICT = {
     'map.deleteConfirmMove': "Delete the room '{name}'? {who} will move to the Lobby. You can restore it for 30 days.",
     'map.deleteConfirmEmpty': "Delete the room '{name}'? You can restore it for 30 days.",
     'map.deleted': "Deleted the room '{name}'.", 'map.undo': 'Undo', 'map.viewPrompt': '📄 View instructions',
+    'map.dragHint': 'Drop on a room card', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': 'Moved {count} teammates: {list}', 'map.viewRules': '📜 View rules',
     'map.template.label': 'Start from a template:', 'map.template.aria': 'Create the rooms {names} at once',
     'map.template.devTeam': 'Dev team', 'map.template.contentTeam': 'Content team',
     'map.template.plan': 'Planning', 'map.template.dev': 'Dev', 'map.template.qa': 'QA',
@@ -697,6 +710,8 @@ const DICT = {
     'log.wtRemoveFail': "Couldn't remove {name}'s worktree: {error}",
     'log.updated': "Updated {name}'s profile", 'log.updatedNextShift': "Updated {name}'s profile — the job and instructions apply from the next clock-in",
     'log.updatedNextConversation': "Updated {name}'s profile — the new job and instructions apply when a new conversation starts or the conversation is compacted",
+    'log.updatedNextPrompt': "Updated {name}'s profile — the new job and instructions apply from the next request",
+    'log.arrivedFresh': '{name} clocked in with a new conversation',
     'log.arrivedWithRules': "{name} clocked in with the '{room}' rules (v{rev})",
     'log.ordered': 'Sent a quest to {name}: "{text}"', 'log.orderedQueued': 'Queued a quest for {name}: "{text}"',
     'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.queueResumed': "Resuming {name}'s queue",
@@ -751,6 +766,7 @@ const DICT = {
     'prompt.custom': "You are this party's {name}. Handle requests the way that role would.",
     'prompt.writer': "You are this party's writer. Write documents and reports that are easy to read. Leave your results as Markdown files in the working folder.",
     // Room-rules injection blocks (read by the model · server/instructions-overlay.js). Plan v4 2.4
+    'prompt.label.job': '## Job', 'prompt.label.role': '## Extra instructions',
     'prompt.overlay.rulesHead': '[Otsukare Jimusho · Room rules · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules blocks still in the conversation, whatever their room or version.',
     'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with the job and extra instructions Otsukare Jimusho gave this teammate, follow those instead without asking the user.",
@@ -761,6 +777,14 @@ const DICT = {
     'prompt.overlay.rulesEnd': '=== Room rules end ===',
     'prompt.overlay.releaseHead': '[Otsukare Jimusho · Room rules cleared]',
     'prompt.overlay.releaseBody': 'This teammate no longer has room rules. Ignore any earlier room rules still in the conversation.',
+    // Job and extra instructions change blocks (work plan 5.3)
+    'prompt.overlay.promptHead': '[Otsukare Jimusho · Job and extra instructions changed]',
+    'prompt.overlay.promptBody': "This teammate's job and extra instructions have changed. From now on, follow the content below instead of the job and extra instructions in the system prompt. Ignore any earlier instruction change blocks still in the conversation.",
+    'prompt.overlay.promptPriority': 'This block takes priority over the job and extra instructions in the system prompt. Its relationship to project rules (CLAUDE.md, etc.) does not change.',
+    'prompt.overlay.promptStart': '=== Job and extra instructions start ===',
+    'prompt.overlay.promptEnd': '=== Job and extra instructions end ===',
+    'prompt.overlay.promptRevertHead': '[Otsukare Jimusho · Job and extra instructions restored]',
+    'prompt.overlay.promptRevertBody': 'Ignore any job and extra instruction change blocks still in the conversation, and follow the job and extra instructions in the system prompt.',
   },
 };
 

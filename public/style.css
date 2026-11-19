@@ -654,33 +654,60 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 
 /* ── 지도 팝업 (public/map.js): 팩 ui.map 배경 위 방 카드 격자 (3·2·1열) ──
    배경은 팩의 ui.map 이미지(--skin-map, 기본 팩 1536×1024 펼친 지도). 없으면 격자 배경만 보인다.
-   반투명 카드·표지판 장식은 1b에서 한다 */
+   1b: 방 카드는 지도에 매달린 나무 표지판이다. 반투명 짙은 나무색에 밝은 글씨라 양피지 위에서도, 팩이 없는 격자 위에서도 읽힌다.
+   장식(머리판 나뭇결·못·매다는 끈)은 이미지 없이 CSS로만 그린다 (팩 계약은 바꾸지 않는다, 기획서 4.7) */
 .map-modal { width: min(1100px, 96vw); height: min(760px, 90vh); }
 .map-modal .log-modal-title { flex: 1; }
-.map-body { flex: 1; min-height: 0; position: relative; margin: 12px; padding: 14px; border: 1px solid #505a53; border-radius: 4px; overflow-y: auto;
+.map-body {
+  /* 표지판 색 (팩 스킨이 .map-body에서 덮어쓸 수 있다) */
+  --sign-wood: #3b2716; --sign-wood-hi: #8a5b34; --sign-wood-lo: #6a4224; --sign-edge: #24170c; --sign-rope: #7a5532;
+  --sign-text: #f6ead2; --sign-muted: #dcc7a0;
+  flex: 1; min-height: 0; position: relative; margin: 12px; border: 1px solid #505a53; border-radius: 4px; overflow-y: auto;
+  /* 여백: 지도 가장자리 그림(산·집·강·나침반)을 덜 가리도록 안쪽으로 모은다 (너비 기준 %) */
+  padding: clamp(14px, 4%, 44px) clamp(14px, 8%, 92px) clamp(18px, 6%, 64px);
   background: var(--skin-map, none) center / 100% 100% no-repeat,
     linear-gradient(#3a423d55 1px, transparent 1px) 0 0 / 48px 48px, linear-gradient(90deg, #3a423d55 1px, transparent 1px) 0 0 / 48px 48px, #1b201d;
   background-attachment: local; }
-.map-tools { display: flex; justify-content: flex-end; margin-bottom: 10px; }
-.map-intro { margin: 0 0 12px; padding: 8px 14px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); color: var(--text); font-size: 14px; }
-/* 빈 지도 템플릿 버튼 (public/map-templates.js) */
+/* 위쪽 가운데는 지도 그림이 없는 빈 양피지라 버튼이 장식(나침반·유적)을 가리지 않는다 */
+.map-tools { display: flex; justify-content: center; margin-bottom: 6px; }
+/* 안내 표지판은 내용 폭만큼만 (전체 폭이면 오른쪽 위 나침반 그림을 덮는다) */
+.map-intro { width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 8px 14px; border-radius: 4px; background: color-mix(in srgb, var(--sign-wood) 88%, transparent); border: 2px solid var(--sign-edge);
+  color: var(--sign-text); font-size: 14px; box-shadow: 0 3px 8px #0005; }
+/* 빈 지도 템플릿 버튼 (public/map-templates.js) — 로비만 있을 때 안내문 표지판(.map-intro) 안에 들어간다 */
 .map-templates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-.map-templates-label { color: var(--muted, var(--text)); font-size: 13px; }
-.map-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
-@media (max-width: 900px) { .map-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .map-grid { grid-template-columns: minmax(0, 1fr); } .map-modal .term-hint { display: none; } .map-body { margin: 8px; padding: 10px; } }
-.room-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--panel); border: 2px solid var(--border); border-radius: 6px; min-width: 0; }
-.room-card.lobby { border-color: var(--border-hi); }
-.room-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.room-name { margin: 0; flex: 0 1 auto; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-templates-label { color: var(--sign-muted); font-size: 13px; }
+/* 행 간격은 위 카드 아래와 다음 카드의 매다는 끈이 겹치지 않을 만큼 */
+.map-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px 20px; align-items: start; padding-top: 16px; }
+@media (max-width: 900px) { .map-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .map-body { padding: 16px clamp(14px, 5%, 40px) 24px; } }
+@media (max-width: 600px) { .map-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; } .map-modal .term-hint { display: none; } .map-body { margin: 8px; padding: 10px 12px 18px; }
+  /* 한 열이면 목록이 길어져 지도가 세로로 늘어난다 → 지도는 화면에 맞춰 덮고 고정, 표지판만 그 위로 스크롤 */
+  .map-body { background-size: cover, 48px 48px, 48px 48px; background-attachment: scroll; } }
+.room-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; min-width: 0; color: var(--sign-text);
+  background: repeating-linear-gradient(90deg, #ffffff06 0 2px, transparent 2px 9px), color-mix(in srgb, var(--sign-wood) 86%, transparent);
+  border: 2px solid var(--sign-edge); border-radius: 5px; box-shadow: 0 3px 0 var(--sign-edge), 0 8px 16px #0006; backdrop-filter: blur(1.5px); }
+/* 매다는 끈 두 가닥 (카드 위로 18px, .map-grid의 padding-top·행 간격이 이 높이를 받는다) */
+.room-card::before, .room-card::after { content: ''; position: absolute; top: -18px; width: 3px; height: 18px; background: var(--sign-rope); border-radius: 2px; box-shadow: 1px 0 0 #0004; pointer-events: none; }
+.room-card::before { left: 22%; }
+.room-card::after { right: 22%; }
+/* 로비는 마을 광장 표지: 이끼 낀 돌색 머리판으로 구분한다 */
+.room-card.lobby { --sign-wood-hi: #5f6a55; --sign-wood-lo: #4a5342; } /* 머리판 밝은 쪽에서도 작은 글씨 대비 4.5:1 이상 */
+.room-head { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 -10px; padding: 8px 12px 7px 20px;
+  background: repeating-linear-gradient(0deg, #00000014 0 1px, transparent 1px 5px), linear-gradient(var(--sign-wood-hi), var(--sign-wood-lo));
+  border-bottom: 2px solid var(--sign-edge); border-radius: 3px 3px 0 0; }
+/* 머리판 양끝의 못 */
+.room-head::before, .room-head::after { content: ''; position: absolute; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #d8d2c4, #6d665a 70%); box-shadow: 0 1px 0 #0007; pointer-events: none; }
+.room-head::before { left: 7px; }
+.room-head::after { right: 4px; }
+.room-name { margin: 0; flex: 0 1 auto; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff6e2; text-shadow: 0 1px 0 var(--sign-edge), 0 0 2px #0008; }
 .room-rules { flex: none; cursor: help; }
-.room-count { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.room-more { flex: none; padding: 0 8px; line-height: 1.4; }
+.room-count { flex: none; margin-left: auto; color: #f6e5c2; font-size: 12px; white-space: nowrap; text-shadow: 0 1px 0 var(--sign-edge); }
+.room-more { flex: none; padding: 0 8px; line-height: 1.4; margin-right: 6px; }
 .room-people { display: flex; flex-wrap: wrap; gap: 6px; min-height: 76px; }
-.room-empty { margin: auto; color: var(--muted); font-size: 12px; }
+.room-empty { margin: auto; color: var(--sign-muted); font-size: 12px; }
 .map-agent { position: relative; width: 64px; padding: 2px 2px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; color: var(--text); cursor: pointer; font: inherit; }
-.map-agent:hover, .map-agent:focus-visible { border-color: var(--border-hi); }
+  background: #00000038; border: 1px solid #6b4a2c; border-radius: 4px; color: var(--sign-text); cursor: pointer; font: inherit; }
+.map-agent:hover, .map-agent:focus-visible { border-color: #e0b870; }
 .map-portrait { width: 48px; height: 48px; overflow: hidden; display: block; }
 .map-portrait img { width: 72px; height: 72px; margin: -10px 0 0 -12px; image-rendering: pixelated; }
 .map-agent.off .map-portrait img { filter: grayscale(1) brightness(.7); }
@@ -704,6 +731,20 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask { width: min(420px, 92vw); }
 .map-ask .hint { margin: 0 0 10px; line-height: 1.5; }
 .map-ask-error { min-height: 1.2em; margin: 0 0 6px; color: var(--bad); font-size: 13px; }
+/* ── 1b 드래그·이동 토스트 (public/map.js) ── 카드 ::before/::after는 꾸밈(dev1)이 쓰므로 강조는 outline·box-shadow로 */
+.map-agent { user-select: none; -webkit-user-select: none; }
+.map-dragging, .map-dragging * { cursor: grabbing !important; }
+.map-agent.dragging { opacity: .35; }
+.room-card.drop-target { outline: 3px solid #e9c46a; outline-offset: 2px; box-shadow: 0 0 0 6px #e9c46a33, 0 6px 18px #000a; }
+.map-drag-ghost { position: fixed; left: 0; top: 0; z-index: 12; pointer-events: none; display: flex; align-items: center; gap: 8px; max-width: min(340px, calc(100vw - 32px));
+  padding: 4px 10px 4px 4px; background: var(--panel); border: 2px solid #e9c46a; border-radius: 6px; box-shadow: 0 6px 18px #000a; font-size: 13px; }
+.map-drag-ghost .map-portrait { flex: none; }
+.map-drag-text { display: flex; flex-direction: column; min-width: 0; }
+.map-drag-text small { color: var(--muted); font-size: 11px; }
+.map-toast-text { margin: 0; line-height: 1.45; }
+.map-toast-actions { display: flex; flex: none; gap: 6px; }
+.map-toast-actions .btn { white-space: nowrap; }
+@media (max-width: 600px) { .map-toast { left: 12px; right: 12px; transform: none; max-width: none; flex-wrap: wrap; } .map-toast-actions { width: 100%; justify-content: flex-end; } }
 
 /* ───────── 방 설정 패널 · 받는 지시 보기 · 파티 카드 방 칩 (public/room-ui.js) ───────── */
 .room-modal { width: min(600px, 94vw); }

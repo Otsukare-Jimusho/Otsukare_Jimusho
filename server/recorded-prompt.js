@@ -12,7 +12,7 @@
 // 알려진 한계(0단계 ① 보완): 실제로 다시 기록되는 시점은 "압축 뒤 첫 API 요청"이고, 그 요청을 보내는 프로세스의 인자를 쓴다.
 // 앱 PTY에서는 압축과 다음 요청이 같은 프로세스여서 맞는다. 하지만 압축 직후 요청 없이 퇴근하면,
 // 실제로는 다음 출근 인자로 기록되는데 여기서는 압축 때의 인자를 기록해 둔다. 드문 경우라 그대로 둔다.
-import { systemPromptOf } from './summon-args.js';
+import { systemPromptOf, promptTextOf, labeledFor } from './summon-args.js';
 
 export const PROMPT_STATES = ['current', 'stale', 'unknown'];
 
@@ -21,13 +21,15 @@ export function partsOf(a) {
   return { job: a.job ?? null, role: a.role || '' };
 }
 
-// 출근할 때 PTY에 넘기는 값: 원본 parts와 실제로 넘긴 text (summonArgs와 같은 systemPromptOf를 쓴다)
+// 출근할 때 PTY에 넘기는 값: 원본 parts와 실제로 넘긴 text·형식 (summonArgs와 같은 systemPromptOf·labeledFor를 쓴다)
 export function launchOf(a, t) {
-  return { parts: partsOf(a), text: systemPromptOf(a, t) };
+  const labeled = labeledFor(a);
+  return { parts: partsOf(a), text: systemPromptOf(a, t, { labeled }), labeled };
 }
 
+// labeled: 이 대화에 기록된 시스템 프롬프트가 이름표 형식인지 (resume 때 같은 형식을 쓰려고 보존한다)
 export function makeRecord(sessionId, launch, at = Date.now()) {
-  return { sessionId, parts: launch.parts, text: launch.text, at };
+  return { sessionId, parts: launch.parts, text: launch.text, labeled: launch.labeled === true, at };
 }
 
 // summon(): 기록 없이 출근하면 새 대화이므로 이 실행 인자가 기록된다. 기록이 있으면(resume) 지금 값을 유지한다
@@ -56,6 +58,11 @@ export function promptState(a) {
   return sameParts(r.parts, partsOf(a)) ? 'current' : 'stale';
 }
 
+// 지시 변경 주입의 목표 (계약 5.1): stale일 때만 지금 값의 이름표 붙은 본문. current·unknown이면 null(unknown은 추측해서 넣지 않는다)
+export function promptTargetOf(a, t) {
+  return promptState(a) === 'stale' ? { parts: partsOf(a), text: promptTextOf(a, t) } : null;
+}
+
 // 화면에 보내는 값 (계약 3.5: sessionId는 내보내지 않는다)
 export function publicRecordedPrompt(r) {
   return r ? { parts: r.parts, text: r.text, at: r.at } : null;
@@ -64,20 +71,28 @@ export function publicRecordedPrompt(r) {
 // 저장값을 읽을 때: 모양이 틀린 값은 버린다(unknown으로 표시된다)
 export function normalizeRecord(r) {
   if (!r || typeof r !== 'object' || typeof r.sessionId !== 'string' || typeof r.text !== 'string' || !r.parts || typeof r.parts !== 'object') return null;
-  return { sessionId: r.sessionId, parts: { job: r.parts.job ?? null, role: typeof r.parts.role === 'string' ? r.parts.role : '' }, text: r.text, at: Number(r.at) || 0 };
+  return { sessionId: r.sessionId, parts: { job: r.parts.job ?? null, role: typeof r.parts.role === 'string' ? r.parts.role : '' }, text: r.text, labeled: r.labeled === true, at: Number(r.at) || 0 };
 }
 
-// 직업·추가 지시를 바꿨을 때의 로그 키 (기획서 4.6 거짓 안내 수정)
-//   기록이 있는 동료: 다음 출근으로는 바뀌지 않는다 → "새 대화를 시작하거나 대화가 정리될 때 적용돼요"
-//   기록이 없는 동료가 출근 중: 다음 출근이 새 대화이므로 지금 문구("다음 출근부터") 그대로
+// 직업·추가 지시를 바꿨을 때의 로그 키 (기획서 4.6 거짓 안내 수정, 1.5 계약 5.5)
+//   기록된 지시를 아는 대화(current·stale): 지시 변경 블록이 주입된다
+//     출근 중 → 다음 의뢰(UserPromptSubmit)부터 "다음 의뢰부터 적용돼요"
+//     퇴근 중 → 다음 출근(SessionStart)부터. 기록 없는 동료는 다음 출근이 새 대화라 그냥 "바꿨어요"
+//   unknown(이 기능 이전의 대화): 주입하지 않는다 → 기록이 있으면 "새 대화를 시작하거나 대화가 정리될 때"
 export function updateLogKey(a, { promptChanged, online }) {
   if (!promptChanged) return 'log.updated';
+  if (promptState(a) !== 'unknown') {
+    if (online) return 'log.updatedNextPrompt';
+    return a.hasHistory ? 'log.updatedNextShift' : 'log.updated';
+  }
   if (a.hasHistory) return 'log.updatedNextConversation';
   return online ? 'log.updatedNextShift' : 'log.updated';
 }
 
 // 출근 로그: 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
-export function arrivalLog(a, effective) {
+//   fresh(새 대화로 출근)면 "새 대화로 출근했어요" (방 규칙은 SessionStart가 그대로 넣는다)
+export function arrivalLog(a, effective, { fresh = false } = {}) {
+  if (fresh) return { icon: '🌱', key: 'log.arrivedFresh', params: { name: a.name } };
   return effective
     ? { icon: '📜', key: 'log.arrivedWithRules', params: { name: a.name, room: effective.name, rev: effective.rulesRev } }
     : { icon: '🚪', key: 'log.arrived', params: { name: a.name } };
