@@ -316,6 +316,23 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .card .dot { position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #000; }
 .card.add { word-break: keep-all; font-size: 12px; display: grid; place-items: center; color: var(--muted); border-style: dashed; min-height: 128px; }
 .card.add b { font-size: 30px; display: block; }
+.party-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.party-heading h2 { margin: 0; }
+.party-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.party-hint { font-size: 11px; color: var(--muted); }
+.card:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 2px; }
+.card-x {
+  position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; padding: 0; z-index: 1;
+  border: 1px solid var(--border); border-radius: 3px; background: #0008; color: var(--muted);
+  font-size: 11px; line-height: 16px; cursor: pointer; opacity: .55;
+}
+.card:hover .card-x, .card:focus-within .card-x { opacity: 1; }
+.card-x:hover:not(:disabled) { background: #b91c1c; border-color: #ef4444; color: #fff; }
+.card-x:disabled { cursor: default; opacity: .3; }
+.card-pick { position: absolute; top: 3px; left: 3px; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; cursor: pointer; }
+.card-pick input { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent-2, #facc15); }
+.party.picking .card.picked { border-color: var(--border-hi); box-shadow: 0 0 0 2px #ef444488; }
+.party.picking .card.ineligible { opacity: .45; cursor: not-allowed; }
 
 .order-panel h2 .target { color: var(--accent-2); }
 .order-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-y: auto; }
