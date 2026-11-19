@@ -29,6 +29,15 @@ const DICT = {
     'top.map': '🗺 지도', 'top.mapLabel': '지도 보기',
     'map.title': '🗺 지도', 'map.hint': 'Esc 또는 바깥을 누르면 닫혀요', 'map.placeholder': '지도를 준비하고 있어요.',
 
+    // 방 저장소 오류 (server/rooms.js)
+    'room.err.nameEmpty': '방 이름을 적어 주세요', 'room.err.nameChars': '방 이름에는 줄바꿈과 #을 쓸 수 없어요',
+    'room.err.nameTooLong': '방 이름은 {max}자까지 쓸 수 있어요', 'room.err.nameTaken': "'{name}' 방이 이미 있어요",
+    'room.err.rulesTooLong': '방 규칙은 {max}자까지 쓸 수 있어요',
+    'room.err.rulesFake': '규칙에 사무소 안내 머리말이나 구분선(=== 방 규칙 …)처럼 보이는 줄은 넣을 수 없어요',
+    'room.err.notFound': '방을 찾을 수 없어요', 'room.err.deleted': '지운 방이에요. 먼저 되돌려 주세요',
+    'room.err.lobbyRules': '로비에는 규칙을 둘 수 없어요', 'room.err.lobbyFixed': '로비는 지우거나 되돌릴 수 없어요',
+    'room.err.noPrevRules': '되돌릴 직전 규칙이 없어요',
+
     // 장면·길드
     'scene.guildSpot': 'AI 에이전트 길드에서 에이전트 고용',
     'scene.hireHint': '🤝 클릭해서 동료 고용',
@@ -319,6 +328,14 @@ const DICT = {
     'top.langSwitch': '한국어로 바꾸기',
     'top.map': '🗺 Map', 'top.mapLabel': 'Open map',
     'map.title': '🗺 Map', 'map.hint': 'Press Esc or click outside to close', 'map.placeholder': 'The map is being prepared.',
+
+    'room.err.nameEmpty': 'Enter a room name', 'room.err.nameChars': 'Room names cannot contain line breaks or #',
+    'room.err.nameTooLong': 'Room names can be up to {max} characters', 'room.err.nameTaken': "A room named '{name}' already exists",
+    'room.err.rulesTooLong': 'Room rules can be up to {max} characters',
+    'room.err.rulesFake': 'Rules cannot contain lines that look like an office header or divider (=== Room rules …)',
+    'room.err.notFound': 'Room not found', 'room.err.deleted': 'This room was deleted. Restore it first',
+    'room.err.lobbyRules': 'The lobby cannot have rules', 'room.err.lobbyFixed': 'The lobby cannot be deleted or restored',
+    'room.err.noPrevRules': 'There are no previous rules to go back to',
 
     'scene.guildSpot': 'Hire an agent at the AI agent guild',
     'scene.hireHint': '🤝 Click to hire a teammate',
