@@ -110,9 +110,10 @@ export function initRoomUI(c) {
   dlg.addEventListener('click', onSettingsClick);
   dlg.addEventListener('input', onSettingsInput);
   dlg.addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
-  dlg.addEventListener('close', () => { settings.roomId = null; settings.pending = null; settings.notice = ''; });
+  // close 이벤트는 비동기로 온다 → 닫자마자 다른 방을 열었으면(지도에서 연달아 열기 등) 새 상태를 지우지 않는다
+  dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '' }); });
   pv.addEventListener('click', (e) => { if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close(); });
-  pv.addEventListener('close', () => { view.agentId = null; });
+  pv.addEventListener('close', () => { if (!pv.open) view.agentId = null; });
   // 파티 카드의 방 칩: 카드 선택(app.js document 클릭)보다 먼저 받아서 받는 지시 보기를 연다. 일괄 고르기 중에는 카드 동작 그대로
   $('#party').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-room-chip]');
@@ -139,7 +140,7 @@ export function roomChipHTML(agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms);
   const tip = c.pending ? t('party.roomChipTip') : t('party.roomChipOpen', { name: agent.name });
-  const label = c.pending ? `${esc(c.name)} · ${esc(t('party.roomChipPending'))}` : esc(c.name);
+  const label = c.pending ? `${esc(c.name)} · <span class="room-chip-wait">${esc(t('party.roomChipPending'))}</span>` : esc(c.name);
   return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${c.pending ? ` · ${t('party.roomChipPending')}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
 }
 
