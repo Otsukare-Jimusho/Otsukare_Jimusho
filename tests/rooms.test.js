@@ -275,3 +275,13 @@ test('effectiveOf / roomIdOf: 로비·없는 방·삭제된 방·빈 규칙은 n
   s.update(id, { rules: '' });
   assert.equal(effectiveOf({ roomId: id }, s), null, '규칙을 비우면 null');
 });
+
+test('checkpoint: 되돌리면 그 시점 상태로 돌아간다', () => {
+  const s = createRoomStore(null);
+  const id = s.create('A').room.id;
+  const undo = s.checkpoint();
+  s.update(id, { rules: 'x', name: 'B' });
+  s.create('C');
+  undo();
+  assert.deepEqual(s.list().map((r) => [r.name, r.rulesRev]), [[null, undefined], ['A', 0]]);
+});

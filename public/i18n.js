@@ -37,6 +37,7 @@ const DICT = {
     'room.err.notFound': '방을 찾을 수 없어요', 'room.err.deleted': '지운 방이에요. 먼저 되돌려 주세요',
     'room.err.lobbyRules': '로비에는 규칙을 둘 수 없어요', 'room.err.lobbyFixed': '로비는 지우거나 되돌릴 수 없어요',
     'room.err.noPrevRules': '되돌릴 직전 규칙이 없어요',
+    'log.roomRules': "'{room}' 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.roomRulesCleared': "'{room}' 규칙을 비웠어요(v{rev})",
 
     // 장면·길드
     'scene.guildSpot': 'AI 에이전트 길드에서 에이전트 고용',
@@ -348,6 +349,7 @@ const DICT = {
     'room.err.notFound': 'Room not found', 'room.err.deleted': 'This room was deleted. Restore it first',
     'room.err.lobbyRules': 'The lobby cannot have rules', 'room.err.lobbyFixed': 'The lobby cannot be deleted or restored',
     'room.err.noPrevRules': 'There are no previous rules to go back to',
+    'log.roomRules': "Updated the rules for '{room}' (v{rev}): '{rules}'", 'log.roomRulesCleared': "Cleared the rules for '{room}' (v{rev})",
 
     'scene.guildSpot': 'Hire an agent at the AI agent guild',
     'scene.hireHint': '🤝 Click to hire a teammate',
