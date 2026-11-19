@@ -59,8 +59,8 @@ const activeSkin = skinCss(activePack);
 // ───────────────────────── 상태 ─────────────────────────
 /** @type {Map<string, any>} */
 const agents = new Map();
-// 방 규칙 주입(/hook 응답·/hook-ack). dev2 방 저장소가 들어오면 effectiveFor를 그쪽 헬퍼 effectiveFor(a)로 바꾼다
-const injector = createInjector({ effectiveFor: () => null, lang: getLang });
+// 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
+const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), lang: getLang });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
