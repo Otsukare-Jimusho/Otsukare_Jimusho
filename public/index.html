@@ -28,6 +28,7 @@
       <button class="stat" id="btn-reviews" disabled><span>▤</span><b id="review-count">0</b><small data-i18n="top.reviews"></small></button>
       <div class="stat"><span>🏆</span><b id="stat-done">0</b><small data-i18n="top.done"></small></div>
     </div>
+    <button class="btn small map-button" id="btn-map" data-i18n="top.map" data-i18n-title="top.mapLabel" data-i18n-aria="top.mapLabel"></button>
     <button class="btn small lang-button" id="btn-lang" data-i18n-title="top.langSwitch" data-i18n-aria="top.langSwitch"></button>
     <button class="btn small motion-button" id="btn-motion" aria-pressed="false"></button>
   </header>
@@ -158,6 +159,18 @@
       <button class="btn small" id="reviews-close" data-i18n="common.close"></button>
     </div>
     <div class="log-modal-body results-body" id="reviews-body"></div>
+  </dialog>
+
+  <!-- 지도 모달: 아직은 틀만 띄운다 (세부 기능은 다음 단계에서 #map-body에 채운다) -->
+  <dialog id="map-dialog" class="modal term-modal map-modal">
+    <div class="term-head">
+      <span class="log-modal-title" data-i18n="map.title"></span>
+      <span class="term-hint" data-i18n="map.hint"></span>
+      <button class="btn small" id="map-close" data-i18n="common.close"></button>
+    </div>
+    <div class="map-body" id="map-body">
+      <p class="map-placeholder" data-i18n="map.placeholder"></p>
+    </div>
   </dialog>
 
   <!-- worktree 병합 모달: 동료 브랜치(jimusho/*)를 고른 브랜치에 합친다. 내용은 서버가 보낸 정보로 app.js가 채운다 -->

@@ -749,6 +749,10 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#reviews-body').scrollTop = 0;
   };
   $('#reviews-close').onclick = () => $('#reviews-dialog').close();
+  // 지도: 지금은 팝업만 연다 (지도 내용은 이후 단계에서 #map-body에 그린다)
+  $('#btn-map').onclick = () => $('#map-dialog').showModal();
+  $('#map-close').onclick = () => $('#map-dialog').close();
+  $('#map-dialog').onclick = (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }; // 바깥(배경) 클릭으로 닫기
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
