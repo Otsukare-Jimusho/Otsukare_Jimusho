@@ -704,6 +704,20 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask { width: min(420px, 92vw); }
 .map-ask .hint { margin: 0 0 10px; line-height: 1.5; }
 .map-ask-error { min-height: 1.2em; margin: 0 0 6px; color: var(--bad); font-size: 13px; }
+/* ── 1b 드래그·이동 토스트 (public/map.js) ── 카드 ::before/::after는 꾸밈(dev1)이 쓰므로 강조는 outline·box-shadow로 */
+.map-agent { user-select: none; -webkit-user-select: none; }
+.map-dragging, .map-dragging * { cursor: grabbing !important; }
+.map-agent.dragging { opacity: .35; }
+.room-card.drop-target { outline: 3px solid #e9c46a; outline-offset: 2px; box-shadow: 0 0 0 6px #e9c46a33, 0 6px 18px #000a; }
+.map-drag-ghost { position: fixed; left: 0; top: 0; z-index: 12; pointer-events: none; display: flex; align-items: center; gap: 8px; max-width: min(340px, calc(100vw - 32px));
+  padding: 4px 10px 4px 4px; background: var(--panel); border: 2px solid #e9c46a; border-radius: 6px; box-shadow: 0 6px 18px #000a; font-size: 13px; }
+.map-drag-ghost .map-portrait { flex: none; }
+.map-drag-text { display: flex; flex-direction: column; min-width: 0; }
+.map-drag-text small { color: var(--muted); font-size: 11px; }
+.map-toast-text { margin: 0; line-height: 1.45; }
+.map-toast-actions { display: flex; flex: none; gap: 6px; }
+.map-toast-actions .btn { white-space: nowrap; }
+@media (max-width: 600px) { .map-toast { left: 12px; right: 12px; transform: none; max-width: none; flex-wrap: wrap; } .map-toast-actions { width: 100%; justify-content: flex-end; } }
 
 /* ───────── 방 설정 패널 · 받는 지시 보기 · 파티 카드 방 칩 (public/room-ui.js) ───────── */
 .room-modal { width: min(600px, 94vw); }
