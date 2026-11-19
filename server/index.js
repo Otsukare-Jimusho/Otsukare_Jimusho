@@ -61,7 +61,7 @@ const activeSkin = skinCss(activePack);
 /** @type {Map<string, any>} */
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
-const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), lang: getLang });
+const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
@@ -768,6 +768,7 @@ function fireAgent(a, cleanup) {
     rt.pty.kill();
   }
   agents.delete(a.id);
+  injector.forget(a); // 이 동료의 nonce Map 정리 (해고 뒤 늦은 ack는 동료가 없어 무시된다)
   saveAgents();
   broadcast({ type: 'agentRemoved', id: a.id });
   log(null, '👋', m('log.fired', { name: a.name }));
