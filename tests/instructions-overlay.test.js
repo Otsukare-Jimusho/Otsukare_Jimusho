@@ -63,7 +63,7 @@ test('SessionStart: 규칙 없음 → 빈 응답 / 규칙 → 규칙 블록 / �
   const r = overlayContext({ event: 'SessionStart', effective: eff(), injected: null, lang: 'ko' });
   assert.match(r.text, /^\[오츠카레 사무소 · 방 규칙 · 결제 모듈 · v3\]/);
   assert.match(r.text, /=== 방 규칙 시작 ===\n보고는 결론 먼저\.\n3줄 이내\.\n=== 방 규칙 끝 ===$/);
-  assert.deepEqual(r.offer, { roomId: 'r_9f2c', rulesRev: 3, text: r.text });
+  assert.deepEqual(r.offer, { room: { roomId: 'r_9f2c', rulesRev: 3, text: r.text } });
 
   // 같은 버전이 이미 들어가 있어도 SessionStart는 다시 넣는다 (resume·compact 복구)
   const again = overlayContext({ event: 'SessionStart', effective: eff(), injected: injOf(eff()), lang: 'ko' });
@@ -71,7 +71,7 @@ test('SessionStart: 규칙 없음 → 빈 응답 / 규칙 → 규칙 블록 / �
 
   const rel = overlayContext({ event: 'SessionStart', effective: null, injected: injOf(eff()), lang: 'ko' });
   assert.equal(rel.text, releaseBlock({ lang: 'ko' }));
-  assert.deepEqual(rel.offer, { roomId: null, rulesRev: null, text: null });
+  assert.deepEqual(rel.offer, { room: { roomId: null, rulesRev: null, text: null } });
   assert.equal(injectedFromOffer(rel.offer), null, '해제 블록이 ack되면 injected는 null');
 });
 
@@ -82,16 +82,16 @@ test('UserPromptSubmit: effective ≠ injected일 때만 규칙/해제 블록', 
   // rev가 바뀜
   const up = overlayContext({ event: 'UserPromptSubmit', effective: eff({ rulesRev: 4, rules: '새 규칙' }), injected: cur, lang: 'ko' });
   assert.match(up.text, /· v4\]/);
-  assert.equal(up.offer.rulesRev, 4);
+  assert.equal(up.offer.room.rulesRev, 4);
   // 다른 방으로 이동
   const mv = overlayContext({ event: 'UserPromptSubmit', effective: eff({ roomId: 'r_other', rulesRev: 3 }), injected: cur, lang: 'ko' });
-  assert.equal(mv.offer.roomId, 'r_other');
+  assert.equal(mv.offer.room.roomId, 'r_other');
   // 아직 아무것도 안 넣었는데 규칙이 생김
   assert.ok(overlayContext({ event: 'UserPromptSubmit', effective: eff(), injected: null, lang: 'ko' }));
   // 로비로 이동 / 규칙 비움 / 방 삭제 → effective null → 해제
   const rel = overlayContext({ event: 'UserPromptSubmit', effective: null, injected: cur, lang: 'ko' });
   assert.equal(rel.text, releaseBlock({ lang: 'ko' }));
-  assert.equal(rel.offer.text, null);
+  assert.equal(rel.offer.room.text, null);
 });
 
 test('SubagentStart: 부모의 injected.text를 그대로, offer 없음, 상태를 바꾸지 않는다', () => {
