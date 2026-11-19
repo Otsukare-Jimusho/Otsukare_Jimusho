@@ -17,6 +17,7 @@ import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
+import { isSystemPrompt } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
 import { rulesPending } from './inject-state.js';
@@ -482,16 +483,20 @@ function onHook(a, ev) {
       break;
     }
     case 'UserPromptSubmit': {
-      if (a.currentTask) finishTask(a, 'replaced');
-      a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
-      a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      // 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다: 지금 과업을 유지하고 새 과업·로그를 만들지 않는다
+      const human = !isSystemPrompt(ev.prompt);
+      if (human) {
+        if (a.currentTask) finishTask(a, 'replaced');
+        a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
+        a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      } else if (!a.monster) a.monster = jobMonster(a.job, activePack);
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
+      if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
       break;
     }
     case 'PreToolUse': {
