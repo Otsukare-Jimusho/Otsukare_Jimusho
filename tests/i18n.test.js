@@ -6,7 +6,21 @@ import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKey
 import { JOB_PRESETS } from '../server/jobs.js';
 
 const root = resolve(import.meta.dirname, '..');
-const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js', 'server/worktree.js', 'server/instructions-overlay.js', 'server/rooms.js', 'public/room-ui.js'];
+// 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
+const SOURCES = [
+  'public/app.js',
+  'public/index.html',
+  'public/map.js',
+  'public/pack-engine.js',
+  'public/room-ui.js',
+  'server/describe.js',
+  'server/index.js',
+  'server/instructions-overlay.js',
+  'server/jobs.js',
+  'server/packs.js',
+  'server/rooms.js',
+  'server/worktree.js',
+];
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'room.ex.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 

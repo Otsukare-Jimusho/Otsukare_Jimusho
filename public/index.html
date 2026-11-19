@@ -161,16 +161,33 @@
     <div class="log-modal-body results-body" id="reviews-body"></div>
   </dialog>
 
-  <!-- 지도 모달: 아직은 틀만 띄운다 (세부 기능은 다음 단계에서 #map-body에 채운다) -->
+  <!-- 지도 모달: 팩 ui.map 배경 위 방 카드 격자. 내용은 public/map.js가 #map-body에 그린다.
+       메뉴(⋯ · 방 옮기기 ▸)와 되돌리기 토스트는 모달 위에 보여야 해서 이 dialog 안에 둔다 -->
   <dialog id="map-dialog" class="modal term-modal map-modal">
     <div class="term-head">
       <span class="log-modal-title" data-i18n="map.title"></span>
       <span class="term-hint" data-i18n="map.hint"></span>
       <button class="btn small" id="map-close" data-i18n="common.close"></button>
     </div>
-    <div class="map-body" id="map-body">
-      <p class="map-placeholder" data-i18n="map.placeholder"></p>
-    </div>
+    <div class="map-body" id="map-body"></div>
+    <div class="map-menu" id="map-menu" role="menu" hidden></div>
+    <div class="map-toast" id="map-toast" role="status" aria-live="polite" hidden></div>
+  </dialog>
+
+  <!-- 지도의 방 만들기·이름 바꾸기·삭제 확인 창 (confirm()/prompt() 대신) -->
+  <dialog id="map-ask" class="modal map-ask">
+    <form id="map-ask-form" novalidate>
+      <h3 id="map-ask-title"></h3>
+      <p class="hint" id="map-ask-text"></p>
+      <label id="map-ask-field"><span data-i18n="map.nameLabel"></span>
+        <input id="map-ask-name" autocomplete="off" data-i18n-placeholder="map.namePlaceholder" />
+      </label>
+      <p class="map-ask-error" id="map-ask-error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="map-ask-cancel" data-i18n="map.cancel"></button>
+        <button type="submit" class="btn primary" id="map-ask-ok" data-online></button>
+      </div>
+    </form>
   </dialog>
 
   <!-- 방 설정 패널 / 받는 지시 보기: 내용은 public/room-ui.js가 채운다 (지도 방 카드 ⋯ → 방 설정, 파티 카드 방 칩 → 받는 지시 보기) -->

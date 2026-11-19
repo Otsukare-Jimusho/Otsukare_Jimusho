@@ -3,6 +3,7 @@ import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
 import { initRoomUI, refreshRoomUI, roomChipHTML } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
+import { createMap } from './map.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
@@ -27,7 +28,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], rooms: [], agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -79,11 +80,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         state.jobPresets = m.jobPresets || [];
         state.jobs = m.jobs || [];
         state.defaultCwd = m.defaultCwd;
+        state.rooms = m.rooms || []; // 방 목록(삭제된 방 포함). 서버에 방 기능이 없으면 로비만 있다
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
         state.logs = m.logs;
-        state.rooms = m.rooms || [];
         state.doneTasks = m.doneTasks;
         if (state.selected && !state.agents.has(state.selected)) state.selected = null;
         if (!state.selected && m.agents[0]) state.selected = m.agents[0].id;
@@ -99,7 +100,6 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
           else { delete state.pending[id]; persistDrafts(); }
         }
         break;
-      case 'rooms': state.rooms = m.rooms || []; renderAll(); break;
       case 'agent':
         state.agents.set(m.agent.id, normalizeAgent(m.agent, state.doneTasks));
         if (!state.selected) state.selected = m.agent.id;
@@ -123,6 +123,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         state.jobs = m.jobs;
         if ($('#hire-dialog').open) renderJobPicker();
         break;
+      case 'rooms': state.rooms = m.rooms || []; map.render(); renderParty(); refreshRoomUI(); break; // 파티 카드 방 칩·방 설정 저장 안내도 갱신
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
@@ -154,7 +155,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         if (m.requestId) for (const [id, pending] of Object.entries(state.pending)) {
           if (pending.requestId === m.requestId) delete state.pending[id];
         }
-        persistDrafts(); renderConnection(); toast(tx(m.message)); break;
+        persistDrafts(); renderConnection(); toast(tx(m.message)); map.showError(tx(m.message)); break;
     }
   }
 
@@ -172,6 +173,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
     if ($('#reviews-dialog').open) renderReviews(); // 의뢰 완료를 누르거나 새 결과가 오면 팝업도 바로 갱신
     refreshRoomUI(); // 방 설정·받는 지시 보기·고용 창 방 목록 (public/room-ui.js)
+    map.render(); // 지도가 열려 있으면 동료 상태·소속을 바로 반영 (public/map.js)
   }
 
   function renderStats() {
@@ -754,10 +756,13 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#reviews-body').scrollTop = 0;
   };
   $('#reviews-close').onclick = () => $('#reviews-dialog').close();
-  // 지도: 지금은 팝업만 연다 (지도 내용은 이후 단계에서 #map-body에 그린다)
-  $('#btn-map').onclick = () => $('#map-dialog').showModal();
-  $('#map-close').onclick = () => $('#map-dialog').close();
-  $('#map-dialog').onclick = (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }; // 바깥(배경) 클릭으로 닫기
+  // 지도: 방 카드 격자 (본체는 public/map.js)
+  const map = createMap({
+    send, getAgents: () => state.agents, getRooms: () => state.rooms, isConnected: () => state.connected,
+    portraitImg, heroName: (h) => engine?.heroName(h) || '', statusOf: (a) => STATUS[a.status] || STATUS.offline,
+    openHire: (roomId) => openHire(null, { roomId }),
+  });
+  $('#btn-map').onclick = () => map.open();
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
@@ -805,12 +810,14 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   // 직업과 캐릭터를 따로 고른다.
   //  - 직업: 기본 직업(preset) · 내가 저장한 직업(saved) · 직접 만들기(custom, 이름과 지시를 자유롭게)
   //  - 캐릭터: 활성 팩의 heroes 아무거나. 직접 고르기 전에는 기본 직업에 어울리는 캐릭터(팩 aliases)를 추천한다
-  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false };
-  function openHire(editId = null) {
+  // roomId: 새로 고용할 동료의 방 기본값 (지도 방 카드의 ＋ 고용 → 그 방, 그 밖 → 로비). 방 드롭다운은 public/room-ui.js
+  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby' };
+  function openHire(editId = null, { roomId = 'lobby' } = {}) {
     if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
     const f = $('#hire-form');
     if (editId || hire.editId) { f.reset(); hire.job = { kind: 'preset', id: null }; hire.hero = null; hire.heroTouched = false; } // 고용 ↔ 수정을 오가면 입력을 비운다
     hire.editId = editId;
+    hire.roomId = roomId;
     const a = editId && state.agents.get(editId);
     if (a) {
       f.elements.name.value = a.name;
