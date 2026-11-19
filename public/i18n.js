@@ -387,6 +387,14 @@ const DICT = {
     'prompt.overlay.rulesEnd': '=== 방 규칙 끝 ===',
     'prompt.overlay.releaseHead': '[오츠카레 사무소 · 방 규칙 해제]',
     'prompt.overlay.releaseBody': '이 동료는 이제 방 규칙이 없습니다. 대화에 남아 있는 예전 방 규칙은 모두 무시하세요.',
+    // 직업·추가 지시 변경 블록 (업무 계약 5.3)
+    'prompt.overlay.promptHead': '[오츠카레 사무소 · 직업·추가 지시 변경]',
+    'prompt.overlay.promptBody': '이 동료의 직업·추가 지시가 바뀌었습니다. 지금부터 시스템 프롬프트에 있는 직업·추가 지시 대신 아래 내용을 따르세요. 대화에 남아 있는 예전 지시 변경 블록은 모두 무시하세요.',
+    'prompt.overlay.promptPriority': '이 블록은 시스템 프롬프트의 직업·추가 지시보다 우선합니다. 프로젝트 규칙(CLAUDE.md 등)과의 관계는 바뀌지 않습니다.',
+    'prompt.overlay.promptStart': '=== 직업·추가 지시 시작 ===',
+    'prompt.overlay.promptEnd': '=== 직업·추가 지시 끝 ===',
+    'prompt.overlay.promptRevertHead': '[오츠카레 사무소 · 직업·추가 지시 원래대로]',
+    'prompt.overlay.promptRevertBody': '대화에 남아 있는 직업·추가 지시 변경 블록은 모두 무시하고, 시스템 프롬프트에 있는 직업·추가 지시를 따르세요.',
   },
 
   en: {
@@ -749,6 +757,14 @@ const DICT = {
     'prompt.overlay.rulesEnd': '=== Room rules end ===',
     'prompt.overlay.releaseHead': '[Otsukare Jimusho · Room rules cleared]',
     'prompt.overlay.releaseBody': 'This teammate no longer has room rules. Ignore any earlier room rules still in the conversation.',
+    // Job and extra instructions change blocks (work plan 5.3)
+    'prompt.overlay.promptHead': '[Otsukare Jimusho · Job and extra instructions changed]',
+    'prompt.overlay.promptBody': "This teammate's job and extra instructions have changed. From now on, follow the content below instead of the job and extra instructions in the system prompt. Ignore any earlier instruction change blocks still in the conversation.",
+    'prompt.overlay.promptPriority': 'This block takes priority over the job and extra instructions in the system prompt. Its relationship to project rules (CLAUDE.md, etc.) does not change.',
+    'prompt.overlay.promptStart': '=== Job and extra instructions start ===',
+    'prompt.overlay.promptEnd': '=== Job and extra instructions end ===',
+    'prompt.overlay.promptRevertHead': '[Otsukare Jimusho · Job and extra instructions restored]',
+    'prompt.overlay.promptRevertBody': 'Ignore any job and extra instruction change blocks still in the conversation, and follow the job and extra instructions in the system prompt.',
   },
 };
 
