@@ -159,7 +159,7 @@ function readProfile(msg) {
 function publicAgent(a) {
   // offered·launchPrompt·launchParts·injectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5)
   const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, ...rest } = a;
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), rulesPending: rulesPending(a, effectiveFor(a)) };
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -798,7 +798,7 @@ let folderPicking = false; // 폴더 선택 창이 열려 있는 동안 true
 // ───────────────────────── 방 ─────────────────────────
 const broadcastRooms = () => broadcast({ type: 'rooms', rooms: rooms.list() });
 // 그 방에 실제로 있는 동료 (삭제된 방이면 아직 roomId가 그 방인 동료)
-const roomMembers = (roomId) => [...agents.values()].filter((a) => a.roomId === roomId);
+const roomMembers = (roomId) => [...agents.values()].filter((a) => (a.roomId ?? LOBBY_ID) === roomId); // roomId 없음 = 로비(예전 동료)
 // 화면이 고른 방 → 실제로 둘 방 id. 없거나 지운 방이면 null
 function liveRoomId(roomId) {
   if (roomId == null || roomId === '' || roomId === LOBBY_ID) return LOBBY_ID;
@@ -909,7 +909,7 @@ function handle(ws, msg) {
       if (!a) return err(m('err.agentNotFoundDraft'));
       const roomId = liveRoomId(msg.roomId);
       if (!roomId) return err(m('room.err.notFound'));
-      if (a.roomId === roomId) return;
+      if ((a.roomId ?? LOBBY_ID) === roomId) return;
       const before = a.roomId;
       a.roomId = roomId;
       if (!saveAgents()) { a.roomId = before; return err(m('err.saveFailed')); }
