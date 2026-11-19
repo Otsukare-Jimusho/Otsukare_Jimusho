@@ -1,7 +1,7 @@
 // 오츠카레 사무소 - Claude Code 에이전트를 PTY로 띄우고 hooks 이벤트로 상태를 받아 게임 화면에 중계하는 로컬 서버.
 import http from 'node:http';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync } from 'node:fs';
 import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -16,6 +16,8 @@ import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicReco
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
+import { writeFileAtomic } from './safe-write.js';
+import { isSystemPrompt } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
 import { rulesPending } from './inject-state.js';
@@ -104,8 +106,7 @@ function saveAgents() {
     ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, recordedPrompt }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
-    renameSync(`${DATA_FILE}.tmp`, DATA_FILE);
+    writeFileAtomic(DATA_FILE, JSON.stringify(keep, null, 2));
     return true;
   } catch (e) {
     console.error(t('console.saveFail', { file: 'agents.json' }), e.message);
@@ -115,16 +116,14 @@ function saveAgents() {
 
 function saveTasks() {
   try {
-    writeFileSync(`${TASK_FILE}.tmp`, JSON.stringify(doneTasks, null, 2));
-    renameSync(`${TASK_FILE}.tmp`, TASK_FILE);
+    writeFileAtomic(TASK_FILE, JSON.stringify(doneTasks, null, 2));
     return true;
   } catch (e) { console.error(t('console.saveFail', { file: 'tasks.json' }), e.message); return false; }
 }
 
 function saveJobs() {
   try {
-    writeFileSync(`${JOBS_FILE}.tmp`, JSON.stringify(savedJobs, null, 2));
-    renameSync(`${JOBS_FILE}.tmp`, JOBS_FILE);
+    writeFileAtomic(JOBS_FILE, JSON.stringify(savedJobs, null, 2));
     return true;
   } catch (e) { console.error(t('console.saveFail', { file: 'jobs.json' }), e.message); return false; }
 }
@@ -484,16 +483,20 @@ function onHook(a, ev) {
       break;
     }
     case 'UserPromptSubmit': {
-      if (a.currentTask) finishTask(a, 'replaced');
-      a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
-      a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      // 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다: 지금 과업을 유지하고 새 과업·로그를 만들지 않는다
+      const human = !isSystemPrompt(ev.prompt);
+      if (human) {
+        if (a.currentTask) finishTask(a, 'replaced');
+        a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
+        a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
+      } else if (!a.monster) a.monster = jobMonster(a.job, activePack);
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
+      if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
       break;
     }
     case 'PreToolUse': {

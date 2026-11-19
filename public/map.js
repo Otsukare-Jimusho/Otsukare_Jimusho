@@ -5,6 +5,7 @@
 import { t, getLang } from './i18n.js';
 // 로비 id·방 표시 이름(로비 null → room.lobby)과 방 설정·받는 지시 보기 창은 public/room-ui.js(dev6)와 같이 쓴다
 import { LOBBY_ID, roomName, openRoomSettings, openPromptView } from './room-ui.js';
+import { templatesHtml, attachTemplates } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2)
 
 export { LOBBY_ID, roomName };
 export const NAME_MAX = 20; // grapheme (server/rooms.js와 같은 규칙)
@@ -122,7 +123,7 @@ export function createMap(deps) {
         <button type="button" class="btn small room-hire" data-map-hire="${esc(r.id)}"${online}>${esc(t('map.hireHere'))}</button>
       </section>`;
     }).join('');
-    const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}</p>` : '';
+    const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}${templatesHtml(esc, online)}</p>` : '';
     const html = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button></div>${intro}<div class="map-grid">${cards}</div>`;
     if (body.renderedHTML !== html) { body.innerHTML = html; body.renderedHTML = html; }
     // 열린 메뉴·입력 창의 대상이 사라졌으면 닫고, 아니면 내용을 새로 그린다 (다른 탭의 변경도 rooms 방송이 덮어쓴다)
@@ -282,6 +283,7 @@ export function createMap(deps) {
     if (!e.target.closest('[data-map-undo]') || !ui.undo?.roomId) return;
     if (deps.send({ type: 'restoreRoom', roomId: ui.undo.roomId })) hideToast();
   });
+  attachTemplates({ body, send: deps.send, getRooms: rooms, notify: (text) => showToast(text) }); // 1b 빈 지도 템플릿 (dev2)
   $('#map-close').onclick = close;
   dialog.addEventListener('click', (e) => {
     if (e.target === dialog) close(); // 바깥(배경) 클릭으로 닫기

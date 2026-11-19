@@ -670,8 +670,12 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   background-attachment: local; }
 /* 위쪽 가운데는 지도 그림이 없는 빈 양피지라 버튼이 장식(나침반·유적)을 가리지 않는다 */
 .map-tools { display: flex; justify-content: center; margin-bottom: 6px; }
-.map-intro { margin: 0 0 12px; padding: 8px 14px; border-radius: 4px; background: color-mix(in srgb, var(--sign-wood) 88%, transparent); border: 2px solid var(--sign-edge);
+/* 안내 표지판은 내용 폭만큼만 (전체 폭이면 오른쪽 위 나침반 그림을 덮는다) */
+.map-intro { width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 8px 14px; border-radius: 4px; background: color-mix(in srgb, var(--sign-wood) 88%, transparent); border: 2px solid var(--sign-edge);
   color: var(--sign-text); font-size: 14px; box-shadow: 0 3px 8px #0005; }
+/* 빈 지도 템플릿 버튼 (public/map-templates.js) — 로비만 있을 때 안내문 표지판(.map-intro) 안에 들어간다 */
+.map-templates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.map-templates-label { color: var(--sign-muted); font-size: 13px; }
 /* 행 간격은 위 카드 아래와 다음 카드의 매다는 끈이 겹치지 않을 만큼 */
 .map-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px 20px; align-items: start; padding-top: 16px; }
 @media (max-width: 900px) { .map-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .map-body { padding: 16px clamp(14px, 5%, 40px) 24px; } }
@@ -737,6 +741,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-count-row small.over { color: var(--bad); font-weight: 700; }
 .room-err { color: var(--bad); font-size: 12px; margin: 0 0 6px; min-height: 0; }
 .room-err:empty { display: none; }
+.room-warn { color: var(--warn); font-size: 12px; margin: 0 0 6px; }
+.room-warn:empty { display: none; }
+.room-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--warn); border-radius: 4px; color: var(--warn); font-size: 12px; }
+.room-conflict[hidden] { display: none; }
 .room-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; }
 .room-examples .btn.small { white-space: normal; text-align: left; }
 .room-notes { margin: 0 0 8px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }

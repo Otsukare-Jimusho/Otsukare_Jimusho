@@ -4,7 +4,7 @@ import { setLang, getLang } from '../public/i18n.js';
 import { validateName, validateRules } from '../server/rooms.js';
 import {
   liveRooms, roomName, roomOfAgent, checkName, checkRules, normalizeRules, applySummary, summaryText,
-  chipModel, promptViewModel, savedPromptOf, RULES_MAX,
+  chipModel, promptViewModel, savedPromptOf, blankAt, RULES_MAX,
 } from '../public/room-ui.js';
 
 const ROOMS = [
@@ -94,4 +94,11 @@ test('저장된 직업·추가 지시: 사용자 직업, 빈 지시는 prompt.cu
     assert.equal(savedPromptOf({ job: { name: '번역가', prompt: '번역합니다.' }, role: '' }), '번역합니다.');
     assert.equal(savedPromptOf({ job: { name: '번역가', prompt: '' }, role: '짧게' }).split('\n').length, 2);
   });
+});
+
+test('빈칸 찾기: 예시 칩의 ___가 남았는지', () => {
+  assert.equal(blankAt('보고는 결론 먼저'), -1);
+  assert.equal(blankAt('___ 는 하지 말아 주세요.'), 0);
+  assert.equal(blankAt('a\n배포는 ___ 전에'), 6);
+  assert.equal(blankAt(null), -1);
 });

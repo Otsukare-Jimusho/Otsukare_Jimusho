@@ -102,7 +102,7 @@ export function promptViewModel(agent, rooms, savedPrompt = savedPromptOf(agent)
 // ───────── 화면 ─────────
 let ctx = null; // { state, send, toast, hire }
 const $ = (s) => document.querySelector(s);
-const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0 };
+const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false };
 const view = { agentId: null };
 
 export function initRoomUI(c) {
@@ -180,7 +180,7 @@ export function openRoomSettings(roomId) {
   if (!ctx) return;
   const room = (ctx.state.rooms || []).find((r) => r.id === roomId) || (roomId === LOBBY_ID ? LOBBY : null);
   if (!room || room.deletedAt) { ctx.toast(t(room ? 'room.err.deleted' : 'room.err.notFound')); return; }
-  Object.assign(settings, { roomId, dirty: false, pending: null, notice: '' });
+  Object.assign(settings, { roomId, dirty: false, pending: null, notice: '', blankAck: null, conflict: false });
   const dlg = $('#room-dialog');
   dlg.renderedFor = null; // 입력란을 새로 만든다
   renderSettings();
@@ -205,10 +205,13 @@ function renderSettings() {
   const key = `${room.id}|${document.documentElement.lang}`;
   const shown = JSON.stringify([room.name ?? null, room.rules ?? null]);
   if (dlg.renderedFor !== key || (!settings.dirty && dlg.renderedShown !== shown)) {
+    if (dlg.renderedFor === key && !settings.pending) settings.notice = t('room.changedReloaded'); // 입력 중이 아니었으면 새 내용으로 바로 바꾸고 알린다
     const keep = settings.dirty && !!$("#room-name"); // 입력 중에 언어를 바꾸면 쓰던 글을 그대로 옮긴다
     dlg.innerHTML = settingsHTML(room, lobby, keep ? $('#room-name').value : room.name ?? '', keep ? $('#room-rules')?.value ?? '' : room.rules ?? '');
     dlg.renderedFor = key; dlg.renderedShown = shown;
   }
+  // 입력 중에 다른 곳(다른 탭·다른 사람)에서 이 방 이름·규칙이 바뀌었다 → 쓰던 글은 그대로 두고 안내와 [새 내용 불러오기]
+  settings.conflict = settings.dirty && !settings.pending && dlg.renderedShown !== shown;
   updateSettingsStatus(room);
 }
 
@@ -227,11 +230,15 @@ function settingsHTML(room, lobby, nameVal, rulesVal) {
     <textarea id="room-rules" name="rules" rows="7" placeholder="${esc(t('room.rulesPlaceholder'))}">${esc(rulesVal)}</textarea>
     <div class="room-count-row"><small id="room-count"></small></div>
     <p class="room-err" id="room-rules-err" role="alert"></p>
+    <p class="room-warn" id="room-blank-warn" role="alert"></p>
     <div class="room-examples" aria-label="${esc(t('room.examples'))}"><small>${esc(t('room.examples'))}</small> ${chips}</div>
     <ul class="room-notes">
       <li>${esc(t('room.noteRequest'))}</li>
       <li>${esc(t('room.noteScope'))}</li>
+      <li>${esc(t('room.noteHabit'))}</li>
     </ul>`}
+    <div class="room-conflict" id="room-conflict" role="alert" hidden><span id="room-conflict-text"></span>
+      <button type="button" class="btn small" data-room-reload>${esc(t('room.reloadLatest'))}</button></div>
     <p class="room-notice" id="room-notice" role="status" aria-live="polite"></p>
     <div class="modal-actions">
       ${lobby ? '' : `<button type="button" class="btn small" id="room-revert" data-room-revert>${esc(t('room.revert'))}</button>`}
@@ -258,7 +265,14 @@ function updateSettingsStatus(room) {
     revert.title = t('room.revertTip');
   }
   const save = $('#room-save');
-  if (save) save.disabled = !ctx.state.connected || !!settings.pending;
+  if (save) {
+    save.disabled = !ctx.state.connected || !!settings.pending;
+    save.textContent = t(settings.blankAck != null ? 'room.saveAnyway' : 'room.save');
+  }
+  const warn = $('#room-blank-warn');
+  if (warn) warn.textContent = settings.blankAck != null ? t('room.blankWarn') : '';
+  $('#room-conflict').hidden = !settings.conflict;
+  if (settings.conflict) $('#room-conflict-text').textContent = room.rulesRev ? t('room.changedElsewhereRev', { rev: room.rulesRev }) : t('room.changedElsewhere');
   $('#room-notice').textContent = settings.notice;
 }
 
@@ -266,6 +280,7 @@ function onSettingsInput(e) {
   if (e.target.id === 'room-rules' || e.target.id === 'room-name') {
     settings.dirty = true;
     settings.notice = '';
+    if (e.target.id === 'room-rules') settings.blankAck = null; // 고쳐 쓰면 빈칸 경고를 다시 판단한다
     $(`#room-${e.target.id === 'room-name' ? 'name' : 'rules'}-err`).textContent = '';
     updateSettingsStatus(currentRoom());
   }
@@ -277,6 +292,16 @@ function onSettingsClick(e) {
   const ex = e.target.closest('[data-room-example]');
   if (ex) { insertExample(t(`room.ex.${ex.dataset.roomExample}`)); return; }
   if (e.target.closest('[data-room-revert]')) revertRules();
+  if (e.target.closest('[data-room-reload]')) reloadLatest();
+}
+
+// 빈칸 위치 (없으면 -1)
+export const blankAt = (text) => String(text ?? '').indexOf(BLANK);
+function selectBlank(ta) {
+  const at = blankAt(ta.value);
+  if (at < 0) return;
+  ta.focus();
+  ta.setSelectionRange(at, at + BLANK.length);
 }
 
 // 예시 칩: 규칙 끝에 한 줄로 붙인다. 빈칸(___)이 있으면 그 부분을 골라 바로 고쳐 쓰게 한다
@@ -291,6 +316,13 @@ function insertExample(text) {
   if (at >= 0) ta.setSelectionRange(start + at, start + at + BLANK.length);
   else ta.setSelectionRange(ta.value.length, ta.value.length);
   onSettingsInput({ target: ta });
+}
+
+// [새 내용 불러오기]: 쓰던 글을 버리고 지금 서버 값으로 다시 채운다
+function reloadLatest() {
+  Object.assign(settings, { dirty: false, blankAck: null, conflict: false, notice: t('room.reloaded') });
+  $('#room-dialog').renderedFor = null;
+  renderSettings();
 }
 
 function saveSettings() {
@@ -311,7 +343,16 @@ function saveSettings() {
     const rules = normalizeRules($('#room-rules').value);
     const err = checkRules(rules);
     if (err) { $('#room-rules-err').textContent = t(err, { max: RULES_MAX }); $('#room-rules').focus(); return; }
-    if (rules !== (room.rules ?? '')) msg.rules = rules;
+    if (rules !== (room.rules ?? '')) {
+      // 예시 칩의 빈칸(___)이 남아 있으면 한 번 경고한다. 같은 글로 다시 누르면(그대로 저장) 저장한다
+      if (blankAt(rules) >= 0 && settings.blankAck !== rules) {
+        settings.blankAck = rules;
+        updateSettingsStatus(room);
+        selectBlank($('#room-rules'));
+        return;
+      }
+      msg.rules = rules;
+    }
   }
   if (!('name' in msg) && !('rules' in msg)) { settings.notice = t('room.noChange'); updateSettingsStatus(room); return; }
   sendPending({ type: 'updateRoom', roomId: room.id, ...msg }, { kind: 'save', rev: room.rulesRev ?? 0, name: msg.name, rulesChanged: 'rules' in msg });
@@ -358,6 +399,7 @@ function checkPendingSave() {
   clearTimeout(settings.timer);
   settings.pending = null;
   settings.dirty = false;
+  settings.blankAck = null;
   $('#room-dialog').renderedFor = null; // 저장된 값으로 입력란을 다시 채운다 (되돌리기면 직전 본문)
   settings.notice = p.rulesChanged
     ? summaryText(p.kind, room.id, ctx.state.agents.values(), room.rulesRev)
