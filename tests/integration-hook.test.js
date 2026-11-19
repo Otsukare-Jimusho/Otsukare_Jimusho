@@ -7,7 +7,7 @@ import { startServer, INJECT_EVENTS, sleep, removeDir, stripNoise } from './help
 
 // 연결 단계별 스위치 — 해당 머지가 feat/map에 들어오면 true로 바꾼다
 const ROOMS_WS = true;      // dev2: 방 WS 메시지·saveAgents 세 필드·publicAgent.rulesPending (9ae2cd7)
-const INJECT_WIRED = false; // dev4: /hook 주입 응답·/hook-ack·출근 시 injected 복원
+const INJECT_WIRED = true;  // dev4: /hook 주입 응답·/hook-ack·출근 시 injected 복원 (4fd0e36)
 const LOBBY_FILL = true;    // dev2: publicAgent가 roomId ?? 'lobby'로 채움 (2553e14)
 const injectSkip = ROOMS_WS && INJECT_WIRED ? false : 'dev4 /hook 주입 연결 머지 후 활성화';
 const legacySkip = LOBBY_FILL ? false : "dev2 publicAgent roomId ?? 'lobby' 머지 후 활성화";
