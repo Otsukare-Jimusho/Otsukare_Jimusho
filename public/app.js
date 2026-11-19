@@ -184,19 +184,121 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#btn-reviews').disabled = !reviews.length;
   }
 
+  // ───────── 파티: 카드 X(바로 해고) · 일괄 해고/퇴근 ─────────
+  // 일괄 처리 모드: null(평소) | 'fire' | 'dismiss'. 체크한 동료 id는 party.picked
+  const party = { mode: null, picked: new Set() };
+  // 퇴근은 출근한(오프라인이 아닌) 동료만 대상
+  const partyEligible = (a) => party.mode !== 'dismiss' || a.status !== 'offline';
+  function setPartyMode(mode) {
+    party.mode = mode && party.mode !== mode ? mode : null;
+    party.picked.clear();
+    renderParty(); renderConnection();
+  }
+
+  function renderPartyTools() {
+    const T = (key, params) => esc(t(key, params));
+    const tools = $('#party-tools');
+    if (!party.mode) {
+      tools.innerHTML = state.agents.size
+        ? `<button class="btn small" data-party="mode" data-mode="dismiss" data-online>${T('party.dismissMode')}</button><button class="btn small danger" data-party="mode" data-mode="fire" data-online>${T('party.fireMode')}</button>`
+        : '';
+      return;
+    }
+    const fire = party.mode === 'fire';
+    const n = party.picked.size;
+    const anyEligible = [...state.agents.values()].some(partyEligible);
+    const kind = fire ? 'danger' : 'warn';
+    tools.innerHTML = `<span class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</span>`
+      + `<button class="btn small ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
+      + `<button class="btn small ${kind}" data-party="all" data-online${anyEligible ? '' : ' data-unavailable'}>${T(fire ? 'party.fireAll' : 'party.dismissAll')}</button>`
+      + `<button class="btn small" data-party="cancel">${T('party.cancel')}</button>`;
+  }
+
+  // 한 명 해고 (worktree 동료는 폴더와 브랜치도 지울지 묻는다. 병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
+  function fireOne(a) {
+    if (!confirm(t('ctl.fireConfirm', { name: a.name }))) return false;
+    const cleanup = !!a.worktree && confirm(t('ctl.fireCleanupConfirm', { branch: a.worktree.branch, path: a.worktree.path }));
+    send({ type: 'fire', id: a.id, cleanup });
+    return true;
+  }
+
+  // 고른 동료들을 한꺼번에 해고하거나 퇴근시킨다
+  function runPartyAction(ids) {
+    const list = ids.map((id) => state.agents.get(id)).filter((a) => a && partyEligible(a));
+    if (!list.length) return;
+    const names = list.map((a) => a.name).join(', ');
+    if (party.mode === 'fire') {
+      if (list.length === 1) {
+        if (!fireOne(list[0])) return;
+      } else {
+        if (!confirm(t('party.fireManyConfirm', { count: list.length, names }))) return;
+        const wts = list.filter((a) => a.worktree);
+        const cleanup = wts.length > 0 && confirm(t('party.fireManyCleanupConfirm', { count: wts.length, names: wts.map((a) => `${a.name} (${a.worktree.branch})`).join('\n') }));
+        for (const a of list) send({ type: 'fire', id: a.id, cleanup: cleanup && !!a.worktree });
+      }
+    } else {
+      if (!confirm(t('party.dismissManyConfirm', { count: list.length, names }))) return;
+      for (const a of list) send({ type: 'dismiss', id: a.id });
+    }
+    party.mode = null; party.picked.clear();
+    renderParty(); renderConnection();
+  }
+
+  // 파티 패널 클릭 처리. 처리했으면 true
+  function handlePartyClick(e) {
+    const x = e.target.closest('[data-fire-x]');
+    if (x) { const a = state.agents.get(x.dataset.fireX); if (a) fireOne(a); return true; }
+    const tool = e.target.closest('[data-party]');
+    if (tool) {
+      const act = tool.dataset.party;
+      if (act === 'mode') setPartyMode(tool.dataset.mode);
+      else if (act === 'cancel') setPartyMode(null);
+      else if (act === 'selected') runPartyAction([...party.picked]);
+      else if (act === 'all') runPartyAction([...state.agents.keys()]);
+      return true;
+    }
+    if (!party.mode) return false;
+    // 고르는 중에는 카드(또는 체크박스)를 누르면 체크를 바꾼다
+    const card = e.target.closest('.card[data-id]');
+    if (!card) return false;
+    const a = state.agents.get(card.dataset.id);
+    if (a && partyEligible(a)) {
+      if (party.picked.has(a.id)) party.picked.delete(a.id); else party.picked.add(a.id);
+      renderParty(); renderConnection();
+    }
+    return true;
+  }
+
   function renderParty() {
     const list = [...state.agents.values()];
     $('#party-count').textContent = `(${list.length})`;
-    $('#party').innerHTML = list.map((a) => {
+    if (party.mode && !list.length) party.mode = null;
+    for (const id of [...party.picked]) {
+      const a = state.agents.get(id);
+      if (!a || !partyEligible(a)) party.picked.delete(id);
+    }
+    renderPartyTools();
+    const box = $('#party');
+    box.classList.toggle('picking', !!party.mode);
+    box.innerHTML = list.map((a) => {
       const st = STATUS[a.status];
-      return `<button type="button" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="card ${a.id === state.selected ? 'selected' : ''} ${a.status === 'offline' ? 'off' : ''}" data-id="${a.id}">
+      const eligible = partyEligible(a), picked = party.picked.has(a.id);
+      const pickLabel = esc(t('party.pick', { name: a.name }));
+      const fireLabel = esc(t('party.fireX', { name: a.name }));
+      // 카드 안에 버튼(X)을 넣으려고 카드는 div[role=button]으로 그린다 (button 안에 button은 둘 수 없다)
+      const corner = party.mode
+        ? `<span class="card-pick"><input type="checkbox" tabindex="-1" ${picked ? 'checked' : ''} ${eligible ? '' : 'disabled'} aria-label="${pickLabel}"></span>`
+        : `<button type="button" class="card-x" data-fire-x="${a.id}" data-online title="${fireLabel}" aria-label="${fireLabel}">✕</button>`;
+      const cls = ['card', a.id === state.selected && 'selected', a.status === 'offline' && 'off', picked && 'picked', party.mode && !eligible && 'ineligible'].filter(Boolean).join(' ');
+      return `<div role="button" tabindex="0" aria-pressed="${party.mode ? picked : a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}">
+        ${corner}
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
         <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
-      </button>`;
-    }).join('') + `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`;
+      </div>`;
+    }).join('') + (party.mode ? '' : `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`);
   }
 
   // ───────── 장면 배치 ─────────
@@ -566,6 +668,8 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
+    // 파티 패널의 ✕(바로 해고)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
+    if (handlePartyClick(e)) return;
     const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
     if (card) {
       // 첫 클릭의 select()가 카드를 다시 그려 노드가 바뀌므로 dblclick 대신 같은 동료를 연달아 눌렀는지로 판정한다
@@ -594,13 +698,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       case 'terminal': return openTerminal(id);
       case 'edit': return openHire(id);
       case 'merge': return openMerge(id);
-      case 'fire': {
-        if (!confirm(t('ctl.fireConfirm', { name: a.name }))) return;
-        // worktree 동료는 폴더와 브랜치도 지울지 묻는다 (병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
-        const cleanup = !!a.worktree && confirm(t('ctl.fireCleanupConfirm', { branch: a.worktree.branch, path: a.worktree.path }));
-        send({ type: 'fire', id, cleanup });
-        return;
-      }
+      case 'fire': fireOne(a); return;
       case 'cancelQueued': return send({ type: 'cancelQueued', id, queueId: btn.dataset.qid });
       default: return send({ type: btn.dataset.act, id });
     }
@@ -613,8 +711,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     }
   });
   document.addEventListener('keydown', (e) => {
-    const hero = e.target.closest('.hero[data-id]');
-    if (hero && ['Enter', ' '].includes(e.key)) { e.preventDefault(); select(hero.dataset.id); return; }
+    if (e.key === 'Escape' && party.mode && !document.querySelector('dialog[open]')) { setPartyMode(null); return; }
+    const hero = e.target.closest('.hero[data-id], .card[data-id]');
+    if (hero && e.target === hero && ['Enter', ' '].includes(e.key)) { e.preventDefault(); hero.click(); return; }
     if (e.target.id === 'order-text' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitOrder(); }
   });
 
