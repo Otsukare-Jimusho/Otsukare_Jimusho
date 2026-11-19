@@ -9,7 +9,7 @@ const injOf = (e, lang = 'ko') => injectedFromOffer(overlayContext({ event: 'Ses
 test('rulesBlock: 기획서 2.4 문구 그대로 (ko)', () => {
   assert.equal(rulesBlock({ name: '결제 모듈', rev: 3, rules: '<사용자가 적은 규칙>', lang: 'ko' }), [
     '[오츠카레 사무소 · 방 규칙 · 결제 모듈 · v3]',
-    '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙(v2 이하)은 모두 무시하세요.',
+    '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
     '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 그쪽을 따르세요.',
     '실제로 부딪친 경우에만, 무엇을 따랐는지 결과 보고에 한 줄 적어 주세요.',
     '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
@@ -18,8 +18,8 @@ test('rulesBlock: 기획서 2.4 문구 그대로 (ko)', () => {
     '<사용자가 적은 규칙>',
     '=== 방 규칙 끝 ===',
   ].join('\n'));
-  // v1에는 "v0 이하"라는 이상한 문구를 쓰지 않는다
-  assert.match(rulesBlock({ name: 'A', rev: 1, rules: 'x', lang: 'ko' }), /예전 방 규칙은 모두 무시하세요/);
+  // rev와 관계없이 같은 문구 (버전 범위 표기 없음 · PM 결정)
+  for (const rev of [1, 2, 9]) assert.doesNotMatch(rulesBlock({ name: 'A', rev, rules: 'x', lang: 'ko' }).split('\n')[1], /v\d/);
 });
 
 test('releaseBlock: 기획서 2.4 문구 그대로 (ko)', () => {
@@ -35,7 +35,8 @@ test('언어: en 블록은 같은 구조(줄 수·머리말·구분선)이고 �
   const en = rulesBlock({ name: 'Payment', rev: 3, rules: 'a\nb', lang: 'en' }).split('\n');
   assert.equal(en.length, ko.length);
   assert.equal(en[0], '[Otsukare Jimusho · Room rules · Payment · v3]');
-  assert.match(en[1], /v2 or older/);
+  assert.match(en[1], /whatever their room or version/);
+  assert.doesNotMatch(en[1], /v\d/);
   assert.equal(en.at(-1), '=== Room rules end ===');
   assert.ok(en.includes('=== Room rules start ==='));
   assert.equal(releaseBlock({ lang: 'en' }).split('\n')[0], '[Otsukare Jimusho · Room rules cleared]');
