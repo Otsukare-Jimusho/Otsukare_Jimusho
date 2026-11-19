@@ -1,6 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
+import { initRoomUI, refreshRoomUI, roomChipHTML } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
 
@@ -122,7 +123,7 @@ import { createMap } from './map.js';
         state.jobs = m.jobs;
         if ($('#hire-dialog').open) renderJobPicker();
         break;
-      case 'rooms': state.rooms = m.rooms || []; map.render(); break;
+      case 'rooms': state.rooms = m.rooms || []; map.render(); renderParty(); refreshRoomUI(); break; // 파티 카드 방 칩·방 설정 저장 안내도 갱신
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
@@ -171,6 +172,7 @@ import { createMap } from './map.js';
     applyView();
     if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
     if ($('#reviews-dialog').open) renderReviews(); // 의뢰 완료를 누르거나 새 결과가 오면 팝업도 바로 갱신
+    refreshRoomUI(); // 방 설정·받는 지시 보기·고용 창 방 목록 (public/room-ui.js)
     map.render(); // 지도가 열려 있으면 동료 상태·소속을 바로 반영 (public/map.js)
   }
 
@@ -301,6 +303,7 @@ import { createMap } from './map.js';
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
+        ${roomChipHTML(a)}
       </div>`;
     }).join('') + (party.mode ? '' : `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`);
   }
@@ -907,6 +910,8 @@ import { createMap } from './map.js';
     e.target.reset();
     hire.heroTouched = false;
   });
+
+  initRoomUI({ state, send, toast, hire }); // 방 드롭다운을 고용 창에 넣는다
 
   // 작업 폴더 찾아보기: 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄우고 고른 경로를 돌려준다 (server/pick-folder.js)
   const folderPick = { reqId: null };

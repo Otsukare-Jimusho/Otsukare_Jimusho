@@ -190,6 +190,10 @@
     </form>
   </dialog>
 
+  <!-- 방 설정 패널 / 받는 지시 보기: 내용은 public/room-ui.js가 채운다 (지도 방 카드 ⋯ → 방 설정, 파티 카드 방 칩 → 받는 지시 보기) -->
+  <dialog id="room-dialog" class="modal room-modal"></dialog>
+  <dialog id="prompt-dialog" class="modal term-modal prompt-modal"></dialog>
+
   <!-- worktree 병합 모달: 동료 브랜치(jimusho/*)를 고른 브랜치에 합친다. 내용은 서버가 보낸 정보로 app.js가 채운다 -->
   <dialog id="merge-dialog" class="modal merge-modal">
     <h3 id="merge-heading" data-i18n="merge.title"></h3>
