@@ -371,8 +371,8 @@ const DICT = {
     // 방 규칙 주입 블록 (모델이 읽는 문구 · server/instructions-overlay.js). 기획서 v4 2.4
     'prompt.overlay.rulesHead': '[오츠카레 사무소 · 방 규칙 · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
-    'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
-    'prompt.overlay.rulesConflict': '실제로 부딪친 경우에만, 무엇을 따랐는지 결과 보고에 한 줄 적어 주세요.',
+    'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 오츠카레 사무소가 이 동료에게 준 직업·추가 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
+    'prompt.overlay.rulesConflict': '실제로 부딪친 경우에만, 무엇을 따랐는지 그 과업의 최종 결과 보고에 한 번만 적어 주세요.',
     'prompt.overlay.rulesSubagent': '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
     'prompt.overlay.noAck': '이 안내를 받았다고 따로 말할 필요는 없습니다.',
     'prompt.overlay.rulesStart': '=== 방 규칙 시작 ===',
@@ -725,8 +725,8 @@ const DICT = {
     // Room-rules injection blocks (read by the model · server/instructions-overlay.js). Plan v4 2.4
     'prompt.overlay.rulesHead': '[Otsukare Jimusho · Room rules · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules blocks still in the conversation, whatever their room or version.',
-    'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with this teammate's own instructions in the system prompt, follow those instead without asking the user.",
-    'prompt.overlay.rulesConflict': 'Only if they actually conflict, add one line to your report saying which you followed.',
+    'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with the job and extra instructions Otsukare Jimusho gave this teammate, follow those instead without asking the user.",
+    'prompt.overlay.rulesConflict': 'Only if they actually conflict, note which you followed once, in the final report for that task.',
     'prompt.overlay.rulesSubagent': 'When you delegate to a subagent, pass these rules along.',
     'prompt.overlay.noAck': 'No need to acknowledge this notice.',
     'prompt.overlay.rulesStart': '=== Room rules start ===',
