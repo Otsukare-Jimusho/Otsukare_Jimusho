@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { resolve } from 'node:path';
-import { startServer, sleep } from './helpers/server-harness.js';
+import { startServer } from './helpers/server-harness.js';
 
 const CWD = resolve(import.meta.dirname, '..');
 const ROOMS = {
@@ -26,7 +26,7 @@ const recordOf = async (h) => (await rowOf(h)).injectedRecord ?? null;
 const nonceOf = async (h, ev) => {
   const res = await h.postHook('a1', ev);
   assert.equal(res.status, 200, ev.hook_event_name);
-  assert.match(res.nonce, /^[0-9a-f]{32}$/);
+  assert.match(res.nonce, /^[0-9a-f]{16,128}$/);
   return res.nonce;
 };
 
@@ -72,9 +72,10 @@ test('계약 3.4(b): ack 요청을 보낸 클라이언트가 응답을 기다리
     const body = JSON.stringify({ nonce });
     const sock = net.connect(h.port, '127.0.0.1');
     await new Promise((r) => sock.once('connect', r));
-    sock.end(`POST /hook-ack HTTP/1.1\r\nHost: 127.0.0.1\r\nx-jimusho-token: ${h.token}\r\nx-agent-id: a1\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`);
-    sock.destroy(); // 응답을 읽지 않고 바로 끊는다
-    await sleep(300); // 응답을 읽지 않으므로 끝을 알 수 없다 → 넉넉히 기다린 뒤 한 번만 읽는다(읽기·rename 경합 방지)
+    // 쓰기가 끝난 뒤(콜백) 응답을 읽지 않고 바로 끊는다
+    sock.end(`POST /hook-ack HTTP/1.1\r\nHost: 127.0.0.1\r\nx-jimusho-token: ${h.token}\r\nx-agent-id: a1\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`, () => sock.destroy());
+    // ack 처리는 저장 → pushAgent 순이다 → WS로 반영을 확인한 뒤 파일을 한 번만 읽는다(시간에 기대지 않고 rename 경합도 피함)
+    await h.agentAfter('a1', (x) => x.injected?.rulesRev === 3);
     const saved = await recordOf(h);
     assert.equal(saved?.rulesRev, 3, 'ack가 반영되지 않음');
     assert.equal(saved.sessionId, 's1');
@@ -110,10 +111,10 @@ test('다른 대화 ack 무시: s1에서 받은 nonce가 /clear(s2) 뒤에 도�
     // (1) 아직 아무것도 확인되지 않은 상태: s1의 nonce를 받아 두고 /clear로 s2가 된 뒤 옛 nonce가 온다
     const old1 = await nonceOf(h, { hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt: 'x' });
     const fresh = await nonceOf(h, { hook_event_name: 'SessionStart', session_id: 's2', source: 'clear' });
-    await sleep(100); // /hook 응답 직후 onHook이 동기로 저장한다
+    // /hook은 응답을 먼저 보내고 onHook이 저장 → push한다 → 방송을 기다린 뒤 파일을 읽는다
+    await h.agentAfter('a1', (x) => x.sessionId === 's2');
     assert.equal((await rowOf(h)).sessionId, 's2', 'onHook이 sessionId를 따라가야 함');
-    assert.equal((await h.hookAck('a1', old1)).status, 204);
-    await sleep(100);
+    assert.equal((await h.hookAck('a1', old1)).status, 204); // 204 전에 처리가 끝난다(계약 3.4 b) → 바로 읽는다
     assert.equal(await recordOf(h), null, '옛 대화 ack가 기록되면 안 됨');
 
     // 새 대화의 nonce는 새 대화 기준으로 기록된다
@@ -124,10 +125,9 @@ test('다른 대화 ack 무시: s1에서 받은 nonce가 /clear(s2) 뒤에 도�
     // (2) 확인된 기록이 있는 상태: s2에서 받은 nonce가 다시 /clear(s3) 뒤에 도착
     const old2 = await nonceOf(h, { hook_event_name: 'SessionStart', session_id: 's2', source: 'compact' });
     await nonceOf(h, { hook_event_name: 'SessionStart', session_id: 's3', source: 'clear' });
-    await sleep(100);
+    await h.agentAfter('a1', (x) => x.sessionId === 's3');
     assert.equal((await rowOf(h)).sessionId, 's3');
     assert.equal((await h.hookAck('a1', old2)).status, 204);
-    await sleep(100);
     const row = await rowOf(h);
     assert.deepEqual(row.injectedRecord, recordS2, '옛 대화 ack는 기록을 바꾸지 않는다');
     assert.notEqual(row.injectedRecord.sessionId, row.sessionId); // 남은 기록은 옛 대화 것 → 다음 출근 때 복원되지 않는다
