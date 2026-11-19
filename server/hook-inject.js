@@ -1,16 +1,21 @@
-// 방 규칙 hook 주입: /hook 응답 계산과 /hook-ack 처리 (기획서 v4 2.1~2.3, 업무 계약 3.4)
+// 방 규칙·직업 지시 변경 hook 주입: /hook 응답 계산과 /hook-ack 처리 (기획서 v4 2.1~2.3, 업무 계약 3.4·5장)
 //  - reply(): 메모리 값만 읽어 응답을 계산한다. 디스크·네트워크를 건드리지 않으므로 onHook보다 먼저 부른다.
-//  - ack():   emit.js가 stdout을 쓴 뒤 보낸 nonce로만 injected / injectedRecord를 갱신한다(한 번 더 넣기 원칙).
-//  - restore(): 출근할 때 같은 대화면 injectedRecord에서 injected를 되살린다.
+//  - ack():   emit.js가 stdout을 쓴 뒤 보낸 nonce로만 갱신한다(한 번 더 넣기 원칙).
+//             offer.room → injected / injectedRecord, offer.prompt → promptInjected / promptInjectedRecord (없는 쪽은 그대로)
+//  - restore(): 출근할 때 같은 대화면 두 record에서 injected·promptInjected를 되살린다.
 import { overlayContext, OVERLAY_EVENTS } from './instructions-overlay.js';
-import { createOffers, injectedFromOffer, recordOf, restoreInjected } from './inject-state.js';
+import {
+  createOffers, injectedFromOffer, recordOf, restoreInjected,
+  promptInjectedFromOffer, promptRecordOf, restorePromptInjected,
+} from './inject-state.js';
 
 export const INJECT_EVENTS = new Set(OVERLAY_EVENTS);
 const NONCE_RE = /^[0-9a-f]{16,128}$/;
 
 // effectiveFor(agent) → rooms.js effectiveOf() 결과(null | { roomId, rulesRev, name, rules })
+// promptTargetFor(agent) → recorded-prompt.js promptTargetOf() 결과(null | { parts, text }) — stale일 때만 값이 있다
 // lang() → 주입 블록 언어(서버 언어),  onError(e) → 응답 계산 중 예외 기록(응답은 204로 빠진다)
-export function createInjector({ effectiveFor = () => null, lang = () => undefined, onError = () => {}, ttlMs = 60_000, now = Date.now } = {}) {
+export function createInjector({ effectiveFor = () => null, promptTargetFor = () => null, lang = () => undefined, onError = () => {}, ttlMs = 60_000, now = Date.now } = {}) {
   const perAgent = new Map(); // agentId → { offers, sessions: Map<nonce, { sid, at }> }
   const slot = (a) => {
     let s = perAgent.get(a.id);
@@ -35,8 +40,11 @@ export function createInjector({ effectiveFor = () => null, lang = () => undefin
     // SessionStart에서 대화가 바뀌면(/clear·/resume 등) injected를 그 대화 기준으로 다시 맞춘다
     // (그 대화의 injectedRecord가 있으면 복원, 없으면 null)
     const sid = typeof ev.session_id === 'string' && ev.session_id ? ev.session_id : a.sessionId;
-    if (event === 'SessionStart' && sid !== a.sessionId) a.injected = restoreInjected(a.injectedRecord, sid);
-    const r = overlayContext({ event, effective: effectiveFor(a), injected: a.injected ?? null, lang: lang() });
+    if (event === 'SessionStart' && sid !== a.sessionId) restoreFor(a, sid);
+    const r = overlayContext({
+      event, effective: effectiveFor(a), injected: a.injected ?? null,
+      promptTarget: promptTargetFor(a) ?? null, promptInjected: a.promptInjected ?? null, lang: lang(),
+    });
     if (!r || typeof r.text !== 'string' || !r.text) return { status: 204 };
     const body = JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: r.text } });
     if (!r.offer) return { status: 200, body, nonce: null }; // SubagentStart: 상태를 바꾸지 않는다
@@ -57,15 +65,25 @@ export function createInjector({ effectiveFor = () => null, lang = () => undefin
     const sid = s.sessions.get(nonce)?.sid;
     s.sessions.delete(nonce);
     if (!offer || sid !== a.sessionId) return false;
-    a.injected = injectedFromOffer(offer);
-    a.injectedRecord = recordOf(a.injected, a.sessionId);
-    return true;
+    if (offer.room) {
+      a.injected = injectedFromOffer(offer.room);
+      a.injectedRecord = recordOf(a.injected, a.sessionId);
+    }
+    if (offer.prompt) {
+      a.promptInjected = promptInjectedFromOffer(offer.prompt);
+      a.promptInjectedRecord = promptRecordOf(a.promptInjected, a.sessionId);
+    }
+    return !!(offer.room || offer.prompt);
+  }
+
+  // 대화 sid 기준으로 두 주입 상태를 record에서 다시 맞춘다(같은 대화면 복원, 다르면 null)
+  function restoreFor(a, sid) {
+    a.injected = restoreInjected(a.injectedRecord, sid);
+    a.promptInjected = restorePromptInjected(a.promptInjectedRecord, sid);
   }
 
   // 출근할 때(summon에서 sessionId를 정한 뒤)
-  function restore(a) {
-    a.injected = restoreInjected(a.injectedRecord, a.sessionId);
-  }
+  const restore = (a) => restoreFor(a, a.sessionId);
 
   const forget = (a) => perAgent.delete(a.id);
 
