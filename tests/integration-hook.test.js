@@ -39,9 +39,16 @@ test('S1: 방이 없으면 주입 hook 3종 모두 204·nonce 없음, emit.js st
     }
     await sleep(200);
     const a = h.agent(id);
-    assert.ok(!a.rulesPending, 'rulesPending 없음');
-    assert.equal(a.injected ?? null, null, 'injected 없음');
-    assert.equal(h.stderr, '');
+    if (ROOMS_WIRED) {
+      // 계약 3.5: 필드가 반드시 있어야 한다 (없어서 통과하는 일이 없게)
+      assert.equal(a.rulesPending, false);
+      assert.equal(a.injected, null);
+      assert.ok('roomId' in a, 'roomId 필드');
+    } else {
+      assert.ok(!a.rulesPending, 'rulesPending 없음');
+      assert.equal(a.injected ?? null, null, 'injected 없음');
+    }
+    assert.equal(h.errors, '');
   } finally {
     await h.close();
   }
@@ -60,6 +67,10 @@ async function makeRoom(h, name, rules) {
 async function moveTo(h, id, roomId) {
   const from = h.send({ type: 'moveAgent', id, roomId });
   return h.agentAfter(id, (a) => a.roomId === roomId, from);
+}
+async function deleteRoom(h, roomId) {
+  const from = h.send({ type: 'deleteRoom', roomId });
+  await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.id === roomId && r.deletedAt), from);
 }
 async function setRules(h, roomId, rules) {
   const from = h.send({ type: 'updateRoom', roomId, rules });
@@ -99,6 +110,14 @@ test('S2: 규칙 적용 → ack 후 칩 사라짐, 규칙 변경 → 다음 의�
     a = await h.agentAfter(id, (x) => x.rulesPending === false && x.injected?.rulesRev === 2);
     const parentText = a.injected.text;
 
+    // 언어를 바꿔도 rev가 같으면 다시 넣지 않는다 (4.7 · same()은 텍스트가 아니라 roomId·rulesRev 비교)
+    h.send({ type: 'setLang', lang: 'en' });
+    await sleep(200);
+    r = await h.runEmit(run, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'third task' });
+    assert.equal(r.stdout, '', '언어만 바뀌면 재주입 없음');
+    h.send({ type: 'setLang', lang: 'ko' });
+    await sleep(200);
+
     // 다시 고쳐도(v3) 의뢰가 들어가기 전의 서브에이전트는 부모와 같은 v2를 받는다 · nonce 없음 · 상태 불변
     from = h.messages.length;
     await setRules(h, roomId, '보고는 한 줄.');
@@ -116,6 +135,68 @@ test('S2: 규칙 적용 → ack 후 칩 사라짐, 규칙 변경 → 다음 의�
     a = h.agent(id);
     assert.equal(a.injected.rulesRev, 2, 'SubagentStart는 injected를 바꾸지 않는다');
     assert.equal(a.rulesPending, true);
+  } finally {
+    await h.close();
+  }
+});
+
+test('S2: 일하는 중에 방을 지우면 칩이 뜨고, 다음 의뢰에 해제 블록 → ack 후 injected null', { timeout: 60000, skip: wiredSkip }, async () => {
+  const h = await startServer({ lang: 'ko' });
+  try {
+    const { id } = await h.hire({ name: '삭제담당' });
+    const roomId = await makeRoom(h, '임시방', '표로 정리해 주세요.');
+    await moveTo(h, id, roomId);
+    const run = await h.summon(id);
+    const sid = h.agent(id).sessionId;
+    await h.runEmit(run, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
+    await h.agentAfter(id, (x) => x.injected?.rulesRev === 1 && x.rulesPending === false);
+
+    // 삭제 → 소속 동료 agent 방송(4.3) · effective null(2.2) → 칩
+    const from = h.messages.length;
+    await deleteRoom(h, roomId);
+    await h.agentAfter(id, (x) => x.rulesPending === true, from);
+    const r = await h.runEmit(run, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: '다음 과업' });
+    assert.ok(ctxOf(r.stdout).startsWith(RELEASE_HEAD));
+    await h.agentAfter(id, (x) => x.injected === null && x.rulesPending === false);
+    // 서브에이전트에게도 더는 아무것도 주지 않는다
+    assert.equal((await h.postHook(id, { hook_event_name: 'SubagentStart', session_id: sid, agent_id: 's9', agent_type: 'Explore' })).status, 204);
+  } finally {
+    await h.close();
+  }
+});
+
+test('늦게 온 옛 ack: v3 ack 뒤 v2 ack가 오면 injected는 v2로 돌아가지만 칩이 다시 떠 다음 회차에 v3를 넣는다', { timeout: 60000, skip: wiredSkip }, async () => {
+  const h = await startServer({ lang: 'ko' });
+  try {
+    const { id } = await h.hire({ name: '늦은ack' });
+    const roomId = await makeRoom(h, '경합방', 'v1');
+    await moveTo(h, id, roomId);
+    const run = await h.summon(id);
+    const sid = h.agent(id).sessionId;
+    await h.runEmit(run, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
+    await h.agentAfter(id, (x) => x.injected?.rulesRev === 1);
+
+    // emit.js를 거치지 않고 응답만 받아 nonce를 들고 있는다 (ack 지연 흉내)
+    await setRules(h, roomId, 'v2');
+    const r2 = await h.postHook(id, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'p2' });
+    assert.equal(r2.status, 200);
+    assert.match(r2.nonce, /^[0-9a-f]{16,128}$/);
+    await setRules(h, roomId, 'v3');
+    const r3 = await h.postHook(id, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'p3' });
+    assert.notEqual(r3.nonce, r2.nonce);
+
+    let from = h.messages.length;
+    assert.equal((await h.hookAck(id, r3.nonce)).status, 204);
+    await h.agentAfter(id, (x) => x.injected?.rulesRev === 3 && x.rulesPending === false, from);
+    from = h.messages.length;
+    assert.equal((await h.hookAck(id, r2.nonce)).status, 204);
+    await h.agentAfter(id, (x) => x.injected?.rulesRev === 2 && x.rulesPending === true, from);
+    // 같은 nonce 재전송은 멱등
+    assert.equal((await h.hookAck(id, r2.nonce)).status, 204);
+
+    const again = await h.runEmit(run, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'p4' });
+    assert.ok(ctxOf(again.stdout).startsWith(RULES_HEAD('경합방', 3)));
+    await h.agentAfter(id, (x) => x.injected?.rulesRev === 3 && x.rulesPending === false);
   } finally {
     await h.close();
   }
