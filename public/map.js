@@ -135,6 +135,7 @@ export function createMap(deps) {
   const rooms = () => deps.getRooms() || [];
   const agents = () => [...deps.getAgents().values()];
   const findRoom = (id) => liveRooms(rooms()).find((r) => r.id === id);
+  const FOCUS_KEYS = ['data-map-agent', 'data-map-room-menu', 'data-map-hire', 'data-map-create', 'data-map-template'];
 
   function open() { dialog.showModal(); render(); body.scrollTop = 0; }
   function close() { closeMenu(); dialog.close(); }
@@ -166,7 +167,16 @@ export function createMap(deps) {
     }).join('');
     const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}${templatesHtml(esc, online)}</p>` : '';
     const html = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button></div>${intro}<div class="map-grid">${cards}</div>`;
-    if (body.renderedHTML !== html) { body.innerHTML = html; body.renderedHTML = html; }
+    if (body.renderedHTML !== html) {
+      // 다시 그리면 버튼 노드가 바뀌어 초점이 사라진다 → 같은 data 속성의 버튼으로 초점을 옮긴다 (동료가 다른 방으로 옮겨져도 따라간다)
+      const f = document.activeElement && body.contains(document.activeElement) ? document.activeElement : null;
+      const key = f && FOCUS_KEYS.find((k) => f.hasAttribute(k));
+      const sel = key && `[${key}${f.getAttribute(key) ? `="${CSS.escape(f.getAttribute(key))}"` : ''}]`;
+      const scroll = body.scrollTop;
+      body.innerHTML = html; body.renderedHTML = html;
+      if (sel) body.querySelector(sel)?.focus({ preventScroll: true });
+      body.scrollTop = scroll;
+    }
     // 열린 메뉴·입력 창의 대상이 사라졌으면 닫고, 아니면 내용을 새로 그린다 (다른 탭의 변경도 rooms 방송이 덮어쓴다)
     if (ui.menu) renderMenu();
     if (ui.ask?.roomId && !findRoom(ui.ask.roomId)) ask.close();
