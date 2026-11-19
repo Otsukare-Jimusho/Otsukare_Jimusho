@@ -64,9 +64,11 @@ export function nameError(name, rooms = [], exceptId = null) {
   return null;
 }
 
-// 한국어 주격 조사: 받침 있는 한글로 끝나면 '이', 그 밖은 '가'
+// 한국어 주격 조사: 받침 있는 한글로 끝나면 '이', 숫자는 읽는 소리(영·일·삼·육·칠·팔·십은 받침), 그 밖은 '가'
 const josaGa = (s) => {
-  const c = String(s).trim().slice(-1).charCodeAt(0);
+  const last = String(s).trim().slice(-1);
+  if (/\d/.test(last)) return '013678'.includes(last) ? '이' : '가';
+  const c = last.charCodeAt(0);
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '이' : '가';
 };
 // 삭제 확인창 문구 (v4-final 4.4). 동료가 없거나 규칙이 없으면 해당 문장을 뺀다
