@@ -81,7 +81,7 @@ const GOLDEN_LABELED = [
 const GOLDEN_LABELED_SHA256 = '243dc95b89f6c35251e1fa8178492e9cd0aff58fc5cd8b1ee8d1833ad169c328';
 
 // 연결 스위치 — dev1(이름표·promptTextOf·labeled 기록) 머지가 feat/map에 들어오면 true. dev1 브랜치에서는 true로 바꿔 돌려 본다
-const LABELED = false;
+const LABELED = true;
 const labeledSkip = LABELED ? false : 'dev1 1.5 이름표 머지 후 활성화';
 const { summonArgs, systemPromptOf } = summonMod;
 

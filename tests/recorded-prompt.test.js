@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   partsOf, launchOf, makeRecord, recordOnLaunch, recordOnSessionStart, sameParts, promptState,
-  publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog,
+  publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, promptTargetOf,
 } from '../server/recorded-prompt.js';
-import { systemPromptOf } from '../server/summon-args.js';
+import { systemPromptOf, promptTextOf } from '../server/summon-args.js';
 import { t } from '../public/i18n.js';
 import { startServer, sleep } from './helpers/server-harness.js';
 
@@ -16,14 +16,20 @@ test('launchOf: parts는 원본 job/role, text는 summonArgs에 넘기는 값과
   const a = agentOf({ role: '존댓말로' });
   const l = launchOf(a, t);
   assert.deepEqual(l.parts, { job: dev, role: '존댓말로' });
-  assert.equal(l.text, systemPromptOf(a, t));
+  assert.equal(l.text, systemPromptOf(a, t, { labeled: true }), '새 대화는 이름표 형식');
+  assert.equal(l.labeled, true);
+  const resumed = launchOf(agentOf({ role: '존댓말로', hasHistory: true }), t);
+  assert.equal(resumed.text, systemPromptOf(a, t), 'unknown 대화의 resume은 예전 형식');
+  assert.equal(resumed.labeled, false);
+  const rl = launchOf(agentOf({ hasHistory: true, recordedPrompt: { sessionId: 's1', parts: partsOf(a), text: 'x', labeled: true } }), t);
+  assert.equal(rl.labeled, true, '이름표로 기록된 대화는 resume해도 이름표');
   assert.deepEqual(partsOf({ job: dev }), { job: dev, role: '' }, 'role이 없으면 빈 문자열');
 });
 
 test('recordOnLaunch: 기록 없이 출근하면 이 실행 인자로 기록, 기록이 있으면(resume) 유지', () => {
   const a = agentOf();
   const r = recordOnLaunch(a, launchOf(a, t), 100);
-  assert.deepEqual(r, { sessionId: 's1', parts: { job: dev, role: '' }, text: systemPromptOf(a, t), at: 100 });
+  assert.deepEqual(r, { sessionId: 's1', parts: { job: dev, role: '' }, text: systemPromptOf(a, t, { labeled: true }), labeled: true, at: 100 });
 
   const old = makeRecord('s1', { parts: { job: dev, role: '옛 지시' }, text: 'old' }, 1);
   const resumed = agentOf({ hasHistory: true, role: '새 지시', recordedPrompt: old });
@@ -34,8 +40,11 @@ test('recordOnLaunch: 기록 없이 출근하면 이 실행 인자로 기록, �
 test('recordOnSessionStart: compact·clear는 그 PTY의 실행 인자로 다시 기록, startup·resume은 유지', () => {
   const old = makeRecord('s1', { parts: { job: dev, role: 'A' }, text: 'A' }, 1);
   const launch = { parts: { job: dev, role: 'B' }, text: 'B' };
-  assert.deepEqual(recordOnSessionStart(old, { source: 'compact', sessionId: 's1', launch, now: 5 }), { sessionId: 's1', parts: launch.parts, text: 'B', at: 5 });
-  assert.deepEqual(recordOnSessionStart(old, { source: 'clear', sessionId: 's2', launch, now: 6 }), { sessionId: 's2', parts: launch.parts, text: 'B', at: 6 }, '/clear는 새 session_id');
+  assert.deepEqual(recordOnSessionStart(old, { source: 'compact', sessionId: 's1', launch, now: 5 }), { sessionId: 's1', parts: launch.parts, text: 'B', labeled: false, at: 5 });
+  assert.deepEqual(recordOnSessionStart(old, { source: 'clear', sessionId: 's2', launch, now: 6 }), { sessionId: 's2', parts: launch.parts, text: 'B', labeled: false, at: 6 }, '/clear는 새 session_id');
+  // 다시 기록할 때 형식도 그 PTY의 실행 인자를 이어받는다 (resume 형식이 대화 안에서 바뀌지 않게)
+  assert.equal(recordOnSessionStart(old, { source: 'compact', sessionId: 's1', launch: { ...launch, labeled: true } }).labeled, true);
+  assert.equal(recordOnSessionStart(makeRecord('s1', { ...launch, labeled: true }), { source: 'compact', sessionId: 's1', launch }).labeled, false, '옛 형식 PTY에서 압축하면 옛 형식으로 기록');
   for (const source of ['startup', 'resume', 'fork', undefined]) assert.equal(recordOnSessionStart(old, { source, sessionId: 's1', launch }), old, String(source));
   assert.equal(recordOnSessionStart(null, { source: 'resume', sessionId: 's1', launch }), null);
   assert.equal(recordOnSessionStart(old, { source: 'compact', sessionId: 's1', launch: undefined }), old, '실행 인자를 모르면(PTY 없음) 바꾸지 않는다');
@@ -76,19 +85,50 @@ test('공개 값과 저장값 정규화', () => {
   assert.deepEqual(publicRecordedPrompt(r), { parts: { job: dev, role: 'x' }, text: 'x', at: 9 }, 'sessionId는 내보내지 않는다(계약 3.5)');
   assert.equal(publicRecordedPrompt(null), null);
   assert.deepEqual(normalizeRecord(r), r);
-  assert.deepEqual(normalizeRecord({ sessionId: 's1', parts: { job: dev }, text: '' }), { sessionId: 's1', parts: { job: dev, role: '' }, text: '', at: 0 });
+  assert.deepEqual(normalizeRecord({ sessionId: 's1', parts: { job: dev }, text: '' }), { sessionId: 's1', parts: { job: dev, role: '' }, text: '', labeled: false, at: 0 });
+  assert.equal(normalizeRecord({ ...r, labeled: true }).labeled, true, 'labeled 보존');
+  assert.equal(normalizeRecord({ ...r, labeled: 'yes' }).labeled, false, 'boolean true만 인정');
+  assert.equal(makeRecord('s1', { parts: {}, text: '' }).labeled, false, 'launch에 labeled가 없으면 false');
   for (const bad of [undefined, null, 'x', {}, { sessionId: 's1', text: 'x' }, { sessionId: 1, parts: {}, text: 'x' }]) assert.equal(normalizeRecord(bad), null);
 });
 
-test('updateLogKey: 거짓 안내 수정 (기획서 4.6)', () => {
+test('updateLogKey: 거짓 안내 수정 (기획서 4.6) — unknown 대화', () => {
   assert.equal(updateLogKey(agentOf({ hasHistory: true }), { promptChanged: true, online: true }), 'log.updatedNextConversation');
   assert.equal(updateLogKey(agentOf({ hasHistory: true }), { promptChanged: true, online: false }), 'log.updatedNextConversation', '퇴근 중이어도 재출근으로는 바뀌지 않는다');
+  assert.equal(updateLogKey(agentOf({ hasHistory: true, recordedPrompt: makeRecord('other', { parts: { job: dev, role: '' }, text: '' }) }), { promptChanged: true, online: true }), 'log.updatedNextConversation', '다른 대화의 기록도 unknown');
   assert.equal(updateLogKey(agentOf(), { promptChanged: true, online: true }), 'log.updatedNextShift', '기록 없는 동료는 지금 문구 유지');
   assert.equal(updateLogKey(agentOf(), { promptChanged: true, online: false }), 'log.updated');
   assert.equal(updateLogKey(agentOf({ hasHistory: true }), { promptChanged: false, online: true }), 'log.updated');
 });
 
+test('updateLogKey: 기록을 아는 대화는 지시 변경 블록이 들어간다 (1.5 계약 5.5)', () => {
+  const rec = makeRecord('s1', { parts: { job: dev, role: '🍊' }, text: 'x' }, 1);
+  const stale = agentOf({ hasHistory: true, role: '🍋', recordedPrompt: rec });
+  assert.equal(updateLogKey(stale, { promptChanged: true, online: true }), 'log.updatedNextPrompt', '출근 중 → 다음 의뢰부터');
+  assert.equal(updateLogKey(stale, { promptChanged: true, online: false }), 'log.updatedNextShift', '퇴근 중 → 다음 출근(SessionStart)부터');
+  const reverted = agentOf({ hasHistory: true, role: '🍊', recordedPrompt: rec });
+  assert.equal(updateLogKey(reverted, { promptChanged: true, online: true }), 'log.updatedNextPrompt', '되돌림도 다음 의뢰에 되돌림 블록');
+  // 기록 없이 막 출근한 동료(첫 의뢰 전): 첫 요청 때 옛 실행 인자가 기록되고 UserPromptSubmit이 바로 덧붙인다
+  const fresh = agentOf({ role: '🍋', recordedPrompt: rec });
+  assert.equal(updateLogKey(fresh, { promptChanged: true, online: true }), 'log.updatedNextPrompt');
+  assert.equal(updateLogKey(fresh, { promptChanged: true, online: false }), 'log.updated', '다음 출근이 새 대화');
+  assert.equal(updateLogKey(stale, { promptChanged: false, online: true }), 'log.updated');
+  assert.equal(t('log.updatedNextPrompt', { name: 'dev1' }, 'ko'), 'dev1의 정보를 바꿨어요 — 바뀐 직업·추가 지시는 다음 의뢰부터 적용돼요');
+});
+
+test('promptTargetOf: stale일 때만 지금 값의 이름표 본문 (계약 5.1)', () => {
+  const rec = makeRecord('s1', { parts: { job: dev, role: '🍊' }, text: 'x' }, 1);
+  const stale = agentOf({ hasHistory: true, role: '🍋', recordedPrompt: rec });
+  assert.deepEqual(promptTargetOf(stale, t), { parts: { job: dev, role: '🍋' }, text: promptTextOf(stale, t) });
+  const ko = (k, p) => t(k, p, 'ko');
+  assert.match(promptTargetOf(stale, ko).text, /^## 직업\n[\s\S]+\n\n## 추가 지시\n🍋$/);
+  assert.equal(promptTargetOf(agentOf({ hasHistory: true, role: '🍊', recordedPrompt: rec }), t), null, 'current');
+  assert.equal(promptTargetOf(agentOf({ hasHistory: true, role: '🍋' }), t), null, 'unknown은 추측해서 넣지 않는다');
+});
+
 test('arrivalLog: 따를 방 규칙이 있으면 규칙 버전과 함께 출근', () => {
+  assert.deepEqual(arrivalLog(agentOf(), { roomId: 'r1', rulesRev: 2, name: '블로그팀', rules: '…' }, { fresh: true }), { icon: '🌱', key: 'log.arrivedFresh', params: { name: 'dev1' } });
+  assert.equal(t('log.arrivedFresh', { name: 'dev1' }, 'ko'), 'dev1이(가) 새 대화로 출근했어요');
   assert.deepEqual(arrivalLog(agentOf(), null), { icon: '🚪', key: 'log.arrived', params: { name: 'dev1' } });
   assert.deepEqual(arrivalLog(agentOf(), { roomId: 'r1', rulesRev: 2, name: '블로그팀', rules: '…' }),
     { icon: '📜', key: 'log.arrivedWithRules', params: { name: 'dev1', room: '블로그팀', rev: 2 } });
@@ -105,7 +145,7 @@ test('서버: 출근하면 current, 지시를 바꾸면 stale + 사실대로 안
     assert.equal(a.recordedPrompt.sessionId, undefined, 'sessionId는 화면에 보내지 않는다');
     const sid = a.sessionId;
 
-    // 첫 과업으로 기록이 생긴 뒤 추가 지시를 바꾼다 → stale, "새 대화 또는 정리될 때" 안내
+    // 첫 과업으로 기록이 생긴 뒤 추가 지시를 바꾼다 → stale, 출근 중이라 "다음 의뢰부터"(지시 변경 블록, 1.5)
     await h.postHook(id, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
     await h.postHook(id, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: '안녕' });
     await h.postHook(id, { hook_event_name: 'Stop', session_id: sid });
@@ -114,7 +154,8 @@ test('서버: 출근하면 current, 지시를 바꾸면 stale + 사실대로 안
     a = await h.agentAfter(id, (x) => x.role === '바꾼 지시', from);
     assert.equal(a.promptState, 'stale');
     const logMsg = await h.wait((m) => m.type === 'log' && m.entry.agentId === id && m.entry.icon === '✏️', from);
-    assert.equal(logMsg.entry.text.k, 'log.updatedNextConversation');
+    assert.equal(logMsg.entry.text.k, 'log.updatedNextPrompt');
+    assert.equal(a.recordedPrompt.labeled, undefined, 'publicRecordedPrompt 모양은 그대로');
 
     // 같은 PTY에서 압축 → 그 PTY의 실행 인자(처음 지시)로 다시 기록된다 → 저장값과 여전히 다르다
     from = h.messages.length;

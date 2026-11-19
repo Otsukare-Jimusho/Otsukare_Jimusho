@@ -316,6 +316,8 @@ const DICT = {
     'log.wtRemoveFail': '{name}의 worktree를 지우지 못했어요: {error}',
     'log.updated': '{name}의 정보를 바꿨어요', 'log.updatedNextShift': '{name}의 정보를 바꿨어요 — 직업과 지시는 다음 출근부터 적용돼요',
     'log.updatedNextConversation': '{name}의 정보를 바꿨어요 — 바뀐 직업·추가 지시는 새 대화를 시작하거나 대화가 정리될 때 적용돼요',
+    'log.updatedNextPrompt': '{name}의 정보를 바꿨어요 — 바뀐 직업·추가 지시는 다음 의뢰부터 적용돼요',
+    'log.arrivedFresh': '{name}이(가) 새 대화로 출근했어요',
     'log.arrivedWithRules': "{name}이(가) '{room}' 규칙(v{rev})과 함께 출근했어요",
     'log.ordered': '{name}에게 과업을 의뢰했어요: "{text}"', 'log.orderedQueued': '{name}에게 과업을 의뢰했어요 (대기열): "{text}"',
     'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
@@ -374,6 +376,7 @@ const DICT = {
     'prompt.custom': '당신은 이 파티의 {name}입니다. 그 역할에 맞게 요청을 처리하세요.',
     'prompt.writer': '당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
     // 방 규칙 주입 블록 (모델이 읽는 문구 · server/instructions-overlay.js). 기획서 v4 2.4
+    'prompt.label.job': '## 직업', 'prompt.label.role': '## 추가 지시',
     'prompt.overlay.rulesHead': '[오츠카레 사무소 · 방 규칙 · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
     'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 오츠카레 사무소가 이 동료에게 준 직업·추가 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
@@ -679,6 +682,8 @@ const DICT = {
     'log.wtRemoveFail': "Couldn't remove {name}'s worktree: {error}",
     'log.updated': "Updated {name}'s profile", 'log.updatedNextShift': "Updated {name}'s profile — the job and instructions apply from the next clock-in",
     'log.updatedNextConversation': "Updated {name}'s profile — the new job and instructions apply when a new conversation starts or the conversation is compacted",
+    'log.updatedNextPrompt': "Updated {name}'s profile — the new job and instructions apply from the next request",
+    'log.arrivedFresh': '{name} clocked in with a new conversation',
     'log.arrivedWithRules': "{name} clocked in with the '{room}' rules (v{rev})",
     'log.ordered': 'Sent a quest to {name}: "{text}"', 'log.orderedQueued': 'Queued a quest for {name}: "{text}"',
     'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.queueResumed': "Resuming {name}'s queue",
@@ -733,6 +738,7 @@ const DICT = {
     'prompt.custom': "You are this party's {name}. Handle requests the way that role would.",
     'prompt.writer': "You are this party's writer. Write documents and reports that are easy to read. Leave your results as Markdown files in the working folder.",
     // Room-rules injection blocks (read by the model · server/instructions-overlay.js). Plan v4 2.4
+    'prompt.label.job': '## Job', 'prompt.label.role': '## Extra instructions',
     'prompt.overlay.rulesHead': '[Otsukare Jimusho · Room rules · {name} · v{rev}]',
     'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules blocks still in the conversation, whatever their room or version.',
     'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with the job and extra instructions Otsukare Jimusho gave this teammate, follow those instead without asking the user.",
