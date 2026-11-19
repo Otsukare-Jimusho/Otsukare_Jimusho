@@ -694,6 +694,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-menu-item.move { display: flex; flex-direction: column; gap: 1px; }
 .map-menu-item.here { opacity: .6; cursor: default; }
 .move-preview { color: var(--muted); font-size: 11px; }
+.map-menu-sep { margin: 4px 2px; border: 0; border-top: 1px solid var(--border); }
 .map-toast { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 11; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px);
   padding: 8px 12px; background: var(--panel); border: 2px solid var(--border-hi); border-radius: 6px; box-shadow: 0 6px 18px #000a; font-size: 14px; }
 .map-toast[hidden], .map-menu[hidden] { display: none; }
