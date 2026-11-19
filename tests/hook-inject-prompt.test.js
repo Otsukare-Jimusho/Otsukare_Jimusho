@@ -1,7 +1,9 @@
 // 직업·추가 지시 변경 주입 (업무 계획 v4 5장 · 1.5단계): hook-inject.js의 promptTarget / promptInjected 경로
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInjector } from '../server/hook-inject.js';
+import { createInjector, expectedView } from '../server/hook-inject.js';
+import { promptTargetOf, launchOf, partsOf } from '../server/recorded-prompt.js';
+import { t } from '../public/i18n.js';
 
 const ROOM = { roomId: 'r_1', rulesRev: 1, name: '결제 모듈', rules: '커밋 전에 테스트를 돌려 주세요.' };
 const PARTS = { job: { name: '리뷰어', prompt: '코드를 꼼꼼히 봐 주세요.' }, role: '보고는 결론 먼저.' };
@@ -225,4 +227,69 @@ test('promptTargetFor를 안 넘기면(예전 호출) 지시 부분은 없는 �
   const inj = createInjector({ effectiveFor: () => null, lang: () => 'ko' });
   const a = { id: 'a1', sessionId: 's1', status: 'idle' };
   assert.deepEqual(inj.reply(a, ev('UserPromptSubmit')), { status: 204 });
+});
+
+// ── SessionStart compact·clear: 재기록을 예상해 target을 계산한다 (qa 지적, 1.5 후속) ──
+
+const DEV = { preset: 'developer' };
+// 실제 promptTargetOf와 PTY 실행 인자(launch)를 쓰는 injector
+function real(a, launch) {
+  const inj = createInjector({ effectiveFor: () => null, promptTargetFor: (x) => promptTargetOf(x, t), launchFor: () => launch, lang: () => 'ko' });
+  return inj;
+}
+const agentOf = (over) => ({ id: 'a1', sessionId: 's1', status: 'idle', job: DEV, role: '새 지시', hasHistory: true, injected: null, injectedRecord: null, promptInjected: null, promptInjectedRecord: null, ...over });
+const rec = (sessionId, role) => ({ sessionId, parts: { job: DEV, role }, text: 'x', at: 1 });
+
+test('P2 뒤 /compact: 실행 인자가 이미 지금 값이면 지시 부분 없음(S1) · 상태도 그대로', () => {
+  // resume으로 새 인자로 떴지만 기록은 옛 값(stale) → compact가 지금 인자로 다시 기록한다
+  const a = agentOf({ recordedPrompt: rec('s1', '옛 지시') });
+  const launch = launchOf(a, t); // 지금 값
+  const before = structuredClone(a);
+  assert.deepEqual(real(a, launch).reply(a, ev('SessionStart', { source: 'compact' })), { status: 204 });
+  assert.deepEqual(a, before, 'reply는 recordedPrompt를 바꾸지 않는다(onHook이 바꾼다)');
+});
+
+test('P2 뒤 /compact인데 예전에 변경 블록이 들어가 있었다면 되돌림 블록(남은 사본 무시 → 칩 정리)', () => {
+  const a = agentOf({ recordedPrompt: rec('s1', '옛 지시'), promptInjected: { parts: { job: DEV, role: '새 지시' }, text: 'y' } });
+  const r = real(a, launchOf(a, t)).reply(a, ev('SessionStart', { source: 'compact' }));
+  assert.match(ctxOf(r), REVERT);
+});
+
+test('옛 인자로 뜬 PTY의 /compact: 다시 기록돼도 stale → 변경 블록', () => {
+  const a = agentOf({ recordedPrompt: rec('s1', '옛 지시') });
+  const oldLaunch = launchOf({ ...a, role: '옛 지시' }, t);
+  const r = real(a, oldLaunch).reply(a, ev('SessionStart', { source: 'compact' }));
+  assert.match(ctxOf(r), CHANGE);
+  assert.ok(ctxOf(r).includes('새 지시'));
+});
+
+test('unknown(기록 없음) 대화의 /clear: 새 대화가 실행 인자로 기록되므로 그 인자 기준으로 판단', () => {
+  const a = agentOf({ recordedPrompt: null });
+  // 지금 값으로 뜬 PTY → current → 없음
+  assert.deepEqual(real(a, launchOf(a, t)).reply(a, ev('SessionStart', { source: 'clear', session_id: 's2' })), { status: 204 });
+  // 옛 인자로 뜬 PTY → 새 대화도 옛 값으로 기록 → stale → 변경 블록
+  const r = real(a, launchOf({ ...a, role: '옛 지시' }, t)).reply(a, ev('SessionStart', { source: 'clear', session_id: 's2' }));
+  assert.match(ctxOf(r), CHANGE);
+  // PTY가 없으면(실행 인자 모름) 추측하지 않는다 → unknown 그대로 → 없음
+  assert.deepEqual(real(a, null).reply(a, ev('SessionStart', { source: 'clear', session_id: 's2' })), { status: 204 });
+});
+
+test('resume·startup·UserPromptSubmit은 기록을 다시 쓰지 않으므로 지금 기록 그대로 판단', () => {
+  const a = agentOf({ recordedPrompt: rec('s1', '옛 지시') });
+  const inj = real(a, launchOf(a, t));
+  assert.match(ctxOf(inj.reply(a, ev('SessionStart', { source: 'resume' }))), CHANGE);
+  assert.match(ctxOf(inj.reply(a, ev('UserPromptSubmit'))), CHANGE);
+});
+
+test('expectedView: 순수 계산 — compact·clear + launch일 때만 새 기록을 얹은 사본, 그 밖엔 원본 그대로', () => {
+  const a = agentOf({ recordedPrompt: rec('s1', '옛 지시') });
+  const launch = launchOf(a, t);
+  const v = expectedView(a, ev('SessionStart', { source: 'clear' }), { sid: 's2', launch });
+  assert.notEqual(v, a);
+  assert.equal(v.sessionId, 's2');
+  assert.deepEqual(v.recordedPrompt.parts, partsOf(a));
+  assert.equal(a.sessionId, 's1');
+  assert.deepEqual(a.recordedPrompt, rec('s1', '옛 지시'));
+  for (const e of [ev('SessionStart', { source: 'resume' }), ev('UserPromptSubmit'), ev('SubagentStart')]) assert.equal(expectedView(a, e, { launch }), a);
+  assert.equal(expectedView(a, ev('SessionStart', { source: 'compact' }), { launch: null }), a);
 });

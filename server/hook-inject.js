@@ -8,14 +8,27 @@ import {
   createOffers, injectedFromOffer, recordOf, restoreInjected,
   promptInjectedFromOffer, promptRecordOf, restorePromptInjected,
 } from './inject-state.js';
+import { recordOnSessionStart } from './recorded-prompt.js';
 
 export const INJECT_EVENTS = new Set(OVERLAY_EVENTS);
 const NONCE_RE = /^[0-9a-f]{16,128}$/;
 
+// 응답 계산에 쓸 "이 hook 처리가 끝난 뒤"의 동료 모습 (순수 계산 — a는 바꾸지 않는다).
+// reply()는 onHook보다 먼저 돈다. SessionStart compact·clear는 onHook에서 recordedPrompt를 이 PTY의 실행 인자(launch)로
+// 다시 기록하므로, 그 전에 옛 기록으로 promptState를 계산하면 이미 지금 값으로 뜬 PTY에 불필요한 변경 블록이 나간다.
+// 그래서 같은 recordOnSessionStart로 예상 기록을 만들어 계산한다. launch가 없으면(PTY 없음) 기록은 그대로다.
+export function expectedView(a, ev, { sid = a.sessionId, launch = null } = {}) {
+  const source = ev?.source;
+  if (ev?.hook_event_name !== 'SessionStart' || (source !== 'compact' && source !== 'clear') || !launch) return a;
+  return { ...a, sessionId: sid, recordedPrompt: recordOnSessionStart(a.recordedPrompt ?? null, { source, sessionId: sid, launch }) };
+}
+
 // effectiveFor(agent) → rooms.js effectiveOf() 결과(null | { roomId, rulesRev, name, rules })
 // promptTargetFor(agent) → recorded-prompt.js promptTargetOf() 결과(null | { parts, text }) — stale일 때만 값이 있다
+//   (SessionStart compact·clear에서는 expectedView로 재기록을 예상한 모습이 들어온다)
+// launchFor(agent) → 그 동료의 지금 PTY 실행 인자({ parts, text }) | null
 // lang() → 주입 블록 언어(서버 언어),  onError(e) → 응답 계산 중 예외 기록(응답은 204로 빠진다)
-export function createInjector({ effectiveFor = () => null, promptTargetFor = () => null, lang = () => undefined, onError = () => {}, ttlMs = 60_000, now = Date.now } = {}) {
+export function createInjector({ effectiveFor = () => null, promptTargetFor = () => null, launchFor = () => null, lang = () => undefined, onError = () => {}, ttlMs = 60_000, now = Date.now } = {}) {
   const perAgent = new Map(); // agentId → { offers, sessions: Map<nonce, { sid, at }> }
   const slot = (a) => {
     let s = perAgent.get(a.id);
@@ -43,7 +56,7 @@ export function createInjector({ effectiveFor = () => null, promptTargetFor = ()
     if (event === 'SessionStart' && sid !== a.sessionId) restoreFor(a, sid);
     const r = overlayContext({
       event, effective: effectiveFor(a), injected: a.injected ?? null,
-      promptTarget: promptTargetFor(a) ?? null, promptInjected: a.promptInjected ?? null, lang: lang(),
+      promptTarget: promptTargetFor(expectedView(a, ev, { sid, launch: launchFor(a) ?? null })) ?? null, promptInjected: a.promptInjected ?? null, lang: lang(),
     });
     if (!r || typeof r.text !== 'string' || !r.text) return { status: 204 };
     const body = JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: r.text } });
