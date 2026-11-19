@@ -313,8 +313,7 @@ const DICT = {
     'prompt.writer': '당신은 이 파티의 라이터입니다. 읽기 쉬운 문서와 보고서를 작성하세요. 결과물은 작업 폴더에 마크다운 파일로 남기세요.',
     // 방 규칙 주입 블록 (모델이 읽는 문구 · server/instructions-overlay.js). 기획서 v4 2.4
     'prompt.overlay.rulesHead': '[오츠카레 사무소 · 방 규칙 · {name} · v{rev}]',
-    'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙(v{prevRev} 이하)은 모두 무시하세요.',
-    'prompt.overlay.rulesOnlyFirst': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙은 모두 무시하세요.',
+    'prompt.overlay.rulesOnly': '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
     'prompt.overlay.rulesPriority': '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 그쪽을 따르세요.',
     'prompt.overlay.rulesConflict': '실제로 부딪친 경우에만, 무엇을 따랐는지 결과 보고에 한 줄 적어 주세요.',
     'prompt.overlay.rulesSubagent': '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
@@ -612,8 +611,7 @@ const DICT = {
     'prompt.writer': "You are this party's writer. Write documents and reports that are easy to read. Leave your results as Markdown files in the working folder.",
     // Room-rules injection blocks (read by the model · server/instructions-overlay.js). Plan v4 2.4
     'prompt.overlay.rulesHead': '[Otsukare Jimusho · Room rules · {name} · v{rev}]',
-    'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules (v{prevRev} or older) still in the conversation.',
-    'prompt.overlay.rulesOnlyFirst': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules still in the conversation.',
+    'prompt.overlay.rulesOnly': 'From now on, this block is the only valid set of room rules. Ignore any earlier room rules blocks still in the conversation, whatever their room or version.',
     'prompt.overlay.rulesPriority': "These room rules have the lowest priority. If they conflict with project rules (CLAUDE.md, etc.) or with this teammate's own instructions in the system prompt, follow those instead.",
     'prompt.overlay.rulesConflict': 'Only if they actually conflict, add one line to your report saying which you followed.',
     'prompt.overlay.rulesSubagent': 'When you delegate to a subagent, pass these rules along.',
