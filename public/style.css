@@ -711,6 +711,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-count-row small.over { color: var(--bad); font-weight: 700; }
 .room-err { color: var(--bad); font-size: 12px; margin: 0 0 6px; min-height: 0; }
 .room-err:empty { display: none; }
+.room-warn { color: var(--warn); font-size: 12px; margin: 0 0 6px; }
+.room-warn:empty { display: none; }
+.room-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--warn); border-radius: 4px; color: var(--warn); font-size: 12px; }
+.room-conflict[hidden] { display: none; }
 .room-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; }
 .room-examples .btn.small { white-space: normal; text-align: left; }
 .room-notes { margin: 0 0 8px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }

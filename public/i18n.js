@@ -72,6 +72,9 @@ const DICT = {
     'room.savedApplied': '동료 {count}명에게 적용돼요({detail}).',
     'room.savedActive': '일하는 {count}명은 다음에 시작하는 의뢰부터', 'room.savedOff': '퇴근한 {count}명은 다음 출근부터',
     'room.savedNobody': '이 방에 아직 동료가 없어요.',
+    'room.blankWarn': '규칙에 아직 채우지 않은 빈칸(___)이 있어요. 그대로 저장하려면 한 번 더 눌러 주세요.', 'room.saveAnyway': '그대로 저장',
+    'room.changedElsewhere': '다른 곳에서 이 방이 바뀌었어요. 쓰던 내용은 그대로 두었어요.', 'room.changedElsewhereRev': '다른 곳에서 이 방이 바뀌었어요(지금 v{rev}). 쓰던 내용은 그대로 두었어요.',
+    'room.reloadLatest': '새 내용 불러오기', 'room.reloaded': '새 내용을 불러왔어요.', 'room.changedReloaded': '다른 곳에서 바뀐 새 내용을 보여 주고 있어요.',
     'room.revert': '↶ 직전 버전으로 되돌리기', 'room.revertTip': '바로 전에 저장한 규칙으로 돌아가요. 지금 규칙은 다시 되돌릴 수 있게 남겨 둬요.',
     // 파티 카드 방 칩
     'party.roomChipPending': '↻ 새 규칙 대기', 'party.roomChipRelease': '↻ 규칙 해제 대기', 'party.roomChipReleaseTip': '다음 의뢰부터 방 규칙 없이 일해요. 따로 할 일은 없어요', 'party.roomChipTip': '다음 의뢰부터 자동으로 적용돼요. 따로 할 일은 없어요',
@@ -432,6 +435,9 @@ const DICT = {
     'room.savedApplied': 'Applies to {count} teammates ({detail}).',
     'room.savedActive': '{count} working: from their next task', 'room.savedOff': '{count} clocked out: from their next clock-in',
     'room.savedNobody': 'There are no teammates in this room yet.',
+    'room.blankWarn': 'The rules still have an unfilled blank (___). Press again to save as is.', 'room.saveAnyway': 'Save as is',
+    'room.changedElsewhere': 'This room was changed somewhere else. Your edits are kept.', 'room.changedElsewhereRev': 'This room was changed somewhere else (now v{rev}). Your edits are kept.',
+    'room.reloadLatest': 'Load the new version', 'room.reloaded': 'Loaded the new version.', 'room.changedReloaded': 'Showing the new version changed somewhere else.',
     'room.revert': '↶ Back to previous version', 'room.revertTip': 'Goes back to the rules saved just before. The current rules are kept so you can switch back.',
     // Party card room chip
     'party.roomChipPending': '↻ new rules pending', 'party.roomChipRelease': '↻ rules removal pending', 'party.roomChipReleaseTip': 'From the next task this teammate works without room rules. Nothing to do', 'party.roomChipTip': 'Applied automatically from the next task. Nothing to do',
