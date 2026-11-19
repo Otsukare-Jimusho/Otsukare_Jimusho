@@ -12,6 +12,7 @@ import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
 import { summonArgs } from './summon-args.js';
+import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
@@ -69,7 +70,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
+      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [] });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -90,8 +91,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
-    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, recordedPrompt, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, recordedPrompt, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(keep, null, 2));
@@ -151,8 +152,8 @@ function readProfile(msg) {
 }
 
 function publicAgent(a) {
-  const { queue, orderReceipts, rewardedTasks, ...rest } = a;
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })) };
+  const { queue, orderReceipts, rewardedTasks, recordedPrompt, ...rest } = a;
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -216,6 +217,9 @@ function summon(a) {
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
   const args = summonArgs(a, { settings: hookSettings(), t });
+  // 이 PTY의 실행 인자. 기록 없이 출근하면 이 값이 새 대화에 기록된다(resume이면 기록값 유지, compact·clear 때 다시 씀)
+  const launch = launchOf(a, t);
+  a.recordedPrompt = recordOnLaunch(a, launch);
 
   const env = { ...process.env, JIMUSHO_AGENT_ID: a.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   // 이 서버를 Claude Code 안에서 띄운 경우, 부모 세션 정보(CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_CHILD_SESSION 등)가
@@ -232,7 +236,7 @@ function summon(a) {
     return;
   }
 
-  const rt = { pty: p, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt = { pty: p, launch, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -448,6 +452,11 @@ function onHook(a, ev) {
       if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== a.sessionId) {
         a.sessionId = ev.session_id;
         if (ev.source === 'clear') a.hasHistory = false; // 빈 세션은 resume할 수 없으므로 첫 과업 전까지 기록 없음으로 둔다
+        saveAgents();
+      }
+      // compact·clear 뒤에는 시스템 프롬프트가 이 PTY의 실행 인자로 다시 기록된다 (recorded-prompt.js의 알려진 한계 참고)
+      if (ev.source === 'compact' || ev.source === 'clear') {
+        a.recordedPrompt = recordOnSessionStart(a.recordedPrompt, { source: ev.source, sessionId: a.sessionId, launch: rt?.launch });
         saveAgents();
       }
       if (a.status === 'booting' || (a.status === 'waiting' && !a.currentTask)) a.status = 'idle';
@@ -844,7 +853,8 @@ function handle(ws, msg) {
       if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
       pushAgent(a);
       const promptChanged = JSON.stringify([before.job, before.role]) !== JSON.stringify([a.job, a.role]);
-      log(a.id, '✏️', m(promptChanged && runtime.get(a.id) ? 'log.updatedNextShift' : 'log.updated', { name: a.name }));
+      // 기록이 있는 대화는 재출근해도 지시가 바뀌지 않는다(시스템 프롬프트 스냅샷) → 사실대로 안내한다
+      log(a.id, '✏️', m(updateLogKey(a, { promptChanged, online: !!runtime.get(a.id) }), { name: a.name }));
       break;
     }
     case 'deleteJob': {

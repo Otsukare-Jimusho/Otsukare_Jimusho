@@ -1,0 +1,84 @@
+// 이 대화에 실제로 기록된 시스템 프롬프트(직업·추가 지시)를 추적한다 (기획서 v4 1.2·4.1·4.3).
+//
+// Claude Code는 기본값(--system-prompt-snapshot on)에서 대화의 첫 요청 때 시스템 프롬프트를 기록하고,
+// 이후 요청과 resume에는 다른 --append-system-prompt를 넘겨도 그 기록을 그대로 쓴다.
+// 다시 기록되는 때는 /clear(새 대화)와 압축 뒤뿐이다. (0단계 실측 ①, 부록 A)
+//
+// 그래서 recordedPrompt는 다음 때에만 "그 PTY의 실행 인자"로 갱신한다.
+//   - 기록 없이 출근할 때(새 대화를 시작할 때)
+//   - SessionStart compact / clear 때
+// resume·startup(기록 있음)에서는 유지한다. 이 기능 이전에 시작한 대화는 필드가 없고, 추측해서 채우지 않는다(unknown).
+//
+// 알려진 한계(0단계 ① 보완): 실제로 다시 기록되는 시점은 "압축 뒤 첫 API 요청"이고, 그 요청을 보내는 프로세스의 인자를 쓴다.
+// 앱 PTY에서는 압축과 다음 요청이 같은 프로세스여서 맞는다. 하지만 압축 직후 요청 없이 퇴근하면,
+// 실제로는 다음 출근 인자로 기록되는데 여기서는 압축 때의 인자를 기록해 둔다. 드문 경우라 그대로 둔다.
+import { systemPromptOf } from './summon-args.js';
+
+export const PROMPT_STATES = ['current', 'stale', 'unknown'];
+
+// 비교에 쓰는 원본 값. 번역된 text가 아니라 저장된 job/role을 쓴다(언어를 바꿔도 stale이 되지 않게)
+export function partsOf(a) {
+  return { job: a.job ?? null, role: a.role || '' };
+}
+
+// 출근할 때 PTY에 넘기는 값: 원본 parts와 실제로 넘긴 text (summonArgs와 같은 systemPromptOf를 쓴다)
+export function launchOf(a, t) {
+  return { parts: partsOf(a), text: systemPromptOf(a, t) };
+}
+
+export function makeRecord(sessionId, launch, at = Date.now()) {
+  return { sessionId, parts: launch.parts, text: launch.text, at };
+}
+
+// summon(): 기록 없이 출근하면 새 대화이므로 이 실행 인자가 기록된다. 기록이 있으면(resume) 지금 값을 유지한다
+export function recordOnLaunch(a, launch, now = Date.now()) {
+  if (a.hasHistory) return a.recordedPrompt ?? null;
+  return makeRecord(a.sessionId, launch, now);
+}
+
+// SessionStart: compact·clear는 그 PTY의 실행 인자로 다시 기록된다. 나머지(startup·resume·fork)는 유지한다.
+// sessionId는 SessionStart가 따라간 뒤의 값(/clear는 새 session_id)
+export function recordOnSessionStart(record, { source, sessionId, launch, now = Date.now() }) {
+  if ((source === 'compact' || source === 'clear') && launch) return makeRecord(sessionId, launch, now);
+  return record ?? null;
+}
+
+// 키 순서와 상관없이 같은 값인지 (job은 { preset } 또는 { name, prompt })
+const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  : JSON.stringify(v ?? null));
+export const sameParts = (x, y) => stable(partsOf(x || {})) === stable(partsOf(y || {}));
+
+// current: 기록된 지시 = 지금 저장값 / stale: 바꿨지만 아직 대화에 반영되지 않음 / unknown: 기록 없음(이 기능 이전의 대화)
+export function promptState(a) {
+  const r = a.recordedPrompt;
+  if (!r || !r.parts || (a.sessionId && r.sessionId !== a.sessionId)) return 'unknown';
+  return sameParts(r.parts, partsOf(a)) ? 'current' : 'stale';
+}
+
+// 화면에 보내는 값 (계약 3.5: sessionId는 내보내지 않는다)
+export function publicRecordedPrompt(r) {
+  return r ? { parts: r.parts, text: r.text, at: r.at } : null;
+}
+
+// 저장값을 읽을 때: 모양이 틀린 값은 버린다(unknown으로 표시된다)
+export function normalizeRecord(r) {
+  if (!r || typeof r !== 'object' || typeof r.sessionId !== 'string' || typeof r.text !== 'string' || !r.parts || typeof r.parts !== 'object') return null;
+  return { sessionId: r.sessionId, parts: { job: r.parts.job ?? null, role: typeof r.parts.role === 'string' ? r.parts.role : '' }, text: r.text, at: Number(r.at) || 0 };
+}
+
+// 직업·추가 지시를 바꿨을 때의 로그 키 (기획서 4.6 거짓 안내 수정)
+//   기록이 있는 동료: 다음 출근으로는 바뀌지 않는다 → "새 대화를 시작하거나 대화가 정리될 때 적용돼요"
+//   기록이 없는 동료가 출근 중: 다음 출근이 새 대화이므로 지금 문구("다음 출근부터") 그대로
+export function updateLogKey(a, { promptChanged, online }) {
+  if (!promptChanged) return 'log.updated';
+  if (a.hasHistory) return 'log.updatedNextConversation';
+  return online ? 'log.updatedNextShift' : 'log.updated';
+}
+
+// 출근 로그: 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
+export function arrivalLog(a, effective) {
+  return effective
+    ? { icon: '📜', key: 'log.arrivedWithRules', params: { name: a.name, room: effective.name, rev: effective.rulesRev } }
+    : { icon: '🚪', key: 'log.arrived', params: { name: a.name } };
+}
