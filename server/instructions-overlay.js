@@ -42,7 +42,7 @@ export function rulesBlock({ name, rev, rules, lang }) {
   const r = Number(rev) || 0;
   return [
     t('prompt.overlay.rulesHead', { name: escapeName(name), rev: r }, L),
-    r > 1 ? t('prompt.overlay.rulesOnly', { prevRev: r - 1 }, L) : t('prompt.overlay.rulesOnlyFirst', {}, L),
+    t('prompt.overlay.rulesOnly', {}, L), // 방을 옮기면 옛 방 rev가 더 높을 수 있어 버전 범위는 적지 않는다
     t('prompt.overlay.rulesPriority', {}, L),
     t('prompt.overlay.rulesConflict', {}, L),
     t('prompt.overlay.rulesSubagent', {}, L),
