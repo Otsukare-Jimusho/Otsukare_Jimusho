@@ -1,6 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
+import { initRoomUI, refreshRoomUI, roomChipHTML } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
@@ -26,7 +27,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], rooms: [], agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -82,6 +83,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
         state.logs = m.logs;
+        state.rooms = m.rooms || [];
         state.doneTasks = m.doneTasks;
         if (state.selected && !state.agents.has(state.selected)) state.selected = null;
         if (!state.selected && m.agents[0]) state.selected = m.agents[0].id;
@@ -97,6 +99,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
           else { delete state.pending[id]; persistDrafts(); }
         }
         break;
+      case 'rooms': state.rooms = m.rooms || []; renderAll(); break;
       case 'agent':
         state.agents.set(m.agent.id, normalizeAgent(m.agent, state.doneTasks));
         if (!state.selected) state.selected = m.agent.id;
@@ -168,6 +171,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     applyView();
     if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
     if ($('#reviews-dialog').open) renderReviews(); // 의뢰 완료를 누르거나 새 결과가 오면 팝업도 바로 갱신
+    refreshRoomUI(); // 방 설정·받는 지시 보기·고용 창 방 목록 (public/room-ui.js)
   }
 
   function renderStats() {
@@ -297,6 +301,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
+        ${roomChipHTML(a)}
       </div>`;
     }).join('') + (party.mode ? '' : `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`);
   }
@@ -894,10 +899,12 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
       saveJob: custom && f.get('saveJob') === 'on',
     };
     if (hire.editId) send({ type: 'updateAgent', id: hire.editId, ...profile });
-    else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on' });
+    else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on', roomId: hire.roomId });
     e.target.reset();
     hire.heroTouched = false;
   });
+
+  initRoomUI({ state, send, toast, hire }); // 방 드롭다운을 고용 창에 넣는다
 
   // 작업 폴더 찾아보기: 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄우고 고른 경로를 돌려준다 (server/pick-folder.js)
   const folderPick = { reqId: null };
