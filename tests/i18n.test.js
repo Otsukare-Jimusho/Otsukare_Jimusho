@@ -6,7 +6,11 @@ import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKey
 import { JOB_PRESETS } from '../server/jobs.js';
 
 const root = resolve(import.meta.dirname, '..');
+<<<<<<< HEAD
 const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js', 'server/worktree.js', 'server/instructions-overlay.js'];
+=======
+const SOURCES = ['public/app.js', 'public/index.html', 'public/pack-engine.js', 'server/index.js', 'server/describe.js', 'server/packs.js', 'server/jobs.js', 'server/worktree.js', 'server/rooms.js'];
+>>>>>>> 15f4cb2
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
