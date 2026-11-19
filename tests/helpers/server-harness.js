@@ -9,7 +9,7 @@
 import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -30,7 +30,26 @@ setInterval(() => {}, 1 << 30);
 `;
 
 // 정리: node_modules junction을 먼저 끊고 지운다 (rm이 링크를 따라가 실제 node_modules를 건드리지 않게, Node 버전에 기대지 않는다)
-async function removeDir(dir) {
+export function stripNoise(stderr) {
+  const lines = String(stderr).split(/\r?\n/);
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/conpty_console_list_agent\.js/.test(lines[i])) {
+      // 스택 블록은 "Node.js vNN" 줄에서 끝난다
+      while (i < lines.length && !/^Node\.js v\d/.test(lines[i])) i++;
+      continue;
+    }
+    if (!lines[i].trim() || /^\(node:\d+\) \w*Warning|--trace-warnings/.test(lines[i])) continue;
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
+// 하네스가 만든 임시 폴더(<tmpdir>/jimusho-int-*)만 지운다. 빈 값·상대 경로·그 밖의 경로는 아무것도 하지 않는다
+const isHarnessDir = (dir) => typeof dir === 'string' && isAbsolute(dir)
+  && resolve(dirname(dir)) === resolve(tmpdir()) && basename(dir).startsWith('jimusho-int-');
+export async function removeDir(dir) {
+  if (!isHarnessDir(dir)) throw new Error(`removeDir: 하네스 임시 폴더가 아님: ${JSON.stringify(dir)}`);
   await unlink(join(dir, 'node_modules')).catch(() => rmdir(join(dir, 'node_modules')).catch(() => {}));
   if (existsSync(join(dir, 'node_modules'))) return; // 끊지 못했으면 지우지 않는다 (임시 폴더는 남아도 된다)
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
@@ -47,13 +66,16 @@ async function freePort() {
 }
 
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
-export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeoutMs = 15000 } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'jimusho-int-'));
-  await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
-  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
-  await writeFile(join(dir, 'package.json'), '{"type":"module"}');
-  await mkdir(join(dir, 'workspace'), { recursive: true });
-  await mkdir(join(dir, 'data'), { recursive: true });
+// reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
+export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeoutMs = 15000, reuseDir = null } = {}) {
+  const dir = reuseDir || await mkdtemp(join(tmpdir(), 'jimusho-int-'));
+  if (!reuseDir) {
+    await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
+    await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    await mkdir(join(dir, 'workspace'), { recursive: true });
+    await mkdir(join(dir, 'data'), { recursive: true });
+  }
   for (const [name, value] of Object.entries(data)) {
     await writeFile(join(dir, 'data', name), typeof value === 'string' ? value : JSON.stringify(value, null, 2));
   }
@@ -97,7 +119,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   try {
     try { launched = await launch(); } catch (e) { if (!e.inUse) throw e; launched = await launch(); }
   } catch (e) {
-    await removeDir(dir);
+    if (!reuseDir) await removeDir(dir);
     throw e;
   }
   const { port, server, io, exited } = launched;
@@ -132,28 +154,45 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
 
   const fakeRuns = async () => (existsSync(fakeLog) ? (await readFile(fakeLog, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-  async function hire({ name = '테스터', job = { preset: 'developer' }, hero = 'mage', cwd = join(dir, 'workspace'), ...rest } = {}) {
+  // 출근 중인 동료 → 그 출근의 가짜 claude 기록. 고용하면 서버가 바로 출근시키므로(hire → summon) 그것도 여기 잡는다
+  const live = new Map();
+  async function waitRun(id, skip, timeoutMs) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const run = (await fakeRuns()).slice(skip).find((r) => r.env.JIMUSHO_AGENT_ID === id);
+      if (run) { live.set(id, run); return run; }
+      await sleep(20);
+    }
+    return null;
+  }
+
+  // 고용: 서버가 바로 출근시킨다 → 가짜 claude가 뜰 때까지 기다린다. 퇴근 상태로 시작하려면 offline: true
+  async function hire({ name = '테스터', job = { preset: 'developer' }, hero = 'mage', cwd = join(dir, 'workspace'), offline = false, ...rest } = {}) {
+    const skip = (await fakeRuns()).length;
     const from = send({ type: 'hire', name, job, hero, cwd, ...rest });
-    return (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
+    const agent = (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
+    const run = await waitRun(agent.id, skip, 10000);
+    if (!run) throw new Error(`fake claude did not start after hire ${agent.id}. stderr: ${io.stderr}`);
+    if (offline) { await dismiss(agent.id); return h.agent(agent.id); }
+    return { ...agent, run };
   }
 
   // 출근: 가짜 claude가 실제로 떠서 기록을 남길 때까지 기다린다 → 그 실행의 기록을 돌려준다
+  // 이미 출근 중이면(서버도 다시 띄우지 않는다) 지금 실행의 기록을 돌려준다
   async function summon(id, timeoutMs = 10000) {
-    const before = (await fakeRuns()).length;
+    if (live.has(id)) return live.get(id);
+    const skip = (await fakeRuns()).length;
     send({ type: 'summon', id });
-    const end = Date.now() + timeoutMs;
-    while (Date.now() < end) {
-      const runs = await fakeRuns();
-      const run = runs.slice(before).find((r) => r.env.JIMUSHO_AGENT_ID === id);
-      if (run) return run;
-      await sleep(20);
-    }
-    throw new Error(`fake claude did not start for ${id}. stderr: ${io.stderr}`);
+    const run = await waitRun(id, skip, timeoutMs);
+    if (!run) throw new Error(`fake claude did not start for ${id}. stderr: ${io.stderr}`);
+    return run;
   }
 
   async function dismiss(id) {
     const from = send({ type: 'dismiss', id });
-    return agentAfter(id, (a) => a.status === 'offline', from);
+    const a = await agentAfter(id, (x) => x.status === 'offline', from);
+    live.delete(id);
+    return a;
   }
 
   // /hook에 바로 POST. 응답 상태·nonce 헤더·본문을 돌려준다
@@ -183,7 +222,14 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
     return { code, stdout: out, stderr: err, ms: Date.now() - started };
   }
 
-  async function close() {
+  // data/의 JSON 파일을 읽는다 (없으면 null)
+  async function readData(name) {
+    const file = join(dir, 'data', name);
+    return existsSync(file) ? JSON.parse(await readFile(file, 'utf8')) : null;
+  }
+
+  // keepDir: true면 임시 폴더를 남긴다 → startServer({ reuseDir: h.dir })로 재기동. 다 쓴 뒤 removeDir(h.dir)
+  async function close({ keepDir = false } = {}) {
     try { ws.close(); } catch {}
     // 출근 중인 동료를 먼저 퇴근시켜 가짜 claude 프로세스가 남지 않게 한다
     const snap = messages.find((m) => m.type === 'snapshot');
@@ -192,12 +238,14 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
       if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
     }
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
-    await removeDir(dir);
+    if (!keepDir) await removeDir(dir);
   }
 
-  return { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, close, get stderr() { return io.stderr; },
-    // node 자체 경고(ExperimentalWarning 등)를 뺀 stderr — 서버가 남긴 진짜 오류만
-    get errors() { return io.stderr.split(/\r?\n/).filter((l) => l.trim() && !/^\(node:\d+\) \w*Warning|--trace-warnings/.test(l)).join('\n'); } };
+  const h = { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, readData, close, get stderr() { return io.stderr; },
+    // 서버가 남긴 진짜 오류만: node 자체 경고(ExperimentalWarning 등)와
+    // Windows node-pty가 pty를 끌 때 내는 알려진 소음(conpty_console_list_agent "AttachConsole failed" 스택)은 뺀다
+    get errors() { return stripNoise(io.stderr); } };
+  return h;
 }
 
 export const INJECT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'];
