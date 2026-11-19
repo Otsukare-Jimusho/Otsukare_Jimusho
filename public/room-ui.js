@@ -231,6 +231,7 @@ function settingsHTML(room, lobby, nameVal, rulesVal) {
     <ul class="room-notes">
       <li>${esc(t('room.noteRequest'))}</li>
       <li>${esc(t('room.noteScope'))}</li>
+      <li>${esc(t('room.noteHabit'))}</li>
     </ul>`}
     <p class="room-notice" id="room-notice" role="status" aria-live="polite"></p>
     <div class="modal-actions">
