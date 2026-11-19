@@ -169,3 +169,32 @@ test('1분 지난 offer의 ack는 무시한다', () => {
   assert.equal(inj.ack(a, r.nonce), false);
   assert.equal(a.injected, null);
 });
+
+test('effectiveFor가 throw하면 주입 3종 모두 204, 상태·nonce 그대로, onError로 알린다', () => {
+  const errors = [];
+  let boom = true;
+  const inj = createInjector({ effectiveFor: () => { if (boom) throw new Error('rooms 깨짐'); return ROOM; }, lang: () => 'ko', onError: (e) => errors.push(e.message) });
+  const a = { id: 'a1', sessionId: 's1', status: 'idle', injected: null, injectedRecord: null };
+  for (const name of ['SessionStart', 'UserPromptSubmit', 'SubagentStart']) {
+    assert.deepEqual(inj.reply(a, ev(name, { source: 'resume' })), { status: 204 }, name);
+  }
+  assert.deepEqual(errors, ['rooms 깨짐', 'rooms 깨짐', 'rooms 깨짐']);
+  assert.equal(a.injected, null);
+  assert.equal(a.injectedRecord, null);
+  // 복구되면 다음 회차에 정상적으로 넣는다(ack 없음 → 다시 넣기)
+  boom = false;
+  const r = inj.reply(a, ev('UserPromptSubmit'));
+  assert.equal(r.status, 200);
+  assert.equal(inj.ack(a, r.nonce), true);
+  // onError 자체가 throw해도 204
+  const inj2 = createInjector({ effectiveFor: () => { throw new Error('x'); }, onError: () => { throw new Error('y'); } });
+  assert.deepEqual(inj2.reply(a, ev('UserPromptSubmit')), { status: 204 });
+});
+
+test('forget(해고): 그 동료의 nonce를 모두 버린다 → 이후 ack는 false', () => {
+  const { inj, a } = setup({ effective: ROOM });
+  const r = inj.reply(a, ev('UserPromptSubmit'));
+  inj.forget(a);
+  assert.equal(inj.ack(a, r.nonce), false);
+  assert.equal(a.injected, null);
+});

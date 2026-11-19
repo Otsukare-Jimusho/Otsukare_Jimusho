@@ -9,8 +9,8 @@ export const INJECT_EVENTS = new Set(OVERLAY_EVENTS);
 const NONCE_RE = /^[0-9a-f]{16,128}$/;
 
 // effectiveFor(agent) → rooms.js effectiveOf() 결과(null | { roomId, rulesRev, name, rules })
-// lang() → 주입 블록 언어(서버 언어)
-export function createInjector({ effectiveFor = () => null, lang = () => undefined, ttlMs = 60_000, now = Date.now } = {}) {
+// lang() → 주입 블록 언어(서버 언어),  onError(e) → 응답 계산 중 예외 기록(응답은 204로 빠진다)
+export function createInjector({ effectiveFor = () => null, lang = () => undefined, onError = () => {}, ttlMs = 60_000, now = Date.now } = {}) {
   const perAgent = new Map(); // agentId → { offers, sessions: Map<nonce, { sid, at }> }
   const slot = (a) => {
     let s = perAgent.get(a.id);
@@ -19,10 +19,21 @@ export function createInjector({ effectiveFor = () => null, lang = () => undefin
   };
 
   // → { status: 204 } | { status: 200, body: string, nonce: string | null }
+  // 어떤 예외가 나도 204(빈 응답)로 빠진다 → emit.js는 아무것도 쓰지 않고, 다음 회차에 다시 넣는다
   function reply(a, ev) {
+    try {
+      return compute(a, ev);
+    } catch (e) {
+      try { onError(e); } catch {}
+      return { status: 204 };
+    }
+  }
+
+  function compute(a, ev) {
     const event = ev?.hook_event_name;
     if (!a || !INJECT_EVENTS.has(event)) return { status: 204 };
-    // /clear·/resume 등으로 대화가 바뀌면, 그 대화에 실제로 들어간 주입만 믿는다(대개 null)
+    // SessionStart에서 대화가 바뀌면(/clear·/resume 등) injected를 그 대화 기준으로 다시 맞춘다
+    // (그 대화의 injectedRecord가 있으면 복원, 없으면 null)
     const sid = typeof ev.session_id === 'string' && ev.session_id ? ev.session_id : a.sessionId;
     if (event === 'SessionStart' && sid !== a.sessionId) a.injected = restoreInjected(a.injectedRecord, sid);
     const r = overlayContext({ event, effective: effectiveFor(a), injected: a.injected ?? null, lang: lang() });
