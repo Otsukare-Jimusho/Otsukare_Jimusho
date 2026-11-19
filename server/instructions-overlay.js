@@ -38,55 +38,65 @@ export function neutralizeRules(rules) {
     .replace(/\s+$/, '');
 }
 
-export function rulesBlock({ name, rev, rules, lang }) {
+// noAck: false면 "이 안내를 받았다고…" 줄을 뺀다 (두 부분이 함께 나갈 때 끝에 한 번만 두려고). 기본값은 예전 출력 그대로
+const withoutFalse = (lines) => lines.filter((x) => x !== false).join('\n');
+
+export function rulesBlock({ name, rev, rules, lang, noAck = true }) {
   const L = langOf(lang);
   const r = Number(rev) || 0;
-  return [
+  return withoutFalse([
     t('prompt.overlay.rulesHead', { name: escapeName(name), rev: r }, L),
     t('prompt.overlay.rulesOnly', {}, L), // 방을 옮기면 옛 방 rev가 더 높을 수 있어 버전 범위는 적지 않는다
     t('prompt.overlay.rulesPriority', {}, L),
     t('prompt.overlay.rulesConflict', {}, L),
     t('prompt.overlay.rulesSubagent', {}, L),
-    t('prompt.overlay.noAck', {}, L),
+    noAck && t('prompt.overlay.noAck', {}, L),
     t('prompt.overlay.rulesStart', {}, L),
     neutralizeRules(rules),
     t('prompt.overlay.rulesEnd', {}, L),
-  ].join('\n');
+  ]);
 }
 
-export function releaseBlock({ lang } = {}) {
+export function releaseBlock({ lang, noAck = true } = {}) {
   const L = langOf(lang);
-  return [t('prompt.overlay.releaseHead', {}, L), t('prompt.overlay.releaseBody', {}, L), t('prompt.overlay.noAck', {}, L)].join('\n');
+  return withoutFalse([t('prompt.overlay.releaseHead', {}, L), t('prompt.overlay.releaseBody', {}, L), noAck && t('prompt.overlay.noAck', {}, L)]);
 }
 
 // 직업·추가 지시 변경 블록 (업무 계약 5.3). text는 이름표 붙은 지시 본문(summon-args.js promptTextOf)을 받는다
-export function promptBlock({ text, lang } = {}) {
+export function promptBlock({ text, lang, noAck = true } = {}) {
   const L = langOf(lang);
-  return [
+  return withoutFalse([
     t('prompt.overlay.promptHead', {}, L),
     t('prompt.overlay.promptBody', {}, L),
     t('prompt.overlay.promptPriority', {}, L),
-    t('prompt.overlay.noAck', {}, L),
+    noAck && t('prompt.overlay.noAck', {}, L),
     t('prompt.overlay.promptStart', {}, L),
     neutralizeRules(text),
     t('prompt.overlay.promptEnd', {}, L),
-  ].join('\n');
+  ]);
 }
 
-export function promptRevertBlock({ lang } = {}) {
+export function promptRevertBlock({ lang, noAck = true } = {}) {
   const L = langOf(lang);
-  return [t('prompt.overlay.promptRevertHead', {}, L), t('prompt.overlay.promptRevertBody', {}, L), t('prompt.overlay.noAck', {}, L)].join('\n');
+  return withoutFalse([t('prompt.overlay.promptRevertHead', {}, L), t('prompt.overlay.promptRevertBody', {}, L), noAck && t('prompt.overlay.noAck', {}, L)]);
 }
 
-// 각 부분: null | { text, offer } — offer는 room 또는 prompt 한쪽 모양
+// 각 부분: null | { text, bare, offer }
+//  bare: noAck 줄을 뺀 블록 (두 부분이 함께 나갈 때 씀) / offer: room 또는 prompt 한쪽 모양
 const rulesResult = (effective, lang) => {
-  const text = rulesBlock({ name: effective.name, rev: effective.rulesRev, rules: effective.rules, lang });
-  return { text, offer: { roomId: effective.roomId, rulesRev: effective.rulesRev, text } };
+  const args = { name: effective.name, rev: effective.rulesRev, rules: effective.rules, lang };
+  const text = rulesBlock(args);
+  // offer.text(→ injected.text, SubagentStart가 그대로 씀)는 언제나 단독 방 블록
+  return { text, bare: rulesBlock({ ...args, noAck: false }), offer: { roomId: effective.roomId, rulesRev: effective.rulesRev, text } };
 };
-const releaseResult = (lang) => ({ text: releaseBlock({ lang }), offer: { roomId: null, rulesRev: null, text: null } });
+const releaseResult = (lang) => ({ text: releaseBlock({ lang }), bare: releaseBlock({ lang, noAck: false }), offer: { roomId: null, rulesRev: null, text: null } });
 // promptInjected.text에는 블록 전체가 아니라 지시 본문을 남긴다(받는 지시 보기에서 그대로 보여 준다)
-const promptResult = (target, lang) => ({ text: promptBlock({ text: target.text, lang }), offer: { parts: target.parts, text: target.text } });
-const revertResult = (lang) => ({ text: promptRevertBlock({ lang }), offer: { parts: null, text: null } });
+const promptResult = (target, lang) => ({
+  text: promptBlock({ text: target.text, lang }),
+  bare: promptBlock({ text: target.text, lang, noAck: false }),
+  offer: { parts: target.parts, text: target.text },
+});
+const revertResult = (lang) => ({ text: promptRevertBlock({ lang }), bare: promptRevertBlock({ lang, noAck: false }), offer: { parts: null, text: null } });
 
 const validTarget = (v) => (v && typeof v === 'object' && v.parts && typeof v.parts === 'object' && typeof v.text === 'string' && v.text ? v : null);
 
@@ -117,6 +127,7 @@ function promptPart(event, target, pi, lang) {
 // promptInjected: ack로 확인된 마지막 지시 변경 주입 (null | { parts, text })
 // → null(빈 응답) | { text, offer }
 //    text = 지시 블록 + "\n\n" + 방 블록 (있는 것만). 지시 변경이 없으면 방 블록만 — 예전 출력과 바이트 동일
+//           둘 다 있으면 각 블록의 noAck 줄 대신 끝에 "\n\n" + noAckBoth 한 줄
 //    offer = { room?, prompt? } (있는 쪽만)   SubagentStart의 offer는 null: nonce·ack 없음
 export function overlayContext({ event, effective = null, injected = null, promptTarget = null, promptInjected = null, lang } = {}) {
   const eff = effective || null;
@@ -133,5 +144,9 @@ export function overlayContext({ event, effective = null, injected = null, promp
   const offer = {};
   if (prompt) offer.prompt = prompt.offer;
   if (room) offer.room = room.offer;
-  return { text: [prompt?.text, room?.text].filter(Boolean).join('\n\n'), offer };
+  // 둘 다 있으면 각 블록의 noAck 줄을 빼고, 끝에 두 안내를 함께 가리키는 더 분명한 줄을 한 번만 둔다 (qa F-4)
+  const text = prompt && room
+    ? [prompt.bare, room.bare, t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
+    : (prompt || room).text;
+  return { text, offer };
 }

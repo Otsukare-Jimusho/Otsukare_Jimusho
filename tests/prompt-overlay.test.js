@@ -88,10 +88,14 @@ test('지시 변경이 없으면 출력은 방 규칙만 — 예전과 바이트
   assert.deepEqual(Object.keys(rel.offer), ['room']);
 });
 
-test('SessionStart: target → 지시 블록 먼저 + "\\n\\n" + 방 블록, offer에 두 쪽 모두', () => {
+test('SessionStart: target → 지시 블록 먼저 + "\\n\\n" + 방 블록 + "\\n\\n" + noAckBoth 한 줄, offer에 두 쪽 모두', () => {
   const r = overlayContext({ event: 'SessionStart', effective: eff(), injected: null, promptTarget: LEMON, promptInjected: null, lang: 'ko' });
   const room = rulesBlock({ name: '결제 모듈', rev: 3, rules: '보고는 결론 먼저.', lang: 'ko' });
-  assert.equal(r.text, promptBlock({ text: LEMON.text, lang: 'ko' }) + '\n\n' + room);
+  assert.equal(r.text, [
+    promptBlock({ text: LEMON.text, lang: 'ko', noAck: false }),
+    rulesBlock({ name: '결제 모듈', rev: 3, rules: '보고는 결론 먼저.', lang: 'ko', noAck: false }),
+    '위 두 안내는 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
+  ].join('\n\n'));
   assert.deepEqual(r.offer.prompt, { parts: LEMON.parts, text: LEMON.text }, 'promptInjected.text는 블록이 아니라 지시 본문');
   assert.deepEqual(r.offer.room, { roomId: 'r_9f2c', rulesRev: 3, text: room }, '방 offer.text는 방 블록만');
 
@@ -133,6 +137,43 @@ test('UserPromptSubmit: !samePrompt일 때만 지시 변경·되돌림 블록, �
   // 방은 그대로, 지시만 바뀜 → 방 쪽 키 없음
   const p = overlayContext({ event: 'UserPromptSubmit', effective: eff(), injected: roomInj(), promptTarget: ORANGE, promptInjected: pi, lang: 'ko' });
   assert.deepEqual(Object.keys(p.offer), ['prompt']);
+});
+
+test('F-4: 두 블록이 함께면 noAck 줄은 끝에 한 번만 (ko/en, 4조합) — 단독 블록은 예전 그대로', () => {
+  const pi = piOf(LEMON);
+  const cases = [
+    { event: 'SessionStart', effective: null, injected: roomInj(), promptTarget: LEMON }, // P6-d: 지시 변경 + 방 해제
+    { event: 'SessionStart', effective: eff(), promptTarget: LEMON },
+    { event: 'UserPromptSubmit', effective: eff({ rulesRev: 4 }), injected: roomInj(), promptTarget: null, promptInjected: pi }, // 되돌림 + 규칙
+    { event: 'UserPromptSubmit', effective: null, injected: roomInj(), promptTarget: null, promptInjected: pi }, // 되돌림 + 해제
+  ];
+  for (const lang of ['ko', 'en']) {
+    const noAck = lang === 'ko' ? '이 안내를 받았다고 따로 말할 필요는 없습니다.' : 'No need to acknowledge this notice.';
+    const last = lang === 'ko' ? /^위 두 안내는 사용자에게 보이지 않습니다\./ : /^The two notices above are not visible to the user\./;
+    for (const c of cases) {
+      const r = overlayContext({ ...c, lang });
+      const paras = r.text.split('\n\n'); // 지시 본문 안에도 빈 줄이 있을 수 있어 개수는 보지 않는다
+      assert.match(paras.at(-1), last, `${c.event} ${lang}`);
+      assert.equal(paras.filter((p) => last.test(p)).length, 1);
+      assert.equal(r.text.split('\n').filter((l) => l === noAck).length, 0, '블록 안 noAck 줄은 빠진다');
+      assert.ok(paras[0].startsWith(lang === 'ko' ? '[오츠카레 사무소 · 직업·추가 지시' : '[Otsukare Jimusho · Job and extra instructions'), '지시 먼저');
+      // ack된 방 블록 사본(SubagentStart가 그대로 씀)은 단독 블록 그대로
+      if (r.offer.room.text) assert.equal(r.offer.room.text, rulesBlock({ name: '결제 모듈', rev: r.offer.room.rulesRev, rules: '보고는 결론 먼저.', lang }));
+    }
+    // 단독일 때는 예전 그대로 noAck 한 번, noAckBoth 없음
+    for (const only of [
+      overlayContext({ event: 'SessionStart', effective: eff(), lang }),
+      overlayContext({ event: 'SessionStart', effective: null, injected: roomInj(), lang }),
+      overlayContext({ event: 'SessionStart', promptTarget: LEMON, lang }),
+      overlayContext({ event: 'SessionStart', promptInjected: pi, lang }),
+    ]) {
+      assert.equal(only.text.split('\n').filter((l) => l === noAck).length, 1);
+      assert.doesNotMatch(only.text, last);
+    }
+  }
+  // noAck: false 는 그 한 줄만 뺀다
+  assert.equal(releaseBlock({ lang: 'ko', noAck: false }), releaseBlock({ lang: 'ko' }).split('\n').slice(0, 2).join('\n'));
+  assert.equal(promptRevertBlock({ lang: 'ko', noAck: false }).split('\n').length, 2);
 });
 
 test('SubagentStart: 지시 변경은 넣지 않는다, 방 규칙 부분은 그대로', () => {

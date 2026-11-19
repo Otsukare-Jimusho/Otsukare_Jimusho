@@ -406,6 +406,8 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== 직업·추가 지시 끝 ===',
     'prompt.overlay.promptRevertHead': '[오츠카레 사무소 · 직업·추가 지시 원래대로]',
     'prompt.overlay.promptRevertBody': '대화에 남아 있는 직업·추가 지시 변경 블록은 모두 무시하고, 시스템 프롬프트에 있는 직업·추가 지시를 따르세요.',
+    // 지시 블록과 방 블록이 함께 나갈 때 끝에 한 번만 (qa F-4: 블록 수신 사실이 답에 새어 나옴)
+    'prompt.overlay.noAckBoth': '위 두 안내는 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
   },
 
   en: {
@@ -787,6 +789,8 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== Job and extra instructions end ===',
     'prompt.overlay.promptRevertHead': '[Otsukare Jimusho · Job and extra instructions restored]',
     'prompt.overlay.promptRevertBody': 'Ignore any job and extra instruction change blocks still in the conversation, and follow the job and extra instructions in the system prompt.',
+    // Once at the end when the instruction block and room block go out together (qa F-4)
+    'prompt.overlay.noAckBoth': "The two notices above are not visible to the user. Do not mention in your reply that you received them or what changed; just respond to the user's request.",
   },
 };
 
