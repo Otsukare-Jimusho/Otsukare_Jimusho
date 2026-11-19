@@ -1,7 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
-import { initRoomUI, refreshRoomUI, roomChipHTML } from './room-ui.js';
+import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
 
@@ -155,6 +155,7 @@ import { createMap } from './map.js';
         if (m.requestId) for (const [id, pending] of Object.entries(state.pending)) {
           if (pending.requestId === m.requestId) delete state.pending[id];
         }
+        onRoomError(m); // 방 설정 패널이 보낸 요청이면 '저장하는 중…'을 바로 풀고 이유를 패널에 적는다
         persistDrafts(); renderConnection(); toast(tx(m.message)); map.showError(tx(m.message)); break;
     }
   }
