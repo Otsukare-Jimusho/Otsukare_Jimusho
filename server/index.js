@@ -974,6 +974,12 @@ function handle(ws, msg) {
     case 'summon':
       if (a) summon(a);
       break;
+    case 'newConversation':
+      // 지금까지의 대화를 잇지 않고 새 대화로 출근한다 (지시를 처음부터 새로 받는다). 출근 중이면 퇴근부터
+      if (!a) return;
+      if (runtime.get(a.id)) return err(m('agent.err.freshOnline', { name: a.name }));
+      summon(a, { fresh: true });
+      break;
     case 'dismiss': {
       const rt = runtime.get(a?.id);
       if (rt) { rt.dismissed = true; rt.pty.kill(); }
