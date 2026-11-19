@@ -44,6 +44,7 @@ test('UI 스킨 CSS 변수를 만든다', () => {
   const css = skinCss(loadPack(PACKS, 'quest-guild').pack);
   assert.match(css, /--skin-panel: url\("\/packs\/quest-guild\/ui\/panel-frame\.png"\);/);
   assert.match(css, /--skin-btn-chip-on-slice: 18 16 fill;/);
+  assert.match(css, /--skin-map: url\("\/packs\/quest-guild\/ui\/unfolded-map-bg\.png"\);/);
   assert.match(css, /--scene-ar: 1774 \/ 887;/);
   // 영문 화면에서는 간판이 영어인 배경과 그 크기·배치 기준을 쓴다
   const p = loadPack(PACKS, 'quest-guild').pack;

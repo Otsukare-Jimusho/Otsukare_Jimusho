@@ -182,6 +182,7 @@
       "chipDanger": { "src": "ui/buttons/chip-danger.png", "slice": "18 16 fill", "width": "6px" },
       "chipWarn": { "src": "ui/buttons/warn.png", "slice": "24 22 fill", "width": "6px" }
     },
+    "map": { "src": "ui/unfolded-map-bg.png" },
     "logo": { "src": "ui/logo.png", "alt": { "ko": "오츠카레 사무소 (Otukare! Jimusho)", "en": "Otsukare Jimusho (Otukare! Jimusho)" } }
   }
 }

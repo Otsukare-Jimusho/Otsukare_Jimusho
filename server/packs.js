@@ -176,6 +176,7 @@ export function loadPack(packsDir, id) {
       const b = m.ui.buttons?.[slot];
       if (b) ui.buttons[slot] = frame(b, `ui.buttons.${slot}`);
     }
+    if (isObj(m.ui.map)) { const url = fileUrl(packsDir, id, m.ui.map.src, warnings, 'ui.map'); if (url) ui.map = { url }; }
     if (isObj(m.ui.logo)) ui.logo = { url: fileUrl(packsDir, id, m.ui.logo.src, warnings, 'ui.logo'), alt: label(m.ui.logo.alt || m.name, '') };
   }
 
@@ -207,6 +208,7 @@ export function skinCss(pack) {
   const ui = pack?.ui || {};
   frame('panel', ui.panel);
   frame('topbar', ui.topbar);
+  if (ui.map) vars.push(`--skin-map: ${u(ui.map.url)};`);
   for (const [slot, f] of Object.entries(ui.buttons || {})) frame(`btn-${slot.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`, f);
   const scene = pack?.scene;
   if (scene?.background) vars.push(`--skin-bg: ${u(scene.background)};`);

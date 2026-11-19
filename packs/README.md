@@ -32,7 +32,7 @@ packs/
 | `states` | | 에이전트 상태별 지속 표현 |
 | `events` | | cue → 연출 단계 |
 | `scene` | | 배경과 배치 기준 |
-| `ui` | | 버튼, 패널, 상단 바, 로고 스킨 |
+| `ui` | | 버튼, 패널, 상단 바, 지도, 로고 스킨 |
 
 전체 예시는 [`quest-guild/manifest.json`](quest-guild/manifest.json)을 보세요.
 
@@ -222,8 +222,11 @@ cue와 함께 오는 `ctx`
 "panel":  { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "20px" },
 "topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
 "buttons": { "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" }, "...": {} },
+"map":    { "src": "ui/unfolded-map-bg.png" },
 "logo": { "src": "ui/logo.png", "alt": "오츠카레 사무소" }
 ```
+
+- `map`(선택): 지도 팝업 배경 이미지입니다. 팝업 크기에 맞춰 늘려 그리므로 3:2 근처 비율을 권장합니다(기본 팩 1536×1024).
 
 버튼 슬롯
 

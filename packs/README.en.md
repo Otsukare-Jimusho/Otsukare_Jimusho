@@ -32,7 +32,7 @@ packs/
 | `states` | | Persistent look per agent state |
 | `events` | | cue → effect steps |
 | `scene` | | Background and placement reference |
-| `ui` | | Button, panel, top bar, and logo skin |
+| `ui` | | Button, panel, top bar, map, and logo skin |
 
 See [`quest-guild/manifest.json`](quest-guild/manifest.json) for a full example.
 
@@ -222,8 +222,11 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
 "panel":  { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "20px" },
 "topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
 "buttons": { "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" }, "...": {} },
+"map":    { "src": "ui/unfolded-map-bg.png" },
 "logo": { "src": "ui/logo.png", "alt": "Otsukare Jimusho" }
 ```
+
+- `map` (optional): background image of the map popup. It is stretched to fit the popup, so an aspect ratio near 3:2 is recommended (default pack: 1536×1024).
 
 Button slots
 

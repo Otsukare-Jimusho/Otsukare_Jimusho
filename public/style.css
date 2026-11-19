@@ -652,10 +652,12 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .merge-status.bad { color: var(--bad); }
 .merge-status.good { color: var(--good); }
 
-/* ── 지도 팝업: 지금은 빈 틀만 (지도 내용은 이후 #map-body에 그린다) ── */
+/* ── 지도 팝업: 지금은 빈 틀만 (지도 내용은 이후 #map-body에 그린다) ──
+   배경은 팩의 ui.map 이미지(--skin-map, 기본 팩 1536×1024 펼친 지도). 없으면 격자 배경만 보인다 */
 .map-modal { width: min(1100px, 96vw); height: min(760px, 90vh); }
 .map-modal .log-modal-title { flex: 1; }
 .map-body { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; margin: 12px; border: 1px solid #505a53; border-radius: 4px; overflow: hidden;
-  background: linear-gradient(#3a423d55 1px, transparent 1px) 0 0 / 48px 48px, linear-gradient(90deg, #3a423d55 1px, transparent 1px) 0 0 / 48px 48px, #1b201d; }
-.map-placeholder { margin: 0; color: var(--muted); font-size: 15px; }
+  background: var(--skin-map, none) center / 100% 100% no-repeat,
+    linear-gradient(#3a423d55 1px, transparent 1px) 0 0 / 48px 48px, linear-gradient(90deg, #3a423d55 1px, transparent 1px) 0 0 / 48px 48px, #1b201d; }
+.map-placeholder { margin: 0; padding: 6px 14px; border-radius: 4px; background: #1b201dcc; color: var(--muted); font-size: 15px; }
 @media (max-width: 600px) { .map-modal .term-hint { display: none; } }
