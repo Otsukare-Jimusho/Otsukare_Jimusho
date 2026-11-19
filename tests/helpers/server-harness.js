@@ -6,7 +6,7 @@
 //  - hook은 두 경로로 보낼 수 있다
 //      postHook(): /hook에 바로 POST → 상태 코드·헤더(x-jimusho-nonce)·본문 검사
 //      runEmit():  실제 hooks/emit.js를 가짜 claude가 받은 환경으로 실행 → Claude Code가 받을 stdout 검사
-import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -28,6 +28,13 @@ process.stdout.write('fake claude ready\\r\\n');
 process.stdin.resume();
 setInterval(() => {}, 1 << 30);
 `;
+
+// 정리: node_modules junction을 먼저 끊고 지운다 (rm이 링크를 따라가 실제 node_modules를 건드리지 않게, Node 버전에 기대지 않는다)
+async function removeDir(dir) {
+  await unlink(join(dir, 'node_modules')).catch(() => rmdir(join(dir, 'node_modules')).catch(() => {}));
+  if (existsSync(join(dir, 'node_modules'))) return; // 끊지 못했으면 지우지 않는다 (임시 폴더는 남아도 된다)
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+}
 
 async function freePort() {
   const s = createServer();
@@ -59,31 +66,42 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   if (!win) await chmod(fake, 0o755);
   const fakeLog = join(dir, 'fake-claude.log');
 
-  const port = await freePort();
   const token = randomBytes(8).toString('hex');
-  const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], {
-    cwd: dir,
-    env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '', stderr = '';
-  server.stdout.on('data', (d) => stdout += d);
-  server.stderr.on('data', (d) => stderr += d);
-  const exited = once(server, 'exit');
-
-  const ready = new Promise((ok) => { const f = () => { if (stdout.includes('http://')) { server.stdout.off('data', f); ok(); } }; server.stdout.on('data', f); f(); });
-  let startTimer;
-  const timer = new Promise((_, fail) => { startTimer = setTimeout(() => fail(new Error(`server start timeout: ${stderr}`)), startTimeoutMs); });
-  try {
-    await Promise.race([ready, timer, exited.then(([code]) => { throw new Error(`server exited ${code}: ${stderr}`); })]);
-  } catch (e) {
-    server.kill();
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
-    throw e;
-  } finally {
-    clearTimeout(startTimer);
+  // 한 번 시작해 본다. freePort()가 포트를 닫은 뒤 서버가 바인드하기 전에 다른 테스트가 가져갈 수 있다
+  // → EADDRINUSE면 새 포트로 한 번 더 시도한다
+  async function launch() {
+    const port = await freePort();
+    const server = spawn(process.execPath, ['server/index.js'], {
+      cwd: dir,
+      env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const io = { stdout: '', stderr: '' };
+    server.stdout.on('data', (d) => io.stdout += d);
+    server.stderr.on('data', (d) => io.stderr += d);
+    const exited = once(server, 'exit');
+    const ready = new Promise((ok) => { const f = () => { if (io.stdout.includes('http://')) { server.stdout.off('data', f); ok(); } }; server.stdout.on('data', f); f(); });
+    let startTimer;
+    const timer = new Promise((_, fail) => { startTimer = setTimeout(() => fail(new Error(`server start timeout: ${io.stderr}`)), startTimeoutMs); });
+    try {
+      await Promise.race([ready, timer, exited.then(([code]) => { throw Object.assign(new Error(`server exited ${code}: ${io.stderr}`), { inUse: io.stderr.includes('EADDRINUSE') }); })]);
+      return { port, server, io, exited };
+    } catch (e) {
+      server.kill();
+      throw e;
+    } finally {
+      clearTimeout(startTimer);
+    }
   }
+  let launched;
+  try {
+    try { launched = await launch(); } catch (e) { if (!e.inUse) throw e; launched = await launch(); }
+  } catch (e) {
+    await removeDir(dir);
+    throw e;
+  }
+  const { port, server, io, exited } = launched;
+  const base = `http://127.0.0.1:${port}`;
 
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
   const messages = [];
@@ -97,7 +115,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
       if (found) return found;
       await sleep(10);
     }
-    throw new Error(`message missing. last: ${JSON.stringify(messages.slice(-3)).slice(0, 2000)}\nstderr: ${stderr}`);
+    throw new Error(`message missing. last: ${JSON.stringify(messages.slice(-3)).slice(0, 2000)}\nstderr: ${io.stderr}`);
   };
   const send = (msg) => { const from = messages.length; ws.send(JSON.stringify(msg)); return from; };
   const snapshot = () => wait((m) => m.type === 'snapshot');
@@ -130,7 +148,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
       if (run) return run;
       await sleep(20);
     }
-    throw new Error(`fake claude did not start for ${id}. stderr: ${stderr}`);
+    throw new Error(`fake claude did not start for ${id}. stderr: ${io.stderr}`);
   }
 
   async function dismiss(id) {
@@ -174,10 +192,12 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
       if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
     }
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    await removeDir(dir);
   }
 
-  return { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, close, get stderr() { return stderr; } };
+  return { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, close, get stderr() { return io.stderr; },
+    // node 자체 경고(ExperimentalWarning 등)를 뺀 stderr — 서버가 남긴 진짜 오류만
+    get errors() { return io.stderr.split(/\r?\n/).filter((l) => l.trim() && !/^\(node:\d+\) \w*Warning|--trace-warnings/.test(l)).join('\n'); } };
 }
 
 export const INJECT_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'];
