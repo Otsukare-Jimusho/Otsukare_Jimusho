@@ -40,11 +40,21 @@ test('서버: 출근 중이면 newConversation은 오류이고 대화가 그대�
     let run = null;
     for (let i = 0; i < 500 && !run; i++) { run = (await h.fakeRuns()).slice(runs).find((r) => r.env.JIMUSHO_AGENT_ID === 'a1'); if (!run) await sleep(20); }
     assert.ok(run, '새 대화로 출근해야 함');
-    assert.ok(!run.argv.includes('--resume'), `resume하면 안 됨: ${run.argv.slice(-4).join(' ')}`);
-    const sid = run.argv[run.argv.indexOf('--session-id') + 1];
-    assert.ok(sid && sid !== 's1', '새 sessionId');
     const a = await h.agentAfter('a1', (x) => x.status !== 'offline', from);
     assert.notEqual(a.status, 'offline');
+    // 서버 상태로 확인한다 (Windows 가짜 claude(.cmd)는 줄바꿈 인자 뒤를 잘라 argv만으로는 검사가 공허해진다)
+    assert.ok(typeof a.sessionId === 'string' && a.sessionId.length > 0, '새 sessionId가 있어야 함');
+    assert.notEqual(a.sessionId, 's1', '새 sessionId');
+    assert.equal(a.hasHistory, false);
+    assert.ok(a.recordedPrompt?.text?.startsWith('## 직업\n'), `이름표 붙은 새 기록: ${JSON.stringify(a.recordedPrompt?.text?.slice(0, 40))}`);
+    assert.equal(a.promptState, 'current');
+    // argv가 끝까지 남은 경우(-n 이 보이면)에만 실행 인자도 확인한다
+    if (run.argv.includes('-n')) {
+      assert.ok(!run.argv.includes('--resume'), `resume하면 안 됨: ${run.argv.slice(-4).join(' ')}`);
+      const i = run.argv.indexOf('--session-id');
+      assert.notEqual(i, -1, '--session-id가 있어야 함');
+      assert.equal(run.argv[i + 1], a.sessionId);
+    }
     assert.ok(!h.messages.slice(from).some((x) => x.type === 'error'), '오류 없음');
 
     // 없는 동료 → 조용히 무시 (summon과 같다)
