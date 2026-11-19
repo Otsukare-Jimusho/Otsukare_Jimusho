@@ -126,3 +126,30 @@ test('서버: 출근하면 current, 지시를 바꾸면 stale + 사실대로 안
     await h.close();
   }
 });
+
+test('서버: 규칙 있는 방의 동료는 "규칙(vN)과 함께 출근", 로비 동료는 기존 출근 로그', { timeout: 60000 }, async () => {
+  const h = await startServer({ lang: 'ko' });
+  try {
+    // 로비(규칙 없음): 기존 로그 그대로
+    let from = h.messages.length;
+    const lobby = await h.hire({ name: '로비동료' });
+    const plain = await h.wait((m) => m.type === 'log' && m.entry.agentId === lobby.id && m.entry.text?.k?.startsWith('log.arrived'), from);
+    assert.deepEqual([plain.entry.icon, plain.entry.text.k], ['🚪', 'log.arrived']);
+
+    // 규칙 있는 방: 만들고 → 퇴근한 동료를 옮겨 다시 출근
+    from = h.send({ type: 'createRoom', name: '블로그팀' });
+    const room = (await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.name === '블로그팀'), from)).rooms.find((r) => r.name === '블로그팀');
+    from = h.send({ type: 'updateRoom', roomId: room.id, rules: '결론 먼저' });
+    await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.id === room.id && r.rulesRev === 1), from);
+    await h.dismiss(lobby.id);
+    from = h.send({ type: 'moveAgent', id: lobby.id, roomId: room.id });
+    await h.agentAfter(lobby.id, (a) => a.roomId === room.id, from);
+    from = h.messages.length;
+    await h.summon(lobby.id);
+    const ruled = await h.wait((m) => m.type === 'log' && m.entry.agentId === lobby.id && m.entry.text?.k?.startsWith('log.arrived'), from);
+    assert.equal(ruled.entry.icon, '📜');
+    assert.deepEqual(ruled.entry.text, { k: 'log.arrivedWithRules', p: { name: '로비동료', room: '블로그팀', rev: 1 } });
+  } finally {
+    await h.close();
+  }
+});

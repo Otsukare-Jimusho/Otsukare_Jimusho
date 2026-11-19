@@ -111,6 +111,11 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     list: () => clone([...data.rooms].sort((a, b) => a.order - b.order)),
     get: (roomId) => clone(find(roomId)),
     officeRules: () => clone(data.officeRules),
+    // 지금 상태를 떠 두고, 돌려받은 함수를 부르면 그 상태로 되돌린다 (저장 실패 시 메모리를 디스크와 맞추는 용도)
+    checkpoint() {
+      const saved = clone(data);
+      return () => { data = clone(saved); };
+    },
 
     create(name) {
       const v = validateName(name);
