@@ -700,3 +700,43 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask { width: min(420px, 92vw); }
 .map-ask .hint { margin: 0 0 10px; line-height: 1.5; }
 .map-ask-error { min-height: 1.2em; margin: 0 0 6px; color: var(--bad); font-size: 13px; }
+
+/* ───────── 방 설정 패널 · 받는 지시 보기 · 파티 카드 방 칩 (public/room-ui.js) ───────── */
+.room-modal { width: min(600px, 94vw); }
+.room-modal input, .room-modal textarea { width: 100%; box-sizing: border-box; }
+.room-modal textarea { resize: vertical; min-height: 120px; font: inherit; line-height: 1.45; }
+.room-ver { float: right; color: var(--muted); font-size: 12px; }
+.room-count-row { text-align: right; margin: 2px 0 4px; }
+.room-count-row small.over { color: var(--bad); font-weight: 700; }
+.room-err { color: var(--bad); font-size: 12px; margin: 0 0 6px; min-height: 0; }
+.room-err:empty { display: none; }
+.room-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; }
+.room-examples .btn.small { white-space: normal; text-align: left; }
+.room-notes { margin: 0 0 8px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.room-lobby-note { margin: 0 0 10px !important; }
+.room-notice { margin: 6px 0 0; font-size: 13px; color: var(--good); }
+.room-notice:empty { display: none; }
+.room-modal .modal-actions { align-items: center; }
+.room-spacer { flex: 1; }
+.hire-room select { display: block; width: 100%; margin-top: 4px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 8px; font: inherit; }
+
+.card .room-chip { display: inline-block; max-width: 100%; margin-top: 3px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 9px;
+  background: #ffffff10; color: var(--text); font: inherit; font-size: 10px; line-height: 14px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .room-chip:hover { border-color: var(--border-hi); }
+.card .room-chip.pending { color: var(--muted); border-style: dashed; white-space: normal; } /* 회색: 할 일이 아니라 상태 안내. 좁은 카드에서는 두 줄로 */
+.card .room-chip .room-chip-wait { display: inline-block; white-space: nowrap; }
+.card .room-chip.lobby { opacity: .55; }
+.card .room-chip:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 1px; }
+
+.prompt-modal { width: min(820px, 96vw); height: fit-content; max-height: 90vh; }
+.prompt-modal .log-modal-title { flex: 1; font-weight: 800; }
+.prompt-body { overflow-y: auto; gap: 14px; }
+.prompt-sec h4 { margin: 0 0 6px; font-size: 14px; }
+.prompt-sec.pending { border-left: 3px dashed var(--border); padding-left: 10px; }
+.prompt-sec .hint { margin: 0 0 6px; }
+.prompt-note { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+.prompt-note.warn { color: var(--warn); }
+.prompt-text { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: #0003;
+  white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.5; max-height: 40vh; overflow-y: auto; }
+@media (max-width: 600px) { .prompt-modal .term-hint { display: none; } }
