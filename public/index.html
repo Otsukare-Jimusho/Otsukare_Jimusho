@@ -26,6 +26,7 @@
       <div class="stat"><span>⚔️</span><b id="stat-active">0</b><small>/<span id="stat-total">0</span> <span data-i18n="top.active"></span></small></div>
       <button class="stat" id="btn-waiting" disabled><span>!</span><b id="waiting-count">0</b><small data-i18n="top.waiting"></small></button>
       <button class="stat" id="btn-reviews" disabled><span>▤</span><b id="review-count">0</b><small data-i18n="top.reviews"></small></button>
+      <button class="stat" id="btn-merges" disabled><span>🔀</span><b id="merge-count">0</b><small data-i18n="top.merges"></small></button>
       <div class="stat"><span>🏆</span><b id="stat-done">0</b><small data-i18n="top.done"></small></div>
     </div>
     <button class="btn small lang-button" id="btn-lang" data-i18n-title="top.langSwitch" data-i18n-aria="top.langSwitch"></button>
@@ -157,6 +158,16 @@
       <button class="btn small" id="reviews-close" data-i18n="common.close"></button>
     </div>
     <div class="log-modal-body results-body" id="reviews-body"></div>
+  </dialog>
+
+  <!-- 병합 대기 목록 모달: 병합할 작업물이 남은 worktree 동료를 모아 보여주고, 병합 버튼으로 아래 병합 모달을 연다 -->
+  <dialog id="merges-dialog" class="modal merges-modal">
+    <div class="term-head">
+      <span class="log-modal-title"><span data-i18n="merges.title"></span> <span class="target" id="merges-summary"></span></span>
+      <button class="btn small" id="merges-close" data-i18n="common.close"></button>
+    </div>
+    <p class="hint merges-hint" data-i18n="merges.hint"></p>
+    <div class="merges-body" id="merges-body"></div>
   </dialog>
 
   <!-- worktree 병합 모달: 동료 브랜치(jimusho/*)를 고른 브랜치에 합친다. 내용은 서버가 보낸 정보로 app.js가 채운다 -->

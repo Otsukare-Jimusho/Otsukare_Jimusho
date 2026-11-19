@@ -646,3 +646,25 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .merge-status { min-height: 1.2em; margin: 4px 0; font-size: 13px; }
 .merge-status.bad { color: var(--bad); }
 .merge-status.good { color: var(--good); }
+
+/* ── 병합 대기: 상단 알림 / 목록 팝업 ── */
+.stat.has-merges { border-color: #7fa8c9; background: #26343f; color: #d6e6f2; }
+.stat.has-merges span { animation: merge-pulse 1.6s ease-in-out infinite; }
+@keyframes merge-pulse { 50% { opacity: .45; } }
+body.quiet-motion .stat.has-merges span { animation: none; }
+.merges-modal { width: min(760px, 94vw); padding: 0; }
+.merges-modal .term-head .log-modal-title { flex: 1; }
+.merges-modal .target { color: var(--accent-2); }
+.merges-hint { margin: 10px 16px 0 !important; }
+.merges-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
+.merge-item { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr auto; align-items: center; gap: 12px; padding: 10px 12px; background: #1c211f; border: 1px solid var(--border); border-radius: 4px; }
+.merge-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.merge-who > div { display: flex; flex-direction: column; min-width: 0; }
+.merge-who small { color: var(--muted); font-size: 12px; }
+.merge-what { min-width: 0; font-size: 13px; }
+.merge-what code { background: #161a19; border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; font-size: 12px; overflow-wrap: anywhere; }
+.merge-what .hint { margin: 6px 0 0; font-size: 12px; }
+.merge-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.merge-fact { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid #7fa8c9; color: #d6e6f2; }
+.merge-fact.warn { border-color: var(--warn); color: #f2dfb2; }
+@media (max-width: 600px) { .merge-item { grid-template-columns: 1fr; } }
