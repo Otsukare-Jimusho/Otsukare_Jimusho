@@ -226,7 +226,8 @@ test('S3: 퇴근 중 로비로 옮긴 뒤 resume 출근 → SessionStart가 해�
     // 같은 대화로 resume 출근: injectedRecord가 복원되어 칩이 뜨고, SessionStart가 해제 블록을 보낸다
     const fromOn = h.messages.length;
     run = await h.summon(id);
-    assert.ok(run.argv.includes('--resume'), `resume 출근: ${run.argv.join(' ')}`);
+    // Windows 하네스는 .cmd를 거쳐 줄바꿈이 든 인자(이름표 형식 시스템 프롬프트) 뒤가 잘린다 → 잘리지 않았을 때만 인자로 확인하고, 아래 sessionId로 본다
+    if (run.argv.includes('-n')) assert.ok(run.argv.includes('--resume'), `resume 출근: ${run.argv.join(' ')}`);
     a = await h.agentAfter(id, (x) => x.status !== 'offline', fromOn);
     assert.equal(a.sessionId, sid);
     assert.equal(a.injected?.rulesRev, 1, 'injectedRecord 복원');
@@ -289,7 +290,7 @@ test('저장 → 서버 재기동 → roomId·injectedRecord·recordedPrompt가 
     id: 'k1', name: '보존', job: { preset: 'developer' }, role: '존댓말', sessionId: 's-keep', hasHistory: true, xp: 0, createdAt: 1, queue: [], cwd: tmpdir(),
     roomId: 'r_keep',
     injectedRecord: { sessionId: 's-keep', roomId: 'r_keep', rulesRev: 2, text: '[오츠카레 사무소 · 방 규칙 · 보존방 · v2]' },
-    recordedPrompt: { sessionId: 's-keep', parts: { job: { preset: 'developer' }, role: '존댓말' }, text: '…', at: 1 },
+    recordedPrompt: { sessionId: 's-keep', parts: { job: { preset: 'developer' }, role: '존댓말' }, text: '…', labeled: true, at: 1 },
   };
   const h1 = await startServer({ lang: 'ko', data: { 'agents.json': [seeded], 'rooms.json': { officeRules: null, rooms: [{ id: 'lobby', name: null, order: 0 }, room] } } });
   let dir = h1.dir;
