@@ -18,6 +18,7 @@ const SOURCES = [
   'server/instructions-overlay.js',
   'server/jobs.js',
   'server/packs.js',
+  'server/recorded-prompt.js',
   'server/rooms.js',
   'server/worktree.js',
 ];
