@@ -65,13 +65,51 @@ test('파티 칩: 방 이름, 로비 표시, 새 규칙 대기와 규칙 해제 
     assert.deepEqual(chipModel({ roomId: 'lobby', rulesPending: true }, ROOMS), { lobby: true, name: '로비', pending: 'release' }, '로비로 옮김');
     assert.deepEqual(chipModel({ roomId: 'r_b', rulesPending: true }, ROOMS), { lobby: false, name: '블로그팀', pending: 'release' }, '방 규칙을 비움');
     assert.deepEqual(chipModel({ roomId: 'r_old' }, ROOMS), { lobby: true, name: '로비', pending: null });
+    // 1.5: ↻는 rulesPending || promptPending. 둘 다면 방 규칙 쪽
+    assert.equal(chipModel({ roomId: 'r_pay', promptPending: true }, ROOMS).pending, 'prompt');
+    assert.equal(chipModel({ roomId: 'r_pay', rulesPending: true, promptPending: true }, ROOMS).pending, 'rules');
+    assert.equal(chipModel({ roomId: 'r_pay', promptPending: false }, ROOMS).pending, null);
+    assert.equal(chipModel({ roomId: 'r_pay', promptPending: true, promptState: 'current' }, ROOMS).pending, 'promptRevert', '되돌림 대기');
   });
+});
+
+test('받는 지시 보기 1.5: 바뀐 지시 대기·적용·다음 출근·되돌림, 새 대화로 출근 버튼', () => {
+  const old = { job: { preset: 'developer' }, role: '🍊' };
+  const now = { job: { preset: 'developer' }, role: '🍋' };
+  const rec = { parts: old, text: '기록된 지시 🍊', at: 1 };
+  const base = { ...now, recordedPrompt: rec, promptState: 'stale', roomId: 'lobby' };
+  // 출근 중 + 대기 → "다음 의뢰부터 덧붙여 줘요", 새 대화 버튼 대신 "퇴근한 뒤"
+  const p = promptViewModel({ ...base, status: 'idle', promptPending: true, promptInjected: null }, ROOMS);
+  assert.deepEqual([p.job.change, p.job.fresh], ['pending', 'online']);
+  // 적용됨: promptInjected.parts가 지금 저장값과 같음 (키 순서 무관) → 덧붙인 본문 표시
+  const inj = { parts: { role: '🍋', job: { preset: 'developer' } }, text: '## 직업\n…\n## 추가 지시\n🍋' };
+  const a = promptViewModel({ ...base, status: 'working', promptPending: false, promptInjected: inj }, ROOMS);
+  assert.deepEqual([a.job.change, a.job.injectedText, a.job.text, a.job.fresh], ['applied', inj.text, '기록된 지시 🍊', 'online']);
+  // 퇴근 중: 예전 주입(🍉)은 지금 값과 다름 → 다음 출근 때, 그리고 [새 대화로 출근]
+  const off = promptViewModel({ ...base, status: 'offline', promptPending: false, promptInjected: { parts: { ...now, role: '🍉' }, text: 'x' } }, ROOMS);
+  assert.deepEqual([off.job.change, off.job.fresh], ['nextShift', 'button']);
+  // 퇴근 중에는 promptInjected를 보지 않는다(PM 결정): 지금 값과 같은 주입이 남아 있어도 nextShift
+  const offApplied = promptViewModel({ ...base, status: 'offline', promptPending: false, promptInjected: inj }, ROOMS);
+  assert.deepEqual([offApplied.job.change, offApplied.job.fresh, offApplied.job.injectedText], ['nextShift', 'button', undefined]);
+  // 되돌림: current인데 예전 주입이 남아 있어 대기 → 'revert', 버튼 없음
+  const cur = { ...old, recordedPrompt: rec, promptState: 'current' };
+  const rv = promptViewModel({ ...cur, status: 'idle', promptPending: true, promptInjected: inj }, ROOMS);
+  assert.deepEqual([rv.job.change, rv.job.fresh], ['revert', null]);
+  // 퇴근 중에 되돌림 → 다음 출근 때 알린다. 주입이 없으면 안내 없음
+  assert.equal(promptViewModel({ ...cur, status: 'offline', promptPending: false, promptInjected: inj }, ROOMS).job.change, 'nextShiftRevert');
+  assert.equal(promptViewModel({ ...cur, status: 'offline', promptPending: false, promptInjected: null }, ROOMS).job.change, null);
+  assert.equal(promptViewModel({ ...cur, status: 'idle', promptPending: false, promptInjected: null }, ROOMS).job.change, null);
+  // unknown: 주입 안내 없음, 퇴근 중이면 버튼, 출근 중이면 안내
+  assert.deepEqual(((j) => [j.change, j.fresh])(promptViewModel({ ...now, promptState: 'unknown', status: 'offline' }, ROOMS).job), [null, 'button']);
+  assert.deepEqual(((j) => [j.change, j.fresh])(promptViewModel({ ...now, promptState: 'unknown', status: 'booting' }, ROOMS).job), [null, 'online']);
+  // 새 필드가 아직 없는 서버(dev4 머지 전)에서도 깨지지 않는다
+  assert.deepEqual(((j) => [j.change, j.fresh])(promptViewModel({ ...base, status: 'idle' }, ROOMS).job), [null, 'online']);
 });
 
 test('받는 지시 보기: current / stale / unknown(S4), 받은 규칙, 대기 중인 새 규칙·해제', () => {
   const rec = { parts: {}, text: '기록된 지시', at: 1 };
   const cur = promptViewModel({ recordedPrompt: rec, promptState: 'current', injected: { roomId: 'r_pay', rulesRev: 3, text: '블록 v3' }, roomId: 'r_pay' }, ROOMS);
-  assert.deepEqual(cur, { job: { state: 'current', text: '기록된 지시' }, room: { text: '블록 v3', rev: 3 }, pending: null });
+  assert.deepEqual(cur, { job: { state: 'current', text: '기록된 지시', change: null, fresh: null }, room: { text: '블록 v3', rev: 3 }, pending: null });
   const stale = promptViewModel({ recordedPrompt: rec, promptState: 'stale', roomId: 'r_pay', rulesPending: true, injected: { roomId: 'r_pay', rulesRev: 2, text: 'v2' } }, ROOMS);
   assert.equal(stale.job.state, 'stale');
   assert.deepEqual(stale.pending, { kind: 'rules', name: '결제 모듈', rev: 3, rules: '테스트 먼저' });
