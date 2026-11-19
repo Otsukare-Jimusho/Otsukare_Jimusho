@@ -26,6 +26,8 @@ const DICT = {
     'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토', 'top.done': '완료',
     'top.motionNormal': '연출 기본', 'top.motionQuiet': '연출 최소',
     'top.langSwitch': 'English로 바꾸기',
+    'top.map': '🗺 지도', 'top.mapLabel': '지도 보기',
+    'map.title': '🗺 지도', 'map.hint': 'Esc 또는 바깥을 누르면 닫혀요', 'map.placeholder': '지도를 준비하고 있어요.',
 
     // 장면·길드
     'scene.guildSpot': 'AI 에이전트 길드에서 에이전트 고용',
@@ -315,6 +317,8 @@ const DICT = {
     'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review', 'top.done': 'Done',
     'top.motionNormal': 'Motion: full', 'top.motionQuiet': 'Motion: minimal',
     'top.langSwitch': '한국어로 바꾸기',
+    'top.map': '🗺 Map', 'top.mapLabel': 'Open map',
+    'map.title': '🗺 Map', 'map.hint': 'Press Esc or click outside to close', 'map.placeholder': 'The map is being prepared.',
 
     'scene.guildSpot': 'Hire an agent at the AI agent guild',
     'scene.hireHint': '🤝 Click to hire a teammate',
