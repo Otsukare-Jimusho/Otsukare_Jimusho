@@ -1,0 +1,229 @@
+// hooks/emit.js를 자식 프로세스로 실행하고 가짜 대시보드 HTTP 서버로 동작을 확인한다(기획서 v4 2.3, 7장).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const EMIT = fileURLToPath(new URL('../hooks/emit.js', import.meta.url));
+const TOKEN = 'tok-123';
+const AGENT = 'a1';
+
+const ok = (event, ctx = '[규칙] v1') => JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: ctx } });
+
+// hook(req, body) → { status, body?, headers?, delay? } 를 돌려주면 그대로 응답한다.
+async function fakeServer(hook, { ackDelay = 0 } = {}) {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      calls.push({ url: req.url, headers: req.headers, body, at: Date.now() });
+      const reply = req.url === '/hook' ? hook(req, body) : { status: 204, delay: ackDelay };
+      setTimeout(() => {
+        if (res.destroyed) return;
+        res.writeHead(reply.status, reply.headers || {});
+        res.end(reply.body ?? '');
+      }, reply.delay || 0);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: server.address().port,
+    calls,
+    acks: () => calls.filter((c) => c.url === '/hook-ack'),
+    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),
+  };
+}
+
+function runEmit(input, { port, env = {}, stdinDelay = 0 } = {}) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, [EMIT], {
+      env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => (stdout += c));
+    child.stderr.on('data', (c) => (stderr += c));
+    child.on('close', (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    const text = typeof input === 'string' ? input : JSON.stringify(input);
+    setTimeout(() => child.stdin.end(text), stdinDelay);
+  });
+}
+
+const ev = (name, extra = {}) => ({ hook_event_name: name, session_id: 's1', ...extra });
+
+test('주입 이외 이벤트: 서버로 전달하고 stdout 없이 빨리 끝난다', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: ok('PreToolUse'), headers: { 'x-jimusho-nonce': 'n1' } }));
+  try {
+    const r = await runEmit(ev('PreToolUse', { tool_name: 'Bash' }), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(s.acks().length, 0);
+    const hook = s.calls.find((c) => c.url === '/hook');
+    assert.equal(hook.headers['x-agent-id'], AGENT);
+    assert.equal(hook.headers['x-jimusho-token'], TOKEN);
+    assert.equal(JSON.parse(hook.body).tool_name, 'Bash');
+  } finally {
+    await s.close();
+  }
+});
+
+for (const name of ['SessionStart', 'UserPromptSubmit']) {
+  test(`${name}: 올바른 응답이면 stdout에 그대로 쓰고, nonce로 인증된 ack를 보낸다`, async () => {
+    const s = await fakeServer(() => ({ status: 200, body: ok(name), headers: { 'x-jimusho-nonce': 'nonce-xyz' } }));
+    try {
+      const r = await runEmit(ev(name), { port: s.port });
+      assert.equal(r.code, 0);
+      assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok(name)));
+      const acks = s.acks();
+      assert.equal(acks.length, 1);
+      assert.deepEqual(JSON.parse(acks[0].body), { nonce: 'nonce-xyz' });
+      assert.equal(acks[0].headers['x-jimusho-token'], TOKEN);
+      assert.equal(acks[0].headers['x-agent-id'], AGENT);
+    } finally {
+      await s.close();
+    }
+  });
+}
+
+test('SubagentStart: nonce 헤더가 없으면 출력만 하고 ack하지 않는다', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: ok('SubagentStart') }));
+  try {
+    const r = await runEmit(ev('SubagentStart'), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('SubagentStart')));
+    assert.equal(s.acks().length, 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('204 / 200 빈 본문이면 stdout도 ack도 없다', async () => {
+  for (const reply of [{ status: 204, headers: { 'x-jimusho-nonce': 'n' } }, { status: 200, body: '', headers: { 'x-jimusho-nonce': 'n' } }]) {
+    const s = await fakeServer(() => reply);
+    try {
+      const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout, '');
+      assert.equal(s.acks().length, 0);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test('화이트리스트: 모양이 조금이라도 다르면 stdout도 ack도 없다', async () => {
+  const bad = [
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'x' }, decision: 'block' }),
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'x', extra: 1 } }),
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'x' } }), // 이름 불일치
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 42 } }),
+    JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit' } }),
+    JSON.stringify({ hookSpecificOutput: [] }),
+    JSON.stringify([ok('UserPromptSubmit')]),
+    JSON.stringify({ continue: false, stopReason: 'x' }),
+    'not json',
+    'null',
+  ];
+  for (const body of bad) {
+    const s = await fakeServer(() => ({ status: 200, body, headers: { 'x-jimusho-nonce': 'n' } }));
+    try {
+      const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout, '', `출력되면 안 됨: ${body}`);
+      assert.equal(s.acks().length, 0, `ack되면 안 됨: ${body}`);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test('200이 아닌 상태 코드는 본문이 올바르더라도 무시한다', async () => {
+  const s = await fakeServer(() => ({ status: 500, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
+  try {
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
+    assert.equal(r.stdout, '');
+    assert.equal(s.acks().length, 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('예산 부족: 응답 시점에 남은 예산이 0.8초 미만이면 stdout도 ack도 없다', async () => {
+  // stdin이 1초 늦게 닫히고 서버가 2.6초 뒤에 답하면 응답 시점은 시작 후 약 3.6초 → 남은 예산 약 0.4초
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' }, delay: 2600 }));
+  try {
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, stdinDelay: 1000 });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(s.acks().length, 0);
+    assert.ok(r.ms < 4800, `총 ${r.ms}ms`);
+  } finally {
+    await s.close();
+  }
+});
+
+test('예산 대조군: stdin이 1초 늦어도 남은 예산이 0.8초 이상이면 출력·ack한다', async () => {
+  // 응답 시점은 시작 후 약 2.6초 → 남은 예산 약 1.4초
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' }, delay: 1500 }));
+  try {
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, stdinDelay: 1000 });
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('UserPromptSubmit')));
+    assert.equal(s.acks().length, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test('서버가 응답하지 않으면 최대 3초만 기다리고 exit 0, 출력 없음', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: ok('SessionStart'), delay: 10_000 }));
+  try {
+    const r = await runEmit(ev('SessionStart'), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '');
+    assert.ok(r.ms >= 2900 && r.ms < 4500, `총 ${r.ms}ms`);
+  } finally {
+    await s.close();
+  }
+});
+
+test('ack가 늦어도 0.5초 안에 포기하고 exit 0 (stdout은 이미 써 둠)', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }), { ackDelay: 5000 });
+  try {
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('UserPromptSubmit')));
+    assert.ok(r.ms < 2000, `총 ${r.ms}ms`);
+  } finally {
+    await s.close();
+  }
+});
+
+test('대시보드가 꺼져 있거나 환경 변수가 없으면 출력 없이 exit 0', async () => {
+  const s = await fakeServer(() => ({ status: 204 }));
+  const port = s.port;
+  await s.close(); // 닫힌 포트
+  const r1 = await runEmit(ev('UserPromptSubmit'), { port });
+  assert.equal(r1.code, 0);
+  assert.equal(r1.stdout, '');
+  const r2 = await runEmit(ev('UserPromptSubmit'), { env: { JIMUSHO_AGENT_ID: '', JIMUSHO_PORT: '' } });
+  assert.equal(r2.code, 0);
+  assert.equal(r2.stdout, '');
+});
+
+test('stdin이 JSON이 아니면 주입 없이 그대로 전달만 한다', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
+  try {
+    const r = await runEmit('garbage', { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(s.calls.find((c) => c.url === '/hook').body, 'garbage');
+    assert.equal(s.acks().length, 0);
+  } finally {
+    await s.close();
+  }
+});
