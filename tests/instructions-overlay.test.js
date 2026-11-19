@@ -10,8 +10,8 @@ test('rulesBlock: 기획서 2.4 문구 그대로 (ko)', () => {
   assert.equal(rulesBlock({ name: '결제 모듈', rev: 3, rules: '<사용자가 적은 규칙>', lang: 'ko' }), [
     '[오츠카레 사무소 · 방 규칙 · 결제 모듈 · v3]',
     '지금부터 이 블록이 이 방의 유일한 유효 규칙입니다. 대화에 남아 있는 예전 방 규칙 블록은 방이나 버전과 관계없이 모두 무시하세요.',
-    '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 시스템 프롬프트에 있는 이 동료만의 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
-    '실제로 부딪친 경우에만, 무엇을 따랐는지 결과 보고에 한 줄 적어 주세요.',
+    '이 방 규칙은 우선순위가 가장 낮습니다. 프로젝트 규칙(CLAUDE.md 등)이나 오츠카레 사무소가 이 동료에게 준 직업·추가 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
+    '실제로 부딪친 경우에만, 무엇을 따랐는지 그 과업의 최종 결과 보고에 한 번만 적어 주세요.',
     '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
     '이 안내를 받았다고 따로 말할 필요는 없습니다.',
     '=== 방 규칙 시작 ===',
@@ -38,6 +38,11 @@ test('언어: en 블록은 같은 구조(줄 수·머리말·구분선)이고 �
   assert.match(en[1], /whatever their room or version/);
   assert.doesNotMatch(en[1], /v\d/);
   assert.match(en[2], /follow those instead without asking the user\.$/, '부딪쳐도 되묻지 않는다 (❗ 대기로 멈추지 않게)');
+  // G1 F-1: 양보 대상은 '시스템 프롬프트 전체'가 아니라 사무소가 준 직업·추가 지시 (기본 지침을 핑계로 규칙을 무시하지 않게)
+  assert.match(en[2], /the job and extra instructions Otsukare Jimusho gave this teammate/);
+  assert.doesNotMatch(en[2], /system prompt/);
+  // G1 F-2: 충돌 보고는 과업의 최종 결과 보고에 한 번만
+  assert.match(en[3], /once, in the final report for that task\.$/);
   assert.equal(en.at(-1), '=== Room rules end ===');
   assert.ok(en.includes('=== Room rules start ==='));
   assert.equal(releaseBlock({ lang: 'en' }).split('\n')[0], '[Otsukare Jimusho · Room rules cleared]');
