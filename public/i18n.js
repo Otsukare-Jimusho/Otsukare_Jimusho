@@ -42,6 +42,14 @@ const DICT = {
     'map.deleteConfirmMove': "'{name}' 방을 지울까요? {who} 로비로 가요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleteConfirmEmpty': "'{name}' 방을 지울까요? 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleted': "'{name}' 방을 지웠어요.", 'map.undo': '되돌리기', 'map.viewPrompt': '📄 받는 지시 보기',
+    // 빈 지도 템플릿 (public/map-templates.js)
+    'map.template.label': '템플릿으로 시작:', 'map.template.aria': '{names} 방을 한 번에 만들기',
+    'map.template.devTeam': '개발팀', 'map.template.contentTeam': '콘텐츠팀',
+    'map.template.plan': '기획', 'map.template.dev': '개발', 'map.template.qa': 'QA',
+    'map.template.research': '리서치', 'map.template.writing': '글쓰기',
+    'map.template.done': '{names} 방을 만들었어요. 규칙은 방 설정에서 언제든 추가할 수 있어요.',
+    'map.template.partial': '일부 방을 만들지 못했어요: {names}', 'map.template.failed': '방을 만들지 못했어요. 연결을 확인하고 다시 눌러 주세요.',
+    'map.template.skipped': '이미 있는 방은 건너뛰었어요: {names}', 'map.template.allExist': '템플릿의 방이 모두 이미 있어요.',
 
     // 방 저장소 오류 (server/rooms.js)
     'room.err.nameEmpty': '방 이름을 적어 주세요', 'room.err.nameChars': '방 이름에는 줄바꿈과 #을 쓸 수 없어요',
@@ -402,6 +410,13 @@ const DICT = {
     'map.deleteConfirmMove': "Delete the room '{name}'? {who} will move to the Lobby. You can restore it for 30 days.",
     'map.deleteConfirmEmpty': "Delete the room '{name}'? You can restore it for 30 days.",
     'map.deleted': "Deleted the room '{name}'.", 'map.undo': 'Undo', 'map.viewPrompt': '📄 View instructions',
+    'map.template.label': 'Start from a template:', 'map.template.aria': 'Create the rooms {names} at once',
+    'map.template.devTeam': 'Dev team', 'map.template.contentTeam': 'Content team',
+    'map.template.plan': 'Planning', 'map.template.dev': 'Dev', 'map.template.qa': 'QA',
+    'map.template.research': 'Research', 'map.template.writing': 'Writing',
+    'map.template.done': 'Created the rooms {names}. You can add rules anytime in Room settings.',
+    'map.template.partial': "Some rooms couldn't be created: {names}", 'map.template.failed': "Couldn't create the rooms. Check the connection and try again.",
+    'map.template.skipped': 'Skipped rooms that already exist: {names}', 'map.template.allExist': 'All rooms in this template already exist.',
 
     'room.err.nameEmpty': 'Enter a room name', 'room.err.nameChars': 'Room names cannot contain line breaks or #',
     'room.err.nameTooLong': 'Room names can be up to {max} characters', 'room.err.nameTaken': "A room named '{name}' already exists",

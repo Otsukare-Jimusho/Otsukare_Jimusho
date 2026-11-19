@@ -11,6 +11,7 @@ const SOURCES = [
   'public/app.js',
   'public/index.html',
   'public/map.js',
+  'public/map-templates.js',
   'public/pack-engine.js',
   'public/room-ui.js',
   'server/describe.js',
