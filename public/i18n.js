@@ -23,11 +23,7 @@ const DICT = {
     'conn.connecting': '연결 중…', 'conn.syncing': '동기화 중…', 'conn.lost': '연결 끊김 — 재시도 중…', 'conn.ok': '연결됨',
 
     // 상단 바
-    'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토', 'top.done': '완료', 'top.merges': '병합 대기',
-    'merges.title': '🔀 병합할 작업물', 'merges.summary': '· {count}명', 'merges.badgeTitle': '병합할 작업물이 남은 에이전트 {count}명',
-    'merges.hint': '각 에이전트의 worktree 브랜치에 아직 합치지 않은 작업이 있어요. 병합을 누르면 내용을 확인하고 합칠 수 있어요.',
-    'merges.commits': '합칠 커밋 {count}개', 'merges.dirty': '커밋 안 된 변경 {count}개', 'merges.noTarget': '대상 선택 필요',
-    'merges.busy': '{name}이(가) 작업 중이라 끝난 뒤에 병합할 수 있어요.', 'merges.empty': '병합할 작업물이 없어요. 모두 합쳐졌어요!',
+    'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토', 'top.done': '완료',
     'top.motionNormal': '연출 기본', 'top.motionQuiet': '연출 최소',
     'top.langSwitch': 'English로 바꾸기',
 
@@ -316,11 +312,7 @@ const DICT = {
 
     'conn.connecting': 'Connecting…', 'conn.syncing': 'Syncing…', 'conn.lost': 'Disconnected — retrying…', 'conn.ok': 'Connected',
 
-    'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review', 'top.done': 'Done', 'top.merges': 'To merge',
-    'merges.title': '🔀 Work to merge', 'merges.summary': '· {count} agents', 'merges.badgeTitle': '{count} agents have work left to merge',
-    'merges.hint': 'These agents have work on their worktree branch that is not merged yet. Press Merge to review and merge it.',
-    'merges.commits': '{count} commits to merge', 'merges.dirty': '{count} uncommitted changes', 'merges.noTarget': 'pick a target',
-    'merges.busy': '{name} is working. You can merge once the run ends.', 'merges.empty': 'Nothing left to merge. All caught up!',
+    'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review', 'top.done': 'Done',
     'top.motionNormal': 'Motion: full', 'top.motionQuiet': 'Motion: minimal',
     'top.langSwitch': '한국어로 바꾸기',
 

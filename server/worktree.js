@@ -99,18 +99,6 @@ export function defaultTarget(wt) {
 }
 
 /**
- * 상단 '병합 대기' 알림용 가벼운 요약: 기본 병합 대상보다 앞선 커밋 수와 커밋 안 된 변경 수.
- * → { target, ahead, dirty, branchMissing }
- */
-export function pendingWork(wt) {
-  if (!branchExists(wt.repo, wt.branch)) return { target: null, ahead: 0, dirty: 0, branchMissing: true };
-  const target = defaultTarget(wt);
-  const dirty = existsSync(wt.path) ? lines(tryGit(wt.path, ['status', '--porcelain']) || '').length : 0;
-  const ahead = target && target !== wt.branch ? Number(tryGit(wt.repo, ['rev-list', '--count', `${target}..${wt.branch}`]) || 0) : 0;
-  return { target, ahead, dirty, branchMissing: false };
-}
-
-/**
  * 병합하기 전에 보여 줄 정보.
  * wt: { path, repo, branch }, target: 합칠 브랜치
  */

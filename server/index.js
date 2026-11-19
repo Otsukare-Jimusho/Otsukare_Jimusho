@@ -12,7 +12,7 @@ import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, pendingWork } from './worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -183,31 +183,8 @@ function snapshot() {
     doneTasks,
     defaultCwd: DEFAULT_CWD,
     pack: activePack ? { id: activePack.id, version: activePack.version } : null,
-    merges: Object.fromEntries(merges),
   };
 }
-
-// ───────────────────────── 병합 대기 알림 ─────────────────────────
-// worktree 동료마다 기본 병합 대상보다 앞선 커밋·커밋 안 된 변경을 세어 상단 '병합 대기'에 보여 준다.
-// 과업이 끝날 때·병합 뒤·화면 요청 때 바로, 그 밖에는 주기적으로 다시 센다 (터미널에서 직접 커밋한 경우 등)
-const merges = new Map(); // agentId -> { target, ahead, dirty, branchMissing }
-const MERGE_SCAN_MS = Number(process.env.JIMUSHO_MERGE_SCAN_MS) || 30000;
-function scanMerges(only = null) {
-  let changed = false;
-  for (const a of agents.values()) {
-    if (only && a.id !== only) continue;
-    if (!a.worktree) continue;
-    let next;
-    try { next = pendingWork(a.worktree); } catch { continue; }
-    const prev = merges.get(a.id);
-    if (!prev || prev.target !== next.target || prev.ahead !== next.ahead || prev.dirty !== next.dirty || prev.branchMissing !== next.branchMissing) {
-      merges.set(a.id, next); changed = true;
-    }
-  }
-  for (const id of merges.keys()) if (!agents.get(id)?.worktree) { merges.delete(id); changed = true; }
-  if (changed && wss) broadcast({ type: 'merges', merges: Object.fromEntries(merges) });
-}
-setInterval(() => scanMerges(), MERGE_SCAN_MS).unref();
 
 // ───────────────────────── PTY 관리 ─────────────────────────
 function hookSettings() {
@@ -700,7 +677,6 @@ function onHook(a, ev) {
         a.currentTask.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : '';
         log(a.id, '📦', m('log.runDone', { name: a.name }), 'success');
         finishTask(a, 'review');
-        scanMerges(a.id); // 과업이 끝나면 병합할 작업물이 생겼는지 바로 센다
         saveAgents();
       }
       break;
@@ -775,7 +751,6 @@ function fireAgent(a, cleanup) {
   agents.delete(a.id);
   saveAgents();
   broadcast({ type: 'agentRemoved', id: a.id });
-  scanMerges();
   log(null, '👋', m('log.fired', { name: a.name }));
   if (wt && !rt) cleanupWorktree(a.name, wt);
 }
@@ -896,15 +871,9 @@ function handle(ws, msg) {
     case 'fire':
       if (a) fireAgent(a, !!msg.cleanup);
       break;
-    case 'refreshMerges':
-      // 병합 대기 목록을 열 때: 주기를 기다리지 않고 지금 다시 센다 (바뀐 게 없어도 요청한 창에는 보내 준다)
-      scanMerges();
-      ws.send(JSON.stringify({ type: 'merges', merges: Object.fromEntries(merges) }));
-      break;
     case 'mergePreview': {
       // 병합 창: 커밋·바뀐 파일·커밋 안 된 변경·충돌 예측
       if (!a?.worktree) return err(m('err.noWorktree'));
-      scanMerges(a.id);
       try {
         const target = String(msg.target || '').trim() || defaultTarget(a.worktree);
         ws.send(JSON.stringify({ type: 'mergeInfo', id: a.id, requestId: msg.requestId, info: inspectWorktree(a.worktree, target) }));
@@ -924,7 +893,6 @@ function handle(ws, msg) {
       const reason = res.ok ? null : mergeFailMsg(res, a, target);
       ws.send(JSON.stringify({ type: 'mergeResult', id: a.id, requestId: msg.requestId, result: { ...res, message: reason } }));
       if (res.committed) log(a.id, '💾', m('log.wtCommitted', { name: a.name, commit: res.committed }));
-      scanMerges(a.id); // 앞선 커밋·변경이 줄었으니 상단 알림을 바로 갱신
       if (!res.ok) { log(a.id, '⚠️', m('log.mergeFailed', { name: a.name, target, reason }), 'warn'); break; }
       log(a.id, '🔀', m('log.merged', { name: a.name, branch, target, count: res.ahead, commit: res.commit }), 'success');
       cue(a, 'app.confirm');
@@ -1183,7 +1151,6 @@ wss.on('connection', (ws) => {
 });
 
 loadAgents();
-scanMerges();
 server.listen(PORT, HOST, () => {
   console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
 });

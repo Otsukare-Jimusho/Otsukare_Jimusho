@@ -26,7 +26,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], agents: new Map(), logs: [], doneTasks: [], merges: {}, selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], agents: new Map(), logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -78,7 +78,6 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         state.jobPresets = m.jobPresets || [];
         state.jobs = m.jobs || [];
         state.defaultCwd = m.defaultCwd;
-        state.merges = m.merges || {};
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
@@ -132,7 +131,6 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
         for (const [id, agent] of state.agents) state.agents.set(id, normalizeAgent(agent, state.doneTasks));
         renderAll();
         break;
-      case 'merges': state.merges = m.merges || {}; renderStats(); if ($('#merges-dialog').open) renderMerges(); break;
       case 'pty': if (term.id === m.id) term.xt.write(m.data); break;
       case 'ptyReplay': if (term.id === m.id) { term.xt.reset(); term.xt.write(m.data); } break;
       case 'orderAccepted': {
@@ -170,14 +168,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     applyView();
     if ($('#merge-dialog').open) renderMerge(); // 동료 상태(작업 중 등)에 따라 병합 버튼을 잠근다
     if ($('#reviews-dialog').open) renderReviews(); // 의뢰 완료를 누르거나 새 결과가 오면 팝업도 바로 갱신
-    if ($('#merges-dialog').open) renderMerges(); // 작업 중 → 대기로 바뀌면 병합 버튼을 연다
   }
-
-  // 병합할 작업물이 남은 worktree 동료: 기본 대상보다 앞선 커밋이나 커밋 안 된 변경이 있다 (서버 scanMerges)
-  const pendingMerges = () => [...state.agents.values()]
-    .filter((a) => a.worktree)
-    .map((a) => ({ a, p: state.merges[a.id] }))
-    .filter(({ p }) => p && !p.branchMissing && (p.ahead > 0 || p.dirty > 0));
 
   function renderStats() {
     const list = [...state.agents.values()];
@@ -191,11 +182,6 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     $('#btn-waiting').classList.toggle('needs-attention', !!waiting.length);
     $('#review-count').textContent = reviews.length;
     $('#btn-reviews').disabled = !reviews.length;
-    const merges = pendingMerges();
-    $('#merge-count').textContent = merges.length;
-    $('#btn-merges').disabled = !merges.length;
-    $('#btn-merges').classList.toggle('has-merges', !!merges.length);
-    $('#btn-merges').title = merges.length ? t('merges.badgeTitle', { count: merges.length }) : '';
   }
 
   // ───────── 파티: 카드 ✏️(정보 수정) · 일괄 해고/퇴근 ─────────
@@ -975,36 +961,6 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     setMergeStatus(done, 'good');
     requestMergeInfo(merge.info?.target || '');
   }
-  // 병합 대기 목록 팝업: 어떤 동료가 어떤 브랜치를 어디로 합쳐야 하는지 보여 주고, 병합 버튼으로 그 동료의 병합 창을 연다
-  function renderMerges() {
-    const T = (key, params) => esc(t(key, params));
-    const items = pendingMerges();
-    setHTML($('#merges-body'), items.length ? items.map(({ a, p }) => {
-      const busy = MERGE_BUSY.includes(a.status);
-      const facts = [
-        p.ahead && `<span class="merge-fact">${T('merges.commits', { count: p.ahead })}</span>`,
-        p.dirty && `<span class="merge-fact warn">${T('merges.dirty', { count: p.dirty })}</span>`,
-      ].filter(Boolean).join('');
-      return `<article class="merge-item">
-        <div class="merge-who">${thumbHTML(a.hero)}<div><strong>${esc(a.name)}</strong><small>${esc(jobLabel(a.job))} · ${esc(STATUS[a.status]?.label || a.status)}</small></div></div>
-        <div class="merge-what"><code>${esc(a.worktree.branch)}</code> <span aria-hidden="true">→</span> <code>${esc(p.target || t('merges.noTarget'))}</code><div class="merge-facts">${facts}</div>${busy ? `<p class="hint">${T('merges.busy', { name: a.name })}</p>` : ''}</div>
-        <button type="button" class="btn primary small" data-merges-open="${esc(a.id)}" data-online${busy ? ' data-unavailable' : ''}>${T('ctl.merge')}</button>
-      </article>`;
-    }).join('') : `<p class="hint">${T('merges.empty')}</p>`);
-    $('#merges-summary').textContent = items.length ? t('merges.summary', { count: items.length }) : '';
-    renderConnection();
-  }
-  $('#btn-merges').onclick = () => {
-    renderMerges();
-    $('#merges-dialog').showModal();
-    send({ type: 'refreshMerges' }); // 열 때 최신 상태로 다시 센다
-  };
-  $('#merges-close').onclick = () => $('#merges-dialog').close();
-  $('#merges-body').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-merges-open]');
-    if (btn && !btn.disabled) openMerge(btn.dataset.mergesOpen); // 병합 창은 이 팝업 위에 뜬다. 닫으면 목록을 다시 센다
-  });
-
   function renderMerge() {
     const a = state.agents.get(merge.id);
     if (!a) return;
@@ -1056,7 +1012,7 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
   $('#merge-target').onchange = (e) => { setMergeStatus(''); requestMergeInfo(e.target.value); };
   $('#merge-refresh').onclick = () => requestMergeInfo(merge.info?.target || '');
   $('#merge-close').onclick = () => $('#merge-dialog').close();
-  $('#merge-dialog').addEventListener('close', () => { merge.id = null; merge.reqId = null; merge.busy = false; if ($('#merges-dialog').open) send({ type: 'refreshMerges' }); });
+  $('#merge-dialog').addEventListener('close', () => { merge.id = null; merge.reqId = null; merge.busy = false; });
   $('#merge-submit').onclick = () => {
     const info = merge.info;
     const a = state.agents.get(merge.id);
