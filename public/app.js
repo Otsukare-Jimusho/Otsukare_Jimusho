@@ -462,7 +462,9 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
     const permission = body.querySelector('[data-slot=permission]');
     const T = (key, params) => esc(t(key, params));
     const request = (aria, title, message, hint, buttons) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
-    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'elicitation'
+    setHTML(permission, a.status === 'waiting' && a.waitingKind === 'trust'
+      ? request('req.trustAria', 'req.trustTitle', 'req.trustTitle', 'req.trustHint', `<button class="btn primary" data-act="approve" data-online>${T('req.trustYes')}</button><button class="btn small" data-act="deny" data-online>${T('req.trustNo')}</button><button class="btn small" data-act="terminal" data-online>${T('req.permOpen')}</button>`)
+      : a.status === 'waiting' && a.waitingKind === 'elicitation'
       ? request('req.elicitAria', 'req.elicitTitle', 'req.checkTerminal', 'req.elicitHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.elicitOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.cancel')}</button>`)
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)

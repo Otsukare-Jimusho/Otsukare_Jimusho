@@ -11,6 +11,7 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobPrompt, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
+import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 
@@ -250,6 +251,14 @@ function summon(a) {
     rt.buffer += d;
     if (rt.buffer.length > MAX_BUFFER) rt.buffer = rt.buffer.slice(-MAX_BUFFER);
     broadcast({ type: 'pty', id: a.id, data: d });
+    // 처음 쓰는 폴더의 "폴더 신뢰" 확인: 10초를 기다리지 않고 바로 '신뢰 확인'으로 알린다 (승인 버튼이 신뢰를 고르도록)
+    if (a.status === 'booting' && !rt.trustSeen && isTrustPrompt(screenText(rt.buffer))) {
+      rt.trustSeen = true;
+      clearTimeout(rt.bootTimer);
+      setWaiting(a, 'trust', m('wait.trustFolder', { cwd: a.cwd }));
+      pushAgent(a);
+      log(a.id, '🔐', m('log.says', { name: a.name, text: a.waitingMessage }), 'warn');
+    }
   });
 
   p.onExit(({ exitCode }) => {
@@ -271,7 +280,12 @@ function summon(a) {
     else log(a.id, '💥', m('log.crashed', { name: a.name, code: exitCode }), 'error');
   });
 
-  // SessionStart hook이 오지 않으면 (폴더 신뢰 확인 등) 사람 확인이 필요한 상태로 표시
+  armBootTimer(a, rt);
+}
+
+// SessionStart hook이 오지 않으면 (알아보지 못한 시작 화면 등) 사람 확인이 필요한 상태로 표시
+function armBootTimer(a, rt) {
+  clearTimeout(rt.bootTimer);
   rt.bootTimer = setTimeout(() => {
     if (a.status === 'booting') {
       setWaiting(a, 'permission', m('wait.bootCheck'));
@@ -279,6 +293,35 @@ function summon(a) {
       log(a.id, '❗', m('log.says', { name: a.name, text: a.waitingMessage }), 'warn');
     }
   }, 10000);
+}
+
+// 폴더 신뢰 승인: 기본 선택이 "No, exit"이고 목록이 순환하므로, 화면의 커서가 "Yes"에 올 때까지 한 칸씩 내린 뒤 Enter.
+// 커서를 읽지 못하면 엉뚱한 선택지를 고르지 않도록 멈추고 터미널에서 직접 고르게 한다
+function acceptTrust(a, rt) {
+  const step = (tries) => {
+    if (runtime.get(a.id) !== rt || a.waitingKind !== 'trust') return;
+    const cursor = trustCursor(screenText(rt.buffer));
+    if (cursor === 'yes') {
+      rt.pty.write('\r');
+      trustAnswered(a, rt, true);
+      return;
+    }
+    if (tries >= 3 || cursor == null) {
+      log(a.id, '⚠️', m('log.trustManual', { name: a.name }), 'warn');
+      return;
+    }
+    rt.pty.write('\x1b[B');
+    setTimeout(() => step(tries + 1), 300);
+  };
+  step(0);
+}
+
+// 신뢰 화면에 답한 뒤: 신뢰했으면 다시 시작 중으로 돌려 SessionStart를 기다리고, 아니면 Claude Code가 스스로 종료한다(onExit가 퇴근 처리)
+function trustAnswered(a, rt, trusted) {
+  a.waitingKind = null; a.waitingMessage = null;
+  if (trusted) { a.status = 'booting'; armBootTimer(a, rt); }
+  log(a.id, trusted ? '🔓' : '🚪', m(trusted ? 'log.trusted' : 'log.notTrusted', { name: a.name }), trusted ? 'info' : 'warn');
+  pushAgent(a);
 }
 
 function writePrompt(a, text) {
@@ -939,6 +982,7 @@ function handle(ws, msg) {
       // 질문(AskUserQuestion)·외부 도구 입력에 Enter를 보내면 첫 선택지가 골라지므로 승인 버튼으로 답하지 않는다
       const rt = runtime.get(a?.id);
       if (!rt || a.status !== 'waiting' || NO_ENTER_KINDS.has(a.waitingKind)) return;
+      if (a.waitingKind === 'trust') return acceptTrust(a, rt);
       rt.pty.write('\r');
       approved(a);
       break;
@@ -947,6 +991,8 @@ function handle(ws, msg) {
     case 'interrupt': {
       const rt = runtime.get(a?.id);
       if (!rt || (msg.type === 'deny' && a.status !== 'waiting')) return;
+      // 신뢰 거절: Esc(취소)로 Claude Code가 "신뢰하지 않음"으로 종료한다. 실행을 멈춘 것이 아니므로 Esc 정리 절차는 건너뛴다
+      if (a.waitingKind === 'trust') { rt.pty.write('\x1b'); trustAnswered(a, rt, false); return; }
       rt.pty.write('\x1b');
       escSent(a, msg.type === 'deny');
       break;
@@ -961,6 +1007,12 @@ function handle(ws, msg) {
       if (!rt) return;
       const data = String(msg.data);
       rt.pty.write(data);
+      // 신뢰 화면은 터미널에서 화살표로 고를 수 있으므로 Enter 직전의 커서로 무엇을 골랐는지 판단한다
+      if (a.waitingKind === 'trust') {
+        if (data === '\r') trustAnswered(a, rt, trustCursor(screenText(rt.buffer)) === 'yes');
+        else if (data === '\x1b') trustAnswered(a, rt, false);
+        break;
+      }
       // 터미널에서 직접 답한 경우도 hook이 없으니 키 입력으로 추정한다 (Esc 단독 = 거절·중단, Enter = 권한·계획 승인)
       if (data === '\x1b' && (a.status === 'working' || a.status === 'waiting')) escSent(a, a.status === 'waiting');
       else if (data === '\r' && a.status === 'waiting' && !NO_ENTER_KINDS.has(a.waitingKind)) { approved(a); }

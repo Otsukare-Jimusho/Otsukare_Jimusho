@@ -71,6 +71,7 @@ const DICT = {
     'req.permAria': '확인 요청', 'req.permTitle': '확인이 필요해요',
     'req.permHint': '승인·거절은 터미널에 Enter·Esc를 전달합니다. 요청을 먼저 확인해 주세요.',
     'req.permOpen': '요청 자세히 보기', 'req.approve': '승인', 'req.deny': '거절',
+    'req.trustAria': '폴더 신뢰 확인', 'req.trustTitle': '이 폴더를 신뢰할까요?', 'req.trustHint': '신뢰하면 터미널에서 "Yes, I trust this folder"를 골라 줘요. 신뢰하지 않으면 Claude Code가 종료되고 퇴근해요.', 'req.trustYes': '신뢰하고 시작', 'req.trustNo': '신뢰하지 않음',
     'ctl.interrupt': '작업 중단', 'ctl.summon': '출근', 'ctl.dismiss': '퇴근', 'ctl.fire': '동료 해고', 'ctl.edit': '✏️ 정보 수정',
     'ctl.fireConfirm': '{name}을(를) 해고할까요? 실행 중인 세션도 종료됩니다.',
     'ctl.merge': '🔀 성과 병합',
@@ -192,6 +193,7 @@ const DICT = {
 
     // 확인 대기 문구
     'wait.bootCheck': '터미널에서 확인이 필요할 수 있어요 (폴더 신뢰 등)',
+    'wait.trustFolder': '이 폴더를 신뢰할까요? Claude Code가 {cwd}의 파일을 읽고, 고치고, 실행할 수 있게 돼요.',
     'wait.allowRun': '{detail} — 실행을 허용할까요?', 'wait.inputNeeded': '입력이 필요해요',
     'wait.elicitation': '외부 도구가 입력을 요청했어요', 'wait.answerQuestion': '질문에 답해 주세요',
     'wait.approvePlan': '작전 계획을 확인하고 승인해 주세요',
@@ -223,6 +225,7 @@ const DICT = {
     'log.runDone': '{name}의 실행이 끝났어요. 결과를 확인해 주세요.',
     'log.runFailed': '{name}의 실행이 실패했어요: {reason}',
     'log.approvedPlan': '{name}: 계획을 승인했어요', 'log.approvedRequest': '{name}: 요청을 승인했어요',
+    'log.trusted': '{name}: 폴더를 신뢰하고 시작해요', 'log.notTrusted': '{name}: 폴더를 신뢰하지 않아 퇴근했어요', 'log.trustManual': '{name}: 신뢰 선택지를 찾지 못했어요. 터미널에서 직접 골라 주세요',
     'log.escQuestion': '{name}: 질문을 건너뛰고 실행을 멈췄어요', 'log.escDeny': '{name}: 요청을 거절하고 실행을 멈췄어요',
     'log.stopped': '{name}의 작업을 멈췄어요',
     'log.hired': '새 동료 {name}({cls})을(를) 고용했어요!', 'log.fired': '{name}이(가) 파티를 떠났어요',
@@ -347,6 +350,7 @@ const DICT = {
     'req.permAria': 'Confirmation request', 'req.permTitle': 'Your confirmation is needed',
     'req.permHint': 'Approve and Deny send Enter and Esc to the terminal. Review the request first.',
     'req.permOpen': 'View request', 'req.approve': 'Approve', 'req.deny': 'Deny',
+    'req.trustAria': 'Folder trust', 'req.trustTitle': 'Trust this folder?', 'req.trustHint': 'Trust picks "Yes, I trust this folder" in the terminal. Don\'t trust exits Claude Code and the agent goes off duty.', 'req.trustYes': 'Trust and start', 'req.trustNo': 'Don\'t trust',
     'ctl.interrupt': 'Stop work', 'ctl.summon': 'Clock in', 'ctl.dismiss': 'Clock out', 'ctl.fire': 'Fire', 'ctl.edit': '✏️ Edit profile',
     'ctl.fireConfirm': 'Fire {name}? Their running session will also end.',
     'ctl.merge': '🔀 Merge work',
@@ -464,6 +468,7 @@ const DICT = {
     'tool.todo': 'Organizing the task plan', 'tool.mcp': 'Using external tool: {tool}', 'tool.other': 'Using {tool}',
 
     'wait.bootCheck': 'The terminal may need your confirmation (folder trust, etc.)',
+    'wait.trustFolder': 'Do you trust this folder? Claude Code will be able to read, edit and run files in {cwd}.',
     'wait.allowRun': '{detail} — allow it to run?', 'wait.inputNeeded': 'Input needed',
     'wait.elicitation': 'An external tool is requesting input', 'wait.answerQuestion': 'Please answer the question',
     'wait.approvePlan': 'Review and approve the plan',
@@ -494,6 +499,7 @@ const DICT = {
     'log.runDone': "{name}'s run is done. Please review the results.",
     'log.runFailed': "{name}'s run failed: {reason}",
     'log.approvedPlan': '{name}: plan approved', 'log.approvedRequest': '{name}: request approved',
+    'log.trusted': '{name}: trusted the folder and is starting', 'log.notTrusted': '{name}: left because the folder was not trusted', 'log.trustManual': '{name}: could not find the trust option. Pick it in the terminal',
     'log.escQuestion': '{name}: skipped the question and stopped', 'log.escDeny': '{name}: denied the request and stopped',
     'log.stopped': "Stopped {name}'s work",
     'log.hired': 'Hired a new teammate: {name} ({cls})!', 'log.fired': '{name} left the party',
