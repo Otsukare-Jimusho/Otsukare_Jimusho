@@ -59,10 +59,12 @@ test('저장 후 안내: 일하는 동료와 퇴근한 동료로 나누고, 0명
   });
 });
 
-test('파티 칩: 방 이름, 로비 표시, rulesPending이면 대기 표시', () => {
+test('파티 칩: 방 이름, 로비 표시, 새 규칙 대기와 규칙 해제 대기를 구분', () => {
   withLang('ko', () => {
-    assert.deepEqual(chipModel({ roomId: 'r_pay', rulesPending: true }, ROOMS), { lobby: false, name: '결제 모듈', pending: true });
-    assert.deepEqual(chipModel({ roomId: 'r_old' }, ROOMS), { lobby: true, name: '로비', pending: false });
+    assert.deepEqual(chipModel({ roomId: 'r_pay', rulesPending: true }, ROOMS), { lobby: false, name: '결제 모듈', pending: 'rules' });
+    assert.deepEqual(chipModel({ roomId: 'lobby', rulesPending: true }, ROOMS), { lobby: true, name: '로비', pending: 'release' }, '로비로 옮김');
+    assert.deepEqual(chipModel({ roomId: 'r_b', rulesPending: true }, ROOMS), { lobby: false, name: '블로그팀', pending: 'release' }, '방 규칙을 비움');
+    assert.deepEqual(chipModel({ roomId: 'r_old' }, ROOMS), { lobby: true, name: '로비', pending: null });
   });
 });
 

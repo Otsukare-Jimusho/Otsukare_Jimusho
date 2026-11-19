@@ -68,10 +68,11 @@ export function summaryText(kind, roomId, agents, rev) {
   return `${head} ${t('room.savedApplied', { count: s.total, detail: parts.join(', ') })}`;
 }
 
-// 파티 카드 칩 상태
+// 파티 카드 칩 상태. pending: null | 'rules'(새 규칙 대기) | 'release'(규칙 해제 대기 — 로비로 옮겼거나 방 규칙을 비움)
 export function chipModel(agent, rooms) {
   const room = roomOfAgent(agent, rooms);
-  return { lobby: room.id === LOBBY_ID, name: roomName(room), pending: !!agent?.rulesPending };
+  const pending = !agent?.rulesPending ? null : room.id !== LOBBY_ID && room.rules ? 'rules' : 'release';
+  return { lobby: room.id === LOBBY_ID, name: roomName(room), pending };
 }
 
 // 지금 저장된 직업·추가 지시 (server/summon-args.js systemPromptOf와 같은 조합, 화면 언어로)
@@ -139,9 +140,10 @@ export function refreshRoomUI() {
 export function roomChipHTML(agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms);
-  const tip = c.pending ? t('party.roomChipTip') : t('party.roomChipOpen', { name: agent.name });
-  const label = c.pending ? `${esc(c.name)} · <span class="room-chip-wait">${esc(t('party.roomChipPending'))}</span>` : esc(c.name);
-  return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${c.pending ? ` · ${t('party.roomChipPending')}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
+  const tip = c.pending === 'release' ? t('party.roomChipReleaseTip') : c.pending ? t('party.roomChipTip') : t('party.roomChipOpen', { name: agent.name });
+  const wait = c.pending === 'release' ? t('party.roomChipRelease') : c.pending ? t('party.roomChipPending') : '';
+  const label = wait ? `${esc(c.name)} · <span class="room-chip-wait">${esc(wait)}</span>` : esc(c.name);
+  return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${wait ? ` · ${wait}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
 }
 
 // ── 고용 창 방 드롭다운 ──

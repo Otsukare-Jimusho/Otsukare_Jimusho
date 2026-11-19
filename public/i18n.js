@@ -73,7 +73,7 @@ const DICT = {
     'room.savedNobody': '이 방에 아직 동료가 없어요.',
     'room.revert': '↶ 직전 버전으로 되돌리기', 'room.revertTip': '바로 전에 저장한 규칙으로 돌아가요. 지금 규칙은 다시 되돌릴 수 있게 남겨 둬요.',
     // 파티 카드 방 칩
-    'party.roomChipPending': '↻ 새 규칙 대기', 'party.roomChipTip': '다음 의뢰부터 자동으로 적용돼요. 따로 할 일은 없어요',
+    'party.roomChipPending': '↻ 새 규칙 대기', 'party.roomChipRelease': '↻ 규칙 해제 대기', 'party.roomChipReleaseTip': '다음 의뢰부터 방 규칙 없이 일해요. 따로 할 일은 없어요', 'party.roomChipTip': '다음 의뢰부터 자동으로 적용돼요. 따로 할 일은 없어요',
     'party.roomChipOpen': '{name}이(가) 받는 지시 보기',
     // 받는 지시 보기
     'prompt.view.title': '📜 {name}이(가) 받는 지시', 'prompt.view.hint': '읽기 전용 · 지금 방: {room}',
@@ -430,7 +430,7 @@ const DICT = {
     'room.savedNobody': 'There are no teammates in this room yet.',
     'room.revert': '↶ Back to previous version', 'room.revertTip': 'Goes back to the rules saved just before. The current rules are kept so you can switch back.',
     // Party card room chip
-    'party.roomChipPending': '↻ new rules pending', 'party.roomChipTip': 'Applied automatically from the next task. Nothing to do',
+    'party.roomChipPending': '↻ new rules pending', 'party.roomChipRelease': '↻ rules removal pending', 'party.roomChipReleaseTip': 'From the next task this teammate works without room rules. Nothing to do', 'party.roomChipTip': 'Applied automatically from the next task. Nothing to do',
     'party.roomChipOpen': 'See the instructions {name} receives',
     // Instructions view
     'prompt.view.title': '📜 Instructions {name} receives', 'prompt.view.hint': 'Read-only · Room: {room}',
