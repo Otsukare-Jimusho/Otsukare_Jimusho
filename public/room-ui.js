@@ -179,6 +179,20 @@ export function agentLockCount(agent, room) {
   if (!Array.isArray(agent?.locks) || !agent.locks.length) return 0;
   return room?.locks ? lockCount(room.locks) : lockLabels(agent.locks).length;
 }
+// hook 겹(출근 중에도 바로 막음)이 판단하는 규칙인지 — server/lock-guard.js matchLock과 같은 기준:
+//  도구 이름 하나(`Edit`, `mcp__…`) 또는 `Bash(<앞부분> *)`. 그 밖의 모양(Read(./.env) 등)은 설정 겹이 다음 출근부터 막는다
+export const hookCovers = (rule) => /^[A-Za-z_][\w-]*$/.test(rule) || String(rule).startsWith('mcp__') || /^Bash\((.+) \*\)$/.test(rule);
+// 잠금 변경이 언제 걸리는지: 'hook'(바뀐 것이 모두 hook 겹이 판단) · 'nextShift'(hook 겹이 판단하지 않는 고급 규칙만 바뀜) · 'mixed'
+//  프리셋은 도구 이름이라 언제나 hook 겹이 판단한다. 바뀐 것 = 더하거나 뺀 프리셋·규칙
+export function lockChangeKind(before, after) {
+  const b = normalizeLocks(before), a = normalizeLocks(after);
+  const diff = (x, y) => x.filter((v) => !y.includes(v));
+  const presets = [...diff(a.presets, b.presets), ...diff(b.presets, a.presets)];
+  const rules = [...diff(a.rules, b.rules), ...diff(b.rules, a.rules)];
+  const covered = presets.length + rules.filter(hookCovers).length;
+  const later = rules.filter((r) => !hookCovers(r)).length;
+  return later && !covered ? 'nextShift' : later ? 'mixed' : 'hook';
+}
 // 파일 수정 금지만 걸고 명령 실행 금지는 없을 때 (명령으로도 파일을 고칠 수 있다 — G3-I2 안내)
 export const editNeedsShell = (locks) => { const n = normalizeLocks(locks); return n.presets.includes('noEdit') && !n.presets.includes('noShell'); };
 // 화면에서 먼저 막는 검사 (server/rooms.js validateLocks와 같은 규칙). 통과하면 null, 아니면 { k, line? }
@@ -863,22 +877,35 @@ async function previewImport() {
   if (!mod?.parseAgentsMd) { err.textContent = t('room.mdUnavailable'); return; }
   const parsed = mod.parseAgentsMd(text, { lang: getLang() });
   importState.parsed = parsed;
-  const rulesErr = checkRules(parsed.rules || '');
-  const existing = (name) => (ctx.state.bundles || []).find((b) => nameKey(b.name) === nameKey(name));
-  const bundles = (parsed.bundles || []).map((b, i) => `<li><label class="check"><input type="checkbox" data-import-bundle="${i}" />
-      <span>${esc(t(existing(b.name) ? 'room.importBundleAttach' : 'room.importBundleCreate', { name: b.name }))}</span></label>
-      <pre class="prompt-text">${esc(b.rules)}</pre></li>`).join('');
+  // F6-1: dev3 parseAgentsMd의 issues를 후보마다 보여 준다. 문제 있는 묶음 후보는 고를 수 없다 (규칙 칸 문제는 저장할 때 다시 막힌다)
+  const issues = Array.isArray(parsed.issues) ? parsed.issues : [];
+  const issueList = (list) => (list.length ? `<ul class="room-import-issues">${list.map((x) => `<li>${esc(importIssueText(x))}</li>`).join('')}</ul>` : '');
+  const ruleIssues = issues.filter((x) => x.part === 'rules');
+  const allIssues = issues.filter((x) => x.part === 'all');
+  const existing = (name) => (ctx.state.bundles || []).find((x) => nameKey(x.name) === nameKey(name));
+  const bundles = (parsed.bundles || []).map((b, i) => {
+    const own = issues.filter((x) => x.part === 'bundle' && x.index === i);
+    return `<li class="${own.length ? 'has-issue' : ''}"><label class="check"><input type="checkbox" data-import-bundle="${i}"${own.length ? ' disabled' : ''} />
+      <span>${esc(t(existing(b.name) ? 'room.importBundleAttach' : 'room.importBundleCreate', { name: b.name || '?' }))}</span></label>
+      ${issueList(own)}${own.length ? `<p class="hint">${esc(t('room.importBundleBlocked'))}</p>` : ''}
+      <pre class="prompt-text">${esc(b.rules || t('prompt.view.empty'))}</pre></li>`;
+  }).join('');
   const dropped = (parsed.dropped || []).map((d) => `<li>${esc(hasKey(`room.importDropped.${d}`) ? t(`room.importDropped.${d}`) : d)}</li>`).join('');
   const box = $('#room-import-preview');
   box.innerHTML = `<h5 class="prompt-sub">${esc(t('room.importRulesTitle'))}</h5>
     <pre class="prompt-text">${esc(parsed.rules || t('prompt.view.empty'))}</pre>
-    ${rulesErr ? `<p class="room-warn">${esc(t(rulesErr, { max: RULES_MAX }))}</p>` : ''}
-    ${bundles ? `<h5 class="prompt-sub">${esc(t('room.importBundlesTitle'))}</h5><ul class="room-import-bundles">${bundles}</ul>` : ''}
+    ${issueList(ruleIssues)}
+    ${bundles ? `<h5 class="prompt-sub">${esc(t('room.importBundlesTitle'))}</h5>${issueList(allIssues)}<ul class="room-import-bundles">${bundles}</ul>` : ''}
     ${dropped ? `<ul class="room-notes">${dropped}</ul>` : ''}
     <div class="room-md-row"><span class="hint">${esc(t('room.importApplyHint'))}</span><span class="room-spacer"></span>
       <button type="button" class="btn small" data-room-import-cancel>${esc(t('room.templateCancel'))}</button>
       <button type="button" class="btn small primary" data-room-import-apply>${esc(t('room.importApply'))}</button></div>`;
   box.hidden = false;
+}
+// 불러오기 문제 한 줄 (kind별 문구, 줄 번호·글자 수)
+export function importIssueText(x) {
+  const k = `room.importIssue.${x.kind}`;
+  return hasKey(k) ? t(k, { line: x.line ?? '', text: String(x.text ?? '').slice(0, 60), length: fmtNum(x.length ?? 0), max: fmtNum(x.max ?? 0) }) : String(x.kind);
 }
 function closeImport() {
   importState.parsed = null;
@@ -1177,17 +1204,20 @@ function checkPendingSave() {
     : p.locks !== undefined && p.name === undefined && p.cwd === undefined ? ''
       : p.name !== undefined && p.cwd === undefined ? t('room.savedName')
         : p.name === undefined ? t('room.savedCwd') : t('room.saved');
-  settings.notice = [base, p.locks !== undefined ? locksSummaryText(room.id, agents) : ''].filter(Boolean).join(' ');
+  settings.notice = [base, p.locks !== undefined ? locksSummaryText(room.id, agents, LOCK_HOOK_LAYER, lockChangeKind(p.locksBefore, room.locks)) : ''].filter(Boolean).join(' ');
 }
 
 // 잠금 저장 안내: 출근 중인 동료는 다음 출근부터 확실히(hook 겹이 있으면 그 전까지는 앱이 막음), 퇴근한 동료는 다음 출근부터
-export function locksSummaryText(roomId, agents, hookLayer = LOCK_HOOK_LAYER) {
+//  change: lockChangeKind 결과. 'nextShift'면 hook 겹이 막지 못하므로 출근 중인 동료도 "다음 출근부터", 'mixed'면 한 줄 더한다
+export function locksSummaryText(roomId, agents, hookLayer = LOCK_HOOK_LAYER, change = 'hook') {
   const s = applySummary(roomId, agents);
   const head = t('room.locksSaved');
   if (!s.total) return `${head} ${t('room.savedNobody')}`;
   const parts = [];
-  if (s.active) parts.push(t(hookLayer ? 'room.locksSavedActiveHook' : 'room.locksSavedActive', { count: s.active }));
+  const now = hookLayer && change !== 'nextShift';
+  if (s.active) parts.push(t(now ? 'room.locksSavedActiveHook' : 'room.locksSavedActive', { count: s.active }));
   if (s.off) parts.push(t('room.locksSavedOff', { count: s.off }));
+  if (now && s.active && change === 'mixed') parts.push(t('room.locksSavedSomeNextShift'));
   return `${head} ${parts.join(' ')}`;
 }
 
