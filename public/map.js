@@ -8,7 +8,7 @@ import { t, getLang } from './i18n.js';
 import { LOBBY_ID, roomName, openRoomSettings, openPromptView } from './room-ui.js';
 // 사무소 규칙 설정 패널 openOfficeSettings()도 room-ui.js(dev6) export. 머지 전에도 깨지지 않게 이름공간으로 부른다
 import * as roomUI from './room-ui.js';
-import { templatesHtml, attachTemplates, roomTemplateList, suggestRoomName, createRoomMsg } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2) · 2단계 방 템플릿
+import { templatesHtml, attachTemplates, roomTemplateList, suggestRoomName, createRoomMsg, lockNames } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2) · 2단계 방 템플릿
 
 export { LOBBY_ID, roomName };
 export const NAME_MAX = 20; // grapheme (server/rooms.js와 같은 규칙)
@@ -467,6 +467,9 @@ export function createMap(deps) {
     if (spec.tplId) sel.value = spec.tplId;
     const tpl = currentTemplate();
     $('#map-ask-tpl-rules').textContent = tpl ? (tpl.rules.trim() || t('map.tplNoRules')) : '';
+    const ln = lockNames(tpl?.locks);
+    $('#map-ask-tpl-locks').hidden = !ln.length;
+    $('#map-ask-tpl-locks').textContent = ln.length ? t('map.tplLocks', { count: ln.length, names: ln.join(', ') }) : '';
     $('#map-ask-tpl-cwd').hidden = !tpl?.defaultCwd;
     $('#map-ask-tpl-cwd').textContent = tpl?.defaultCwd ? t('map.tplCwd', { path: tpl.defaultCwd }) : '';
     const delBtn = $('#map-ask-tpl-delete');

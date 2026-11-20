@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang } from '../public/i18n.js';
 import { orderIds, shiftRoom, placeRoom, roomOrderPlan, officeSummary, LOBBY_ID } from '../public/map.js';
-import { builtinRoomTemplates, userRoomTemplates, roomTemplateList, suggestRoomName, createRoomMsg } from '../public/map-templates.js';
+import { builtinRoomTemplates, userRoomTemplates, roomTemplateList, suggestRoomName, createRoomMsg, templateLocks, lockNames } from '../public/map-templates.js';
 import { checkRules } from '../public/room-ui.js';
 
 const withLang = (lang, fn) => { const before = getLang(); setLang(lang); try { fn(); } finally { setLang(before); } };
@@ -90,8 +90,8 @@ test('방 템플릿: 내장 3개는 현재 언어 이름·규칙, 규칙은 서�
 test('방 템플릿: 사용자 템플릿은 내장 뒤에, 이름 없는 항목은 버리고 빠진 필드는 채운다', () => withLang('ko', () => {
   const mine = [{ id: 't1', name: ' 결제팀 ', rules: '테스트 먼저', defaultCwd: 'C:/work/pay' }, { id: 't2', name: '' }, null, { id: 't3', name: '빈' }];
   assert.deepEqual(userRoomTemplates(mine), [
-    { id: 't1', builtin: false, name: '결제팀', rules: '테스트 먼저', defaultCwd: 'C:/work/pay' },
-    { id: 't3', builtin: false, name: '빈', rules: '', defaultCwd: null },
+    { id: 't1', builtin: false, name: '결제팀', rules: '테스트 먼저', defaultCwd: 'C:/work/pay', locks: null },
+    { id: 't3', builtin: false, name: '빈', rules: '', defaultCwd: null, locks: null },
   ]);
   assert.deepEqual(roomTemplateList(mine).map((x) => x.id), ['builtin:blog', 'builtin:codeReview', 'builtin:research', 't1', 't3']);
   assert.equal(roomTemplateList(undefined).length, 3);
@@ -111,4 +111,18 @@ test('createRoom 메시지: 빈 방은 이름만, 템플릿은 규칙·기본 �
   assert.deepEqual(createRoomMsg(' 새 방 '), { type: 'createRoom', name: '새 방' });
   assert.deepEqual(createRoomMsg('A', { rules: ' 규칙\r\n둘 ', defaultCwd: null }), { type: 'createRoom', name: 'A', rules: '규칙\n둘' });
   assert.deepEqual(createRoomMsg('A', { rules: '', defaultCwd: 'C:/w' }), { type: 'createRoom', name: 'A', defaultCwd: 'C:/w' });
+});
+
+test('템플릿 잠금 (3단계): 정리·미리보기 이름·createRoom에 locks (빈 잠금은 안 보냄)', () => {
+  assert.equal(templateLocks(undefined), null);
+  assert.equal(templateLocks({ presets: [], rules: [' '] }), null);
+  assert.deepEqual(templateLocks({ presets: ['noEdit', 'noEdit', 3], rules: [' Bash(git push *) ', ''] }), { presets: ['noEdit'], rules: ['Bash(git push *)'] });
+  const [tpl] = userRoomTemplates([{ id: 't1', name: '결제팀', rules: '규칙', locks: { presets: ['noEdit', 'noWeb'], rules: ['Bash(rm *)'] } }]);
+  assert.deepEqual(tpl.locks, { presets: ['noEdit', 'noWeb'], rules: ['Bash(rm *)'] });
+  assert.deepEqual(createRoomMsg('결제팀', tpl), { type: 'createRoom', name: '결제팀', rules: '규칙', locks: { presets: ['noEdit', 'noWeb'], rules: ['Bash(rm *)'] } });
+  assert.ok(!('locks' in createRoomMsg('A', { rules: 'x', locks: { presets: [], rules: [] } })));
+  assert.equal(lockNames(tpl.locks).length, 3);
+  assert.equal(lockNames(tpl.locks)[2], 'Bash(rm *)');
+  assert.deepEqual(lockNames(null), []);
+  for (const x of builtinRoomTemplates()) assert.equal(x.locks, undefined, '내장 템플릿에는 잠금이 없다');
 });

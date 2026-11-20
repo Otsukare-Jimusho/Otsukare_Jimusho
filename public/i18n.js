@@ -72,6 +72,7 @@ const DICT = {
     'map.orderSend': '{count}명에게 의뢰', 'map.orderSending': '보내는 중…', 'map.orderEmpty': '의뢰 내용을 적어 주세요.',
     // 3단계: 지도 자유 배치 · 카드 잠금 표시 (public/map.js)
     'map.layoutFree': '✥ 자유 배치', 'map.layoutGrid': '▦ 격자로 정리', 'map.layoutNarrow': '화면이 좁아 격자로 보여요 (자리는 그대로 기억해요)',
+    'map.tplLocks': '🔒 잠금 {count}개: {names}',
     'map.layoutGripLabel': '{name} 옮기기 — 끌거나 화살표 키 (Shift는 크게)', 'map.layoutLocks': '잠금 {count}개',
     'map.cwdRetryTitle': '기본 폴더가 없어요', 'map.cwdRetryText': "템플릿의 기본 폴더({path})를 찾을 수 없어요. '{name}' 방을 폴더 없이 만들까요? 폴더는 나중에 방 설정에서 고를 수 있어요.", 'map.cwdRetryOk': '폴더 없이 만들기',
     'map.orderNoReply': '서버 응답이 없어요. 다시 누르면 중복 없이 한 번만 가요.', 'map.orderDone': "'{name}' 방 {count}명에게 의뢰했어요.",
@@ -538,6 +539,7 @@ const DICT = {
     'map.orderOnlineOnly': 'Only teammates on duty', 'map.orderTextLabel': 'Quest', 'map.orderPlaceholder': 'Everyone gets the same quest',
     'map.orderSend': 'Send to {count}', 'map.orderSending': 'Sending…', 'map.orderEmpty': 'Please write the quest.',
     'map.layoutFree': '✥ Free layout', 'map.layoutGrid': '▦ Tidy into grid', 'map.layoutNarrow': 'Narrow screen, showing as a grid (positions are kept)',
+    'map.tplLocks': '🔒 {count} {count, plural, one {lock} other {locks}}: {names}',
     'map.layoutGripLabel': 'Move {name} — drag or use arrow keys (Shift for bigger steps)', 'map.layoutLocks': '{count} {count, plural, one {lock} other {locks}}',
     'map.cwdRetryTitle': 'Default folder not found', 'map.cwdRetryText': "The template's default folder ({path}) no longer exists. Create '{name}' without a folder? You can pick one later in Room settings.", 'map.cwdRetryOk': 'Create without folder',
     'map.orderNoReply': 'No reply from the server. Sending again delivers it only once.', 'map.orderDone': "Sent the quest to {count} {count, plural, one {teammate} other {teammates}} in '{name}'.",
