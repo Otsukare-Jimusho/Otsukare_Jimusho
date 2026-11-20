@@ -179,7 +179,10 @@ test('사무소 규칙 저장 안내는 로비 포함 모든 동료, 이력 버�
 });
 
 test('사무소 규칙 머리말·구분선처럼 보이는 줄은 화면에서 먼저 막는다', () => {
-  for (const r of ['=== 사무소 규칙 시작 ===', '  === Office rules end ===', '[오츠카레 사무소 · 사무소 규칙 v2]']) assert.equal(checkRules(`ok\n${r}`), 'room.err.rulesFake', r);
+  for (const r of ['=== 사무소 규칙 시작 ===', '  === Office rules end ===', '=== Office rules start ===', '[오츠카레 사무소 · 사무소 규칙 v2]']) {
+    assert.equal(checkRules(`ok\n${r}`), 'room.err.rulesFake', r);
+    assert.equal(checkRules(`ok\n${r}`), validateRules(`ok\n${r}`).error?.k ?? null, `서버와 같음: ${r}`);
+  }
   assert.equal(checkRules('사무소 규칙은 짧게'), null);
 });
 
