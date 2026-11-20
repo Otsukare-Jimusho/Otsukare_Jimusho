@@ -265,7 +265,7 @@ const DICT = {
     'toast.packLoad': '에셋 팩을 불러오지 못했어요 ({status})',
 
     // 행동 (서버 → 화면)
-    'action.readingOrder': '지시를 읽고 있어요', 'action.planning': '작전을 세우고 있어요',
+    'action.readingOrder': '지시를 읽고 있어요', 'action.planning': '작전을 세우고 있어요', 'action.waitingSummons': '소환수 {count}명의 임무를 기다리고 있어요',
     'action.reviewing': '결과를 살펴보고 있어요', 'action.planRejected': '계획이 반려돼 다시 세우고 있어요',
     'action.questionSkipped': '질문을 건너뛰었어요', 'action.requestDenied': '요청을 거절했어요',
     'action.failed': '실패: {error}', 'action.autoDenied': '자동 거절: {detail}',
@@ -311,6 +311,8 @@ const DICT = {
     'log.todoDone': '{name}: 할 일 완료 — {subject} ({done}/{total})',
     'log.cwdChanged': '{name}의 작업 위치가 바뀌었어요: {cwd}',
     'log.runDone': '{name}의 실행이 끝났어요. 결과를 확인해 주세요.',
+    'log.waitingSummons': '{name}이(가) 소환수 {count}명의 임무가 끝나기를 기다리고 있어요',
+    'log.summonsLost': '{name}의 소환수 소식이 끊겨 지금까지의 결과로 마무리했어요',
     'log.runFailed': '{name}의 실행이 실패했어요: {reason}',
     'log.approvedPlan': '{name}: 계획을 승인했어요', 'log.approvedRequest': '{name}: 요청을 승인했어요',
     'log.trusted': '{name}: 폴더를 신뢰하고 시작해요', 'log.notTrusted': '{name}: 폴더를 신뢰하지 않아 퇴근했어요', 'log.trustManual': '{name}: 신뢰 선택지를 찾지 못했어요. 터미널에서 직접 골라 주세요',
@@ -654,7 +656,7 @@ const DICT = {
     'toast.hireNeedsConn': 'You can hire teammates once connected.',
     'toast.packLoad': "Couldn't load the asset pack ({status})",
 
-    'action.readingOrder': 'Reading the instructions', 'action.planning': 'Planning the attack',
+    'action.readingOrder': 'Reading the instructions', 'action.planning': 'Planning the attack', 'action.waitingSummons': 'Waiting for {count} {count, plural, one {summon} other {summons}} on a mission',
     'action.reviewing': 'Looking over the results', 'action.planRejected': 'Plan rejected — re-planning',
     'action.questionSkipped': 'Skipped the question', 'action.requestDenied': 'Denied the request',
     'action.failed': 'Failed: {error}', 'action.autoDenied': 'Auto-denied: {detail}',
@@ -698,6 +700,8 @@ const DICT = {
     'log.todoDone': '{name}: to-do done — {subject} ({done}/{total})',
     'log.cwdChanged': '{name} moved to: {cwd}',
     'log.runDone': "{name}'s run is done. Please review the results.",
+    'log.waitingSummons': '{name} is waiting for {count} {count, plural, one {summon} other {summons}} to finish {count, plural, one {its mission} other {their missions}}',
+    'log.summonsLost': "{name}'s summons went quiet, so the task was wrapped up with the results so far",
     'log.runFailed': "{name}'s run failed: {reason}",
     'log.approvedPlan': '{name}: plan approved', 'log.approvedRequest': '{name}: request approved',
     'log.trusted': '{name}: trusted the folder and is starting', 'log.notTrusted': '{name}: left because the folder was not trusted', 'log.trustManual': '{name}: could not find the trust option. Pick it in the terminal',
