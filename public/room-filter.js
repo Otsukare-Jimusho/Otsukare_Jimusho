@@ -1,0 +1,102 @@
+// 전장·로그 방 필터 (기획서 v4 5장 2단계, 업무 계획 6.1): 화면만 거른다. 서버·파티 목록은 그대로
+//  - 퀘스트 바의 방 선택(전체/로비/각 방) 하나가 전장(#field-zone)과 로그를 함께 거른다
+//  - 로그는 entry.roomId가 선택한 방이거나, entry.agentId 동료가 **지금** 그 방에 있으면 보인다
+//  - 선택은 localStorage(jimusho.roomFilter)에 기억. 방이 사라지면(삭제·목록에 없음) 전체로
+//  - 방이 로비 하나뿐이면 고를 것이 없으므로 선택 칸을 숨기고 전체로 본다
+//  - 위쪽 순수 함수는 DOM을 쓰지 않는다 (tests/room-filter.test.js)
+import { t } from './i18n.js';
+import { LOBBY_ID, liveRooms, roomName, roomOfAgent } from './room-ui.js';
+
+export const ALL = 'all';
+export const STORAGE_KEY = 'jimusho.roomFilter';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isLive = (id, rooms) => liveRooms(rooms).some((r) => r.id === id);
+
+// 실제로 거를 방: 전체 · 살아 있는 방 id. 로비뿐이거나 없는 방이면 전체
+export function effectiveFilter(sel, rooms) {
+  if (!sel || sel === ALL || liveRooms(rooms).length < 2) return ALL;
+  return isLive(sel, rooms) ? sel : ALL;
+}
+// 저장해 둔 선택을 전체로 되돌려야 하나: 방 목록을 받았는데(비어 있지 않음) 그 방이 없거나 삭제됨
+//  (목록을 받기 전·방 기능 없는 서버에서는 지우지 않는다 → 연결되기 전에 선택을 잃지 않게)
+export function isGone(sel, rooms) {
+  return !!sel && sel !== ALL && Array.isArray(rooms) && rooms.length > 0 && sel !== LOBBY_ID && !isLive(sel, rooms);
+}
+
+export const agentRoomId = (agent, rooms) => roomOfAgent(agent, rooms).id;
+export const agentVisible = (agent, sel, rooms) => effectiveFilter(sel, rooms) === ALL || agentRoomId(agent, rooms) === effectiveFilter(sel, rooms);
+// agents: Map(id → agent) 또는 배열
+export function logVisible(entry, sel, agents, rooms) {
+  const f = effectiveFilter(sel, rooms);
+  if (f === ALL) return true;
+  if (entry?.roomId === f) return true;
+  const a = entry?.agentId && (agents instanceof Map ? agents.get(entry.agentId) : [...(agents || [])].find((x) => x.id === entry.agentId));
+  return !!a && agentRoomId(a, rooms) === f;
+}
+
+// 선택 칸 항목: 전체 + 살아 있는 방(로비 먼저, 지도 순서). 이름 옆 숫자는 지금 소속 인원
+export function filterOptions(rooms, agents = []) {
+  const list = [...(agents instanceof Map ? agents.values() : agents || [])];
+  const count = (id) => list.filter((a) => agentRoomId(a, rooms) === id).length;
+  return [{ value: ALL, label: t('filter.all') }, ...liveRooms(rooms).map((r) => ({ value: r.id, label: `${roomName(r)} (${count(r.id)})` }))];
+}
+
+export function readFilter(storage) {
+  try { const v = JSON.parse(storage?.getItem(STORAGE_KEY)); return typeof v === 'string' && v ? v : ALL; } catch { return ALL; }
+}
+export function writeFilter(storage, v) {
+  try { storage?.setItem(STORAGE_KEY, JSON.stringify(v)); } catch {}
+}
+
+const safeStorage = () => { try { return globalThis.localStorage; } catch { return null; } };
+
+/**
+ * 화면 연결. app.js가 한 번 부른다.
+ * @param {{ el: HTMLElement, getRooms: () => any[], getAgents: () => Map, onChange: () => void, storage?: Storage }} c
+ *   el: 선택 칸을 넣을 자리(퀘스트 바). onChange: 전장·로그를 다시 그린다 (renderAll 안에서 부르지 않는다)
+ * @returns {{ refresh(): void, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
+ */
+export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage() }) {
+  let sel = readFilter(storage);
+  let shownHTML = null, drawn = null; // drawn: 전장·로그를 마지막으로 그린 기준 (거르는 방 + 그 방 소속)
+  el.innerHTML = `<label class="room-filter"><span class="room-filter-label"></span><select class="room-filter-select"></select></label>`;
+  const label = el.querySelector('.room-filter-label'), select = el.querySelector('select');
+  const stamp = () => {
+    const rooms = getRooms(), f = effectiveFilter(sel, rooms);
+    return f === ALL ? ALL : `${f}|${[...getAgents().values()].map((a) => `${a.id}:${agentRoomId(a, rooms)}`).join(',')}`;
+  };
+  select.addEventListener('change', () => {
+    sel = select.value || ALL;
+    writeFilter(storage, sel);
+    drawn = stamp();
+    el.classList.toggle('on', drawn !== ALL);
+    onChange();
+  });
+
+  // 방 목록·이름·인원·언어가 바뀌면 선택 칸을 다시 채운다. 거르는 중에 동료가 방을 옮기면 로그도 다시 거른다
+  function refresh() {
+    const rooms = getRooms(), agents = getAgents();
+    if (isGone(sel, rooms)) { sel = ALL; writeFilter(storage, sel); }
+    const f = effectiveFilter(sel, rooms);
+    const many = liveRooms(rooms).length > 1;
+    el.hidden = !many;
+    label.textContent = t('filter.label');
+    select.setAttribute('aria-label', t('filter.aria'));
+    const html = filterOptions(rooms, agents).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+    if (html !== shownHTML) { select.innerHTML = html; shownHTML = html; }
+    if (select.value !== f) select.value = f;
+    el.classList.toggle('on', f !== ALL);
+    // 방이 사라져 전체로 돌아갔거나, 거르는 중에 소속이 바뀌었으면 다시 그린다 (renderAll 안이므로 다음 틱에)
+    const s = stamp();
+    if (drawn !== null && s !== drawn) queueMicrotask(onChange);
+    drawn = s;
+  }
+
+  return {
+    refresh,
+    value: () => effectiveFilter(sel, getRooms()),
+    agentVisible: (a) => agentVisible(a, sel, getRooms()),
+    logVisible: (e) => logVisible(e, sel, getAgents(), getRooms()),
+  };
+}

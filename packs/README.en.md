@@ -32,7 +32,7 @@ packs/
 | `states` | | Persistent look per agent state |
 | `events` | | cue → effect steps |
 | `scene` | | Background and placement reference |
-| `ui` | | Button, panel, top bar, map, and logo skin |
+| `ui` | | Button, panel, top bar, map, room card & room names, and logo skin |
 
 See [`quest-guild/manifest.json`](quest-guild/manifest.json) for a full example.
 
@@ -223,10 +223,20 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
 "topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
 "buttons": { "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" }, "...": {} },
 "map":    { "src": "ui/unfolded-map-bg.png" },
+"room": {
+  "frame": { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "14px" },
+  "names": { "ko": { "map": "길드 지도", "lobby": "길드 홀" }, "en": { "map": "Guild Map", "lobby": "Guild Hall" } }
+},
 "logo": { "src": "ui/logo.png", "alt": "Otsukare Jimusho" }
 ```
 
 - `map` (optional): background image of the map popup. It is stretched to fit the popup, so an aspect ratio near 3:2 is recommended (default pack: 1536×1024).
+- `room` (optional): matches the rooms on the map screen and their names to the pack's theme. Without it the app keeps its default look (wooden sign cards, "🗺 Map", "Lobby").
+  - `frame` (optional): room card border, the same 9-slice shape as `panel`. When set, cards use this border instead of the wooden sign (CSS variables `--skin-room`, `--skin-room-slice`, `--skin-room-width`).
+  - `names` (optional): names per language, `{ "<lang>": { "map"?, "lobby"? } }`. Values are a single line of at most 20 characters (no `<>{}`); only the keys `map` and `lobby` are used. If a language has no value, the app's default name is used.
+    - `map`: the map button, the map title (the app adds the 🗺 icon in front) and the map button label ("Open <name>").
+    - `lobby`: the default name of the lobby. If the user renames the lobby in room settings, that name wins.
+    - Words like "room" and "map" inside sentences are not replaced (Korean particles would break).
 
 Button slots
 
