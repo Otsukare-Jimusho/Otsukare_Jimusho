@@ -752,6 +752,58 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-toast-actions { display: flex; flex: none; gap: 6px; }
 .map-toast-actions .btn { white-space: nowrap; }
 @media (max-width: 600px) { .map-toast { left: 12px; right: 12px; transform: none; max-width: none; flex-wrap: wrap; } .map-toast-actions { width: 100%; justify-content: flex-end; } }
+/* ───────── 지도 2단계: 사무소 규칙 카드 · 순서 바꾸기 · 방 템플릿 · 방에 의뢰 (public/map.js) ───────── */
+/* 지도 맨 위 사무소 규칙: 방 카드보다 큰 공용 게시판. 누르면 사무소 규칙 설정(room-ui.js) */
+.office-card { display: flex; flex-direction: column; gap: 3px; width: min(560px, 100%); box-sizing: border-box; margin: 0 auto 10px; padding: 8px 14px 9px; text-align: left; font: inherit; cursor: pointer;
+  color: var(--sign-text); background: color-mix(in srgb, var(--sign-wood) 90%, transparent); border: 2px solid var(--sign-edge); border-radius: 5px; box-shadow: 0 3px 0 var(--sign-edge), 0 6px 14px #0006; }
+.office-card:hover, .office-card:focus-visible { outline: 2px solid #e0b870; outline-offset: 1px; }
+.office-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.office-title { font-size: 15px; color: #fff6e2; text-shadow: 0 1px 0 var(--sign-edge); }
+.office-state { margin-left: auto; flex: none; color: var(--sign-muted); font-size: 12px; }
+.office-card.has .office-state { color: #f3d58a; }
+.office-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.office-card:not(.has) .office-text { color: var(--sign-muted); }
+.office-hint { color: var(--sign-muted); font-size: 11px; }
+/* 카드 머리 손잡이 (동료 초상화 끌기와 따로): 터치로도 끌 수 있게 touch-action을 막는다 */
+.room-grip { flex: none; margin-left: -8px; padding: 0 3px; background: none; border: 0; border-radius: 3px; color: #f6e5c2; font: inherit; font-size: 15px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.room-grip:hover:not(:disabled), .room-grip:focus-visible { background: #0003; outline: 1px solid #e0b870; }
+.room-grip:disabled { opacity: .45; cursor: default; }
+.room-card.reordering { opacity: .4; }
+.room-card.drop-before { box-shadow: -9px 0 0 -1px #f2d27a, -9px 0 14px 1px #e9c46acc, 0 6px 18px #000a; }
+.room-card.drop-after { box-shadow: 9px 0 0 -1px #f2d27a, 9px 0 14px 1px #e9c46acc, 0 6px 18px #000a; }
+@media (max-width: 600px) { .room-card.drop-before { box-shadow: 0 -9px 0 -1px #f2d27a, 0 -9px 14px 1px #e9c46acc; } .room-card.drop-after { box-shadow: 0 9px 0 -1px #f2d27a, 0 9px 14px 1px #e9c46acc; } }
+.map-menu-item[disabled]:not(.here) { opacity: .45; cursor: default; }
+/* 방 만들기 창: 빈 방 / 템플릿에서 */
+.map-ask-source { display: flex; gap: 16px; margin: 0 0 10px; }
+.map-ask-source label { align-items: center; margin: 0; cursor: pointer; }
+.map-ask-source input, .map-order-only input { margin-top: 0 !important; }
+.map-ask-tpl { margin: 0 0 10px; }
+.map-ask-tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.map-ask-tpl-row label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.map-ask-tpl-row select { flex: 1; min-width: 0; background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.map-ask-tpl-cap { color: var(--muted); font-size: 12px; }
+.map-ask-tpl-rules { margin: 4px 0 6px; max-height: 140px; overflow: auto; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.map-ask-tpl .hint { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.map-ask-tpl[hidden], .map-ask-source[hidden] { display: none; }
+/* 방에 의뢰 확인창 */
+.map-order { width: min(480px, 94vw); }
+.map-order-list { list-style: none; margin: 0 0 8px; padding: 4px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; }
+.map-order-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; font-size: 13px; }
+.map-order-list li .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
+.map-order-list li .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-order-list li small { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
+.map-order-list li.skip { opacity: .5; }
+.modal label.map-order-only { align-items: center; margin: 0 0 6px; cursor: pointer; }
+.modal label.map-order-only[hidden], .map-order-offline[hidden] { display: none; }
+.map-order-field { display: block; }
+.map-order-field textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }
+/* 팩 ui.room.frame (dev1 합의): 팩에 frame이 있으면 <html data-room-frame>, 9-slice는 --skin-room* 변수.
+   나무 간판 테두리·끈 대신 팩 테두리를 그린다 (머리판 색과 글씨는 그대로) */
+:root[data-room-frame] .room-card, :root[data-room-frame] .office-card { border: solid transparent; border-width: var(--skin-room-width, 0); border-radius: 0;
+  border-image-source: var(--skin-room, none); border-image-slice: var(--skin-room-slice, 0); border-image-width: var(--skin-room-width, 0); border-image-repeat: stretch;
+  box-shadow: 0 6px 16px #0006; background-clip: padding-box; }
+:root[data-room-frame] .room-card::before, :root[data-room-frame] .room-card::after { display: none; }
+:root[data-room-frame] .room-head { margin: 0 -10px; border-radius: 0; }
 
 /* ───────── 방 설정 패널 · 받는 지시 보기 · 파티 카드 방 칩 (public/room-ui.js) ───────── */
 .room-modal { width: min(600px, 94vw); }

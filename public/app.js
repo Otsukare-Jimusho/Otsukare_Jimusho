@@ -29,7 +29,7 @@ import { initRoomFilter } from './room-filter.js';
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -82,6 +82,7 @@ import { initRoomFilter } from './room-filter.js';
         state.jobs = m.jobs || [];
         state.defaultCwd = m.defaultCwd;
         state.rooms = m.rooms || []; // 방 목록(삭제된 방 포함). 서버에 방 기능이 없으면 로비만 있다
+        state.office = m.office ?? null; state.roomTemplates = m.roomTemplates || []; // 2단계: 사무소 규칙 · 사용자 방 템플릿
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
         state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
@@ -125,6 +126,9 @@ import { initRoomFilter } from './room-filter.js';
         if ($('#hire-dialog').open) renderJobPicker();
         break;
       case 'rooms': state.rooms = m.rooms || []; map.render(); renderParty(); refreshRoomUI(); break; // 파티 카드 방 칩·방 설정 저장 안내도 갱신
+      case 'office': state.office = m.office ?? null; map.render(); renderParty(); refreshRoomUI(); break; // 지도 사무소 카드 · 파티 칩 ↻ · 사무소 규칙 패널
+      case 'roomTemplates': state.roomTemplates = m.templates || []; map.render(); renderParty(); refreshRoomUI(); break; // 방 만들기 템플릿 목록 · 방 설정 템플릿 저장 안내
+      case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
@@ -157,7 +161,7 @@ import { initRoomFilter } from './room-filter.js';
           if (pending.requestId === m.requestId) delete state.pending[id];
         }
         onRoomError(m); // 방 설정 패널이 보낸 요청이면 '저장하는 중…'을 바로 풀고 이유를 패널에 적는다
-        persistDrafts(); renderConnection(); toast(tx(m.message)); map.showError(tx(m.message)); break;
+        persistDrafts(); renderConnection(); toast(tx(m.message)); map.showError(tx(m.message), m); break;
     }
   }
 
@@ -776,6 +780,7 @@ import { initRoomFilter } from './room-filter.js';
     send, getAgents: () => state.agents, getRooms: () => state.rooms, isConnected: () => state.connected,
     portraitImg, heroName: (h) => engine?.heroName(h) || '', statusOf: (a) => STATUS[a.status] || STATUS.offline,
     openHire: (roomId) => openHire(null, { roomId }),
+    getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
