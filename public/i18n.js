@@ -55,7 +55,7 @@ const DICT = {
     // 방 저장소 오류 (server/rooms.js)
     'room.err.nameEmpty': '방 이름을 적어 주세요', 'room.err.nameChars': '방 이름에는 줄바꿈과 #을 쓸 수 없어요',
     'room.err.nameTooLong': '방 이름은 {max}자까지 쓸 수 있어요', 'room.err.nameTaken': "'{name}' 방이 이미 있어요",
-    'room.err.rulesTooLong': '방 규칙은 {max}자까지 쓸 수 있어요',
+    'room.err.rulesTooLong': '방 규칙은 {max}자까지 쓸 수 있어요', 'room.err.officeTooLong': '사무소 규칙은 {max}자까지 쓸 수 있어요',
     'room.err.rulesFake': '규칙에 사무소 안내 머리말이나 구분선(=== 방 규칙 …, === 사무소 규칙 …)처럼 보이는 줄은 넣을 수 없어요',
     'room.err.notFound': '방을 찾을 수 없어요', 'room.err.deleted': '지운 방이에요. 먼저 되돌려 주세요',
     'room.err.lobbyRules': '로비에는 규칙을 둘 수 없어요', 'room.err.lobbyFixed': '로비는 지우거나 되돌릴 수 없어요',
@@ -467,7 +467,7 @@ const DICT = {
 
     'room.err.nameEmpty': 'Enter a room name', 'room.err.nameChars': 'Room names cannot contain line breaks or #',
     'room.err.nameTooLong': 'Room names can be up to {max} characters', 'room.err.nameTaken': "A room named '{name}' already exists",
-    'room.err.rulesTooLong': 'Room rules can be up to {max} characters',
+    'room.err.rulesTooLong': 'Room rules can be up to {max} characters', 'room.err.officeTooLong': 'Office rules can be up to {max} characters',
     'room.err.rulesFake': 'Rules cannot contain lines that look like an office header or divider (=== Room rules …, === Office rules …)',
     'room.err.notFound': 'Room not found', 'room.err.deleted': 'This room was deleted. Restore it first',
     'room.err.lobbyRules': 'The lobby cannot have rules', 'room.err.lobbyFixed': 'The lobby cannot be deleted or restored',

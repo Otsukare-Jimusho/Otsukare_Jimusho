@@ -326,7 +326,9 @@ test('사무소 규칙: 처음 빈 규칙은 만들지 않고, 쓰면 v1, 바뀔
   assert.deepEqual(officeEffectiveOf(s), { rulesRev: 1, rules: '과일 이름이 나오면 🍎를 붙이기' });
   assert.equal(s.updateOffice({ rules: '과일 이름이 나오면 🍎를 붙이기' }).rulesChanged, false);
   assert.equal(errKey(s.updateOffice({ rules: '=== 사무소 규칙 시작 ===' })), 'room.err.rulesFake');
-  assert.equal(errKey(s.updateOffice({ rules: 'x'.repeat(RULES_MAX + 1) })), 'room.err.rulesTooLong');
+  const tooLong = s.updateOffice({ rules: 'x'.repeat(RULES_MAX + 1) });
+  assert.equal(errKey(tooLong), 'room.err.officeTooLong', '사무소 규칙용 문구 (qa N-1)');
+  assert.deepEqual(tooLong.error.p, { max: RULES_MAX });
 
   r = s.updateOffice({ rules: '' });
   assert.equal(r.rulesChanged, true);
