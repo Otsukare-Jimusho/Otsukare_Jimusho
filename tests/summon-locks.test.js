@@ -38,7 +38,7 @@ test('잠금 방 출근 → --settings permissions.deny · 🔒 출근 로그 ·
     await h.wait((m) => m.type === 'log' && m.entry.icon === '🔒' && m.entry.agentId === a.id, from);
     const lockLogs = h.messages.filter((m) => m.type === 'log' && m.entry.icon === '🔒');
     assert.equal(lockLogs.length, 1);
-    assert.deepEqual(lockLogs[0].entry.text, { k: 'log.arrivedWithLocks', p: { name: '잠긴동료', count: LOCKED.length } });
+    assert.deepEqual(lockLogs[0].entry.text, { k: 'log.arrivedWithLocks', p: { name: '잠긴동료', count: 3 } }); // 화면 기준: 프리셋 2 + 직접 쓴 규칙 1 (deny 7개가 아님)
 
     assert.deepEqual(h.agent(a.id).locks, LOCKED);
     assert.equal(h.agent(a.id).locksPending, false);

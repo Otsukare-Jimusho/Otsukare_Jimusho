@@ -281,7 +281,8 @@ function summon(a, { fresh = false } = {}) {
   // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
   const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
-  const lockLog = locksArrivalLog(a, locks); // "🔒 잠금 N개와 함께 출근" (잠금 없으면 줄 없음)
+  // "🔒 잠금 N개와 함께 출근" — N은 화면 기준(프리셋 수 + 직접 쓴 규칙 수). 잠금 없으면 줄 없음
+  const lockLog = locks.length ? locksArrivalLog(a, rooms.get(roomIdOf(a, rooms))?.locks) : null;
   if (lockLog) log(a.id, lockLog.icon, m(lockLog.key, lockLog.params));
   cue(a, 'app.summon');
 
