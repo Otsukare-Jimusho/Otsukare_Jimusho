@@ -249,3 +249,51 @@ test('거절·중단된 소환 호출의 표시는 다음 소환에 붙지 않�
     await h.close();
   }
 });
+
+// claude 2.1.329: run_in_background 없이 띄운 Agent도 기본값으로 백그라운드에서 돈다(결과 isAsync·async_launched).
+// 입력만 보고 포그라운드로 기록하면 Stop에서 소환수가 지워지고 과업이 바로 끝난다 → 결과로 바로잡는다
+test('run_in_background 없이 띄웠어도 결과가 비동기 실행이면 백그라운드 소환수로 붙잡는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id, hook, doneOf } = await setup(h, '기본값');
+    const bgOf = (sub) => h.agent(id).subagents.find((s) => s.id === sub)?.bg;
+    const asyncRes = (agentId) => ({ isAsync: true, status: 'async_launched', ...(agentId ? { agentId } : {}), description: '기획서' });
+
+    // 실제 순서: PreToolUse(키 없음) → SubagentStart → PostToolUse(isAsync, agentId) → Stop
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '기획해 줘' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu1', tool_input: { description: '기획서', prompt: 'x', subagent_type: 'general-purpose' } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'a7c4', agent_type: 'general-purpose' });
+    assert.equal(bgOf('a7c4'), false, '입력만으로는 포그라운드로 보인다');
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tu1', tool_response: asyncRes('a7c4') });
+    assert.equal(bgOf('a7c4'), true);
+    let a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기획자가 작업을 시작했습니다' });
+    assert.equal(a.status, 'working', '과업을 붙잡는다');
+    assert.deepEqual(a.subagents.map((s) => s.id), ['a7c4'], '소환수가 남는다');
+    assert.equal(doneOf().length, 0);
+
+    // 결과에 agentId가 없어도 tool_use_id로 찾는다
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '하나 더' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu2', tool_input: { prompt: 'y' } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'b2' });
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tu2', tool_response: asyncRes() });
+    assert.equal(bgOf('b2'), true);
+
+    // 결과가 SubagentStart보다 먼저 와도 대기 기록을 고쳐 둔다
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu3', tool_input: { prompt: 'z' } });
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tu3', tool_response: asyncRes() });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'c3' });
+    assert.equal(bgOf('c3'), true);
+
+    // 포그라운드(결과가 비동기가 아님)는 그대로 포그라운드 → Stop 때 SubagentStop을 놓쳤으면 정리
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu4', tool_input: { prompt: 'fg' } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'fg4' });
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tu4', tool_response: { status: 'completed', content: [{ type: 'text', text: '끝' }] } });
+    assert.equal(bgOf('fg4'), false);
+    a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기다리는 중' });
+    assert.equal(a.status, 'working');
+    assert.deepEqual(a.subagents.map((s) => s.id).sort(), ['a7c4', 'b2', 'c3']);
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
