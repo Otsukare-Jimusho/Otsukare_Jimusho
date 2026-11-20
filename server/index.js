@@ -19,8 +19,8 @@ import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
-import { rulesPending, promptPending } from './inject-state.js';
+import { createRoomStore, effectiveOf, officeEffectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
+import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);
@@ -63,7 +63,7 @@ const activeSkin = skinCss(activePack);
 /** @type {Map<string, any>} */
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
-const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
+const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
@@ -74,6 +74,8 @@ const MAX_BUFFER = 256 * 1024;
 const rooms = createRoomStore(ROOMS_FILE);
 // 동료가 지금 따라야 할 방 규칙 (null | { roomId, rulesRev, name, rules }) — 주입 응답 계산과 rulesPending이 같이 쓴다
 const effectiveFor = (a) => effectiveOf(a, rooms);
+// 사무소 공통 규칙 (null | { rulesRev, rules }) — 로비 포함 모든 동료에게 같다 (업무 계획 6.1)
+const officeFor = () => officeEffectiveOf(rooms);
 
 function loadAgents() {
   if (!existsSync(DATA_FILE)) return;
@@ -81,7 +83,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null, promptInjected: null });
+      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null, promptInjected: null, officeInjected: null });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -102,8 +104,8 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, recordedPrompt }) =>
-    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, recordedPrompt }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileAtomic(DATA_FILE, JSON.stringify(keep, null, 2));
@@ -160,11 +162,12 @@ function readProfile(msg) {
 }
 
 function publicAgent(a) {
-  // offered·launchPrompt·launchParts·injectedRecord·promptInjectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5·5장)
-  const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, promptInjectedRecord, recordedPrompt, ...rest } = a;
+  // offered·launchPrompt·launchParts·injectedRecord·promptInjectedRecord·officeInjectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5·5장)
+  const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt, ...rest } = a;
   return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
-    promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null };
+    promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
+    officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -229,11 +232,11 @@ function summon(a, { fresh = false } = {}) {
     log(a.id, '⚠️', m('log.noCwd', { name: a.name, cwd: a.cwd }), 'error');
     return;
   }
-  const prev = { hasHistory: a.hasHistory, sessionId: a.sessionId, recordedPrompt: a.recordedPrompt, injected: a.injected, promptInjected: a.promptInjected };
+  const prev = { hasHistory: a.hasHistory, sessionId: a.sessionId, recordedPrompt: a.recordedPrompt, injected: a.injected, promptInjected: a.promptInjected, officeInjected: a.officeInjected };
   if (fresh) a.hasHistory = false;
   // 대화 기록이 아직 없으면 새 세션 ID로 시작 (빈 세션은 resume할 수 없음)
   if (!a.hasHistory) a.sessionId = randomUUID();
-  injector.restore(a); // 같은 대화면 확인된 방 규칙·지시 변경 주입을 되살린다(새 대화면 null)
+  injector.restore(a); // 같은 대화면 확인된 방 규칙·지시 변경·사무소 규칙 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
   const args = summonArgs(a, { settings: hookSettings(), t });
@@ -991,6 +994,28 @@ function cwdMissing(value) {
 // 화면이 보낸 rev: 정수면 그 값, 없으면 undefined(직전 규칙)
 const revOf = (v) => (v == null || v === '' ? undefined : Number(v));
 
+// 의뢰 한 건을 큐에 넣고 저장한다 (order·orderRoom 공통). 같은 requestId면 처음 받은 큐 항목을 돌려준다
+//  → { ok, queueId, duplicate? } | { error }  — 로그·출근·flush는 부르는 쪽(startOrder)
+function enqueueOrder(a, text, requestId) {
+  a.orderReceipts ||= [];
+  const accepted = a.orderReceipts.find((r) => r.requestId === requestId);
+  if (accepted) return { ok: true, queueId: accepted.queueId, duplicate: true };
+  const item = { id: randomUUID(), text };
+  a.queue.push(item);
+  a.orderReceipts.push({ requestId, queueId: item.id });
+  if (!saveAgents()) {
+    a.queue.pop(); a.orderReceipts.pop();
+    return { error: m('err.saveFailed') };
+  }
+  return { ok: true, queueId: item.id };
+}
+// 큐에 넣은 뒤: 퇴근 중이면 출근시키고, 쉬는 중이면 바로 시작한다
+function startOrder(a) {
+  if (!runtime.get(a.id)) summon(a);
+  pushAgent(a);
+  flushQueue(a);
+}
+
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
   // message: 메시지 객체 (화면이 번역한다)
@@ -1191,24 +1216,34 @@ function handle(ws, msg) {
       const text = String(msg.text || '').trim();
       const requestId = String(msg.requestId || '').slice(0, 100);
       if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
-      a.orderReceipts ||= [];
-      const accepted = a.orderReceipts.find((r) => r.requestId === requestId);
-      if (accepted) {
-        ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: accepted.queueId }));
-        return;
-      }
-      const item = { id: randomUUID(), text };
-      a.queue.push(item);
-      a.orderReceipts.push({ requestId, queueId: item.id });
-      if (!saveAgents()) {
-        a.queue.pop(); a.orderReceipts.pop();
-        return err(m('err.saveFailed'));
-      }
-      ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: item.id }));
+      const r = enqueueOrder(a, text, requestId);
+      if (r.error) return err(r.error);
+      ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: r.queueId }));
+      if (r.duplicate) return;
       log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: clip(text, 40) }));
-      if (!runtime.get(a.id)) summon(a);
-      pushAgent(a);
-      flushQueue(a);
+      startOrder(a);
+      break;
+    }
+    // 방 단위 의뢰 (업무 계획 6.1·6.2): 받는 사람마다 requestId+':'+id로 멱등. 로그는 방 한 줄, 응답은 보낸 창에만
+    case 'orderRoom': {
+      const roomId = String(msg.roomId || '');
+      const room = rooms.get(roomId);
+      if (!room || room.deletedAt) return err(m('room.err.notFound'));
+      const text = String(msg.text || '').trim();
+      const requestId = String(msg.requestId || '').slice(0, 100);
+      if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
+      const targets = roomMembers(roomId).filter((x) => !msg.onlineOnly || x.status !== 'offline');
+      const ids = [], fresh = [];
+      for (const x of targets) {
+        const r = enqueueOrder(x, text, requestId + ':' + x.id);
+        if (r.error) continue; // 저장 실패한 사람은 빠진다 (그 사람 큐는 되돌려졌다)
+        ids.push(x.id);
+        if (!r.duplicate) fresh.push(x);
+      }
+      if (targets.length && !ids.length) return err(m('err.saveFailed'));
+      ws.send(JSON.stringify({ type: 'roomOrderAccepted', roomId, requestId, ids }));
+      if (fresh.length) log(null, '📮', m('log.roomOrder', { room: room.name, count: fresh.length, text: clip(text, 40) }), 'info', { roomId });
+      for (const x of fresh) startOrder(x);
       break;
     }
     case 'confirmTask': {
