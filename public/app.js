@@ -125,7 +125,9 @@ import { initRoomFilter } from './room-filter.js';
         state.jobs = m.jobs;
         if ($('#hire-dialog').open) renderJobPicker();
         break;
-      case 'rooms': state.rooms = m.rooms || []; map.render(); renderParty(); refreshRoomUI(); break; // 파티 카드 방 칩·방 설정 저장 안내도 갱신
+      case 'rooms': // 파티 카드 방 칩·방 설정 저장 안내도 갱신
+        state.rooms = m.rooms || []; map.render(); renderParty(); refreshRoomUI();
+        roomFilter.refresh(); renderLogNote(); break; // 방 필터 목록·선택 (빈 방이 지워지면 전체로 → 전장·로그는 refresh가 다시 그린다, G2-F1)
       case 'office': state.office = m.office ?? null; map.render(); renderParty(); refreshRoomUI(); break; // 지도 사무소 카드 · 파티 칩 ↻ · 사무소 규칙 패널
       case 'roomTemplates': state.roomTemplates = m.templates || []; map.render(); renderParty(); refreshRoomUI(); break; // 방 만들기 템플릿 목록 · 방 설정 템플릿 저장 안내
       case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
