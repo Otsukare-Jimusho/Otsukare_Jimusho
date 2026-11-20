@@ -1118,9 +1118,10 @@ export function t(key, params = {}, lang = current, full = false) {
   return str == null ? key : format(str, params || {}, lang, full);
 }
 
-// 화면에 보일 값: 메시지 객체 → 번역, 줄인 글 → 줄인 글(full이면 원문), 그 밖의 값 → 문자열
+// 화면에 보일 값: 메시지 객체 → 번역, 줄인 글 → 줄인 글(full이면 원문), 배열 → 각각 번역해 ' · '로 이음, 그 밖의 값 → 문자열
 export function tx(v, lang = current, full = false) {
   if (v == null) return '';
+  if (Array.isArray(v)) return v.map((x) => tx(x, lang, full)).join(' · ');
   if (isMsg(v)) return t(v.k, v.p, lang, full);
   if (isClip(v)) return full ? v.f : v.c;
   return String(v);

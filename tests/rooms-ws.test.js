@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { startServer, sleep } from './helpers/server-harness.js';
+import { tx } from '../public/i18n.js';
 
 const seed = (id, roomId) => ({ id, name: id, job: { preset: 'developer' }, role: '', cwd: '.', sessionId: `s-${id}`, hasHistory: true, xp: 0, createdAt: 1, queue: [], roomId });
 const roomsFile = {
@@ -139,7 +140,17 @@ test('서버: 잠금 · 규칙 묶음 · 지도 배치 WS 메시지', { timeout:
     assert.deepEqual([ra.locks, ra.rulesRev], [{ presets: ['noEdit'], rules: ['Bash(git push *)'] }, 0]);
     await h.wait((x) => x.type === 'agent' && x.agent.id === 'a2', r.from);
     const ll = await h.wait((x) => x.type === 'log' && x.entry.icon === '🔒', r.from);
-    assert.deepEqual([ll.entry.text.k, ll.entry.roomId, ll.entry.text.p.count], ['log.locks', 'r_a', 4]);
+    // 개수·목록은 화면 기준: 프리셋 1 + 직접 쓴 규칙 1, 프리셋은 이름으로
+    assert.deepEqual([ll.entry.text.k, ll.entry.roomId, ll.entry.text.p.count], ['log.locks', 'r_a', 2]);
+    assert.equal(tx(ll.entry.text, 'ko'), "'A' 방 잠금을 바꿨어요(2개): 파일 수정 금지 · Bash(git push *)");
+    assert.equal(tx(ll.entry.text, 'en'), "Changed the locks for 'A' (2): No file edits · Bash(git push *)");
+    // 항목이 많으면 앞 6개 + '…' (개수는 전부)
+    r = await ok({ type: 'updateRoom', roomId: 'r_b', locks: { presets: ['noEdit', 'noShell', 'noWeb', 'noSpawn'], rules: ['Read(./.env)', 'Glob', 'Grep'] } }, 'rooms');
+    const many = await h.wait((x) => x.type === 'log' && x.entry.icon === '🔒' && x.entry.roomId === 'r_b', r.from);
+    assert.equal(many.entry.text.p.count, 7);
+    assert.equal(tx(many.entry.text, 'ko'), "'B' 방 잠금을 바꿨어요(7개): 파일 수정 금지 · 명령 실행 금지 · 인터넷 금지 · 도우미 부르기 금지 · Read(./.env) · Glob · …");
+    r = await ok({ type: 'updateRoom', roomId: 'r_b', locks: null }, 'rooms');
+    assert.equal((await h.wait((x) => x.type === 'log' && x.entry.icon === '🔒' && x.entry.roomId === 'r_b', r.from)).entry.text.k, 'log.locksCleared');
     await fail({ type: 'updateRoom', roomId: 'lobby', locks: { presets: ['noEdit'] } }, 'room.err.lockLobby');
     await fail({ type: 'updateRoom', roomId: 'r_a', locks: { rules: ['not a rule'] } }, 'room.err.lockRule');
 
