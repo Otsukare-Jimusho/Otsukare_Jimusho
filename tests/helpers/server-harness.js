@@ -280,14 +280,12 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   // keepDir: true면 임시 폴더를 남긴다 → startServer({ reuseDir: h.dir })로 재기동. 다 쓴 뒤 removeDir(h.dir)
   async function close({ keepDir = false } = {}) {
     try { ws.close(); } catch {}
-    // 출근 중인 동료를 먼저 퇴근시켜 가짜 claude 프로세스가 남지 않게 한다
-    const snap = messages.find((m) => m.type === 'snapshot');
-    const ids = new Set([...(snap?.agents || []).map((a) => a.id), ...messages.filter((m) => m.type === 'agent').map((m) => m.agent.id)]);
-    for (const r of await fakeRuns().catch(() => [])) {
-      if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
-    }
+    // 서버를 끈 뒤 남은 가짜 claude(pty 자식)를 이 임시 폴더 기준으로 끈다.
+    //  예전에는 기록된 가짜 claude PID마다 process.kill을 보냈는데, 이미 끝난 출근의 PID는 Windows가 금방 재사용해서
+    //  동시에 돌던 다른 테스트의 서버·테스트 파일이 종료 코드 1로 죽었다(간헐 "server exited 1"·파일 단위 실패, qa 11-20).
+    //  killStray는 명령줄에 이 폴더가 든 프로세스만 끄므로 재사용된 PID를 건드리지 않는다
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
-    await killStray(dir); // 위에서 못 끈 pty 자식(cmd.exe 등)
+    await killStray(dir);
     if (!keepDir) await removeDir(dir);
   }
 

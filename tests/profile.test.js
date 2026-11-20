@@ -10,8 +10,10 @@ import { killStray } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 
-test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직업을 저장·삭제하고, 예전 데이터를 옮긴다', { timeout: 20000 }, async () => {
+test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직업을 저장·삭제하고, 예전 데이터를 옮긴다', { timeout: 20000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-profile-'));
+  // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다 → 테스트가 끝난 뒤 따로 정리(테스트 시간 상한에 넣지 않는다, qa 11-20)
+  t.after(() => killStray(dir), { timeout: 60000 });
   await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
@@ -85,6 +87,5 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
   } finally {
     ws?.terminate();
     if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
-    await killStray(dir); // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
   }
 });

@@ -11,8 +11,10 @@ import { killStray } from './helpers/server-harness.js';
 const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 지워진 상태가 유지된다', { timeout: 20000 }, async () => {
+test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 지워진 상태가 유지된다', { timeout: 20000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-clearlogs-'));
+  // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다 → 테스트가 끝난 뒤 따로 정리(테스트 시간 상한에 넣지 않는다, qa 11-20)
+  t.after(() => killStray(dir), { timeout: 60000 });
   await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
@@ -82,6 +84,5 @@ test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 
   } finally {
     for (const ws of sockets) ws.close();
     if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
-    await killStray(dir); // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
   }
 });
