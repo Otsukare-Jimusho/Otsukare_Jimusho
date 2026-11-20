@@ -35,6 +35,13 @@ export function logVisible(entry, sel, agents, rooms) {
   return !!a && agentRoomId(a, rooms) === f;
 }
 
+// "선택한 동료만" 로그와 방 필터가 함께 걸려 선택한 동료가 거르는 방 밖이면 로그가 늘 비므로 안내한다 → null | { name, room }
+export function logOutsideNote({ logAgent, agent, sel, rooms }) {
+  if (!logAgent || !agent || agentVisible(agent, sel, rooms)) return null;
+  const f = effectiveFilter(sel, rooms);
+  return { name: agent.name, room: roomName(liveRooms(rooms).find((r) => r.id === f)) };
+}
+
 // 선택 칸 항목: 전체 + 살아 있는 방(로비 먼저, 지도 순서). 이름 옆 숫자는 지금 소속 인원
 export function filterOptions(rooms, agents = []) {
   const list = [...(agents instanceof Map ? agents.values() : agents || [])];
@@ -98,5 +105,6 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
     value: () => effectiveFilter(sel, getRooms()),
     agentVisible: (a) => agentVisible(a, sel, getRooms()),
     logVisible: (e) => logVisible(e, sel, getAgents(), getRooms()),
+    logOutsideNote: (logAgent, agent) => logOutsideNote({ logAgent, agent, sel, rooms: getRooms() }),
   };
 }

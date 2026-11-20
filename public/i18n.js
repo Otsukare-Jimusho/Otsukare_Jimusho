@@ -65,6 +65,7 @@ const DICT = {
     'room.err.lobbyTemplate': '로비는 템플릿으로 저장할 수 없어요', 'room.err.templateNameTaken': "'{name}' 템플릿이 이미 있어요",
     'room.err.templatesFull': '템플릿은 {max}개까지 저장할 수 있어요. 안 쓰는 템플릿을 지워 주세요', 'room.err.templateNotFound': '템플릿을 찾을 수 없어요',
     'log.office': "사무소 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.officeCleared': '사무소 규칙을 비웠어요(v{rev})',
+    'log.roomOrder': "'{room}' 방 {count}명에게 의뢰: '{text}'",
     'log.roomRules': "'{room}' 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.roomRulesCleared': "'{room}' 규칙을 비웠어요(v{rev})",
     // 방 설정 패널 · 고용 창 방 선택 (public/room-ui.js)
     'room.lobby': '로비', 'room.field': '방',
@@ -144,6 +145,7 @@ const DICT = {
     // 전장·로그 방 필터 (public/room-filter.js, dev1)
     'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방', 'filter.all': '전체',
     'filter.emptyRoom': '🌾 이 방에는 지금 동료가 없어요 — 위에서 다른 방이나 전체를 골라 보세요',
+    'filter.logOutside': '선택한 동료 {name}은(는) 지금 보고 있는 방({room})에 없어요 — 방 선택을 바꾸거나 "선택한 동료만"을 꺼 보세요',
     'pack.mapLabel': '{map} 보기', // 팩 ui.room.names.map이 있을 때 지도 버튼 설명
     'guild.welcome': '어서 오세요! 동료를 고용해 보세요.',
     'guild.waiting': '{names}이(가) 확인을 기다리고 있어요!',
@@ -411,7 +413,7 @@ const DICT = {
     'pack.idMismatch': 'manifest id "{got}"가 폴더 이름 "{id}"와 달라요',
     'pack.emptySection': '"{section}" 섹션이 비어 있어요', 'pack.notObject': '{where}: 객체가 아니에요', 'pack.aliases': '{where}: 문자열 배열이어야 해요',
     'pack.mustObject': '{where}: 객체여야 해요', 'pack.roomName': '{where}: 이름 키는 map·lobby만, 값은 {max}자 이하 한 줄 글자여야 해요(<>{} 불가)',
-'pack.noSprite': '{where}: 스프라이트 "{key}" 없음',
+    'pack.noSprite': '{where}: 스프라이트 "{key}" 없음',
     'pack.unknownState': '{where}: 알 수 없는 상태', 'pack.unknownAction': '{where}: 알 수 없는 행동 종류',
     'pack.unknownEvent': '{where}: 알 수 없는 이벤트', 'pack.eventShape': '{where}: 배열 또는 객체여야 해요',
     'pack.unusable': '사용할 수 없어요 — {error}',
@@ -506,6 +508,7 @@ const DICT = {
     'room.err.lobbyTemplate': 'The lobby cannot be saved as a template', 'room.err.templateNameTaken': "A template named '{name}' already exists",
     'room.err.templatesFull': 'You can save up to {max} templates. Delete one you no longer use', 'room.err.templateNotFound': 'Template not found',
     'log.office': "Updated the office rules (v{rev}): '{rules}'", 'log.officeCleared': 'Cleared the office rules (v{rev})',
+    'log.roomOrder': "Sent a quest to {count} {count, plural, one {member} other {members}} in '{room}': '{text}'",
     'log.roomRules': "Updated the rules for '{room}' (v{rev}): '{rules}'", 'log.roomRulesCleared': "Cleared the rules for '{room}' (v{rev})",
     // Room settings panel · room picker in the hire window (public/room-ui.js)
     'room.lobby': 'Lobby', 'room.field': 'Room',
@@ -584,6 +587,7 @@ const DICT = {
     // Field & log room filter (public/room-filter.js, dev1)
     'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log', 'filter.all': 'All',
     'filter.emptyRoom': '🌾 No teammates in this room right now — pick another room or All above',
+    'filter.logOutside': 'The selected teammate {name} is not in the room you are viewing ({room}) — change the room or turn off "Selected teammate only"',
     'pack.mapLabel': 'Open {map}', // map button label when the pack sets ui.room.names.map
     'guild.welcome': 'Welcome! Hire your first teammate.',
     'guild.waiting': '{names} {count, plural, one {is} other {are}} waiting for you!',
@@ -841,7 +845,7 @@ const DICT = {
     'pack.idMismatch': 'manifest id "{got}" does not match the folder name "{id}"',
     'pack.emptySection': 'the "{section}" section is empty', 'pack.notObject': '{where}: not an object', 'pack.aliases': '{where}: must be an array of strings',
     'pack.mustObject': '{where}: must be an object', 'pack.roomName': '{where}: name keys must be map or lobby, values a single line of at most {max} characters (no <>{})',
-'pack.noSprite': '{where}: sprite "{key}" not found',
+    'pack.noSprite': '{where}: sprite "{key}" not found',
     'pack.unknownState': '{where}: unknown state', 'pack.unknownAction': '{where}: unknown action kind',
     'pack.unknownEvent': '{where}: unknown event', 'pack.eventShape': '{where}: must be an array or an object',
     'pack.unusable': 'unusable — {error}',

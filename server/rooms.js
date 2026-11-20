@@ -196,6 +196,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     list: sorted,
     get: (roomId) => clone(find(roomId)),
     office: () => clone(data.officeRules),
+    // 주입 계산용(hook 응답·publicAgent마다 불림): 이력을 복사하지 않고 지금 본문만. 빈 규칙이면 null
+    officeCurrent: () => (data.officeRules?.rules ? { rulesRev: data.officeRules.rulesRev, rules: data.officeRules.rules } : null),
     officeRules: () => clone(data.officeRules), // 1a 이름 (호환)
     templates: () => clone(data.templates),
     // 지금 상태를 떠 두고, 돌려받은 함수를 부르면 그 상태로 되돌린다 (저장 실패 시 메모리를 디스크와 맞추는 용도)
@@ -393,6 +395,7 @@ export function effectiveOf(agent, store) {
 
 // 모든 동료(로비 포함)가 따라야 할 사무소 공통 규칙: 없거나 빈 규칙이면 null
 export function officeEffectiveOf(store) {
+  if (typeof store.officeCurrent === 'function') return store.officeCurrent();
   const office = store.office();
   return office?.rules ? { rulesRev: office.rulesRev, rules: office.rules } : null;
 }
