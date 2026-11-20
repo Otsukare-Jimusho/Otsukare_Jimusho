@@ -1487,7 +1487,8 @@ const server = http.createServer((req, res) => {
       // 잠금으로 막은 호출은 실행되지 않으므로 전투 연출·도구 수·소환 추적(onHook PreToolUse)에 넘기지 않고 로그만 남긴다
       if (reply.blocked) {
         const roomId = roomIdOf(a, rooms);
-        rememberBlocked(a, { id: ev.tool_use_id, rule: reply.blocked.rule, room: reply.blocked.room, roomId });
+        // 원래 PreToolUse(ev)도 보관한다 — deny가 늦어 실제로 실행되면 그때 재생한다
+        rememberBlocked(a, { id: ev.tool_use_id, rule: reply.blocked.rule, room: reply.blocked.room, roomId, ev });
         log(a.id, '🔒', m('log.lockBlocked', { name: a.name, room: reply.blocked.room, tool: reply.blocked.rule }), 'warn', { roomId });
         return;
       }
@@ -1496,8 +1497,10 @@ const server = http.createServer((req, res) => {
         if (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied') return;
         if (ev.hook_event_name === 'PostToolUse') {
           // deny가 늦어(emit 예산·서버 지연) 도구가 실제로 실행됐다 — 있는 그대로 반영하고 알린다
+          // 건너뛴 PreToolUse를 먼저 재생해 도구 수·파일 목록·소환 추적(spawnModes)에 넣고, 아래에서 이 PostToolUse를 처리한다
           forgetBlocked(a, late);
           log(a.id, '🔒', m('log.lockLate', { name: a.name, room: late.room, tool: late.rule }), 'warn', { roomId: late.roomId });
+          try { onHook(a, late.ev); } catch (e) { console.error(t('console.hookError'), e); }
         }
       }
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }

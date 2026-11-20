@@ -9,7 +9,7 @@
 //                          · Bash: 설정 겹의 Bash deny가 PowerShell·Monitor까지 빼므로(3-0 이름 확인) 이 겹도 같이 막는다
 //      `Bash(<앞부분> *)`   Bash 명령이 그 앞부분 + 공백으로 시작하거나 앞부분과 같다. 앞의 환경 변수 대입(A=1 …)은 벗기고 비교한다
 //                          (3-0 ⑥: Claude Code도 `GIT_TRACE=0 git push`를 막았다. `git -C . push` 같은 우회는 막지 못한다)
-//                          복합 명령은 &&·||·;·|·줄바꿈으로 나눠 하위 명령마다 비교한다(따옴표 안은 나누지 않음, PM D4-2).
+//                          복합 명령은 &&·||·;·|·|&·&(백그라운드)·줄바꿈으로 나눠 하위 명령마다 비교한다(따옴표 안은 나누지 않음, PM D4-2).
 //                          흔한 경우만 — 서브셸·$(…)·백틱·리디렉션 해석은 하지 않는다
 
 const TOOL_RE = /^[A-Za-z_][\w-]*$/;
@@ -23,7 +23,7 @@ export function stripEnvPrefix(command) {
   return c.replace(ENV_ASSIGN_RE, '');
 }
 
-// 복합 명령 → 하위 명령들. '…'·"…" 안의 구분자는 그대로 두고, 따옴표 밖의 &&·||·;·|·줄바꿈에서 나눈다
+// 복합 명령 → 하위 명령들. '…'·"…" 안의 구분자는 그대로 두고, 따옴표 밖의 &&·||·;·|·|&·&·줄바꿈에서 나눈다
 export function splitCommand(command) {
   const s = String(command ?? '');
   const out = [];
@@ -40,7 +40,13 @@ export function splitCommand(command) {
     if (c === "'" || c === '"') { quote = c; cur += c; continue; }
     if (c === '\\' && i + 1 < s.length) { cur += c + s[++i]; continue; } // \; \| 같은 이스케이프는 구분자가 아니다
     const two = s.slice(i, i + 2);
-    if (two === '&&' || two === '||') { out.push(cur); cur = ''; i++; continue; }
+    if (two === '&&' || two === '||' || two === '|&') { out.push(cur); cur = ''; i++; continue; }
+    // 백그라운드 &는 구분자. 리디렉션의 &(2>&1 · >&2 · &>file · &>>file)는 아니다
+    if (c === '&') {
+      const prev = cur.at(-1);
+      if (prev === '>' || prev === '<' || s[i + 1] === '>') { cur += c; continue; }
+      out.push(cur); cur = ''; continue;
+    }
     if (c === ';' || c === '|' || c === '\n' || c === '\r') { out.push(cur); cur = ''; continue; }
     cur += c;
   }

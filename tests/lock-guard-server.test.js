@@ -105,9 +105,14 @@ test('출근 중 잠금 → 다음 PreToolUse부터 deny·막음 로그, 막은 
     assert.equal(late[0].entry.level, 'warn');
     assert.equal(late[0].entry.roomId, 'r_lock');
     assert.deepEqual(late[0].entry.text.p, { name: '잠금동료', room: '잠금방', tool: 'Edit' });
-    // 걸리지 않은 echo만 도구 수에 들어갔다(막은 Bash·Edit는 아님)
-    await settled('tu_r4', 8);
+    // 늦게 실행된 Edit는 건너뛴 PreToolUse를 재생해 센다(도구 수·파일 목록). 막은 Bash(cd . && git push)는 세지 않는다
+    assert.ok(a.currentTask.files.includes('c.txt'), '실제로 실행된 Edit의 파일이 과업 파일 목록에 들어간다');
+    a = await settled('tu_r4', 9); // 6 + echo + 늦게 실행된 Edit + Read
     assert.equal(logs('log.lockLate').length, 1, '경고는 한 번');
+    // 재생은 한 번뿐: 같은 id의 PostToolUse가 또 와도 도구 수가 늘지 않는다
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: 'c.txt' }, tool_use_id: 'tu_7', tool_response: {} });
+    await settled('tu_r5', 10);
+    assert.equal(logs('log.lockLate').length, 1);
     // 로비 동료는 잠금과 무관(204)
     assert.equal((await hook({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: {}, tool_use_id: 'tu_l2' }, lobby.id)).status, 204);
 
