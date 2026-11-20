@@ -140,3 +140,35 @@ test('내보내기 파일 이름: AGENTS-<방>.md, 파일 이름에 못 쓰는 �
   assert.equal(exportFileName('a/b:c*?'), 'AGENTS-a_b_c__.md');
   assert.equal(exportFileName(''), 'AGENTS-room.md');
 });
+
+test('잠금 저장 안내: hook 겹이 판단하지 않는 규칙만 바뀌면 "다음 출근부터", 섞이면 한 줄 더 (PM 결정, lock-guard 기준)', async (t) => {
+  const { hookCovers, lockChangeKind } = await import('../public/room-ui.js');
+  for (const r of ['Edit', 'mcp__github__create_issue', 'Bash(git push *)']) assert.equal(hookCovers(r), true, r);
+  for (const r of ['Read(./.env)', 'WebFetch(domain:x.com)', 'Bash(git push)']) assert.equal(hookCovers(r), false, r);
+  assert.equal(lockChangeKind(undefined, { presets: ['noEdit'] }), 'hook');
+  assert.equal(lockChangeKind({ presets: ['noEdit'] }, { presets: ['noEdit'], rules: ['Read(./.env)'] }), 'nextShift', '프리셋은 그대로, Read만 더함');
+  assert.equal(lockChangeKind({ rules: ['Read(./.env)'] }, {}), 'nextShift', '빼는 것도 같다');
+  assert.equal(lockChangeKind({}, { presets: ['noWeb'], rules: ['Read(./.env)'] }), 'mixed');
+  assert.equal(lockChangeKind({}, { rules: ['Bash(rm *)', 'Agent'] }), 'hook');
+  const agents = [{ roomId: 'r_b', status: 'idle' }];
+  withLang('ko', () => {
+    assert.equal(locksSummaryText('r_b', agents, true, 'nextShift'), '잠금을 저장했어요. 일하는 1명은 다음 출근부터 걸려요.');
+    assert.equal(locksSummaryText('r_b', agents, true, 'mixed'),
+      '잠금을 저장했어요. 일하는 1명은 다음 출근부터 확실히 걸려요(그 전까지는 앱이 막아요). 단, Read(…)처럼 도구 이름·Bash(앞부분 *) 모양이 아닌 규칙은 다음 출근부터 걸려요.');
+    assert.equal(locksSummaryText('r_b', [{ roomId: 'r_b', status: 'offline' }], true, 'mixed'), '잠금을 저장했어요. 퇴근한 1명은 다음 출근부터 걸려요.', '퇴근한 동료만이면 한 줄 안 붙임');
+  });
+  t.diagnostic('lock-guard.js의 matchLock과 같은 모양 기준');
+});
+
+test('불러오기 문제 문구 (F6-1): dev3 parseAgentsMd issues kind마다', async () => {
+  const { importIssueText } = await import('../public/room-ui.js');
+  const { parseAgentsMd } = await import('../public/agents-md.js');
+  withLang('ko', () => {
+    const parsed = parseAgentsMd('규칙\n=== 방 규칙 시작 ===\n\n## \n\n## a#b\nx\n\n## 빈 절\n');
+    const texts = parsed.issues.map(importIssueText);
+    assert.ok(texts.some((s) => s.startsWith('2번째 줄이 사무소 안내 머리말')), texts.join(' / '));
+    assert.ok(texts.every((s) => !s.startsWith('room.')), '모든 kind에 문구가 있다');
+    assert.equal(importIssueText({ kind: 'tooLong', length: 4100, max: 4000 }), '4,100자예요. 4,000자까지 쓸 수 있어요.');
+    assert.equal(importIssueText({ kind: 'nope' }), 'nope', '모르는 kind는 그대로');
+  });
+});
