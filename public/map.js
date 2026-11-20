@@ -8,7 +8,7 @@ import { t, getLang } from './i18n.js';
 import { LOBBY_ID, roomName, openRoomSettings, openPromptView } from './room-ui.js';
 // 사무소 규칙 설정 패널 openOfficeSettings()도 room-ui.js(dev6) export. 머지 전에도 깨지지 않게 이름공간으로 부른다
 import * as roomUI from './room-ui.js';
-import { templatesHtml, attachTemplates, roomTemplateList, suggestRoomName, createRoomMsg } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2) · 2단계 방 템플릿
+import { templatesHtml, attachTemplates, roomTemplateList, suggestRoomName, createRoomMsg, lockNames } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2) · 2단계 방 템플릿
 
 export { LOBBY_ID, roomName };
 export const NAME_MAX = 20; // grapheme (server/rooms.js와 같은 규칙)
@@ -107,6 +107,54 @@ export function placeRoom(rooms, roomId, targetId, after = false) {
   return ids.join('\n') === before.join('\n') ? null : ids;
 }
 
+// ───────── 지도 자유 배치 (3단계, v4-work-plan 7.1) ─────────
+//  mapLayout 'grid'|'free'는 모든 탭이 공유(서버 rooms.json). 방(로비 포함)·사무소 카드 pos {x, y}는 지도 영역 비율 0~1
+//  x·y는 카드가 영역 밖으로 나가지 않는 범위의 비율이다: left = (영역 폭 − 카드 폭)·x, top = (영역 높이 − 머리 높이)·y
+export const FREE_MIN_WIDTH = 720; // 이보다 좁은 화면은 자유 배치여도 격자로 보여 준다 (pos는 그대로)
+export const OFFICE_ID = 'office';
+export const FREE_HEAD = 64; // y=1이어도 카드 머리(손잡이)는 영역 안에 보이게 남기는 높이(px)
+const round3 = (n) => Math.round(n * 1000) / 1000;
+// pos 정리: 숫자가 아니면 null, 0~1로 자르고 소수 3자리
+export function clampPos(pos) {
+  const x = Number(pos?.x), y = Number(pos?.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x: round3(Math.min(1, Math.max(0, x))), y: round3(Math.min(1, Math.max(0, y))) };
+}
+export const isFreeLayout = (layout, width) => layout === 'free' && width >= FREE_MIN_WIDTH;
+// pos가 없는 카드의 시작 자리: 격자(3열)와 같은 칸. 사무소는 맨 위 가운데, 방은 그 아래 줄부터 (index: 로비 0)
+export const OFFICE_DEFAULT = { x: 0.5, y: 0 };
+export function defaultPos(index) {
+  const col = index % 3, row = Math.floor(index / 3);
+  return { x: col / 2, y: round3(Math.min(1, 0.28 + row * 0.4)) };
+}
+// 화면에 놓을 자리: 저장된 pos 우선, 없으면 격자 칸
+export function displayPos(room, index) {
+  return clampPos(room?.pos) || defaultPos(index);
+}
+// 끌어 놓은 카드의 화면 위치(px, 영역 기준) → pos
+export function posFromPx({ left, top, cardW, areaW, areaH }) {
+  const w = Math.max(1, areaW - cardW), h = Math.max(1, areaH - FREE_HEAD);
+  return clampPos({ x: left / w, y: top / h });
+}
+// pos → 화면 위치(px). posFromPx의 반대
+export function pxFromPos(pos, { cardW, areaW, areaH }) {
+  return { left: Math.max(0, areaW - cardW) * pos.x, top: Math.max(0, areaH - FREE_HEAD) * pos.y };
+}
+// 키보드: 화살표 1%, Shift 5%. 그 밖의 키면 null
+export function nudgePos(pos, key, shift = false) {
+  const d = shift ? 0.05 : 0.01;
+  const v = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[key];
+  if (!v) return null;
+  const p = clampPos(pos) || { x: 0, y: 0 };
+  return clampPos({ x: p.x + v[0], y: p.y + v[1] });
+}
+// 카드 🔒 표시: 잠금 개수(프리셋 + 직접 쓴 규칙). 로비·지운 방·잠금 없음 → 0
+export function lockCount(room) {
+  if (!room || room.id === LOBBY_ID || room.deletedAt) return 0;
+  const l = room.locks || {};
+  return (Array.isArray(l.presets) ? l.presets.length : 0) + (Array.isArray(l.rules) ? l.rules.length : 0);
+}
+
 // ───────── 방에 의뢰 (2단계) ─────────
 // 확인창의 받는 사람. 기본은 소속 전원(퇴근한 동료도 출근), onlineOnly면 퇴근한 동료를 뺀다. 최종 판단은 서버(orderRoom)
 export function roomOrderPlan(roomId, agents = [], rooms = [], onlineOnly = false) {
@@ -183,6 +231,7 @@ export function createMap(deps) {
   const FOCUS_KEYS = ['data-map-agent', 'data-map-room-menu', 'data-map-room-grip', 'data-map-hire', 'data-map-create', 'data-map-template', 'data-map-office'];
   const office = () => deps.getOffice?.() ?? null;
   const userTemplates = () => deps.getRoomTemplates?.() || [];
+  const layout = () => deps.getLayout?.() || { layout: 'grid', officePos: null };
 
   function open() { dialog.showModal(); render(); body.scrollTop = 0; }
   function close() { closeMenu(); dialog.close(); }
@@ -192,7 +241,16 @@ export function createMap(deps) {
     const list = liveRooms(rooms());
     const groups = groupAgents(agents(), rooms());
     const online = deps.isConnected() ? '' : ' disabled';
-    const cards = list.map((r) => {
+    const lay = layout();
+    const free = isFreeLayout(lay.layout, innerWidth);
+    ui.free = free;
+    // 자유 배치: 카드 위치는 CSS 변수 --x·--y(pos 비율)로 준다. 끄는 중인 카드는 손가락 자리(px)를 그대로 둔다
+    const posStyle = (id, pos) => (!free ? '' : fdrag.on && fdrag.id === id ? ` style="left:${fdrag.left}px;top:${fdrag.top}px"` : ` style="--x:${pos.x};--y:${pos.y}"`);
+    const gripHtml = (id, name) => {
+      const label = esc(t(free ? 'map.layoutGripLabel' : 'map.gripLabel', { name }));
+      return `<button type="button" class="room-grip" data-map-room-grip="${esc(id)}" aria-label="${label}" title="${label}"${online}>${free ? '✥' : '⠿'}</button>`;
+    };
+    const cards = list.map((r, index) => {
       const members = groups[r.id];
       const lobby = r.id === LOBBY_ID, name = roomName(r);
       const people = members.map((a) => {
@@ -201,11 +259,15 @@ export function createMap(deps) {
         return `<button type="button" class="map-agent${a.status === 'offline' ? ' off' : ''}" data-map-agent="${esc(a.id)}" title="${label}" aria-label="${label}" aria-haspopup="menu">`
           + `<span class="map-portrait">${deps.portraitImg(a.hero, '')}</span><i class="dot" style="background:${st.color}"></i><span class="map-agent-name">${esc(a.name)}</span></button>`;
       }).join('');
-      const grip = lobby ? '' : `<button type="button" class="room-grip" data-map-room-grip="${esc(r.id)}" aria-label="${esc(t('map.gripLabel', { name }))}" title="${esc(t('map.gripLabel', { name }))}"${online}>⠿</button>`;
-      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}">
+      // 손잡이: 격자에서는 순서(로비 제외), 자유 배치에서는 위치(로비 포함)
+      const grip = lobby && !free ? '' : gripHtml(r.id, name);
+      const locks = lockCount(r);
+      const lockLabel = locks ? esc(t('map.layoutLocks', { count: locks })) : '';
+      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}"${posStyle(r.id, displayPos(r, index))}>
         <header class="room-head">
           ${grip}<h3 class="room-name">${esc(name)}</h3>
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
+          ${locks ? `<span class="room-locks" title="${lockLabel}" aria-label="${lockLabel}">🔒${locks}</span>` : ''}
           <span class="room-count">${esc(t('map.members', { count: members.length }))}</span>
           <button type="button" class="btn small room-more" data-map-room-menu="${esc(r.id)}" aria-haspopup="menu" aria-label="${esc(t('map.roomMenu', { name }))}" title="${esc(t('map.roomMenu', { name }))}">⋯</button>
         </header>
@@ -214,7 +276,15 @@ export function createMap(deps) {
       </section>`;
     }).join('');
     const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}${templatesHtml(esc, online)}</p>` : '';
-    const html = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button></div>${officeHtml()}${intro}<div class="map-grid">${cards}</div>`;
+    // 배치 버튼: 격자면 "자유 배치", 자유면 "격자로 정리". 자유인데 좁은 화면이면 격자로 보인다는 안내
+    const toggle = `<button type="button" class="btn small" data-map-layout="${lay.layout === 'free' ? 'grid' : 'free'}"${online}>${esc(t(lay.layout === 'free' ? 'map.layoutGrid' : 'map.layoutFree'))}</button>`;
+    const narrow = lay.layout === 'free' && !free ? `<span class="map-layout-note">${esc(t('map.layoutNarrow'))}</span>` : '';
+    const tools = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button>${toggle}${narrow}</div>`;
+    const officePos = clampPos(lay.officePos) || OFFICE_DEFAULT;
+    const html = free
+      ? `${tools}${intro}<div class="map-canvas">${officeHtml(free, posStyle(OFFICE_ID, officePos), gripHtml)}${cards}</div>`
+      : `${tools}${officeHtml(false, '', gripHtml)}${intro}<div class="map-grid">${cards}</div>`;
+    body.classList.toggle('map-free', free);
     if (body.renderedHTML !== html) {
       // 다시 그리면 버튼 노드가 바뀌어 초점이 사라진다 → 같은 data 속성의 버튼으로 초점을 옮긴다 (동료가 다른 방으로 옮겨져도 따라간다)
       const f = document.activeElement && body.contains(document.activeElement) ? document.activeElement : null;
@@ -236,14 +306,17 @@ export function createMap(deps) {
   }
 
   // 지도 맨 위 사무소 규칙 카드 (누르면 room-ui.js의 사무소 규칙 설정)
-  function officeHtml() {
+  //  자유 배치에서는 위치 손잡이를 달고(카드 안 버튼과 겹치지 않게 형제로 둔다) 지도 영역 안에 놓는다
+  function officeHtml(free, style, gripHtml) {
     const o = officeSummary(office());
     const state = o.has ? t('map.officeRev', { rev: o.rev ?? '?', count: o.lines }) : t('map.officeNone');
     const label = esc(t('map.officeLabel', { state }));
-    return `<button type="button" class="office-card${o.has ? ' has' : ''}" data-map-office aria-label="${label}" title="${label}">`
+    return `<section class="office-card${o.has ? ' has' : ''}" data-room="${OFFICE_ID}"${style}>`
+      + (free ? gripHtml(OFFICE_ID, t('map.officeTitle')) : '')
+      + `<button type="button" class="office-open" data-map-office aria-label="${label}" title="${label}">`
       + `<span class="office-head"><b class="office-title">${esc(t('map.officeTitle'))}</b><span class="office-state">${esc(state)}</span></span>`
       + `<span class="office-text">${esc(o.has ? o.preview : t('map.officeEmpty'))}</span>`
-      + `<span class="office-hint">${esc(t('map.officeHint'))}</span></button>`;
+      + `<span class="office-hint">${esc(t('map.officeHint'))}</span></button></section>`;
   }
 
   // ───────── 팝업 메뉴 (⋯ / 초상화 → 방 옮기기 ▸) ─────────
@@ -394,6 +467,9 @@ export function createMap(deps) {
     if (spec.tplId) sel.value = spec.tplId;
     const tpl = currentTemplate();
     $('#map-ask-tpl-rules').textContent = tpl ? (tpl.rules.trim() || t('map.tplNoRules')) : '';
+    const ln = lockNames(tpl?.locks);
+    $('#map-ask-tpl-locks').hidden = !ln.length;
+    $('#map-ask-tpl-locks').textContent = ln.length ? t('map.tplLocks', { count: ln.length, names: ln.join(', ') }) : '';
     $('#map-ask-tpl-cwd').hidden = !tpl?.defaultCwd;
     $('#map-ask-tpl-cwd').textContent = tpl?.defaultCwd ? t('map.tplCwd', { path: tpl.defaultCwd }) : '';
     const delBtn = $('#map-ask-tpl-delete');
@@ -633,10 +709,13 @@ export function createMap(deps) {
   body.addEventListener('pointerdown', (e) => {
     const grip = e.target.closest('[data-map-room-grip]');
     if (!grip || e.button !== 0 || grip.disabled) return;
-    Object.assign(rdrag, { id: grip.dataset.mapRoomGrip, pid: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, target: null });
+    // 같은 손잡이: 격자에서는 순서 끌기, 자유 배치에서는 위치 끌기
+    const target = ui.free ? fdrag : rdrag;
+    Object.assign(target, { id: grip.dataset.mapRoomGrip, pid: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, target: null });
     e.preventDefault(); // 글자 선택이 시작되지 않게
   });
   addEventListener('pointermove', (e) => {
+    if (fdrag.id && e.pointerId === fdrag.pid) return freeMove(e);
     if (!rdrag.id || e.pointerId !== rdrag.pid) return;
     if (!rdrag.on) {
       if (Math.hypot(e.clientX - rdrag.x0, e.clientY - rdrag.y0) < 6) return;
@@ -646,6 +725,7 @@ export function createMap(deps) {
     reorderTo(e.clientX, e.clientY);
   });
   addEventListener('pointerup', (e) => {
+    if (fdrag.id && e.pointerId === fdrag.pid) return freeDrop();
     if (!rdrag.id || e.pointerId !== rdrag.pid) return;
     const { on, id, target, after } = rdrag;
     endReorder();
@@ -654,11 +734,102 @@ export function createMap(deps) {
     setTimeout(() => { rdrag.justDropped = false; }, 0);
     if (target) sendOrder(placeRoom(rooms(), id, target, after));
   });
-  addEventListener('pointercancel', (e) => { if (rdrag.id && e.pointerId === rdrag.pid) endReorder(); });
-  // 키보드: 손잡이에서 ←/↑ 앞으로, →/↓ 뒤로 (다시 그려져도 FOCUS_KEYS로 손잡이에 초점이 남는다)
+  addEventListener('pointercancel', (e) => {
+    if (rdrag.id && e.pointerId === rdrag.pid) endReorder();
+    if (fdrag.id && e.pointerId === fdrag.pid) endFree(true);
+  });
+
+  // ───────── 자유 배치 (3단계): 손잡이로 카드 위치 끌기 · 화살표 1% · Shift 5% ─────────
+  // 화면은 저장된 pos(rooms·mapLayout 방송)를 따른다. 끄는 동안만 카드가 손가락을 따라가고,
+  // 놓으면 moveRoomPos를 보낸 뒤 그 자리에 둔다 → 방송이 오면 같은 자리로 다시 그려지고, 안 오면(거부·같은 값) 잠시 뒤 저장된 자리로 되돌린다
+  const fdrag = { id: null, pid: null, x0: 0, y0: 0, on: false, dx: 0, dy: 0, left: 0, top: 0, justDropped: false };
+  const canvasEl = () => body.querySelector('.map-canvas');
+  const cardEl = (id) => body.querySelector(`[data-room="${CSS.escape(id)}"]`);
+  function sendPos(id, pos) { if (pos) deps.send({ type: 'moveRoomPos', roomId: id, pos }); }
+  let settleTimer = null;
+  const settleSoon = () => { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (fdrag.on) return; body.renderedHTML = ''; render(); }, 1500); };
+  function freeMove(e) {
+    if (!fdrag.on) {
+      if (Math.hypot(e.clientX - fdrag.x0, e.clientY - fdrag.y0) < 6) return;
+      const card = cardEl(fdrag.id);
+      if (!card || !canvasEl()) return endFree(true);
+      closeMenu();
+      const r = card.getBoundingClientRect();
+      Object.assign(fdrag, { on: true, dx: fdrag.x0 - r.left, dy: fdrag.y0 - r.top });
+      dialog.classList.add('map-dragging');
+    }
+    const card = cardEl(fdrag.id), c = canvasEl();
+    if (!card || !c) return endFree(true);
+    const cr = c.getBoundingClientRect();
+    fdrag.left = Math.round(Math.min(Math.max(0, e.clientX - fdrag.dx - cr.left), Math.max(0, cr.width - card.offsetWidth)));
+    fdrag.top = Math.round(Math.min(Math.max(0, e.clientY - fdrag.dy - cr.top), Math.max(0, cr.height - FREE_HEAD)));
+    card.style.left = `${fdrag.left}px`; card.style.top = `${fdrag.top}px`;
+    card.classList.add('moving');
+    const bb = body.getBoundingClientRect();
+    if (e.clientY < bb.top + 40) body.scrollTop -= 14;
+    else if (e.clientY > bb.bottom - 40) body.scrollTop += 14;
+  }
+  function freeDrop() {
+    const { on, id, left, top } = fdrag;
+    const card = cardEl(id), c = canvasEl();
+    const pos = on && card && c ? posFromPx({ left, top, cardW: card.offsetWidth, areaW: c.clientWidth, areaH: c.clientHeight }) : null;
+    endFree(false);
+    if (!on) return;
+    fdrag.justDropped = true;
+    setTimeout(() => { fdrag.justDropped = false; }, 0);
+    sendPos(id, pos);
+    settleSoon();
+  }
+  function endFree(cancel) {
+    const was = fdrag.on;
+    Object.assign(fdrag, { id: null, pid: null, on: false });
+    if (!drag.on && !rdrag.on) dialog.classList.remove('map-dragging');
+    body.querySelector('.moving')?.classList.remove('moving');
+    if (cancel && was) { body.renderedHTML = ''; render(); } // 끌기 취소 → 저장된 자리로
+  }
+  // 지금 화면의 pos (키보드 이동의 출발점)
+  function currentPos(id) {
+    if (id === OFFICE_ID) return clampPos(layout().officePos) || OFFICE_DEFAULT;
+    const list = liveRooms(rooms());
+    const i = list.findIndex((r) => r.id === id);
+    return i < 0 ? null : displayPos(list[i], i);
+  }
+  // 격자 → 자유 배치: pos가 없는 카드는 지금 격자 자리를 재서 먼저 저장한다 (자유 배치에서 같은 자리에서 시작)
+  function switchToFree() {
+    const grid = body.querySelector('.map-grid');
+    if (grid && innerWidth >= FREE_MIN_WIDTH) {
+      const areaW = grid.clientWidth;
+      const areaH = Math.max(560, areaW * 2 / 3); // .map-canvas와 같은 크기 (aspect-ratio 3/2, 최소 560px)
+      const top0 = (body.querySelector('.office-card') || grid).getBoundingClientRect().top;
+      const left0 = grid.getBoundingClientRect().left;
+      const cardW = Math.min(300, Math.max(200, areaW * 0.3)); // --card-w
+      const missing = [];
+      if (!clampPos(layout().officePos)) missing.push(OFFICE_ID);
+      for (const r of liveRooms(rooms())) if (!clampPos(r.pos)) missing.push(r.id);
+      for (const id of missing) {
+        const el = cardEl(id);
+        if (!el) continue;
+        const b = el.getBoundingClientRect();
+        // 사무소 카드는 가운데 정렬이라 카드 폭 차이만큼 가운데를 맞춘다
+        const left = id === OFFICE_ID ? (areaW - cardW) / 2 : b.left - left0;
+        sendPos(id, posFromPx({ left, top: b.top - top0, cardW, areaW, areaH }));
+      }
+    }
+    deps.send({ type: 'setMapLayout', layout: 'free' });
+  }
+
+  // 키보드: 격자에서는 손잡이 ←/↑ 앞으로, →/↓ 뒤로. 자유 배치에서는 화살표 1%·Shift 5% 이동 (다시 그려져도 FOCUS_KEYS로 손잡이에 초점이 남는다)
   body.addEventListener('keydown', (e) => {
     const grip = e.target.closest?.('[data-map-room-grip]');
     if (!grip || grip.disabled) return;
+    if (ui.free) {
+      const id = grip.dataset.mapRoomGrip;
+      const next = nudgePos(currentPos(id), e.key, e.shiftKey);
+      if (!next) return;
+      e.preventDefault();
+      sendPos(id, next);
+      return;
+    }
     const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
     if (!delta) return;
     e.preventDefault();
@@ -752,7 +923,9 @@ export function createMap(deps) {
 
   // ───────── 이벤트 ─────────
   body.addEventListener('click', (e) => {
-    if (drag.justDropped || rdrag.justDropped) return;
+    if (drag.justDropped || rdrag.justDropped || fdrag.justDropped) return;
+    const lay = e.target.closest('[data-map-layout]');
+    if (lay) { closeMenu(); return lay.dataset.mapLayout === 'free' ? switchToFree() : deps.send({ type: 'setMapLayout', layout: 'grid' }); }
     if (e.target.closest('[data-map-room-grip]')) return closeMenu(); // 손잡이는 끌기·화살표 키 전용
     if (e.target.closest('[data-map-office]')) {
       closeMenu();
@@ -842,14 +1015,16 @@ export function createMap(deps) {
     if (e.key !== 'Escape') return;
     if (drag.on) { e.preventDefault(); e.stopPropagation(); endDrag(); return; } // 끄는 중 Esc → 끌기만 취소
     if (rdrag.on) { e.preventDefault(); e.stopPropagation(); endReorder(); return; }
+    if (fdrag.on) { e.preventDefault(); e.stopPropagation(); endFree(true); return; }
     escMenu(e);
   });
   dialog.addEventListener('cancel', (e) => {
-    if (drag.on) { e.preventDefault(); endDrag(); } else if (rdrag.on) { e.preventDefault(); endReorder(); } else escMenu(e);
+    if (drag.on) { e.preventDefault(); endDrag(); } else if (rdrag.on) { e.preventDefault(); endReorder(); } else if (fdrag.on) { e.preventDefault(); endFree(true); } else escMenu(e);
   });
-  dialog.addEventListener('close', () => { endDrag(); endReorder(); closeMenu(); hideToast(); });
-  body.addEventListener('scroll', () => { if (!drag.on && !rdrag.on) closeMenu(); }, { passive: true });
-  addEventListener('resize', () => { if (ui.menu) place(); });
+  dialog.addEventListener('close', () => { endDrag(); endReorder(); endFree(false); closeMenu(); hideToast(); });
+  body.addEventListener('scroll', () => { if (!drag.on && !rdrag.on && !fdrag.on) closeMenu(); }, { passive: true });
+  // 폭이 720px을 넘나들면 자유 배치 ↔ 격자 보기가 바뀐다 (끄는 중엔 그대로)
+  addEventListener('resize', () => { if (dialog.open && !fdrag.on && ui.free !== isFreeLayout(layout().layout, innerWidth)) render(); if (ui.menu) place(); });
   $('#map-ask-form').addEventListener('submit', (e) => { e.preventDefault(); submitAsk(); });
   $('#map-ask-name').addEventListener('input', () => { $('#map-ask-error').textContent = ''; });
   $('#map-ask-cancel').onclick = () => ask.close();

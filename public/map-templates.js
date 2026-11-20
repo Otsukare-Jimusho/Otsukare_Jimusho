@@ -109,8 +109,18 @@ export const builtinRoomTemplates = () => BUILTIN_ROOM_TEMPLATES.map((x) => ({
 // 사용자 템플릿 정리: 이름이 없는 항목은 버리고, 빠진 필드는 빈 값으로
 export function userRoomTemplates(list) {
   return (Array.isArray(list) ? list : []).filter((x) => x && typeof x.id === 'string' && String(x.name ?? '').trim())
-    .map((x) => ({ id: x.id, builtin: false, name: String(x.name).trim(), rules: String(x.rules ?? ''), defaultCwd: typeof x.defaultCwd === 'string' && x.defaultCwd ? x.defaultCwd : null }));
+    .map((x) => ({ id: x.id, builtin: false, name: String(x.name).trim(), rules: String(x.rules ?? ''), defaultCwd: typeof x.defaultCwd === 'string' && x.defaultCwd ? x.defaultCwd : null, locks: templateLocks(x.locks) }));
 }
+
+// 템플릿 잠금 (3단계, PM 결정: 사용자 템플릿에 locks도 저장, 묶음은 제외) → null | { presets, rules }
+//  문자열만 남기고 앞뒤 공백·중복을 뺀다. 최종 검사는 서버 validateLocks
+export function templateLocks(locks) {
+  const list = (v) => [...new Set((Array.isArray(v) ? v : []).filter((x) => typeof x === 'string').map((x) => x.trim()).filter(Boolean))];
+  const presets = list(locks?.presets), rules = list(locks?.rules);
+  return presets.length || rules.length ? { presets, rules } : null;
+}
+// 미리보기 줄의 잠금 이름들: 프리셋은 방 설정과 같은 짧은 이름(room.lockPreset.*, dev6), 직접 쓴 규칙은 그대로
+export const lockNames = (locks) => (locks ? [...locks.presets.map((k) => t(`room.lockPreset.${k}`)), ...locks.rules] : []);
 
 // 방 만들기 창에 보일 목록: 내장 먼저, 그다음 사용자 저장
 export const roomTemplateList = (userList) => [...builtinRoomTemplates(), ...userRoomTemplates(userList)];
@@ -136,5 +146,7 @@ export function createRoomMsg(name, tpl = null) {
   const rules = String(tpl?.rules ?? '').replace(/\r\n?/g, '\n').trim();
   if (rules) msg.rules = rules;
   if (tpl?.defaultCwd) msg.defaultCwd = tpl.defaultCwd;
+  const locks = templateLocks(tpl?.locks);
+  if (locks) msg.locks = locks;
   return msg;
 }
