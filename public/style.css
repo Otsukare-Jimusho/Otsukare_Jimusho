@@ -109,6 +109,11 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 }
 .quest-title { font-weight: 800; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .quest-meta { color: var(--accent-2); font-size: 13px; white-space: nowrap; }
+/* 전장·로그 방 필터 (public/room-filter.js). 거르는 중이면 테두리를 강조해 일부만 보이고 있다는 것을 알린다 */
+.room-filter-slot[hidden] { display: none; }
+.room-filter { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, var(--text)); white-space: nowrap; }
+.room-filter select { background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 12em; }
+.room-filter-slot.on select { border-color: var(--accent-2); }
 /* 유닛이 서는 영역 (투명) — JS가 이 영역을 기준으로 배치 좌표를 계산 */
 .field-zone { flex: 1; min-height: 0; position: relative; }
 

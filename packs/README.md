@@ -32,7 +32,7 @@ packs/
 | `states` | | 에이전트 상태별 지속 표현 |
 | `events` | | cue → 연출 단계 |
 | `scene` | | 배경과 배치 기준 |
-| `ui` | | 버튼, 패널, 상단 바, 지도, 로고 스킨 |
+| `ui` | | 버튼, 패널, 상단 바, 지도, 방 카드·방 이름, 로고 스킨 |
 
 전체 예시는 [`quest-guild/manifest.json`](quest-guild/manifest.json)을 보세요.
 
@@ -223,10 +223,21 @@ cue와 함께 오는 `ctx`
 "topbar": { "src": "ui/topbar-frame.png", "slice": "40 60 50 440 fill", "width": "20px 30px 25px 220px" },
 "buttons": { "default": { "src": "ui/buttons/default.png", "slice": "24 22 fill", "width": "9px 8px" }, "...": {} },
 "map":    { "src": "ui/unfolded-map-bg.png" },
+"room": {
+  "frame": { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "14px" },
+  "names": { "ko": { "map": "길드 지도" }, "en": { "map": "Guild Map" } }
+},
 "logo": { "src": "ui/logo.png", "alt": "오츠카레 사무소" }
 ```
 
 - `map`(선택): 지도 팝업 배경 이미지입니다. 팝업 크기에 맞춰 늘려 그리므로 3:2 근처 비율을 권장합니다(기본 팩 1536×1024).
+- `room`(선택): 지도 화면의 방과 그 이름을 팩 분위기에 맞춥니다. 없으면 기본 모습(나무 간판 카드, "🗺 지도", "로비")을 그대로 씁니다.
+  - `frame`(선택): 방 카드 테두리. `panel`과 같은 9-slice 모양입니다. 있으면 나무 간판 대신 이 테두리로 그립니다(CSS 변수 `--skin-room`·`--skin-room-slice`·`--skin-room-width`).
+  - `names`(선택): 언어별 이름 `{ "<언어>": { "map"?, "lobby"? } }`. 값은 20자 이하 한 줄 글자(`<>{}` 불가)이고, 키는 `map`·`lobby`만 씁니다. 그 언어 값이 없으면 앱 기본 이름을 씁니다.
+    - `map`: 지도 버튼·지도 제목(앞의 🗺 아이콘은 앱이 붙입니다)과 지도 버튼 설명("<이름> 보기").
+    - `lobby`: 로비의 기본 이름(지도 카드·방 선택 칸 등 이름이 보이는 자리). 사용자가 방 설정에서 로비 이름을 바꾸면 그 이름이 우선합니다.
+      주의: 문장 속의 "로비"(예: 방 삭제 확인창 "로비로 가고")는 바뀌지 않으니, "로비"와 뜻이 같은 이름(예: "대기실", "광장")을 고르세요.
+    - 조사("방을", "지도에") 문제 때문에 문장 속의 "방"·"지도"는 바꾸지 않습니다.
 
 버튼 슬롯
 

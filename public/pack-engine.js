@@ -5,7 +5,21 @@
 //   fx · strike · projectile · react · monster(spawn|despawn|swap) · pose(일회성 영웅 포즈)
 // 대상(at·target·from·to): hero · monster · summon(소환수가 나와 있을 때, 없으면 영웅 자리)
 
-import { t, loc } from './i18n.js';
+import { t, loc, setOverrides } from './i18n.js';
+
+// 팩 ui.room.names → i18n 덮어쓰기 { <언어>: { 키: 문구 } } (server/packs.js가 검사한 값)
+//  names.map → 지도 버튼·지도 제목(🗺 아이콘은 그대로)·지도 버튼 설명, names.lobby → 로비 기본 이름(사용자가 바꾼 이름이 우선: room-ui.js roomName)
+//  조사 문제 때문에 문장 속 "방"·"지도"는 바꾸지 않는다
+export function roomTerms(names) {
+  const out = {};
+  for (const [lang, n] of Object.entries(names || {})) {
+    const o = {};
+    if (n?.map) Object.assign(o, { 'top.map': `🗺 ${n.map}`, 'map.title': `🗺 ${n.map}`, 'top.mapLabel': t('pack.mapLabel', { map: n.map }, lang) });
+    if (n?.lobby) o['room.lobby'] = n.lobby;
+    if (Object.keys(o).length) out[lang] = o;
+  }
+  return out;
+}
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const first = (obj) => obj[Object.keys(obj)[0]];
@@ -19,6 +33,9 @@ export async function loadPack() {
 export function createEngine(pack, { scene, isQuiet }) {
   const sprites = pack.sprites || {};
   document.body.dataset.sampling = pack.sampling === 'smooth' ? 'smooth' : 'nearest';
+  // 방 카드 테두리(--skin-room*)가 있으면 지도가 나무 간판 대신 그 테두리를 쓴다 (style.css 지도 구역, dev5)
+  document.documentElement.toggleAttribute('data-room-frame', !!pack.ui?.room?.frame);
+  setOverrides(roomTerms(pack.ui?.room?.names));
 
   // 캐릭터 id → 팩 영웅. 키가 없으면 aliases(예전 직업 id 등)로 찾고, 그래도 없으면 첫 캐릭터
   const heroKey = (key) => (pack.heroes[key] ? key : Object.keys(pack.heroes).find((k) => pack.heroes[k].aliases?.includes(key)) || Object.keys(pack.heroes)[0]);
