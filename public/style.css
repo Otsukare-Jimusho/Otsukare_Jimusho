@@ -778,7 +778,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask-tpl { margin: 0 0 10px; }
 .map-ask-tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .map-ask-tpl-row label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.map-ask-tpl-row select { flex: 1; min-width: 0; }
+.map-ask-tpl-row select { flex: 1; min-width: 0; background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
 .map-ask-tpl-cap { color: var(--muted); font-size: 12px; }
 .map-ask-tpl-rules { margin: 4px 0 6px; max-height: 140px; overflow: auto; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .map-ask-tpl .hint { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
