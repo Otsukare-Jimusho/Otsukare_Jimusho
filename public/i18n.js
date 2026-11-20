@@ -161,6 +161,7 @@ const DICT = {
     // 3단계: 방 잠금 · 규칙 묶음 · AGENTS.md (public/room-ui.js · bundle-ui.js)
     'room.locks': '잠금', 'room.locksNote': "잠금은 규칙과 달리 동료가 어길 수 없어요. 단, 명령 패턴(Bash(…))은 우회될 수 있어 '명령 실행 금지'가 확실해요.",
     'room.lockPreset.noEdit': '파일 수정 금지', 'room.lockPreset.noShell': '명령 실행 금지', 'room.lockPreset.noWeb': '인터넷 금지', 'room.lockPreset.noSpawn': '도우미 부르기 금지',
+    'room.locksEditNeedsShell': '파일 수정 금지는 명령 실행 금지와 함께 걸어야 확실해요(명령으로도 파일을 고칠 수 있어요).',
     'room.locksRules': '고급: 직접 쓰는 잠금 규칙', 'room.locksRulesHint': '한 줄에 하나, 최대 {max}줄 · 예) Bash(git push *), Read(./.env)',
     'room.locksRulesPlaceholder': 'Bash(git push *)\nRead(./.env)',
     'room.locksErrPreset': '모르는 잠금 종류가 있어요. 새로 고친 뒤 다시 골라 주세요.', 'room.locksErrTooMany': '잠금 규칙은 {max}줄까지 쓸 수 있어요.',
@@ -669,6 +670,7 @@ const DICT = {
     // Phase 3: room locks · rule bundles · AGENTS.md (public/room-ui.js · bundle-ui.js)
     'room.locks': 'Locks', 'room.locksNote': "Unlike rules, teammates cannot break locks. Command patterns (Bash(…)) can be bypassed, though, so 'No commands' is the sure option.",
     'room.lockPreset.noEdit': 'No file edits', 'room.lockPreset.noShell': 'No commands', 'room.lockPreset.noWeb': 'No internet', 'room.lockPreset.noSpawn': 'No helpers',
+    'room.locksEditNeedsShell': "'No file edits' is sure only together with 'No commands' (files can also be changed with commands).",
     'room.locksRules': 'Advanced: your own lock rules', 'room.locksRulesHint': 'One per line, up to {max} lines · e.g. Bash(git push *), Read(./.env)',
     'room.locksRulesPlaceholder': 'Bash(git push *)\nRead(./.env)',
     'room.locksErrPreset': 'There is an unknown lock type. Reload and choose again.', 'room.locksErrTooMany': 'You can write up to {max} lock rules.',

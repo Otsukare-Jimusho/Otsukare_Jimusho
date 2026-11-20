@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { setLang, getLang } from '../public/i18n.js';
 import * as rooms from '../server/rooms.js';
 import {
-  LOCK_PRESETS, LOCK_RULES_MAX, parseLockRules, normalizeLocks, sameLocks, lockCount, checkLocks, lockLabels,
+  LOCK_PRESETS, LOCK_RULES_MAX, LOCK_HOOK_LAYER, editNeedsShell, parseLockRules, normalizeLocks, sameLocks, lockCount, checkLocks, lockLabels,
   attachedBundles, effectiveLength, bundleUsers, moveItem, exportFileName, roomTotals, maxTotal, totalMaxOf, TOTAL_MAX,
   chipModel, promptViewModel, historyText, locksSummaryText,
 } from '../public/room-ui.js';
@@ -77,7 +77,15 @@ test('받는 지시 보기 3단계: 잠금 절 — 지금 방 잠금과 대기, 
   assert.deepEqual(promptViewModel({ roomId: 'lobby' }, ROOMS).locks, { list: [], pending: false });
 });
 
-test('잠금 저장 안내: hook 겹 유무에 따라 문구가 다르다 (G3-0 ③)', () => {
+test('파일 수정 금지만 걸면 명령 실행 금지도 권한다 (G3-I2)', () => {
+  assert.equal(editNeedsShell({ presets: ['noEdit'] }), true);
+  assert.equal(editNeedsShell({ presets: ['noEdit', 'noShell'] }), false);
+  assert.equal(editNeedsShell({ presets: ['noShell'] }), false);
+  assert.equal(editNeedsShell(undefined), false);
+});
+
+test('잠금 저장 안내: hook 겹 유무에 따라 문구가 다르다 (G3-0 ③ PASS → 기본은 hook 겹 있음)', () => {
+  assert.equal(LOCK_HOOK_LAYER, true);
   const agents = [{ roomId: 'r_b', status: 'idle' }, { roomId: 'r_b', status: 'offline' }];
   withLang('ko', () => {
     assert.equal(locksSummaryText('r_b', agents, false), '잠금을 저장했어요. 일하는 1명은 다음 출근부터 걸려요. 퇴근한 1명은 다음 출근부터 걸려요.');

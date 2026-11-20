@@ -160,7 +160,7 @@ export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell
 export const LOCK_RULES_MAX = 30, LOCK_RULE_LEN = 200;
 const LOCK_RULE_RE = /^[A-Za-z_][\w-]*(\(.+\))?$/;
 // hook 겹(출근 중 바꾼 잠금도 앱이 바로 막음)이 있는지. G3-0 ③ 결과에 따라 정한다 — 칩 툴팁·저장 안내 문구가 달라진다
-export const LOCK_HOOK_LAYER = false;
+export const LOCK_HOOK_LAYER = true; // G3-0 PASS (hook 겹 포함, PM 11-20)
 export const BUNDLES_MAX_PER_ROOM = 5; // 합친 길이 한도는 아래 TOTAL_MAX(사무소 규칙 포함 합계)가 맡는다
 
 // 고급 규칙 칸 → 줄 목록 (앞뒤 공백 제거, 빈 줄 제외)
@@ -173,6 +173,8 @@ export function normalizeLocks(locks) {
 }
 export const sameLocks = (x, y) => JSON.stringify(normalizeLocks(x)) === JSON.stringify(normalizeLocks(y));
 export const lockCount = (locks) => { const n = normalizeLocks(locks); return n.presets.length + n.rules.length; };
+// 파일 수정 금지만 걸고 명령 실행 금지는 없을 때 (명령으로도 파일을 고칠 수 있다 — G3-I2 안내)
+export const editNeedsShell = (locks) => { const n = normalizeLocks(locks); return n.presets.includes('noEdit') && !n.presets.includes('noShell'); };
 // 화면에서 먼저 막는 검사 (server/rooms.js validateLocks와 같은 규칙). 통과하면 null, 아니면 { k, line? }
 export function checkLocks(locks) {
   if ((locks?.presets || []).some((p) => !(p in LOCK_PRESETS))) return { k: 'room.locksErrPreset' };
@@ -529,6 +531,7 @@ function stage3HTML(room, vals) {
       <div class="room-lock-presets">${presets}</div>
       <label for="room-lock-rules"><span>${esc(t('room.locksRules'))}</span> <small>${esc(t('room.locksRulesHint', { max: LOCK_RULES_MAX }))}</small></label>
       <textarea id="room-lock-rules" rows="3" spellcheck="false" placeholder="${esc(t('room.locksRulesPlaceholder'))}">${esc(vals.locks.rules.join('\n'))}</textarea>
+      <p class="room-warn" id="room-locks-warn" role="status"></p>
       <p class="room-err" id="room-locks-err" role="alert"></p>
     </details>
     <details class="room-sec" data-sec="bundles"><summary>📚 ${esc(t('room.bundles'))} <span class="room-sec-count" id="room-bundles-count"></span></summary>
@@ -736,7 +739,9 @@ function updateSettingsStatus(room) {
   }
   // 3단계: 잠금 개수 · 묶음 개수와 합친 길이 · 내보내기(저장된 값만 내보내므로 입력 중이면 잠금)
   if ($('#room-lock-rules')) {
-    const n = lockCount(formLocks());
+    const fl = formLocks();
+    const n = lockCount(fl);
+    $('#room-locks-warn').textContent = editNeedsShell(fl) ? t('room.locksEditNeedsShell') : ''; // G3-I2: 명령으로도 파일을 고칠 수 있다
     $('#room-locks-count').textContent = n ? `(${n})` : '';
     const ids = stagedBundleIds(room);
     $('#room-bundles-count').textContent = ids.length ? `(${ids.length})` : '';
