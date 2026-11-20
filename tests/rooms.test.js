@@ -685,7 +685,7 @@ test('길이 한도: 사무소 규칙 + 효과 방 규칙 ≤ EFFECTIVE_TOTAL_MA
   s.remove(id);
   assert.ok(s.updateOffice({ rules: 'o'.repeat(RULES_MAX) }).office);
 
-  assert.equal(errKey(s.restore(id)), 'room.err.totalTooLong', '되살릴 때 검사 (D2-2)');
+  assert.equal(s.restore(id).room.deletedAt, null, '되살릴 때는 막지 않는다 (D2-3)');
 });
 
 test('길이 한도: 이미 넘는 예전 데이터는 줄이거나 길이와 무관한 변경은 허용, 늘리는 변경만 거부', () => {
@@ -811,18 +811,17 @@ test('불러올 때 잠금은 항목별로 거른다: 모르는 프리셋·틀�
   }
 });
 
-test('restore: 되살리면 합계 한도를 넘는 방은 되살리지 않는다 (D2-2)', () => {
+test('restore: 합계 한도를 넘어도 되살리고, 그 뒤 늘리는 변경만 거부한다 (D2-3, PM 결정)', () => {
   const s = createRoomStore(null, { now: clock() });
   const id = s.create('A', { rules: 'a'.repeat(3000) }).room.id;
   s.remove(id);
   assert.ok(s.updateOffice({ rules: 'o'.repeat(2500) }).office, '지운 방은 재지 않는다');
-  const e = s.restore(id);
-  assert.equal(errKey(e), 'room.err.totalTooLong');
-  assert.deepEqual(e.error.p, { max: EFFECTIVE_TOTAL_MAX, room: 'A' });
-  assert.ok(s.get(id).deletedAt, '지운 채로 남는다');
-  assert.equal(s.get(id).history.at(-1).kind, 'deleted', '이력에도 restored가 없다');
-  s.updateOffice({ rules: 'o'.repeat(1000) });
-  assert.equal(s.restore(id).room.deletedAt, null, '줄이면 되살릴 수 있다');
+  const r = s.restore(id);
+  assert.equal(r.room.deletedAt, null, '넘어도 되살린다');
+  assert.equal(r.room.history.at(-1).kind, 'restored');
+  assert.equal(errKey(s.update(id, { rules: 'a'.repeat(3001) })), 'room.err.totalTooLong', '되살린 뒤 늘리는 변경은 거부');
+  assert.ok(s.update(id, { rules: 'a'.repeat(2000) }).room, '줄이는 변경은 허용');
+  assert.equal(errKey(s.updateOffice({ rules: 'o'.repeat(3100) })), 'room.err.totalTooLong', '사무소 규칙 쪽에서 늘려도 거부');
 });
 
 test('템플릿은 잠금을 함께 담고(묶음은 안 담음), createRoom {locks}로 그대로 만든다 (PM 결정)', () => {

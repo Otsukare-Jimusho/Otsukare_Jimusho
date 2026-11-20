@@ -52,3 +52,50 @@ test('labeledFor: 새 대화는 이름표, resume은 그 대화가 이름표로 
   const a = { ...base, hasHistory: true, recordedPrompt: { sessionId: 's1', labeled: true } };
   assert.equal(summonArgs(a, { settings, t })[3], systemPromptOf(a, t, { labeled: true }), '이름표 대화를 resume하면 이름표 형식 유지');
 });
+
+// ───────── 3단계: 방 잠금을 --settings permissions.deny로 (계약 7.2, S1) ─────────
+test('잠금 없음: --settings JSON이 지금과 바이트 동일 (permissions 키 없음, S1)', async () => {
+  const { settingsWithLocks } = await import('../server/summon-args.js');
+  const a = { job: { preset: 'developer' }, role: '', name: 'dev1', hasHistory: true, sessionId: 'sid-1' };
+  const before = JSON.stringify(settings);
+  for (const locks of [undefined, [], null, ['', '  ']]) {
+    const args = summonArgs(a, { settings, t, ...(locks === undefined ? {} : { locks }) });
+    assert.equal(args[1], before, `locks=${JSON.stringify(locks)}`);
+    assert.doesNotMatch(args[1], /permissions/);
+  }
+  assert.equal(settingsWithLocks(settings, []), settings); // 같은 객체 그대로
+  assert.deepEqual(summonArgs(a, { settings, t, locks: [] }), summonArgs(a, { settings, t }));
+});
+
+test('잠금 있음: { ...settings, permissions: { deny: locks } } — 새 대화·resume 모두, 다른 인자는 그대로', async () => {
+  const a = { job: { preset: 'developer' }, role: '', name: 'dev1', hasHistory: false, sessionId: 'sid-1' };
+  const locks = ['Edit', 'NotebookEdit', 'Write'];
+  for (const hasHistory of [false, true]) {
+    const b = { ...a, hasHistory };
+    const plain = summonArgs(b, { settings, t }), locked = summonArgs(b, { settings, t, locks });
+    assert.deepEqual(JSON.parse(locked[1]), { ...settings, permissions: { deny: locks } });
+    assert.equal(locked[1], JSON.stringify({ ...settings, permissions: { deny: locks } }));
+    assert.deepEqual(locked.slice(2), plain.slice(2)); // 시스템 프롬프트·이름·세션 인자는 잠금과 무관
+  }
+  assert.deepEqual(settings, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node emit.js' }] }] } }); // 원본을 바꾸지 않는다
+});
+
+test('settingsWithLocks: 정리(공백·중복·정렬), 기존 deny는 지우지 않고 합친다', async () => {
+  const { settingsWithLocks, normalizeLocks } = await import('../server/summon-args.js');
+  assert.deepEqual(normalizeLocks([' Write', 'Edit', 'Write', 3, null, 'Bash(git push *)']), ['Bash(git push *)', 'Edit', 'Write']);
+  assert.deepEqual(normalizeLocks('Edit'), []);
+  const s = { hooks: {}, permissions: { deny: ['WebFetch'], allow: ['Read'] } };
+  assert.deepEqual(settingsWithLocks(s, ['Edit', 'WebFetch']), { hooks: {}, permissions: { deny: ['WebFetch', 'Edit'], allow: ['Read'] } });
+});
+
+test('locksPendingOf: 출근 중이고 실행 인자의 잠금이 지금 잠금과 다를 때만', async () => {
+  const { locksPendingOf, sameLocks } = await import('../server/summon-args.js');
+  assert.equal(sameLocks(['Write', 'Edit'], ['Edit', 'Write', 'Edit']), true);
+  assert.equal(sameLocks(undefined, []), true);
+  assert.equal(sameLocks(['Edit'], []), false);
+  assert.equal(locksPendingOf({ online: true, launchLocks: ['Edit'], locks: ['Edit'] }), false);
+  assert.equal(locksPendingOf({ online: true, launchLocks: [], locks: ['Bash'] }), true); // 출근 중 잠금 추가
+  assert.equal(locksPendingOf({ online: true, launchLocks: ['Bash'], locks: [] }), true); // 출근 중 잠금 해제
+  assert.equal(locksPendingOf({ online: true, launchLocks: undefined, locks: [] }), false); // 잠금 없이 출근, 지금도 없음
+  assert.equal(locksPendingOf({ online: false, launchLocks: [], locks: ['Bash'] }), false); // 퇴근 중 → 다음 출근에 반영
+});
