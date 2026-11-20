@@ -194,11 +194,12 @@ function fakeServer(status = 204) {
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, hits, port: server.address().port })));
 }
 
-function runEmit(input, env) {
+async function runEmit(input, env) {
+  const base = { ...process.env };
+  for (const k of ['JIMUSHO_AGENT_ID', 'JIMUSHO_PORT', 'JIMUSHO_TOKEN']) delete base[k];
+  // Windows 일시 오류(EPERM·EBUSY)는 하네스와 같이 짧게 재시도한다 (PM 11-20)
+  const p = await spawnRetry(process.execPath, [EMIT], { env: { ...base, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   return new Promise((ok, fail) => {
-    const base = { ...process.env };
-    for (const k of ['JIMUSHO_AGENT_ID', 'JIMUSHO_PORT', 'JIMUSHO_TOKEN']) delete base[k];
-    const p = spawn(process.execPath, [EMIT], { env: { ...base, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [], err = [];
     p.stdout.on('data', (c) => out.push(c));
     p.stderr.on('data', (c) => err.push(c));
@@ -253,7 +254,7 @@ test('S1(b) emit.js: 에이전트 환경 변수가 없으면(사무소 밖 실�
 // 사무소 규칙을 쓰지 않은 사용자(rooms.json 없음 · officeRules null · 빈 규칙 · 썼다가 지운 뒤 한 번도 주입받지 않은 동료)는
 // 실제 서버 + 실제 hooks/emit.js 경로에서 모든 hook의 stdout이 0바이트이고 ack도 없다 — 1단계·1.5와 같다.
 // 2단계 머지 전 feat/map(2e42f72)에서 먼저 통과시켜 고정했다. 이 테스트를 고쳐서 통과시키지 말 것.
-import { startServer } from './helpers/server-harness.js';
+import { startServer, spawnRetry } from './helpers/server-harness.js';
 
 const LOBBY_ONLY = { 'rooms.json': null };
 const ROOM_NO_RULES = { id: 'r_blank', name: '빈 방', rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null };
