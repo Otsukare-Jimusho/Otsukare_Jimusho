@@ -17,7 +17,7 @@ import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
-import { isSystemPrompt } from './system-prompt.js';
+import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
 import { rulesPending, promptPending } from './inject-state.js';
@@ -384,7 +384,10 @@ function flushQueue(a) {
 function finishTask(a, result) {
   const t = a.currentTask;
   if (!t) return;
-  const done = { ...t, cwd: a.cwd, agentId: a.id, endedAt: Date.now(), result };
+  const rt0 = runtime.get(a.id);
+  if (rt0) { clearTimeout(rt0.summonTimer); rt0.summonTimer = null; }
+  const { held, ...rest } = t;
+  const done = { ...rest, cwd: a.cwd, agentId: a.id, endedAt: Date.now(), result };
   // 다시 연 과업(reopenLastTask)이면 같은 id 항목을 최신 결과로 바꾼다 → 결과 검토에는 한 건만
   const prev = doneTasks.findIndex((x) => x.id === done.id);
   if (prev >= 0) doneTasks.splice(prev, 1);
@@ -396,6 +399,61 @@ function finishTask(a, result) {
   saveTasks();
   broadcast({ type: 'doneTasks', doneTasks });
 }
+
+// ───── 소환수(백그라운드 서브에이전트)가 남은 채 메인 턴이 끝났을 때: 과업을 닫지 않고 붙잡아 둔다 ─────
+// 실제 hook 순서(claude 2.1.329): PreToolUse Agent(run_in_background) → SubagentStart → Stop(메인 턴 끝, 서브는 계속)
+//   → 서브의 PreToolUse/PostToolUse(agent_id 있음) → SubagentStop → UserPromptSubmit <task-notification>(task-id = agent_id) → Stop
+// 붙잡힌 과업(currentTask.held)은 작업 중으로 보이고, 서브의 도구 사용이 그대로 전투로 반영된다.
+// 완료 알림 턴의 Stop에서 남은 소환수가 없으면 그때 최종 결과로 끝난다.
+// 안전장치: 마지막 소환수가 끝났는데 SUMMON_GRACE_MS 안에 완료 알림 턴이 시작되지 않으면 지금까지의 결과로 끝낸다.
+const SUMMON_GRACE_MS = Number(process.env.JIMUSHO_SUMMON_GRACE_MS) || 30000;
+
+// 붙잡는 대상은 run_in_background로 띄운 소환수만이다 (qa F-1). 포그라운드 소환수는 메인 턴 안에서 끝나므로
+// Stop 때 남아 있으면 SubagentStop을 놓친 것 → 정리한다. 어떻게 띄웠는지 모르는 소환수(재개·팀원·내부 에이전트, bg=null)는
+// 그대로 두되 과업을 붙잡지 않는다.
+const bgSummons = (a) => (a.subagents || []).filter((s) => s.bg === true).length;
+// 소환 대기 기록 rt.spawnModes: [{ toolUseId, bg }]. 메인 에이전트의 Agent/Task 호출마다 하나, 이어지는 새 SubagentStart가 앞에서부터 가져간다.
+// 소환되지 않은 호출(거절·실패·중단)의 값이 다음 소환에 붙지 않도록 실패하면 그 호출을 빼고, 턴 경계에서는 비운다 (qa F-2)
+const isSpawnTool = (ev) => !ev.agent_id && (ev.tool_name === 'Agent' || ev.tool_name === 'Task');
+function dropSpawn(rt, toolUseId) {
+  if (!rt?.spawnModes?.length) return;
+  // tool_use_id가 있으면 그 호출만 뺀다(이미 빠졌으면 아무것도 안 함: 거절 hook이 둘 와도 한 번만). 없으면 마지막 호출을 뺀다
+  const i = toolUseId ? rt.spawnModes.findIndex((x) => x.toolUseId === toolUseId) : rt.spawnModes.length - 1;
+  if (i >= 0) rt.spawnModes.splice(i, 1);
+}
+const clearSpawns = (rt) => { if (rt) rt.spawnModes = []; };
+
+function holdForSummons(a, ev) {
+  const t = a.currentTask;
+  t.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : t.summary;
+  t.held = true;
+  a.status = 'working';
+  a.waitingKind = null; a.waitingMessage = null; a.compacting = false;
+  a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: bgSummons(a) }) };
+  log(a.id, '🧚', m('log.waitingSummons', { name: a.name, count: bgSummons(a) }));
+}
+
+function armSummonGrace(a) {
+  const rt = runtime.get(a.id);
+  if (!rt || !a.currentTask?.held || bgSummons(a)) return;
+  clearTimeout(rt.summonTimer);
+  const id = a.currentTask.id;
+  rt.summonTimer = setTimeout(() => {
+    rt.summonTimer = null;
+    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (a.currentTask?.id !== id || !a.currentTask.held || bgSummons(a)) return;
+    a.status = 'idle'; a.action = null; a.monster = null;
+    log(a.id, '🧚', m('log.summonsLost', { name: a.name }), 'warn');
+    finishTask(a, 'review');
+    saveAgents();
+    pushAgent(a);
+    cue(a, 'Stop', 'review', {});
+    flushQueue(a);
+  }, SUMMON_GRACE_MS);
+}
+
+// <task-notification>의 task-id (백그라운드 서브에이전트면 agent_id와 같다)
+const notifiedTaskId = (prompt) => (typeof prompt === 'string' ? prompt.match(/^\s*<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/)?.[1]?.trim() : null) || null;
 
 // 백그라운드 서브에이전트 완료 알림처럼 사람 의뢰가 아닌 메시지로 턴이 다시 시작될 때:
 // 이번 출근에 이 동료가 마지막으로 끝낸 과업을 같은 id로 다시 연다(새 과업·로그·XP 없음).
@@ -438,6 +496,7 @@ function pauseQueue(a, reason) {
 // 사람이 멈췄거나(Esc·중단 버튼·거절) 턴이 hook 없이 끝났을 때 과업을 중단으로 정리한다
 function endInterrupted(a, icon, text) {
   finishTask(a, 'interrupted');
+  clearSpawns(runtime.get(a.id));
   a.status = 'idle'; a.action = null; a.monster = null;
   a.waitingKind = null; a.waitingMessage = null;
   a.subagents = []; a.compacting = false;
@@ -506,12 +565,21 @@ function onHook(a, ev) {
     }
     case 'UserPromptSubmit': {
       // 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다: 지금 과업을 유지하고 새 과업·로그를 만들지 않는다
+      // 다른 세션(PM 등)이 보낸 메시지는 새로 맡긴 일이므로 사람 의뢰와 같이 새 과업이 된다 (과업 이름은 태그를 벗긴 본문)
       const human = !isSystemPrompt(ev.prompt);
+      clearSpawns(rt); // 새 턴: 앞 턴에서 소환되지 않은 호출 기록은 버린다 (Stop 없이 끝난 턴 대비)
+      const text = peerTaskText(ev.prompt) ?? (ev.prompt || '');
       if (human) {
-        if (a.currentTask) finishTask(a, 'replaced');
-        a.currentTask = { id: randomUUID(), text: ev.prompt || '', startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
+        // 소환수를 기다리며 붙잡아 둔 과업은 메인 턴이 이미 끝났으므로 지금까지의 결과로 검토에 올린다(교체가 아님)
+        if (a.currentTask) finishTask(a, a.currentTask.held ? 'review' : 'replaced');
+        a.currentTask = { id: randomUUID(), text, startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
         a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       } else {
+        // 완료 알림이 왔다 = 그 서브에이전트는 끝났다 (SubagentStop을 놓쳤어도 소환수 목록에서 뺀다)
+        const doneId = notifiedTaskId(ev.prompt);
+        if (doneId && a.subagents?.some((s) => s.id === doneId)) a.subagents = a.subagents.filter((s) => s.id !== doneId);
+        if (a.currentTask) delete a.currentTask.held; // 턴이 다시 시작됐다. 이번 Stop에서 남은 소환수가 없으면 끝난다
+        if (rt) { clearTimeout(rt.summonTimer); rt.summonTimer = null; }
         // 과업 도중이면 그대로 잇고, 쉬는 중이면 이번 출근의 마지막 과업을 다시 연다(없으면 과업 없이 처리)
         if (!a.currentTask) reopenLastTask(a, rt);
         if (!a.monster) a.monster = jobMonster(a.job, activePack);
@@ -522,10 +590,12 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
-      if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(ev.prompt, 50) }));
+      if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
       break;
     }
     case 'PreToolUse': {
+      // 메인 에이전트가 소환수를 띄울 때 백그라운드인지 기억해 두었다가 이어지는 SubagentStart에 붙인다 (qa F-1)
+      if (rt && isSpawnTool(ev)) (rt.spawnModes ||= []).push({ toolUseId: ev.tool_use_id || null, bg: ev.tool_input?.run_in_background === true });
       // 종료 뒤 늦게 도착한 이벤트로 완료된 과업을 다시 시작하지 않는다.
       if (!a.currentTask) return;
       const d = describeTool(ev.tool_name, ev.tool_input);
@@ -562,6 +632,7 @@ function onHook(a, ev) {
       break;
     }
     case 'PostToolUseFailure': {
+      if (isSpawnTool(ev)) dropSpawn(rt, ev.tool_use_id); // 거절·실패·중단된 소환 호출은 소환수를 만들지 않는다
       if (!a.currentTask) return;
       variant = ev.is_interrupt ? 'interrupt' : 'fail';
       if (ev.is_interrupt) {
@@ -598,6 +669,7 @@ function onHook(a, ev) {
       break;
     }
     case 'PermissionDenied': {
+      if (isSpawnTool(ev)) dropSpawn(rt, ev.tool_use_id); // auto 모드가 거절한 소환 호출
       // auto 모드 분류기가 거절한 경우. 대화상자 없이 거절되고 모델은 다른 방법을 찾으며 계속 진행한다
       variant = 'denied';
       if (a.waitingKind === 'permission') clearWaiting(a);
@@ -644,6 +716,9 @@ function onHook(a, ev) {
       } else if (type === 'elicitation_complete' || type === 'elicitation_response') {
         variant = 'elicitation';
         if (a.waitingKind === 'elicitation') clearWaiting(a);
+      } else if (type === 'idle_prompt' && a.currentTask?.held) {
+        // 소환수를 기다리는 동안에는 입력창이 비어 있는 게 정상이다 → 과업을 정리하지 않는다
+        variant = 'idle';
       } else if (type === 'idle_prompt') {
         variant = 'idle';
         // 입력창이 한동안 비어 있다는 알림 = 턴이 끝났다. hook 없이 끝난 턴(터미널에서 거절 등)으로 '작업 중'에 갇혔으면 정리한다
@@ -681,7 +756,7 @@ function onHook(a, ev) {
       // 재개·팀원 메시지마다 다시 올 수 있어 같은 agent_id는 한 번만 센다
       // 다시 온 시작 이벤트는 등장 연출도 다시 틀지 않는다
       if (!ev.agent_id || a.subagents.some((s) => s.id === ev.agent_id)) return;
-      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
+      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '', bg: rt?.spawnModes?.length ? rt.spawnModes.shift().bg : null });
       log(a.id, '🧚', m('log.summoned', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       break;
     }
@@ -691,6 +766,10 @@ function onHook(a, ev) {
       if (!(a.subagents || []).some((s) => s.id === ev.agent_id)) return;
       a.subagents = a.subagents.filter((s) => s.id !== ev.agent_id);
       log(a.id, '🧚', m('log.summonDone', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
+      if (a.currentTask?.held) {
+        if (bgSummons(a)) a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: bgSummons(a) }) };
+        else { a.action = { kind: 'think', icon: '💭', text: m('action.reviewing') }; armSummonGrace(a); }
+      }
       break;
     }
     case 'TaskCreated':
@@ -713,6 +792,16 @@ function onHook(a, ev) {
       break;
     }
     case 'Stop': {
+      clearSpawns(rt);
+      // 포그라운드로 띄운 소환수가 아직 남아 있으면 SubagentStop을 놓친 것이다 → 정리 (남겨 두면 다음 과업들이 붙잡힌다)
+      if (a.subagents?.some((s) => s.bg === false)) a.subagents = a.subagents.filter((s) => s.bg !== false);
+      // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다
+      if (a.currentTask && bgSummons(a)) {
+        // 연출 cue는 보내지 않는다: Stop.default가 있는 팩이면 완료 연출이 재생되므로 (qa N-2)
+        holdForSummons(a, ev);
+        pushAgent(a);
+        return;
+      }
       variant = a.currentTask ? 'review' : 'noTask';
       // 상태 전환을 먼저 해 둔다 (뒤의 기록·저장이 실패해도 캐릭터가 공격 모션에 갇히지 않게)
       a.status = 'idle';

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
-import { isSystemPrompt } from '../server/system-prompt.js';
+import { isSystemPrompt, peerTaskText } from '../server/system-prompt.js';
 import { startServer } from './helpers/server-harness.js';
 
 test('isSystemPrompt: 알림 태그로 시작하면 시스템 메시지, 사람 의뢰는 아니다', () => {
@@ -10,10 +10,10 @@ test('isSystemPrompt: 알림 태그로 시작하면 시스템 메시지, 사람 
     '<agent-message from="researcher">조사 끝났어요</agent-message>',
     '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>',
     '  \n<task-notification><status>failed</status></task-notification>',
-    '<cross-session-message from="pm">공지</cross-session-message>',
     '<agent-message>',
   ]) assert.equal(isSystemPrompt(p), true, p);
   for (const p of [
+    '<cross-session-message from="pm">공지</cross-session-message>', // 다른 세션 메시지는 새로 맡긴 일 → 사람 의뢰처럼 과업
     '보고서 써 줘',
     '<agent-message> 태그가 뭔지 설명해 줘'.replace('<agent-message>', '`<agent-message>`'), // 백틱 안
     '이 로그 봐 줘: <task-notification>…',
@@ -25,6 +25,18 @@ test('isSystemPrompt: 알림 태그로 시작하면 시스템 메시지, 사람 
     undefined,
     42,
   ]) assert.equal(isSystemPrompt(p), false, String(p));
+});
+
+test('peerTaskText: 다른 세션 메시지는 태그를 벗겨 "[보낸 이] 본문"으로, 그 밖에는 null', () => {
+  const raw = '<cross-session-message from="uds:\\\\.\\pipe\\LOCAL\\cc-msg-1" from-name="pm" from-mode="prompting">\n[PM] F-5 구현해 주세요\n</cross-session-message>';
+  assert.equal(peerTaskText(raw), '[pm] [PM] F-5 구현해 주세요');
+  assert.equal(peerTaskText('<cross-session-message from="x">본문만</cross-session-message>'), '본문만');
+  assert.equal(peerTaskText('  <cross-session-message>\n여러 줄\n둘째 줄\n</cross-session-message>\n'), '여러 줄\n둘째 줄');
+  // qa N-1: 닫는 태그 뒤에 글이 붙거나 블록이 둘이어도 첫 블록 본문만 이름이 된다
+  assert.equal(peerTaskText(raw + '\n\nThis came from another Claude session'), '[pm] [PM] F-5 구현해 주세요');
+  assert.equal(peerTaskText(raw + '\n<cross-session-message from-name="qa">둘째</cross-session-message>'), '[pm] [PM] F-5 구현해 주세요');
+  for (const p of ['보고서 써 줘', '이건 <cross-session-message>…</cross-session-message>', '<cross-session-message from="pm">닫는 태그 없음', '<cross-session-messages>x</cross-session-messages>', null, undefined])
+    assert.equal(peerTaskText(p), null, String(p));
 });
 
 const CWD = resolve(import.meta.dirname, '..');
@@ -78,6 +90,33 @@ test('서버(출근 없음): 시스템 메시지는 새 과업·로그를 만들
     await h.postHook('a1', ups('다음 일'));
     await h.agentAfter('a1', (x) => x.currentTask?.text === '다음 일');
     assert.equal(taskLogs(h).length, 2);
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
+
+// 다른 세션(PM 등) 메시지는 새로 맡긴 일: 과업이 생기고 도구 사용이 전투로 반영돼야 한다 (몬스터 없이 대기 모습으로 일하던 문제)
+test('서버(출근 없음): 다른 세션 메시지는 새 과업이 되고 도구 사용·완료가 과업에 반영된다', { timeout: 30000 }, async () => {
+  const h = await startServer({ data: { 'agents.json': [seed], 'rooms.json': ROOMS } });
+  try {
+    await h.postHook('a1', ups('<cross-session-message from="uds:x" from-name="pm" from-mode="prompting">\nF-5 구현해 주세요\n</cross-session-message>'));
+    const a = await h.agentAfter('a1', (x) => x.currentTask?.text === '[pm] F-5 구현해 주세요');
+    assert.equal(a.status, 'working');
+    assert.ok(a.monster, '직업 기본 몬스터');
+    assert.equal(taskLogs(h).length, 1);
+    assert.equal(taskLogs(h)[0].entry.text.p.prompt, '[pm] F-5 구현해 주세요');
+    let from = h.messages.length;
+    await h.postHook('a1', { hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Edit', tool_input: { file_path: join(CWD, 'a.js') }, cwd: CWD });
+    assert.equal((await h.agentAfter('a1', (x) => x.currentTask?.tools === 1, from)).status, 'working');
+    from = h.messages.length;
+    await h.postHook('a1', { hook_event_name: 'Stop', session_id: 's1', last_assistant_message: '구현했어요' });
+    await h.agentAfter('a1', (x) => x.status === 'idle' && x.currentTask == null, from);
+    const done = h.messages.filter((x) => x.type === 'doneTasks').at(-1).doneTasks;
+    assert.equal(done[0].text, '[pm] F-5 구현해 주세요');
+    assert.equal(done[0].tools, 1);
+    assert.deepEqual(done[0].files, ['a.js']);
+    assert.equal(done[0].summary, '구현했어요');
     assert.equal(h.errors, '');
   } finally {
     await h.close();
