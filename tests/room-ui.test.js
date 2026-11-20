@@ -110,7 +110,7 @@ test('받는 지시 보기 1.5: 바뀐 지시 대기·적용·다음 출근·되
 test('받는 지시 보기: current / stale / unknown(S4), 받은 규칙, 대기 중인 새 규칙·해제', () => {
   const rec = { parts: {}, text: '기록된 지시', at: 1 };
   const cur = promptViewModel({ recordedPrompt: rec, promptState: 'current', injected: { roomId: 'r_pay', rulesRev: 3, text: '블록 v3' }, roomId: 'r_pay' }, ROOMS);
-  assert.deepEqual(cur, { job: { state: 'current', text: '기록된 지시', change: null, fresh: null }, room: { text: '블록 v3', rev: 3 }, pending: null, office: { shown: false, injected: null, pending: null }, locks: { list: [], pending: false } });
+  assert.deepEqual(cur, { job: { state: 'current', text: '기록된 지시', change: null, fresh: null }, room: { text: '블록 v3', rev: 3 }, pending: null, office: { shown: false, injected: null, pending: null }, locks: { list: [], count: 0, pending: false } });
   const stale = promptViewModel({ recordedPrompt: rec, promptState: 'stale', roomId: 'r_pay', rulesPending: true, injected: { roomId: 'r_pay', rulesRev: 2, text: 'v2' } }, ROOMS);
   assert.equal(stale.job.state, 'stale');
   assert.deepEqual(stale.pending, { kind: 'rules', name: '결제 모듈', rev: 3, rules: '테스트 먼저' });

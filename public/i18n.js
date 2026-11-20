@@ -215,7 +215,8 @@ const DICT = {
     'room.bundleDeleteConfirmUsed': "'{name}' 묶음을 쓰는 방이 {count}곳 있어요({rooms}).\n그 방들에서 떼고 지울까요? 되돌릴 수 없어요(본문은 방 변경 이력에 남아요).",
     'room.bundleCreated': "'{name}' 묶음을 만들었어요.", 'room.bundleUpdated': "'{name}' 묶음을 고쳤어요.",
     'room.bundleUpdatedUsed': "'{name}' 묶음을 고쳤어요. 쓰는 방 {count}곳에 다음 의뢰부터 적용돼요.", 'room.bundleDeleted': "'{name}' 묶음을 지웠어요.",
-    'party.lockChipTip': '🔒 이 방 잠금 {count}개가 걸려 있어요', 'party.lockChipAria': '잠금 {count}개', 'party.lockChipPending': '🔒 잠금 대기',
+    'party.lockChipTip': '🔒 이 방 잠금 {count}개가 걸려 있어요', 'party.lockChipAria': '잠금 {count}개', 'party.lockChipPending': '🔒 잠금 대기', 'party.lockChipRelease': '🔒 잠금 해제 대기',
+    'party.lockChipReleaseTip': '잠금을 풀었어요. 다음 출근부터 완전히 풀려요(그 전까지는 일부 도구가 계속 막힐 수 있어요)',
     'party.lockChipPendingTip': '잠금은 다음 출근부터 걸려요', 'party.lockChipPendingTipHook': '잠금은 다음 출근부터 확실히 걸려요(그 전까지는 앱이 막아요)',
     'prompt.view.locks': '잠금 ({count})', 'prompt.view.locksNote': '규칙과 달리 동료가 어길 수 없어요. Claude Code가 직접 막아요.', 'prompt.view.locksNone': '지금 방에는 잠금이 없어요.',
 
@@ -745,7 +746,8 @@ const DICT = {
     'room.bundleDeleteConfirmUsed': "{count} rooms use the bundle '{name}' ({rooms}).\nDetach it from them and delete it? This cannot be undone (the text stays in each room's history).",
     'room.bundleCreated': "Created the bundle '{name}'.", 'room.bundleUpdated': "Updated the bundle '{name}'.",
     'room.bundleUpdatedUsed': "Updated the bundle '{name}'. It applies to the {count} rooms using it from the next task.", 'room.bundleDeleted': "Deleted the bundle '{name}'.",
-    'party.lockChipTip': '🔒 {count} locks of this room apply', 'party.lockChipAria': '{count} locks', 'party.lockChipPending': '🔒 locks pending',
+    'party.lockChipTip': '🔒 {count} locks of this room apply', 'party.lockChipAria': '{count} locks', 'party.lockChipPending': '🔒 locks pending', 'party.lockChipRelease': '🔒 unlock pending',
+    'party.lockChipReleaseTip': 'Locks were removed. They are fully lifted from the next clock-in (some tools may stay blocked until then)',
     'party.lockChipPendingTip': 'Locks apply from the next clock-in', 'party.lockChipPendingTipHook': 'Locks apply for sure from the next clock-in (the app blocks until then)',
     'prompt.view.locks': 'Locks ({count})', 'prompt.view.locksNote': 'Unlike rules, teammates cannot break these. Claude Code blocks them itself.', 'prompt.view.locksNone': 'This room has no locks now.',
 

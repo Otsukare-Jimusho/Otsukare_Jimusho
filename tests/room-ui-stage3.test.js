@@ -66,17 +66,19 @@ test('잠금 표시: 프리셋 도구가 모두 있으면 프리셋 이름 하�
 test('파티 칩 3단계: 🔒 개수, locksPending은 ↻ 대기 중 맨 뒤 (툴팁은 전부)', () => {
   withLang('ko', () => {
     const c = chipModel({ roomId: 'r_b', locks: ['Edit', 'Write', 'NotebookEdit'] }, ROOMS);
-    assert.deepEqual([c.locked, c.pending, c.pendings], [3, null, []]);
+    assert.deepEqual([c.locked, c.pending, c.pendings], [1, null, []], '펼친 deny 3개가 아니라 화면 기준 1개(파일 수정 금지)');
+    assert.equal(chipModel({ roomId: 'r_a', locks: ['Edit', 'Write', 'NotebookEdit', 'Bash(git push *)'] }, ROOMS).locked, 2, '방 locks가 아직 없으면 deny를 프리셋으로 묶어 센다');
     const p = chipModel({ roomId: 'r_b', locks: [], locksPending: true }, ROOMS);
-    assert.deepEqual([p.locked, p.pending], [0, 'locks'], '잠금을 다 풀었는데 출근 때 잠금이 남아 있음');
+    assert.deepEqual([p.locked, p.pending], [0, 'locksRelease'], '잠금을 다 풀었는데 출근 때 잠금이 남아 있음 → 해제 대기');
+    assert.equal(chipModel({ roomId: 'r_b', locks: ['Agent'], locksPending: true }, ROOMS).pending, 'locks');
     assert.deepEqual(chipModel({ roomId: 'r_b', rulesPending: true, locksPending: true, locks: ['Agent'] }, ROOMS).pendings, ['release', 'locks']);
     assert.equal(chipModel({ roomId: 'r_b' }, ROOMS).locked, 0, '서버가 아직 locks를 안 보냄');
   });
 });
 
 test('받는 지시 보기 3단계: 잠금 절 — 지금 방 잠금과 대기, 없으면 절 없음', () => {
-  assert.deepEqual(promptViewModel({ roomId: 'r_b', locks: ['Edit'], locksPending: true }, ROOMS).locks, { list: ['Edit'], pending: true });
-  assert.deepEqual(promptViewModel({ roomId: 'lobby' }, ROOMS).locks, { list: [], pending: false });
+  assert.deepEqual(promptViewModel({ roomId: 'r_b', locks: ['Edit'], locksPending: true }, ROOMS).locks, { list: ['Edit'], count: 1, pending: true });
+  assert.deepEqual(promptViewModel({ roomId: 'lobby' }, ROOMS).locks, { list: [], count: 0, pending: false });
 });
 
 test('파일 수정 금지만 걸면 명령 실행 금지도 권한다 (G3-I2)', () => {

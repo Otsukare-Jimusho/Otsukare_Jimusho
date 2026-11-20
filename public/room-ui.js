@@ -86,9 +86,9 @@ export function chipModel(agent, rooms, office = null) {
     agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release') : null,
     promptPendingKind(agent),
     officePendingKind(agent, office),
-    agent?.locksPending ? 'locks' : null,
+    agent?.locksPending ? (agent.locks?.length ? 'locks' : 'locksRelease') : null, // 잠금을 다 풀었으면 해제 대기
   ].filter(Boolean);
-  const locked = Array.isArray(agent?.locks) ? agent.locks.length : 0;
+  const locked = agentLockCount(agent, room); // 화면 기준 개수(프리셋 수 + 직접 쓴 규칙 수) — PM 11-20
   return { lobby: room.id === LOBBY_ID, name: roomName(room), pending: pendings[0] ?? null, pendings, locked };
 }
 
@@ -150,7 +150,7 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
     job, room: inj ? { text: inj.text, rev: inj.rulesRev } : null, pending,
     office: { shown: !!(office?.rules || oi || officePending), injected: oi ? { text: oi.text, rev: oi.rulesRev } : null, pending: officePending },
     // 3단계: 지금 방 잠금(publicAgent.locks)과 출근 때 잠금과 다른지(locksPending). 잠금도 대기도 없으면 절을 보이지 않는다
-    locks: { list: Array.isArray(agent?.locks) ? agent.locks : [], pending: !!agent?.locksPending },
+    locks: { list: Array.isArray(agent?.locks) ? agent.locks : [], count: agentLockCount(agent, roomOfAgent(agent, rooms)), pending: !!agent?.locksPending },
   };
 }
 
@@ -173,6 +173,12 @@ export function normalizeLocks(locks) {
 }
 export const sameLocks = (x, y) => JSON.stringify(normalizeLocks(x)) === JSON.stringify(normalizeLocks(y));
 export const lockCount = (locks) => { const n = normalizeLocks(locks); return n.presets.length + n.rules.length; };
+// 동료 잠금 개수 (화면 기준: 프리셋 수 + 직접 쓴 규칙 수). publicAgent.locks는 펼친 deny 규칙이라 그대로 세면 프리셋 하나가 여러 개가 된다
+//  지금 방의 locks가 있으면 그걸로, 없으면(서버가 아직 rooms를 안 보냄 등) deny 목록을 프리셋으로 묶어 센다. 잠금이 없는 동료는 0
+export function agentLockCount(agent, room) {
+  if (!Array.isArray(agent?.locks) || !agent.locks.length) return 0;
+  return room?.locks ? lockCount(room.locks) : lockLabels(agent.locks).length;
+}
 // 파일 수정 금지만 걸고 명령 실행 금지는 없을 때 (명령으로도 파일을 고칠 수 있다 — G3-I2 안내)
 export const editNeedsShell = (locks) => { const n = normalizeLocks(locks); return n.presets.includes('noEdit') && !n.presets.includes('noShell'); };
 // 화면에서 먼저 막는 검사 (server/rooms.js validateLocks와 같은 규칙). 통과하면 null, 아니면 { k, line? }
@@ -375,10 +381,11 @@ const CHIP_TIP = {
   rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip', promptRevert: 'party.roomChipPromptRevertTip',
   office: 'party.roomChipOfficeTip', officeRelease: 'party.roomChipOfficeReleaseTip',
   locks: LOCK_HOOK_LAYER ? 'party.lockChipPendingTipHook' : 'party.lockChipPendingTip', // G3-0 ③ 결과에 따라 문구가 다르다
+  locksRelease: 'party.lockChipReleaseTip',
 };
 const CHIP_WAIT = {
   rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt', promptRevert: 'party.roomChipPromptRevert',
-  office: 'party.roomChipOffice', officeRelease: 'party.roomChipOfficeRelease', locks: 'party.lockChipPending',
+  office: 'party.roomChipOffice', officeRelease: 'party.roomChipOfficeRelease', locks: 'party.lockChipPending', locksRelease: 'party.lockChipRelease',
 };
 export function roomChipHTML(agent) {
   if (!ctx) return '';
@@ -1223,9 +1230,9 @@ function renderPromptView() {
   const lockItems = lockLabels(vm.locks.list).map((l) => `<li>${l.preset
     ? `${esc(t(`room.lockPreset.${l.preset}`))} <small>(${esc(LOCK_PRESETS[l.preset].join(' · '))})</small>`
     : `<code>${esc(l.rule)}</code>`}</li>`).join('');
-  const locksSec = !vm.locks.list.length && !vm.locks.pending ? '' : `<section class="prompt-sec"><h4>🔒 ${esc(t('prompt.view.locks', { count: vm.locks.list.length }))}</h4>
+  const locksSec = !vm.locks.list.length && !vm.locks.pending ? '' : `<section class="prompt-sec"><h4>🔒 ${esc(t('prompt.view.locks', { count: vm.locks.count }))}</h4>
         <p class="hint">${esc(t('prompt.view.locksNote'))}</p>
-        ${vm.locks.pending ? note(CHIP_TIP.locks, ' warn') : ''}
+        ${vm.locks.pending ? note(vm.locks.list.length ? CHIP_TIP.locks : CHIP_TIP.locksRelease, ' warn') : ''}
         ${lockItems ? `<ul class="prompt-locks">${lockItems}</ul>` : `<p class="hint">${esc(t('prompt.view.locksNone'))}</p>`}</section>`;
   const html = `<div class="term-head">
       <span class="log-modal-title">${esc(t('prompt.view.title', { name: a.name }))}</span>
