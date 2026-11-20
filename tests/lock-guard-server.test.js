@@ -88,6 +88,26 @@ test('출근 중 잠금 → 다음 PreToolUse부터 deny·막음 로그, 막은 
     // 막은 호출(Bash push·emit Write)은 도구 수에 안 들어가고, 걸리지 않은 git status만 들어갔다
     await settled('tu_r3', 6);
     assert.equal(logs('log.lockBlocked').length, 3);
+
+    // PM D4-2: 복합 명령의 하위 명령도 막는다, 따옴표 안은 통과
+    assert.equal((await pre('Bash', { command: 'cd . && git push' }, 'tu_c1')).status, 200);
+    assert.equal((await pre('Bash', { command: "echo 'a && git push'" }, 'tu_c2')).status, 204);
+
+    // PM D4-1: 막았는데 deny가 늦어 실제로 실행됐다(PostToolUse 성공) → onHook에 넘기고 경고 로그
+    assert.equal((await pre('Edit', { file_path: 'c.txt' }, 'tu_7')).status, 200);
+    from = h.messages.length;
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: 'c.txt' }, tool_use_id: 'tu_7', tool_response: {} });
+    a = await h.agentAfter(id, (x) => x.action?.icon === '💭', from); // onHook PostToolUse: 결과 검토 중
+    assert.equal(a.status, 'working');
+    const late = logs('log.lockLate');
+    assert.equal(late.length, 1);
+    assert.equal(late[0].entry.icon, '🔒');
+    assert.equal(late[0].entry.level, 'warn');
+    assert.equal(late[0].entry.roomId, 'r_lock');
+    assert.deepEqual(late[0].entry.text.p, { name: '잠금동료', room: '잠금방', tool: 'Edit' });
+    // 걸리지 않은 echo만 도구 수에 들어갔다(막은 Bash·Edit는 아님)
+    await settled('tu_r4', 8);
+    assert.equal(logs('log.lockLate').length, 1, '경고는 한 번');
     // 로비 동료는 잠금과 무관(204)
     assert.equal((await hook({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: {}, tool_use_id: 'tu_l2' }, lobby.id)).status, 204);
 

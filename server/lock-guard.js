@@ -9,6 +9,8 @@
 //                          · Bash: 설정 겹의 Bash deny가 PowerShell·Monitor까지 빼므로(3-0 이름 확인) 이 겹도 같이 막는다
 //      `Bash(<앞부분> *)`   Bash 명령이 그 앞부분 + 공백으로 시작하거나 앞부분과 같다. 앞의 환경 변수 대입(A=1 …)은 벗기고 비교한다
 //                          (3-0 ⑥: Claude Code도 `GIT_TRACE=0 git push`를 막았다. `git -C . push` 같은 우회는 막지 못한다)
+//                          복합 명령은 &&·||·;·|·줄바꿈으로 나눠 하위 명령마다 비교한다(따옴표 안은 나누지 않음, PM D4-2).
+//                          흔한 경우만 — 서브셸·$(…)·백틱·리디렉션 해석은 하지 않는다
 
 const TOOL_RE = /^[A-Za-z_][\w-]*$/;
 const BASH_PREFIX_RE = /^Bash\((.+) \*\)$/;
@@ -19,6 +21,31 @@ const ENV_ASSIGN_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s'"]*)\s
 export function stripEnvPrefix(command) {
   const c = String(command ?? '').trimStart();
   return c.replace(ENV_ASSIGN_RE, '');
+}
+
+// 복합 명령 → 하위 명령들. '…'·"…" 안의 구분자는 그대로 두고, 따옴표 밖의 &&·||·;·|·줄바꿈에서 나눈다
+export function splitCommand(command) {
+  const s = String(command ?? '');
+  const out = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) {
+      cur += c;
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"' && i + 1 < s.length) cur += s[++i]; // "…" 안의 \" 는 따옴표를 닫지 않는다
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; cur += c; continue; }
+    if (c === '\\' && i + 1 < s.length) { cur += c + s[++i]; continue; } // \; \| 같은 이스케이프는 구분자가 아니다
+    const two = s.slice(i, i + 2);
+    if (two === '&&' || two === '||') { out.push(cur); cur = ''; i++; continue; }
+    if (c === ';' || c === '|' || c === '\n' || c === '\r') { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
 }
 
 // rules(locksOf 결과: 정렬·중복 제거된 deny 규칙) 중 이 호출에 걸리는 첫 규칙 → 그 규칙 문자열 | null
@@ -35,8 +62,11 @@ export function matchLock(rules, toolName, toolInput) {
     const m = BASH_PREFIX_RE.exec(rule);
     if (m && toolName === 'Bash') {
       const prefix = m[1].trim();
-      const cmd = stripEnvPrefix(toolInput?.command);
-      if (prefix && (cmd === prefix || cmd.startsWith(prefix + ' '))) return rule;
+      if (!prefix) continue;
+      for (const part of splitCommand(toolInput?.command)) {
+        const cmd = stripEnvPrefix(part);
+        if (cmd === prefix || cmd.startsWith(prefix + ' ')) return rule;
+      }
     }
   }
   return null;

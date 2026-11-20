@@ -66,10 +66,13 @@ const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
 // 방 잠금 hook 겹 (업무 계획 7.1·7.2): PreToolUse를 지금 방 잠금으로 판정 — 이유 문구는 주입 블록처럼 서버 언어
 const lockGuard = createLockGuard({ locksFor: (a) => locksOf(a, rooms), roomNameFor: (a) => rooms.get(roomIdOf(a, rooms))?.name ?? '', t, onError: (e) => console.error(t('console.hookError'), e) });
-// 막은 호출의 tool_use_id (동료별, 최근 50개) — 그 호출의 늦은 후속 hook(PostToolUseFailure·PermissionDenied)이 실패·거절 연출을 만들지 않게
+// 막은 호출 (동료별, 최근 50개): { id: tool_use_id, rule, room, roomId }
+//  - 그 호출의 PostToolUseFailure·PermissionDenied는 실패·거절·❗ 대기 연출을 만들지 않게 onHook에 넘기지 않는다
+//  - PostToolUse(성공)가 오면 deny가 늦어 도구가 실제로 실행된 것 → onHook에 넘기고 경고 로그 (PM D4-1)
 const lockBlockedCalls = new Map();
-const rememberBlocked = (a, id) => { if (!id) return; const l = lockBlockedCalls.get(a.id) ?? []; l.push(id); if (l.length > 50) l.shift(); lockBlockedCalls.set(a.id, l); };
-const wasBlocked = (a, ev) => !!ev?.tool_use_id && (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied' || ev.hook_event_name === 'PostToolUse') && !!lockBlockedCalls.get(a.id)?.includes(ev.tool_use_id);
+const rememberBlocked = (a, entry) => { if (!entry.id) return; const l = lockBlockedCalls.get(a.id) ?? []; l.push(entry); if (l.length > 50) l.shift(); lockBlockedCalls.set(a.id, l); };
+const blockedCall = (a, ev) => (ev?.tool_use_id ? lockBlockedCalls.get(a.id)?.find((e) => e.id === ev.tool_use_id) ?? null : null);
+const forgetBlocked = (a, entry) => { const l = lockBlockedCalls.get(a.id); if (l) lockBlockedCalls.set(a.id, l.filter((e) => e !== entry)); };
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
@@ -1483,12 +1486,20 @@ const server = http.createServer((req, res) => {
       if (reply.warnLength) log(a.id, '⚠️', m('log.injectTooLong', { name: a.name, length: reply.warnLength }), 'warn');
       // 잠금으로 막은 호출은 실행되지 않으므로 전투 연출·도구 수·소환 추적(onHook PreToolUse)에 넘기지 않고 로그만 남긴다
       if (reply.blocked) {
-        rememberBlocked(a, ev.tool_use_id);
         const roomId = roomIdOf(a, rooms);
+        rememberBlocked(a, { id: ev.tool_use_id, rule: reply.blocked.rule, room: reply.blocked.room, roomId });
         log(a.id, '🔒', m('log.lockBlocked', { name: a.name, room: reply.blocked.room, tool: reply.blocked.rule }), 'warn', { roomId });
         return;
       }
-      if (wasBlocked(a, ev)) return;
+      const late = blockedCall(a, ev);
+      if (late) {
+        if (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied') return;
+        if (ev.hook_event_name === 'PostToolUse') {
+          // deny가 늦어(emit 예산·서버 지연) 도구가 실제로 실행됐다 — 있는 그대로 반영하고 알린다
+          forgetBlocked(a, late);
+          log(a.id, '🔒', m('log.lockLate', { name: a.name, room: late.room, tool: late.rule }), 'warn', { roomId: late.roomId });
+        }
+      }
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
     });
     return;

@@ -1,7 +1,7 @@
 // 방 잠금 hook 겹 (업무 계획 7.1·7.2, 기획서 부록 B): server/lock-guard.js 매칭과 /hook 응답 모양
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchLock, stripEnvPrefix, createLockGuard } from '../server/lock-guard.js';
+import { matchLock, stripEnvPrefix, splitCommand, createLockGuard } from '../server/lock-guard.js';
 import { t } from '../public/i18n.js';
 
 const NO_EDIT = ['Edit', 'NotebookEdit', 'Write'];
@@ -107,4 +107,21 @@ test('PreToolUse가 아니면 204, locksFor가 throw하면 204(통과)·onError'
   const bad = createLockGuard({ locksFor: () => { throw new Error('boom'); }, onError: (e) => errors.push(e.message) });
   assert.deepEqual(bad.reply({ id: 'a1' }, ev('Edit')), { status: 204 });
   assert.deepEqual(errors, ['boom']);
+});
+
+// PM D4-2: 복합 명령은 따옴표 밖의 &&·||·;·|·줄바꿈으로 나눠 하위 명령마다 비교한다
+test('Bash(앞부분 *): 복합 명령의 하위 명령마다 비교, 따옴표 안·이스케이프된 구분자는 나누지 않는다', () => {
+  const rules = ['Bash(git push *)'];
+  for (const command of ['cd . && git push', 'cd . && git push origin main', 'git status; git push', 'ls | git push origin', 'true || git push -f', 'echo a\ngit push', 'A=1 git status && B=2 git push']) {
+    assert.equal(matchLock(rules, 'Bash', { command }), 'Bash(git push *)', command);
+  }
+  for (const command of ["echo 'a && git push'", 'echo "a; git push"', 'echo "x \\" && git push"', 'echo a \\; git push', 'git pushx && ls', 'cd . && git status']) {
+    assert.equal(matchLock(rules, 'Bash', { command }), null, command);
+  }
+});
+
+test('splitCommand: 구분자·따옴표', () => {
+  assert.deepEqual(splitCommand('a && b || c; d | e\nf'), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(splitCommand("echo 'a && b' && c"), ["echo 'a && b'", 'c']);
+  assert.deepEqual(splitCommand('  ;; '), []);
 });
