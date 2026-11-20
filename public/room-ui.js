@@ -867,7 +867,15 @@ async function readImportFile(input) {
   previewImport();
 }
 // 미리보기: 규칙 칸에 들어갈 본문 · 묶음으로 만들 수 있는 절 · 버린 것(사무소 규칙 절·내보낸 표시)
-const importState = { parsed: null };
+const importState = { parsed: null, join: null };
+// G3-F1: 묶음으로 고르지 않은 "## 절"(문제가 있어 고를 수 없는 절 포함)은 버리지 않고 규칙 칸에 원래 순서대로 되붙인다
+//  join = agents-md.js rulesWithBundles (방 규칙 + "## 이름" 줄 + 본문 절). picked = 고른 절 번호
+export function importedRulesText(parsed, picked, join) {
+  const chosen = new Set([...(picked || [])].map(Number));
+  const unpicked = (parsed?.bundles || []).filter((_, i) => !chosen.has(i));
+  return join(parsed?.rules || '', unpicked);
+}
+const pickedImportIdx = () => [...document.querySelectorAll('[data-import-bundle]')].filter((c) => c.checked && !c.disabled).map((c) => Number(c.dataset.importBundle));
 async function previewImport() {
   const text = $('#room-import-text').value;
   const err = $('#room-import-err');
@@ -877,6 +885,7 @@ async function previewImport() {
   if (!mod?.parseAgentsMd) { err.textContent = t('room.mdUnavailable'); return; }
   const parsed = mod.parseAgentsMd(text, { lang: getLang() });
   importState.parsed = parsed;
+  importState.join = mod.rulesWithBundles;
   // F6-1: dev3 parseAgentsMd의 issues를 후보마다 보여 준다. 문제 있는 묶음 후보는 고를 수 없다 (규칙 칸 문제는 저장할 때 다시 막힌다)
   const issues = Array.isArray(parsed.issues) ? parsed.issues : [];
   const issueList = (list) => (list.length ? `<ul class="room-import-issues">${list.map((x) => `<li>${esc(importIssueText(x))}</li>`).join('')}</ul>` : '');
@@ -893,14 +902,20 @@ async function previewImport() {
   const dropped = (parsed.dropped || []).map((d) => `<li>${esc(hasKey(`room.importDropped.${d}`) ? t(`room.importDropped.${d}`) : d)}</li>`).join('');
   const box = $('#room-import-preview');
   box.innerHTML = `<h5 class="prompt-sub">${esc(t('room.importRulesTitle'))}</h5>
-    <pre class="prompt-text">${esc(parsed.rules || t('prompt.view.empty'))}</pre>
+    <pre class="prompt-text" id="room-import-rules">${esc(importedRulesText(parsed, [], mod.rulesWithBundles) || t('prompt.view.empty'))}</pre>
     ${issueList(ruleIssues)}
+    ${bundles ? `<p class="hint">${esc(t('room.importUnpickedHint'))}</p>` : ''}
     ${bundles ? `<h5 class="prompt-sub">${esc(t('room.importBundlesTitle'))}</h5>${issueList(allIssues)}<ul class="room-import-bundles">${bundles}</ul>` : ''}
     ${dropped ? `<ul class="room-notes">${dropped}</ul>` : ''}
     <div class="room-md-row"><span class="hint">${esc(t('room.importApplyHint'))}</span><span class="room-spacer"></span>
       <button type="button" class="btn small" data-room-import-cancel>${esc(t('room.templateCancel'))}</button>
       <button type="button" class="btn small primary" data-room-import-apply>${esc(t('room.importApply'))}</button></div>`;
   box.hidden = false;
+  // 절을 고르거나 풀면 규칙 칸에 들어갈 내용을 바로 다시 보여 준다
+  box.onchange = (e) => {
+    if (!e.target.closest('[data-import-bundle]') || !importState.parsed) return;
+    $('#room-import-rules').textContent = importedRulesText(importState.parsed, pickedImportIdx(), importState.join) || t('prompt.view.empty');
+  };
 }
 // 불러오기 문제 한 줄 (kind별 문구, 줄 번호·글자 수)
 export function importIssueText(x) {
@@ -909,6 +924,7 @@ export function importIssueText(x) {
 }
 function closeImport() {
   importState.parsed = null;
+  importState.join = null;
   const box = $('#room-import-preview');
   box.hidden = true;
   box.innerHTML = '';
@@ -918,8 +934,9 @@ function applyImport() {
   const parsed = importState.parsed;
   const room = currentRoom();
   if (!parsed || !room) return;
-  const picked = [...document.querySelectorAll('[data-import-bundle]')].filter((c) => c.checked).map((c) => parsed.bundles[Number(c.dataset.importBundle)]).filter(Boolean);
-  $('#room-rules').value = parsed.rules || '';
+  const idx = pickedImportIdx();
+  const picked = idx.map((i) => parsed.bundles[i]).filter(Boolean);
+  $('#room-rules').value = importedRulesText(parsed, idx, importState.join);
   onSettingsInput({ target: $('#room-rules') });
   let ids = stagedBundleIds(room);
   for (const b of picked) {
