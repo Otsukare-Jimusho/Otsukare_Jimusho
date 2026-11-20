@@ -49,3 +49,35 @@ test('spawnRetry: 다른 오류(ENOENT 등)는 재시도하지 않고 바로 던
     assert.equal(s.calls.length, 1, step);
   }
 });
+
+// killStray (qa 11-20): 서버를 끈 뒤 남은 테스트 프로세스를 임시 폴더 기준으로 끈다
+import { spawn } from 'node:child_process';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { killStray } from './helpers/server-harness.js';
+
+test('killStray: 임시 폴더(jimusho-*)가 명령줄에 든 프로세스만 끄고, 그 밖의 경로는 건드리지 않는다', { skip: process.platform !== 'win32' && 'Windows 전용' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jimusho-killstray-'));
+  const other = await mkdtemp(join(tmpdir(), 'qa-other-'));
+  let victim, bystander;
+  try {
+    const script = join(dir, 'idle.mjs'), keep = join(other, 'idle.mjs');
+    await writeFile(script, 'setInterval(() => {}, 1 << 30);');
+    await writeFile(keep, 'setInterval(() => {}, 1 << 30);');
+    victim = spawn(process.execPath, [script], { stdio: 'ignore' });
+    bystander = spawn(process.execPath, [keep], { stdio: 'ignore' });
+    await Promise.all([once(victim, 'spawn'), once(bystander, 'spawn')]);
+    const gone = once(victim, 'exit');
+    assert.equal(await killStray(other), 0, 'jimusho-로 시작하지 않는 폴더는 대상이 아니다');
+    assert.equal(await killStray('relative/jimusho-x'), 0);
+    assert.ok(await killStray(dir) >= 1);
+    await gone;
+    assert.equal(bystander.exitCode, null, '다른 폴더의 프로세스는 살아 있다');
+  } finally {
+    for (const p of [victim, bystander]) { try { p?.kill(); } catch {} } // 실패해도 자식이 남아 테스트가 멈추지 않게
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(other, { recursive: true, force: true }).catch(() => {});
+  }
+});

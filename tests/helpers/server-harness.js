@@ -72,6 +72,24 @@ export function stripNoise(stderr) {
   return out.join('\n');
 }
 
+// 테스트가 띄운 프로세스 중 서버를 끈 뒤에도 남은 것(Windows: pty 자식 cmd.exe /c fake-claude.cmd 등)을 끈다 (qa 11-20).
+//  서버만 끄면 출근 중이던 가짜 claude가 고아로 남아 쌓인다(오늘 반복 실행에서 53개). 명령줄에 그 테스트의 임시 폴더
+//  (<tmpdir>/jimusho-*)가 들어간 프로세스만 대상이다. 이 테스트 프로세스와 찾는 PowerShell 자신(명령줄에 폴더가 들어 있다)은 빼고, 실패해도 테스트를 막지 않는다 → 끈 개수
+export async function killStray(dir) {
+  if (!win || typeof dir !== 'string' || !isAbsolute(dir) || resolve(dirname(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith('jimusho-')) return 0;
+  const needle = dir.replaceAll("'", "''");
+  const script = `$n='${needle}'; $c=0; $ps = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($n) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne $PID }; foreach ($p in $ps) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $c++ } catch {} }; $c`;
+  try {
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    ps.stdout.on('data', (d) => (out += d));
+    await Promise.race([once(ps, 'exit'), sleep(15000)]);
+    return Number.parseInt(out.trim(), 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 // 하네스가 만든 임시 폴더(<tmpdir>/jimusho-int-*)만 지운다. 빈 값·상대 경로·그 밖의 경로는 아무것도 하지 않는다
 const isHarnessDir = (dir) => typeof dir === 'string' && isAbsolute(dir)
   && resolve(dirname(dir)) === resolve(tmpdir()) && basename(dir).startsWith('jimusho-int-');
@@ -269,6 +287,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
       if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
     }
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
+    await killStray(dir); // 위에서 못 끈 pty 자식(cmd.exe 등)
     if (!keepDir) await removeDir(dir);
   }
 

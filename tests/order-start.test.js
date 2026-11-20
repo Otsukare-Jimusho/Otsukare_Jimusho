@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
+import { killStray } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,6 +82,7 @@ test('시작되지 않은 의뢰(내장 슬래시 명령 등)가 작업 중으�
     assert.ok(after.currentTask);
   } finally {
     ws?.close();
-    server.kill();
+    if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    await killStray(dir); // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
   }
 });

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
+import { killStray } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 
@@ -84,5 +85,6 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
   } finally {
     ws?.terminate();
     if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    await killStray(dir); // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
   }
 });

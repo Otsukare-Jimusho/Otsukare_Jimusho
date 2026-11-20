@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { freePort, spawnRetry } from './helpers/server-harness.js';
+import { freePort, spawnRetry, killStray } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 
@@ -165,5 +165,5 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     assert.equal((await client.wait((m) => m.type === 'orderAccepted')).queueId, accepted.queueId);
     client.send({ type: 'order', id: 'missing', requestId: 'bad', text: '의뢰' });
     assert.equal((await client.wait((m) => m.type === 'error')).requestId, 'bad');
-  } finally { await stop(); }
+  } finally { await stop(); await killStray(dir); } // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
 });
