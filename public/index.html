@@ -180,6 +180,20 @@
   <dialog id="map-ask" class="modal map-ask">
     <form id="map-ask-form" novalidate>
       <h3 id="map-ask-title"></h3>
+      <!-- 방 만들기: 빈 방 / 템플릿에서 (내장 3개 + 사용자 저장 템플릿, public/map-templates.js) -->
+      <div class="map-ask-source" id="map-ask-source" role="radiogroup" data-i18n-aria="map.srcLabel" hidden>
+        <label class="check"><input type="radio" name="map-ask-src" value="blank" checked /> <span data-i18n="map.srcBlank"></span></label>
+        <label class="check"><input type="radio" name="map-ask-src" value="template" /> <span data-i18n="map.srcTemplate"></span></label>
+      </div>
+      <div class="map-ask-tpl" id="map-ask-tpl" hidden>
+        <div class="map-ask-tpl-row">
+          <label><span data-i18n="map.tplLabel"></span> <select id="map-ask-tpl-select"></select></label>
+          <button type="button" class="btn small danger" id="map-ask-tpl-delete" data-online hidden></button>
+        </div>
+        <span class="map-ask-tpl-cap" data-i18n="map.tplRules"></span>
+        <pre class="map-ask-tpl-rules" id="map-ask-tpl-rules"></pre>
+        <p class="hint" id="map-ask-tpl-cwd" hidden></p>
+      </div>
       <p class="hint" id="map-ask-text"></p>
       <label id="map-ask-field"><span data-i18n="map.nameLabel"></span>
         <input id="map-ask-name" autocomplete="off" data-i18n-placeholder="map.namePlaceholder" />
@@ -188,6 +202,25 @@
       <div class="modal-actions">
         <button type="button" class="btn" id="map-ask-cancel" data-i18n="map.cancel"></button>
         <button type="submit" class="btn primary" id="map-ask-ok" data-online></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 지도의 방 카드 ⋯ → 📮 방에 의뢰 확인창 (public/map.js) -->
+  <dialog id="map-order" class="modal map-ask map-order">
+    <form id="map-order-form" novalidate>
+      <h3 id="map-order-title"></h3>
+      <p class="hint" id="map-order-who"></p>
+      <ul class="map-order-list" id="map-order-list"></ul>
+      <label class="check map-order-only"><input type="checkbox" id="map-order-online" /> <span data-i18n="map.orderOnlineOnly"></span></label>
+      <p class="hint map-order-offline" id="map-order-offline" hidden></p>
+      <label class="map-order-field"><span data-i18n="map.orderTextLabel"></span>
+        <textarea id="map-order-text" rows="4" data-i18n-placeholder="map.orderPlaceholder"></textarea>
+      </label>
+      <p class="map-ask-error" id="map-order-error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="map-order-cancel" data-i18n="map.cancel"></button>
+        <button type="submit" class="btn primary" id="map-order-ok"></button>
       </div>
     </form>
   </dialog>

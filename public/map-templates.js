@@ -89,3 +89,52 @@ export function attachTemplates({ body, send, getRooms, notify }) {
   });
   return runner;
 }
+
+// ───────── 방 템플릿 (2단계): 방 하나를 규칙째 만든다 (v4-work-plan 6.1) ─────────
+//  - 1b 빈 지도 템플릿(이름만 여러 개)과 별개다. 방 만들기 창의 "빈 방 / 템플릿에서"에서 고른다
+//  - 내장 3개는 i18n 문구(이름·규칙 예시), 사용자 템플릿은 서버 snapshot.roomTemplates / {type:'roomTemplates'}
+//  - 템플릿은 이름·규칙·기본 폴더만 담는다. 만들기는 createRoom {name, rules?, defaultCwd?}
+// name·rules: i18n 키 (언어를 바꾸면 그 언어 문구로 만든다)
+export const BUILTIN_ROOM_TEMPLATES = [
+  { id: 'blog', name: 'map.roomTpl.blog.name', rules: 'map.roomTpl.blog.rules' },
+  { id: 'codeReview', name: 'map.roomTpl.codeReview.name', rules: 'map.roomTpl.codeReview.rules' },
+  { id: 'research', name: 'map.roomTpl.research.name', rules: 'map.roomTpl.research.rules' },
+];
+export const BUILTIN_PREFIX = 'builtin:';
+
+export const builtinRoomTemplates = () => BUILTIN_ROOM_TEMPLATES.map((x) => ({
+  id: BUILTIN_PREFIX + x.id, builtin: true, name: t(x.name), rules: t(x.rules), defaultCwd: null,
+}));
+
+// 사용자 템플릿 정리: 이름이 없는 항목은 버리고, 빠진 필드는 빈 값으로
+export function userRoomTemplates(list) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && typeof x.id === 'string' && String(x.name ?? '').trim())
+    .map((x) => ({ id: x.id, builtin: false, name: String(x.name).trim(), rules: String(x.rules ?? ''), defaultCwd: typeof x.defaultCwd === 'string' && x.defaultCwd ? x.defaultCwd : null }));
+}
+
+// 방 만들기 창에 보일 목록: 내장 먼저, 그다음 사용자 저장
+export const roomTemplateList = (userList) => [...builtinRoomTemplates(), ...userRoomTemplates(userList)];
+
+// 템플릿 이름을 방 이름으로 쓸 때, 이미 있으면 " 2", " 3"…을 붙인다 (20자 넘으면 앞을 줄인다)
+export function suggestRoomName(base, rooms = []) {
+  const clean = String(base ?? '').replace(/[\r\n#\u2028\u2029]/g, ' ').trim();
+  const fit = (s, suffix) => {
+    const chars = typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].map((x) => x.segment) : [...s];
+    return chars.slice(0, Math.max(1, 20 - [...suffix].length)).join('').trim() + suffix;
+  };
+  if (!clean) return '';
+  for (let n = 1; n < 100; n++) {
+    const name = fit(clean, n === 1 ? '' : ` ${n}`);
+    if (!nameError(name, rooms)) return name;
+  }
+  return fit(clean, '');
+}
+
+// createRoom 메시지. 빈 규칙·빈 폴더는 보내지 않는다 (빈 방과 같은 모양)
+export function createRoomMsg(name, tpl = null) {
+  const msg = { type: 'createRoom', name: String(name ?? '').trim() };
+  const rules = String(tpl?.rules ?? '').replace(/\r\n?/g, '\n').trim();
+  if (rules) msg.rules = rules;
+  if (tpl?.defaultCwd) msg.defaultCwd = tpl.defaultCwd;
+  return msg;
+}
