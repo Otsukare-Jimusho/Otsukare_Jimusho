@@ -5,7 +5,8 @@
 //  - 서버 계약(업무 계획 3.5·3.6): state.rooms(snapshot.rooms / {type:'rooms'}), 에이전트 공개 필드
 //    roomId · rulesPending · promptState · injected · recordedPrompt · promptPending · promptInjected (1.5). 저장 후 적용 인원은 화면이 rooms+agents로 계산한다
 //  - 이 파일 최상위에서는 DOM을 만지지 않는다 (순수 함수는 node 테스트에서 불러 쓴다)
-import { t, tx, getLang, LOCALES } from './i18n.js';
+import { t, tx, getLang, LOCALES, hasKey } from './i18n.js';
+import { initBundleUI, openBundleManager, refreshBundleUI, onBundleError } from './bundle-ui.js';
 
 export const LOBBY_ID = 'lobby';
 export const OFFICE_ID = '__office'; // 방 설정 패널을 사무소 규칙 설정으로 쓸 때의 표시 (rooms.json의 방 id가 아님)
@@ -78,14 +79,17 @@ export function summaryText(kind, roomId, agents, rev, from) {
 //   ↻는 rulesPending || promptPending || officePending. 여럿이면 칩 문구는 방 규칙 → 지시 → 사무소 순으로 하나, 툴팁은 pendings 전부
 export const promptPendingKind = (agent) => (!agent?.promptPending ? null : agent.promptState === 'current' ? 'promptRevert' : 'prompt');
 export const officePendingKind = (agent, office) => (!agent?.officePending ? null : office?.rules ? 'office' : 'officeRelease');
+//   | 'locks'(잠금이 출근 때와 다름 — 3단계 locksPending). locked: 지금 방 잠금 규칙 수 (0이면 🔒 없음)
 export function chipModel(agent, rooms, office = null) {
   const room = roomOfAgent(agent, rooms);
   const pendings = [
     agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release') : null,
     promptPendingKind(agent),
     officePendingKind(agent, office),
+    agent?.locksPending ? 'locks' : null,
   ].filter(Boolean);
-  return { lobby: room.id === LOBBY_ID, name: roomName(room), pending: pendings[0] ?? null, pendings };
+  const locked = Array.isArray(agent?.locks) ? agent.locks.length : 0;
+  return { lobby: room.id === LOBBY_ID, name: roomName(room), pending: pendings[0] ?? null, pendings, locked };
 }
 
 // 직업·추가 지시 원본 값 비교 (server/recorded-prompt.js partsOf·sameParts와 같은 규칙: 키 순서 무시)
@@ -145,8 +149,88 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
   return {
     job, room: inj ? { text: inj.text, rev: inj.rulesRev } : null, pending,
     office: { shown: !!(office?.rules || oi || officePending), injected: oi ? { text: oi.text, rev: oi.rulesRev } : null, pending: officePending },
+    // 3단계: 지금 방 잠금(publicAgent.locks)과 출근 때 잠금과 다른지(locksPending). 잠금도 대기도 없으면 절을 보이지 않는다
+    locks: { list: Array.isArray(agent?.locks) ? agent.locks : [], pending: !!agent?.locksPending },
   };
 }
+
+// ───────── 3단계: 잠금 · 묶음 ─────────
+// 잠금 프리셋 (server/rooms.js LOCK_PRESETS와 같은 값 — 테스트가 비교한다)
+export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
+export const LOCK_RULES_MAX = 30, LOCK_RULE_LEN = 200;
+const LOCK_RULE_RE = /^[A-Za-z_][\w-]*(\(.+\))?$/;
+// hook 겹(출근 중 바꾼 잠금도 앱이 바로 막음)이 있는지. G3-0 ③ 결과에 따라 정한다 — 칩 툴팁·저장 안내 문구가 달라진다
+export const LOCK_HOOK_LAYER = false;
+export const BUNDLES_MAX_PER_ROOM = 5; // 합친 길이 한도는 아래 TOTAL_MAX(사무소 규칙 포함 합계)가 맡는다
+
+// 고급 규칙 칸 → 줄 목록 (앞뒤 공백 제거, 빈 줄 제외)
+export const parseLockRules = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+// 비교용 정규화: 프리셋은 정해진 순서, 규칙은 쓴 순서 그대로(중복 제거)
+export function normalizeLocks(locks) {
+  const presets = Object.keys(LOCK_PRESETS).filter((k) => (locks?.presets || []).includes(k));
+  const rules = [...new Set((locks?.rules || []).map((r) => String(r).trim()).filter(Boolean))];
+  return { presets, rules };
+}
+export const sameLocks = (x, y) => JSON.stringify(normalizeLocks(x)) === JSON.stringify(normalizeLocks(y));
+export const lockCount = (locks) => { const n = normalizeLocks(locks); return n.presets.length + n.rules.length; };
+// 화면에서 먼저 막는 검사 (server/rooms.js validateLocks와 같은 규칙). 통과하면 null, 아니면 { k, line? }
+export function checkLocks(locks) {
+  if ((locks?.presets || []).some((p) => !(p in LOCK_PRESETS))) return { k: 'room.locksErrPreset' };
+  const rules = (locks?.rules || []).map((r) => String(r));
+  if (rules.length > LOCK_RULES_MAX) return { k: 'room.locksErrTooMany' };
+  for (const r of rules) {
+    if (/[\r\n]/.test(r) || r.length > LOCK_RULE_LEN) return { k: 'room.locksErrTooLong', line: r };
+    if (!LOCK_RULE_RE.test(r)) return { k: 'room.locksErrShape', line: r };
+  }
+  return null;
+}
+// 잠금 deny 목록을 사람이 읽는 꼴로: 프리셋 도구가 모두 있으면 프리셋 이름 하나로, 나머지는 그대로
+export function lockLabels(deny) {
+  const left = new Set(Array.isArray(deny) ? deny : []);
+  const out = [];
+  for (const [k, tools] of Object.entries(LOCK_PRESETS)) {
+    if (tools.every((x) => left.has(x))) { tools.forEach((x) => left.delete(x)); out.push({ preset: k }); }
+  }
+  for (const r of left) out.push({ rule: r });
+  return out;
+}
+
+// 방에 붙은 묶음 (bundleIds 순서, 없는 묶음은 뺀다)
+export const attachedBundles = (ids, bundles) => (Array.isArray(ids) ? ids : []).map((id) => (bundles || []).find((b) => b.id === id)).filter(Boolean);
+// 동료가 받는 합친 규칙 길이 (server effectiveOf와 같은 모양: 방 규칙 + 묶음마다 "### 이름\n본문")
+export function effectiveLength(rules, ids, bundles) {
+  const parts = [normalizeRules(rules), ...attachedBundles(ids, bundles).map((b) => `### ${b.name}\n${b.rules ?? ''}`)].filter(Boolean);
+  return parts.join('\n\n').length;
+}
+// 사무소 규칙 + 효과 방 규칙(방 규칙 + 묶음) 합계 한도 (hook additionalContext가 1만 자를 넘으면 모델에 앞 2천 자만 가므로 — PM 계약, server limits.effectiveTotal)
+export const TOTAL_MAX = 5000;
+export const totalMaxOf = (state) => Number(state?.limits?.effectiveTotal) || TOTAL_MAX;
+// 방마다 합계 (살아 있는 방, 로비 제외 — 로비는 규칙이 없지만 사무소 규칙만으로도 한도를 본다)
+//  override: { roomId?, rules?, bundleIds? } 저장 전 방 입력값 · bundle: { id, rules, name } 저장 전 묶음 · office: 저장 전 사무소 규칙
+export function roomTotals(rooms, bundles, officeRules, { override = null, bundle = null } = {}) {
+  const list = bundle ? (bundles || []).map((b) => (b.id === bundle.id ? { ...b, ...bundle } : b)) : bundles;
+  const officeLen = normalizeRules(officeRules).length;
+  return liveRooms(rooms).map((r) => {
+    const o = override && override.roomId === r.id ? override : null;
+    const rules = o?.rules ?? r.rules ?? '';
+    const ids = o?.bundleIds ?? r.bundleIds ?? [];
+    return { room: r, total: officeLen + effectiveLength(rules, ids, list) };
+  });
+}
+// 가장 긴 방 (없으면 null)
+export const maxTotal = (totals, filter = () => true) => totals.filter(filter).reduce((m, x) => (!m || x.total > m.total ? x : m), null);
+// 그 묶음을 쓰는 살아 있는 방
+export const bundleUsers = (bundleId, rooms) => (rooms || []).filter((r) => !r.deletedAt && (r.bundleIds || []).includes(bundleId));
+// 목록에서 i번째를 d(-1/+1)만큼 옮긴 새 배열
+export function moveItem(list, i, d) {
+  const j = i + d;
+  if (i < 0 || j < 0 || i >= list.length || j >= list.length) return list.slice();
+  const out = list.slice();
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+// 다운로드 파일 이름: AGENTS-<방>.md (파일 이름에 못 쓰는 글자는 _)
+export const exportFileName = (name) => `AGENTS-${String(name || 'room').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'room'}.md`;
 
 // 사무소 규칙을 방 설정 패널이 다루는 모양으로 (이름 없음, 규칙 없으면 rev 0)
 export function officeAsRoom(office) {
@@ -167,11 +251,12 @@ export function historyModel(history, current) {
         current: hasRules && h.rev === current?.rulesRev,
         canRevert: hasRules && h.rev != null && h.rev !== current?.rulesRev && h.rules !== curRules,
         before: h.before ?? null, after: h.after ?? null,
+        op: h.op ?? null, name: h.name ?? null, bundleRules: h.kind === 'bundle' && typeof h.rules === 'string' ? h.rules : null, // 3단계 묶음 이력
       };
     });
 }
 // 이력 한 줄 문구
-export function historyText(e, { lobby = false } = {}) {
+export function historyText(e, { lobby = false, bundles = [] } = {}) {
   const none = t('room.hist.none');
   switch (e.kind) {
     case 'created': return t('room.hist.created');
@@ -183,6 +268,14 @@ export function historyText(e, { lobby = false } = {}) {
     case 'cwd': return t('room.hist.cwd', { before: e.before || none, after: e.after || none });
     case 'deleted': return t('room.hist.deleted');
     case 'restored': return t('room.hist.restored');
+    // 3단계: 잠금은 개수만 (규칙 rev와 별개), 묶음은 붙이기·떼기·고침·지움 (rev +1)
+    case 'locks': return t('room.hist.locks', { before: lockCount(e.before), after: lockCount(e.after) });
+    case 'bundle': {
+      if (e.op === 'edit') return t('room.hist.bundleEdit', { rev: e.rev ?? '?', name: e.name ?? '' });
+      if (e.op === 'delete') return t('room.hist.bundleDelete', { rev: e.rev ?? '?', name: e.name ?? '' });
+      const names = (ids) => (Array.isArray(ids) && ids.length ? ids.map((id) => bundles.find((b) => b.id === id)?.name ?? '?').join(', ') : none);
+      return t('room.hist.bundleAttach', { rev: e.rev ?? '?', before: names(e.before), after: names(e.after) });
+    }
     default: return e.kind;
   }
 }
@@ -225,7 +318,7 @@ const fmtTime = (at) => {
 // ───────── 화면 ─────────
 let ctx = null; // { state, send, toast, hire }
 const $ = (s) => document.querySelector(s);
-const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null }; // tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
+const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null, bundleIds: null, importAttach: [] }; // bundleIds: 붙인 묶음(저장 전, null이면 저장된 값) · importAttach: 불러오기로 만든 묶음이 생기면 붙일 이름 · tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
 const view = { agentId: null };
 const hireFolder = { auto: null }; // 고용 창 작업 폴더 칸에 화면이 마지막으로 채운 값 (사용자가 바꾸면 그 뒤로는 덮지 않는다)
 
@@ -242,7 +335,7 @@ export function initRoomUI(c) {
   });
   dlg.addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
   // close 이벤트는 비동기로 온다 → 닫자마자 다른 방을 열었으면(지도에서 연달아 열기 등) 새 상태를 지우지 않는다
-  dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '', tpl: null, tplName: null }); });
+  dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '', tpl: null, tplName: null, bundleIds: null, importAttach: [] }); });
   pv.addEventListener('click', (e) => {
     if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close();
     else if (e.target.closest('[data-prompt-fresh]')) startFresh();
@@ -256,6 +349,7 @@ export function initRoomUI(c) {
     openPromptView(chip.dataset.roomChip);
   }, true);
   mountHireRoomSelect();
+  initBundleUI(ctx); // 묶음 관리 창 (public/bundle-ui.js)
 }
 
 // 상태가 바뀌면(app.js renderAll) 열린 창과 드롭다운을 다시 그린다
@@ -267,28 +361,35 @@ export function refreshRoomUI() {
     if (!ctx.state.connected && settings.pickReq) settings.pickReq = null; // 끊기면 폴더 선택 응답은 오지 않는다
     checkPendingSave();
     checkTemplateSaved();
+    checkImportAttach();
     renderSettings();
   }
   if ($('#prompt-dialog').open) renderPromptView();
+  refreshBundleUI();
 }
 
 // ── 파티 카드 칩 ──
 const CHIP_TIP = {
   rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip', promptRevert: 'party.roomChipPromptRevertTip',
   office: 'party.roomChipOfficeTip', officeRelease: 'party.roomChipOfficeReleaseTip',
+  locks: LOCK_HOOK_LAYER ? 'party.lockChipPendingTipHook' : 'party.lockChipPendingTip', // G3-0 ③ 결과에 따라 문구가 다르다
 };
 const CHIP_WAIT = {
   rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt', promptRevert: 'party.roomChipPromptRevert',
-  office: 'party.roomChipOffice', officeRelease: 'party.roomChipOfficeRelease',
+  office: 'party.roomChipOffice', officeRelease: 'party.roomChipOfficeRelease', locks: 'party.lockChipPending',
 };
 export function roomChipHTML(agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms, ctx.state.office);
   // 여러 가지가 대기 중이면 칩 문구는 하나(c.pending), 툴팁에는 전부
-  const tip = c.pendings.length ? c.pendings.map((k) => t(CHIP_TIP[k])).join('\n') : t('party.roomChipOpen', { name: agent.name });
+  const tips = c.pendings.map((k) => t(CHIP_TIP[k]));
+  if (c.locked) tips.push(t('party.lockChipTip', { count: c.locked })); // 🔒: 이 방 잠금이 걸려 있음
+  const tip = tips.length ? tips.join('\n') : t('party.roomChipOpen', { name: agent.name });
   const wait = c.pending ? t(CHIP_WAIT[c.pending]) : '';
-  const label = wait ? `${esc(c.name)} · <span class="room-chip-wait">${esc(wait)}</span>` : esc(c.name);
-  return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(`${c.name}${wait ? ` · ${wait}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`)}">${label}</button>`;
+  const lock = c.locked ? '<span class="room-chip-lock" aria-hidden="true">🔒</span>' : '';
+  const label = `${lock}${esc(c.name)}${wait ? ` · <span class="room-chip-wait">${esc(wait)}</span>` : ''}`;
+  const aria = `${c.locked ? `${t('party.lockChipAria', { count: c.locked })} · ` : ''}${c.name}${wait ? ` · ${wait}` : ''} — ${t('party.roomChipOpen', { name: agent.name })}`;
+  return `<button type="button" class="room-chip${c.lobby ? ' lobby' : ''}${c.pending ? ' pending' : ''}${c.locked ? ' locked' : ''}" data-room-chip="${esc(agent.id)}" title="${esc(tip)}" aria-label="${esc(aria)}">${label}</button>`;
 }
 
 // ── 고용 창 방 드롭다운 · 폴더 추천 ──
@@ -371,7 +472,7 @@ export function openOfficeSettings() {
   openSettings(OFFICE_ID);
 }
 function openSettings(id) {
-  Object.assign(settings, { roomId: id, dirty: false, pending: null, notice: '', blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null });
+  Object.assign(settings, { roomId: id, dirty: false, pending: null, notice: '', blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null, bundleIds: null, importAttach: [] });
   const dlg = $('#room-dialog');
   dlg.renderedFor = null; // 입력란을 새로 만든다
   renderSettings();
@@ -396,19 +497,120 @@ function renderSettings() {
   const kind = isOffice() ? 'office' : room.id === LOBBY_ID ? 'lobby' : 'room';
   // 입력란은 처음 열 때·언어를 바꿨을 때·저장이 끝났을 때, 또는 입력 중이 아닌데 다른 곳에서 바뀌었을 때만 다시 만든다 → 쓰던 글이 지워지지 않게
   const key = `${room.id}|${document.documentElement.lang}`;
-  const shown = JSON.stringify([room.name ?? null, room.rules ?? null, room.defaultCwd ?? null]);
+  const shown = JSON.stringify([room.name ?? null, room.rules ?? null, room.defaultCwd ?? null, normalizeLocks(room.locks), room.bundleIds || []]);
   if (dlg.renderedFor !== key || (!settings.dirty && dlg.renderedShown !== shown)) {
     if (dlg.renderedFor === key && !settings.pending) settings.notice = t('room.changedReloaded'); // 입력 중이 아니었으면 새 내용으로 바로 바꾸고 알린다
     const keep = settings.dirty && dlg.renderedFor != null; // 입력 중에 언어를 바꾸면 쓰던 글을 그대로 옮긴다
     const val = (id, saved) => (keep && $(id) ? $(id).value : saved ?? '');
-    dlg.innerHTML = settingsHTML(room, kind, { name: val('#room-name', room.name), rules: val('#room-rules', room.rules), cwd: val('#room-cwd', room.defaultCwd) });
+    const locks = keep && $('#room-lock-rules') ? formLocks() : normalizeLocks(room.locks);
+    if (!keep) settings.bundleIds = null; // 붙인 묶음 목록도 저장된 값으로
+    const openSecs = new Set([...dlg.querySelectorAll('details.room-sec[open]')].map((d) => d.dataset.sec)); // 펼쳐 둔 절은 그대로
+    dlg.innerHTML = settingsHTML(room, kind, { name: val('#room-name', room.name), rules: val('#room-rules', room.rules), cwd: val('#room-cwd', room.defaultCwd), locks });
+    for (const d of dlg.querySelectorAll('details.room-sec')) if (openSecs.has(d.dataset.sec)) d.open = true;
     dlg.renderedFor = key; dlg.renderedShown = shown;
   }
   // 입력 중에 다른 곳(다른 탭·다른 사람)에서 이 방 이름·규칙·폴더가 바뀌었다 → 쓰던 글은 그대로 두고 안내와 [새 내용 불러오기]
   settings.conflict = settings.dirty && !settings.pending && dlg.renderedShown !== shown;
   showTemplateRow();
+  if (kind === 'room') renderBundles(room);
   renderHistory(room, kind);
   updateSettingsStatus(room);
+}
+
+// ── 3단계 절: 잠금 · 묶음 · AGENTS.md ──
+function stage3HTML(room, vals) {
+  const presets = Object.entries(LOCK_PRESETS).map(([k, tools]) => `<label class="check room-lock-preset">
+      <input type="checkbox" id="room-lock-${k}" data-lock-preset="${k}"${vals.locks.presets.includes(k) ? ' checked' : ''} />
+      <span>${esc(t(`room.lockPreset.${k}`))}</span> <small>(${esc(tools.join(' · '))})</small></label>`).join('');
+  const hasOffice = !!ctx.state.office?.rules;
+  return `
+    <details class="room-sec" data-sec="locks"><summary>🔒 ${esc(t('room.locks'))} <span class="room-sec-count" id="room-locks-count"></span></summary>
+      <p class="hint room-locks-note">${esc(t('room.locksNote'))}</p>
+      <div class="room-lock-presets">${presets}</div>
+      <label for="room-lock-rules"><span>${esc(t('room.locksRules'))}</span> <small>${esc(t('room.locksRulesHint', { max: LOCK_RULES_MAX }))}</small></label>
+      <textarea id="room-lock-rules" rows="3" spellcheck="false" placeholder="${esc(t('room.locksRulesPlaceholder'))}">${esc(vals.locks.rules.join('\n'))}</textarea>
+      <p class="room-err" id="room-locks-err" role="alert"></p>
+    </details>
+    <details class="room-sec" data-sec="bundles"><summary>📚 ${esc(t('room.bundles'))} <span class="room-sec-count" id="room-bundles-count"></span></summary>
+      <p class="hint">${esc(t('room.bundlesNote', { max: BUNDLES_MAX_PER_ROOM }))}</p>
+      <ol class="room-bundle-list" id="room-bundle-list"></ol>
+      <div class="room-bundle-add">
+        <select id="room-bundle-pick" aria-label="${esc(t('room.bundlePick'))}"></select>
+        <button type="button" class="btn small" id="room-bundle-add" data-room-bundle-add>${esc(t('room.bundleAttach'))}</button>
+        <span class="room-spacer"></span>
+        <button type="button" class="btn small" data-room-bundle-manage>${esc(t('room.bundleManage'))}</button>
+      </div>
+      <small class="room-effective" id="room-effective"></small>
+      <p class="room-err" id="room-bundles-err" role="alert"></p>
+    </details>
+    <details class="room-sec" data-sec="md"><summary>📄 ${esc(t('room.md'))}</summary>
+      <div class="room-md-row">
+        ${hasOffice ? `<label class="check"><input type="checkbox" id="room-export-office" /> <span>${esc(t('room.exportOffice'))}</span></label>` : ''}
+        <span class="room-spacer"></span>
+        <button type="button" class="btn small" id="room-export" data-room-export>${esc(t('room.export'))}</button>
+      </div>
+      <label for="room-import-text"><span>${esc(t('room.import'))}</span> <small>${esc(t('room.importHint'))}</small></label>
+      <div class="room-md-row">
+        <input type="file" id="room-import-file" accept=".md,.markdown,.txt,text/markdown,text/plain" aria-label="${esc(t('room.importFile'))}" />
+        <span class="room-spacer"></span>
+        <button type="button" class="btn small" data-room-import-preview>${esc(t('room.importPreview'))}</button>
+      </div>
+      <textarea id="room-import-text" rows="3" spellcheck="false" placeholder="${esc(t('room.importPlaceholder'))}"></textarea>
+      <div class="room-import-preview" id="room-import-preview" hidden></div>
+      <p class="room-err" id="room-import-err" role="alert"></p>
+    </details>`;
+}
+// 사무소 규칙과 합친 글자 수 힌트 (지금 입력값 기준). 방: 이 방 규칙 + 붙인 묶음 + 사무소 규칙
+//  사무소: 방마다 합쳐 가장 긴 방 — 사무소 규칙 저장이 어느 방 때문에 막히는지 미리 보인다
+function totalHint(room) {
+  const max = totalMaxOf(ctx.state);
+  const typed = $('#room-rules')?.value ?? '';
+  if (isOffice()) {
+    const m = maxTotal(roomTotals(ctx.state.rooms, ctx.state.bundles, typed));
+    if (!m || m.total <= normalizeRules(typed).length) return null; // 규칙 있는 방이 없으면 사무소 규칙 글자 수만 보면 된다
+    const before = m.total - normalizeRules(typed).length + normalizeRules(ctx.state.office?.rules).length; // 그 방의 저장된 사무소 규칙 기준 합계
+    return { text: t('room.totalOffice', { room: roomName(m.room), count: fmtNum(m.total), max: fmtNum(max) }), over: m.total > max, total: m.total, before, max, room: m.room };
+  }
+  const ids = stagedBundleIds(room);
+  const office = ctx.state.office?.rules || '';
+  if (!ids.length && !office) return null;
+  const total = normalizeRules(office).length + effectiveLength(typed, ids, ctx.state.bundles);
+  const key = ids.length && office ? 'room.totalBoth' : ids.length ? 'room.totalBundles' : 'room.totalOfficeRoom';
+  const before = normalizeRules(office).length + effectiveLength(room.rules, room.bundleIds, ctx.state.bundles); // 저장된 값 기준
+  return { text: t(key, { count: fmtNum(total), max: fmtNum(max) }), over: total > max, total, before, max };
+}
+// 잠금 절의 지금 입력값
+function formLocks() {
+  const presets = Object.keys(LOCK_PRESETS).filter((k) => $(`#room-lock-${k}`)?.checked);
+  return { presets, rules: parseLockRules($('#room-lock-rules')?.value) };
+}
+const stagedBundleIds = (room) => (settings.bundleIds ?? room.bundleIds ?? []).filter((id) => (ctx.state.bundles || []).some((b) => b.id === id));
+function setStagedBundles(ids) {
+  settings.bundleIds = ids;
+  settings.dirty = true;
+  settings.notice = '';
+  $('#room-bundles-err').textContent = '';
+  renderBundles(currentRoom());
+  updateSettingsStatus(currentRoom());
+}
+// 붙인 묶음 목록(순서·떼기)과 붙일 수 있는 묶음 고르기
+function renderBundles(room) {
+  const list = $('#room-bundle-list');
+  if (!list) return;
+  const ids = stagedBundleIds(room);
+  const att = attachedBundles(ids, ctx.state.bundles);
+  const html = att.map((b, i) => `<li class="room-bundle-item"><span class="room-bundle-name">${esc(b.name)}</span> <small>v${esc(b.rev ?? 1)}</small>
+      <span class="room-bundle-preview">${esc(String(b.rules || '').split('\n')[0].slice(0, 40))}</span>
+      <span class="room-spacer"></span>
+      <button type="button" class="btn small" data-bundle-move="${i}" data-dir="-1" aria-label="${esc(t('room.bundleUp', { name: b.name }))}"${i === 0 ? ' disabled' : ''}>↑</button>
+      <button type="button" class="btn small" data-bundle-move="${i}" data-dir="1" aria-label="${esc(t('room.bundleDown', { name: b.name }))}"${i === att.length - 1 ? ' disabled' : ''}>↓</button>
+      <button type="button" class="btn small" data-bundle-detach="${esc(b.id)}">${esc(t('room.bundleDetach'))}</button></li>`).join('')
+    || `<li class="hint room-bundle-none">${esc(t('room.bundleNone'))}</li>`;
+  if (list.renderedHTML !== html) { list.innerHTML = html; list.renderedHTML = html; }
+  const pick = $('#room-bundle-pick');
+  const rest = (ctx.state.bundles || []).filter((b) => !ids.includes(b.id));
+  const opts = rest.length ? rest.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('') : `<option value="">${esc(t('room.bundlePickNone'))}</option>`;
+  if (pick.renderedHTML !== opts) { pick.innerHTML = opts; pick.renderedHTML = opts; }
 }
 
 function settingsHTML(room, kind, vals) {
@@ -440,12 +642,13 @@ function settingsHTML(room, kind, vals) {
     <label for="room-rules"><span>${esc(t(office ? 'room.officeRules' : 'room.rules'))}</span> <small>${esc(t('hire.optional'))}</small>
       <span class="room-ver" id="room-ver"></span></label>
     <textarea id="room-rules" name="rules" rows="7" placeholder="${esc(t(office ? 'room.officePlaceholder' : 'room.rulesPlaceholder'))}">${esc(vals.rules)}</textarea>
-    <div class="room-count-row"><small id="room-count"></small></div>
+    <div class="room-count-row"><small id="room-total"></small> <small id="room-count"></small></div>
     <p class="room-err" id="room-rules-err" role="alert"></p>
     <p class="room-warn" id="room-blank-warn" role="alert"></p>
     <div class="room-examples" aria-label="${esc(t('room.examples'))}"><small>${esc(t('room.examples'))}</small> ${chips}</div>
     <ul class="room-notes">${notes.slice(office ? 1 : 0).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`}
     ${cwdField}
+    ${kind === 'room' ? stage3HTML(room, vals) : ''}
     <div class="room-history" id="room-history"></div>
     <div class="room-conflict" id="room-conflict" role="alert" hidden><span id="room-conflict-text"></span>
       <button type="button" class="btn small" data-room-reload>${esc(t('room.reloadLatest'))}</button></div>
@@ -475,7 +678,7 @@ function renderHistory(room, kind) {
   const items = list.map((e, i) => {
     const k = `${e.kind}-${e.rev ?? ''}-${e.at ?? i}`;
     const when = e.at != null ? `<time class="room-hist-at">${esc(fmtTime(e.at))}</time>` : '';
-    const line = `${when} <span class="room-hist-text">${esc(historyText(e, { lobby: kind === 'lobby' }))}</span>${e.current ? ` <span class="room-hist-cur">${esc(t('room.hist.current'))}</span>` : ''}`;
+    const line = `${when} <span class="room-hist-text">${esc(historyText(e, { lobby: kind === 'lobby', bundles: ctx.state.bundles || [] }))}</span>${e.current ? ` <span class="room-hist-cur">${esc(t('room.hist.current'))}</span>` : ''}`;
     if (!e.rules) return `<li class="room-hist-item">${line}</li>`;
     return `<li class="room-hist-item"><details data-hist-key="${esc(k)}"><summary>${line} <span class="room-hist-preview">${esc(e.rules.split('\n')[0].slice(0, 40))}</span></summary>
       <pre class="prompt-text">${esc(e.rules)}</pre>
@@ -500,6 +703,9 @@ function updateSettingsStatus(room) {
     cnt.textContent = t('room.rulesCount', { count: fmtNum(n), max: fmtNum(RULES_MAX) });
     cnt.classList.toggle('over', n > RULES_MAX);
     $('#room-ver').textContent = room.rulesRev ? t('room.ver', { rev: room.rulesRev }) : '';
+    const tot = totalHint(room);
+    $('#room-total').textContent = tot?.text ?? '';
+    $('#room-total').classList.toggle('over', !!tot?.over);
   }
   const revert = $('#room-revert');
   if (revert) {
@@ -528,6 +734,23 @@ function updateSettingsStatus(room) {
     save.disabled = busy;
     save.textContent = t(settings.blankAck != null ? 'room.saveAnyway' : 'room.save');
   }
+  // 3단계: 잠금 개수 · 묶음 개수와 합친 길이 · 내보내기(저장된 값만 내보내므로 입력 중이면 잠금)
+  if ($('#room-lock-rules')) {
+    const n = lockCount(formLocks());
+    $('#room-locks-count').textContent = n ? `(${n})` : '';
+    const ids = stagedBundleIds(room);
+    $('#room-bundles-count').textContent = ids.length ? `(${ids.length})` : '';
+    const add = $('#room-bundle-add');
+    add.disabled = ids.length >= BUNDLES_MAX_PER_ROOM || !$('#room-bundle-pick').value;
+    add.title = ids.length >= BUNDLES_MAX_PER_ROOM ? t('room.bundleFull', { max: BUNDLES_MAX_PER_ROOM }) : '';
+    const eff = $('#room-effective'); // 묶음 절 안에도 같은 합계 (규칙 칸 아래와 같은 값)
+    const tot = ids.length ? totalHint(room) : null;
+    eff.textContent = tot?.text ?? '';
+    eff.classList.toggle('over', !!tot?.over);
+    const exp = $('#room-export');
+    exp.disabled = settings.dirty;
+    exp.title = settings.dirty ? t('room.exportDirty') : '';
+  }
   const warn = $('#room-blank-warn');
   if (warn) warn.textContent = settings.blankAck != null ? t('room.blankWarn') : '';
   $('#room-conflict').hidden = !settings.conflict;
@@ -535,10 +758,13 @@ function updateSettingsStatus(room) {
   $('#room-notice').textContent = settings.notice;
 }
 
-const FIELDS = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd' };
+const FIELDS = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd', 'room-lock-rules': 'locks' };
 function onSettingsInput(e) {
   if (e.target.id === 'room-tpl-name') { settings.tplName = e.target.value; $('#room-action-err').textContent = ''; return; } // 방 입력이 아니다 (dirty 아님)
-  const f = FIELDS[e.target.id];
+  if (e.target.id === 'room-bundle-pick') { updateSettingsStatus(currentRoom()); return; }
+  if (e.target.id === 'room-import-file') { readImportFile(e.target); return; }
+  if (e.target.id === 'room-import-text') { $('#room-import-err').textContent = ''; return; }
+  const f = e.target.dataset?.lockPreset ? 'locks' : FIELDS[e.target.id];
   if (!f) return;
   settings.dirty = true;
   settings.notice = '';
@@ -563,6 +789,125 @@ function onSettingsClick(e) {
   if (e.target.closest('[data-room-template]')) { if (settings.tplName == null) openTemplateName(); else closeTemplateName(); }
   if (e.target.closest('[data-room-tpl-ok]')) saveTemplate();
   if (e.target.closest('[data-room-tpl-cancel]')) closeTemplateName();
+  // 3단계: 묶음 붙이기·떼기·순서, 묶음 관리, 내보내기·불러오기
+  const room = currentRoom();
+  const mv = e.target.closest('[data-bundle-move]');
+  if (mv && room) setStagedBundles(moveItem(stagedBundleIds(room), Number(mv.dataset.bundleMove), Number(mv.dataset.dir)));
+  const det = e.target.closest('[data-bundle-detach]');
+  if (det && room) setStagedBundles(stagedBundleIds(room).filter((id) => id !== det.dataset.bundleDetach));
+  if (e.target.closest('[data-room-bundle-add]') && room) {
+    const id = $('#room-bundle-pick').value;
+    const ids = stagedBundleIds(room);
+    if (id && !ids.includes(id) && ids.length < BUNDLES_MAX_PER_ROOM) setStagedBundles([...ids, id]);
+  }
+  if (e.target.closest('[data-room-bundle-manage]')) openBundleManager();
+  if (e.target.closest('[data-room-export]')) exportRoom();
+  if (e.target.closest('[data-room-import-preview]')) previewImport();
+  if (e.target.closest('[data-room-import-apply]')) applyImport();
+  if (e.target.closest('[data-room-import-cancel]')) closeImport();
+}
+
+// ── AGENTS.md 내보내기 · 불러오기 (public/agents-md.js, dev3 — 순수 함수. 필요할 때만 불러온다) ──
+async function agentsMd() {
+  try { return await import('./agents-md.js'); } catch { return null; }
+}
+// 저장된 방 규칙·붙은 묶음(·사무소 규칙)을 AGENTS-<방>.md로 내려받는다. 작업 폴더에는 쓰지 않는다
+async function exportRoom() {
+  const room = currentRoom();
+  if (!room || settings.dirty) return;
+  const mod = await agentsMd();
+  if (!mod?.exportAgentsMd) { $('#room-import-err').textContent = t('room.mdUnavailable'); return; }
+  const text = mod.exportAgentsMd({
+    room, bundles: attachedBundles(room.bundleIds, ctx.state.bundles), office: ctx.state.office,
+    includeOffice: !!$('#room-export-office')?.checked, lang: getLang(), now: new Date(),
+  });
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = exportFileName(room.name);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  settings.notice = t('room.exported', { file: a.download });
+  updateSettingsStatus(room);
+}
+async function readImportFile(input) {
+  const f = input.files?.[0];
+  if (!f) return;
+  if (f.size > 256 * 1024) { $('#room-import-err').textContent = t('room.importTooBig'); input.value = ''; return; }
+  $('#room-import-text').value = await f.text();
+  input.value = '';
+  previewImport();
+}
+// 미리보기: 규칙 칸에 들어갈 본문 · 묶음으로 만들 수 있는 절 · 버린 것(사무소 규칙 절·내보낸 표시)
+const importState = { parsed: null };
+async function previewImport() {
+  const text = $('#room-import-text').value;
+  const err = $('#room-import-err');
+  err.textContent = '';
+  if (!text.trim()) { err.textContent = t('room.importEmpty'); return; }
+  const mod = await agentsMd();
+  if (!mod?.parseAgentsMd) { err.textContent = t('room.mdUnavailable'); return; }
+  const parsed = mod.parseAgentsMd(text, { lang: getLang() });
+  importState.parsed = parsed;
+  const rulesErr = checkRules(parsed.rules || '');
+  const existing = (name) => (ctx.state.bundles || []).find((b) => nameKey(b.name) === nameKey(name));
+  const bundles = (parsed.bundles || []).map((b, i) => `<li><label class="check"><input type="checkbox" data-import-bundle="${i}" />
+      <span>${esc(t(existing(b.name) ? 'room.importBundleAttach' : 'room.importBundleCreate', { name: b.name }))}</span></label>
+      <pre class="prompt-text">${esc(b.rules)}</pre></li>`).join('');
+  const dropped = (parsed.dropped || []).map((d) => `<li>${esc(hasKey(`room.importDropped.${d}`) ? t(`room.importDropped.${d}`) : d)}</li>`).join('');
+  const box = $('#room-import-preview');
+  box.innerHTML = `<h5 class="prompt-sub">${esc(t('room.importRulesTitle'))}</h5>
+    <pre class="prompt-text">${esc(parsed.rules || t('prompt.view.empty'))}</pre>
+    ${rulesErr ? `<p class="room-warn">${esc(t(rulesErr, { max: RULES_MAX }))}</p>` : ''}
+    ${bundles ? `<h5 class="prompt-sub">${esc(t('room.importBundlesTitle'))}</h5><ul class="room-import-bundles">${bundles}</ul>` : ''}
+    ${dropped ? `<ul class="room-notes">${dropped}</ul>` : ''}
+    <div class="room-md-row"><span class="hint">${esc(t('room.importApplyHint'))}</span><span class="room-spacer"></span>
+      <button type="button" class="btn small" data-room-import-cancel>${esc(t('room.templateCancel'))}</button>
+      <button type="button" class="btn small primary" data-room-import-apply>${esc(t('room.importApply'))}</button></div>`;
+  box.hidden = false;
+}
+function closeImport() {
+  importState.parsed = null;
+  const box = $('#room-import-preview');
+  box.hidden = true;
+  box.innerHTML = '';
+}
+// [규칙 칸에 넣기]: 규칙 칸을 불러온 본문으로 바꾸고(저장은 사용자가), 고른 절은 묶음으로 — 같은 이름 묶음이 있으면 그걸 붙이고, 없으면 만들어서 붙인다
+function applyImport() {
+  const parsed = importState.parsed;
+  const room = currentRoom();
+  if (!parsed || !room) return;
+  const picked = [...document.querySelectorAll('[data-import-bundle]')].filter((c) => c.checked).map((c) => parsed.bundles[Number(c.dataset.importBundle)]).filter(Boolean);
+  $('#room-rules').value = parsed.rules || '';
+  onSettingsInput({ target: $('#room-rules') });
+  let ids = stagedBundleIds(room);
+  for (const b of picked) {
+    const have = (ctx.state.bundles || []).find((x) => nameKey(x.name) === nameKey(b.name));
+    if (have) { if (!ids.includes(have.id)) ids = [...ids, have.id]; continue; }
+    const requestId = `room-bundle-${Date.now()}-${++reqSeq}`;
+    if (ctx.send({ type: 'createBundle', name: b.name, rules: b.rules, requestId })) settings.importAttach.push({ name: b.name, requestId });
+  }
+  if (ids.length > BUNDLES_MAX_PER_ROOM) $('#room-bundles-err').textContent = t('room.bundleFull', { max: BUNDLES_MAX_PER_ROOM });
+  setStagedBundles(ids.slice(0, BUNDLES_MAX_PER_ROOM));
+  closeImport();
+  settings.notice = t('room.importApplied');
+  updateSettingsStatus(room);
+  $('#room-rules').focus();
+}
+// 불러오기로 만든 묶음이 목록에 생기면 이 방에 붙인다 (저장은 사용자가)
+function checkImportAttach() {
+  const room = currentRoom();
+  if (!settings.importAttach.length || !room) return;
+  let ids = stagedBundleIds(room), changed = false;
+  settings.importAttach = settings.importAttach.filter((w) => {
+    const b = (ctx.state.bundles || []).find((x) => nameKey(x.name) === nameKey(w.name));
+    if (!b) return true;
+    if (!ids.includes(b.id) && ids.length < BUNDLES_MAX_PER_ROOM) { ids = [...ids, b.id]; changed = true; }
+    return false;
+  });
+  if (changed) setStagedBundles(ids);
 }
 
 // 빈칸 위치 (없으면 -1)
@@ -651,12 +996,42 @@ function saveSettings() {
     const cwd = cwdEl.value.trim();
     if (cwd !== (room.defaultCwd ?? '')) msg.defaultCwd = cwd || null;
   }
+  // 3단계: 잠금 (규칙 rev와 별개) · 붙인 묶음 (바뀌면 서버가 rev +1)
+  if ($('#room-lock-rules')) {
+    const locks = formLocks();
+    const lerr = checkLocks(locks);
+    if (lerr) {
+      $('#room-locks-err').textContent = t(lerr.k, { max: LOCK_RULES_MAX, len: LOCK_RULE_LEN, line: lerr.line ?? '' });
+      openSec('locks');
+      $('#room-lock-rules').focus();
+      return;
+    }
+    if (!sameLocks(locks, room.locks)) msg.locks = locks;
+    const ids = stagedBundleIds(room);
+    if (JSON.stringify(ids) !== JSON.stringify(room.bundleIds || [])) msg.bundleIds = ids;
+  }
   if (!Object.keys(msg).length) { settings.notice = t('room.noChange'); updateSettingsStatus(room); return; }
+  // 사무소 규칙과 합친 한도 (서버 room.err.totalTooLong과 같은 판단을 먼저). 규칙·묶음을 바꿀 때만 — 이름만 바꾸는 저장은 막지 않는다
+  if ('rules' in msg || 'bundleIds' in msg) {
+    const tot = totalHint(room);
+    if (tot?.over && tot.total > tot.before) { // 합계를 늘리지 않는 변경은 허용 (서버와 같음)
+      $('#room-rules-err').textContent = office
+        ? t('room.totalTooLongOffice', { room: roomName(tot.room), count: fmtNum(tot.total), max: fmtNum(tot.max) })
+        : t('room.totalTooLongRoom', { count: fmtNum(tot.total), max: fmtNum(tot.max) });
+      $('#room-rules').focus();
+      return;
+    }
+  }
   if (office) { sendPending({ type: 'updateOffice', rules: msg.rules }, { kind: 'save', rev: room.rulesRev ?? 0, rulesChanged: true }); return; }
   sendPending({ type: 'updateRoom', roomId: room.id, ...msg }, {
-    kind: 'save', rev: room.rulesRev ?? 0, name: msg.name, rulesChanged: 'rules' in msg,
+    kind: 'save', rev: room.rulesRev ?? 0, name: msg.name, rulesChanged: 'rules' in msg || 'bundleIds' in msg,
     cwd: msg.defaultCwd, cwdBefore: room.defaultCwd ?? null,
+    locks: msg.locks, locksBefore: normalizeLocks(room.locks),
   });
+}
+function openSec(name) {
+  const d = document.querySelector(`#room-dialog details.room-sec[data-sec="${name}"]`);
+  if (d) d.open = true;
 }
 
 // rev 없음: 직전 버전(prevRules) · rev: 이력의 그 버전 본문으로 새 버전
@@ -738,6 +1113,13 @@ function sendPending(msg, p) {
 export function onRoomError(m) {
   if (!m?.requestId) return false;
   const msg = tx(m.message);
+  if (onBundleError(m)) return true; // 묶음 관리 창이 보낸 요청
+  const wait = settings.importAttach.find((w) => w.requestId === m.requestId);
+  if (wait) { // 불러오기로 묶음을 만들다 실패 (이름이 겹치거나 30개가 찼거나)
+    settings.importAttach = settings.importAttach.filter((w) => w !== wait);
+    if ($('#room-bundles-err')) { $('#room-bundles-err').textContent = msg; openSec('bundles'); }
+    return true;
+  }
   if (settings.tpl && m.requestId === settings.tpl.requestId) {
     settings.tpl = null;
     if ($('#room-action-err')) $('#room-action-err').textContent = msg;
@@ -750,7 +1132,11 @@ export function onRoomError(m) {
   settings.pending = null;
   settings.notice = '';
   const k = String(m.message?.k || '');
+  if (k.startsWith('room.err.lock')) openSec('locks');
+  if (k.startsWith('room.err.bundle') || k === 'room.err.effectiveTooLong') openSec('bundles');
   const box = (k.startsWith('room.err.name') && $('#room-name-err')) || (k.startsWith('room.err.cwd') && $('#room-cwd-err'))
+    || (k.startsWith('room.err.lock') && $('#room-locks-err'))
+    || ((k.startsWith('room.err.bundle') || k === 'room.err.effectiveTooLong') && $('#room-bundles-err'))
     || $('#room-rules-err') || $('#room-name-err') || $('#room-action-err');
   if (box) box.textContent = msg;
   updateSettingsStatus(currentRoom());
@@ -764,16 +1150,33 @@ function checkPendingSave() {
   // 서버가 경로를 정리해서 저장할 수 있으므로 "바뀌었으면" 끝난 것으로 본다
   const cwdNow = room.defaultCwd ?? null;
   const cwdDone = p.cwd === undefined || cwdNow === p.cwd || cwdNow !== p.cwdBefore;
-  if ((p.rulesChanged && !revDone) || !nameDone || !cwdDone) return;
+  // 잠금: 서버가 정리(중복 제거 등)해서 저장할 수 있으므로 바라던 값이거나 저장 전과 달라졌으면 끝
+  const locksDone = p.locks === undefined || sameLocks(room.locks, p.locks) || !sameLocks(room.locks, p.locksBefore);
+  if ((p.rulesChanged && !revDone) || !nameDone || !cwdDone || !locksDone) return;
   clearTimeout(settings.timer);
   settings.pending = null;
   settings.dirty = false;
   settings.blankAck = null;
+  settings.bundleIds = null;
   $('#room-dialog').renderedFor = null; // 저장된 값으로 입력란을 다시 채운다 (되돌리기면 그 본문)
-  settings.notice = p.rulesChanged
-    ? summaryText(p.kind, room.id, ctx.state.agents.values(), room.rulesRev, p.from)
-    : p.name !== undefined && p.cwd === undefined ? t('room.savedName')
-      : p.name === undefined ? t('room.savedCwd') : t('room.saved');
+  const agents = [...ctx.state.agents.values()];
+  const base = p.rulesChanged
+    ? summaryText(p.kind, room.id, agents, room.rulesRev, p.from)
+    : p.locks !== undefined && p.name === undefined && p.cwd === undefined ? ''
+      : p.name !== undefined && p.cwd === undefined ? t('room.savedName')
+        : p.name === undefined ? t('room.savedCwd') : t('room.saved');
+  settings.notice = [base, p.locks !== undefined ? locksSummaryText(room.id, agents) : ''].filter(Boolean).join(' ');
+}
+
+// 잠금 저장 안내: 출근 중인 동료는 다음 출근부터 확실히(hook 겹이 있으면 그 전까지는 앱이 막음), 퇴근한 동료는 다음 출근부터
+export function locksSummaryText(roomId, agents, hookLayer = LOCK_HOOK_LAYER) {
+  const s = applySummary(roomId, agents);
+  const head = t('room.locksSaved');
+  if (!s.total) return `${head} ${t('room.savedNobody')}`;
+  const parts = [];
+  if (s.active) parts.push(t(hookLayer ? 'room.locksSavedActiveHook' : 'room.locksSavedActive', { count: s.active }));
+  if (s.off) parts.push(t('room.locksSavedOff', { count: s.off }));
+  return `${head} ${parts.join(' ')}`;
 }
 
 // ── 받는 지시 보기 ──
@@ -811,6 +1214,14 @@ function renderPromptView() {
   else if (vm.pending?.kind === 'release') pending += pendingSec(t('prompt.view.pendingReleaseTitle'), t('prompt.view.pendingRelease'));
   const officeSec = !vm.office.shown ? '' : `<section class="prompt-sec"><h4>${esc(vm.office.injected ? t('prompt.view.office', { rev: vm.office.injected.rev }) : t('prompt.view.officeTitle'))}</h4>
         ${vm.office.injected ? pre(vm.office.injected.text) : `<p class="hint">${esc(t('prompt.view.officeNone'))}</p>`}</section>`;
+  // 3단계 잠금 절: 지금 방 잠금(설정 겹) · 출근 때와 다르면 안내. 잠금도 대기도 없으면 절 없음
+  const lockItems = lockLabels(vm.locks.list).map((l) => `<li>${l.preset
+    ? `${esc(t(`room.lockPreset.${l.preset}`))} <small>(${esc(LOCK_PRESETS[l.preset].join(' · '))})</small>`
+    : `<code>${esc(l.rule)}</code>`}</li>`).join('');
+  const locksSec = !vm.locks.list.length && !vm.locks.pending ? '' : `<section class="prompt-sec"><h4>🔒 ${esc(t('prompt.view.locks', { count: vm.locks.list.length }))}</h4>
+        <p class="hint">${esc(t('prompt.view.locksNote'))}</p>
+        ${vm.locks.pending ? note(CHIP_TIP.locks, ' warn') : ''}
+        ${lockItems ? `<ul class="prompt-locks">${lockItems}</ul>` : `<p class="hint">${esc(t('prompt.view.locksNone'))}</p>`}</section>`;
   const html = `<div class="term-head">
       <span class="log-modal-title">${esc(t('prompt.view.title', { name: a.name }))}</span>
       <span class="term-hint">${esc(t('prompt.view.hint', { room: roomName(room) }))}</span>
@@ -819,6 +1230,7 @@ function renderPromptView() {
     <div class="log-modal-body prompt-body">
       <section class="prompt-sec"><h4>${esc(t('prompt.view.job'))}</h4>${jobNote}${applied ? sub('prompt.view.recordedTitle') : ''}${pre(vm.job.text)}${applied}${fresh}</section>
       ${officeSec}
+      ${locksSec}
       <section class="prompt-sec"><h4>${esc(vm.room ? t('prompt.view.room', { rev: vm.room.rev }) : t('prompt.view.roomTitle'))}</h4>
         ${vm.room ? pre(vm.room.text) : `<p class="hint">${esc(t('prompt.view.roomNone'))}</p>`}</section>
       ${pending}
