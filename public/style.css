@@ -839,6 +839,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-hist-at { color: var(--muted); margin-right: 4px; font-variant-numeric: tabular-nums; }
 .room-hist-cur { color: var(--good); font-weight: 700; }
 .room-hist-preview { color: var(--muted); overflow-wrap: anywhere; }
+.room-tpl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 4px; }
+.room-tpl-row[hidden] { display: none; }
+.room-tpl-row label { font-size: 12px; color: var(--muted); }
+.room-modal .room-tpl-row input { flex: 1; width: auto; min-width: 120px; }
 .cwd-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 10px; }
 .cwd-suggest[hidden] { display: none; }
 .cwd-suggest small { color: var(--muted); }

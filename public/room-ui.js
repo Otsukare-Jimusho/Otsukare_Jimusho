@@ -191,7 +191,9 @@ export function historyText(e, { lobby = false } = {}) {
 const folderKey = (p) => String(p).trim().replace(/[\\/]+$/, '').replace(/\\/g, '/');
 export function folderSuggestions(roomId, rooms, agents, max = 3) {
   const room = (rooms || []).find((r) => r.id === roomId && !r.deletedAt);
-  const cands = [{ path: room?.defaultCwd, room: true }, ...membersOf(roomId, agents || []).map((a) => ({ path: a.worktree?.repo || a.cwd, room: false }))];
+  // 소속은 roomOfAgent 기준: 없는 방·지운 방에 남은 동료는 로비 (server/rooms.js roomIdOf와 같음)
+  const members = [...(agents || [])].filter((a) => roomOfAgent(a, rooms).id === roomId);
+  const cands = [{ path: room?.defaultCwd, room: true }, ...members.map((a) => ({ path: a.worktree?.repo || a.cwd, room: false }))];
   const seen = new Set(), out = [];
   for (const c of cands) {
     if (typeof c.path !== 'string' || !c.path.trim()) continue;
@@ -210,6 +212,9 @@ export function folderFill({ value, auto, fallback, target }) {
   if (v && v !== auto && v !== fallback) return null;
   return target || fallback || v;
 }
+// 템플릿 목록에 그 이름이 있는지 (앞뒤 공백·대소문자 무시 — 서버 templateNameTaken과 같은 기준)
+const nameKey = (s) => String(s ?? '').trim().normalize('NFC').toLowerCase();
+export const hasTemplateNamed = (templates, name) => !!nameKey(name) && (Array.isArray(templates) ? templates : []).some((x) => nameKey(x?.name) === nameKey(name));
 // 폴더 경로의 마지막 이름 (칩 글자)
 export const folderLabel = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
 const fmtTime = (at) => {
@@ -220,7 +225,7 @@ const fmtTime = (at) => {
 // ───────── 화면 ─────────
 let ctx = null; // { state, send, toast, hire }
 const $ = (s) => document.querySelector(s);
-const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false, tpl: null, pickReq: null };
+const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null }; // tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
 const view = { agentId: null };
 const hireFolder = { auto: null }; // 고용 창 작업 폴더 칸에 화면이 마지막으로 채운 값 (사용자가 바꾸면 그 뒤로는 덮지 않는다)
 
@@ -229,9 +234,15 @@ export function initRoomUI(c) {
   const dlg = $('#room-dialog'), pv = $('#prompt-dialog');
   dlg.addEventListener('click', onSettingsClick);
   dlg.addEventListener('input', onSettingsInput);
+  // 템플릿 이름 칸: Enter는 방 저장(form submit)이 아니라 템플릿 저장, Esc는 창을 닫지 않고 칸만 닫는다
+  dlg.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'room-tpl-name' || e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); saveTemplate(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeTemplateName(); }
+  });
   dlg.addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
   // close 이벤트는 비동기로 온다 → 닫자마자 다른 방을 열었으면(지도에서 연달아 열기 등) 새 상태를 지우지 않는다
-  dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '', tpl: null }); });
+  dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '', tpl: null, tplName: null }); });
   pv.addEventListener('click', (e) => {
     if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close();
     else if (e.target.closest('[data-prompt-fresh]')) startFresh();
@@ -360,7 +371,7 @@ export function openOfficeSettings() {
   openSettings(OFFICE_ID);
 }
 function openSettings(id) {
-  Object.assign(settings, { roomId: id, dirty: false, pending: null, notice: '', blankAck: null, conflict: false, tpl: null, pickReq: null });
+  Object.assign(settings, { roomId: id, dirty: false, pending: null, notice: '', blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null });
   const dlg = $('#room-dialog');
   dlg.renderedFor = null; // 입력란을 새로 만든다
   renderSettings();
@@ -395,6 +406,7 @@ function renderSettings() {
   }
   // 입력 중에 다른 곳(다른 탭·다른 사람)에서 이 방 이름·규칙·폴더가 바뀌었다 → 쓰던 글은 그대로 두고 안내와 [새 내용 불러오기]
   settings.conflict = settings.dirty && !settings.pending && dlg.renderedShown !== shown;
+  showTemplateRow();
   renderHistory(room, kind);
   updateSettingsStatus(room);
 }
@@ -439,6 +451,12 @@ function settingsHTML(room, kind, vals) {
       <button type="button" class="btn small" data-room-reload>${esc(t('room.reloadLatest'))}</button></div>
     <p class="room-notice" id="room-notice" role="status" aria-live="polite"></p>
     <p class="room-err" id="room-action-err" role="alert"></p>
+    ${kind === 'room' ? `<div class="room-tpl-row" id="room-tpl-row" hidden>
+      <label for="room-tpl-name">${esc(t('room.templateName'))}</label>
+      <input id="room-tpl-name" autocomplete="off" placeholder="${esc(roomName(room))}" />
+      <button type="button" class="btn small primary" id="room-tpl-ok" data-room-tpl-ok>${esc(t('room.templateSave'))}</button>
+      <button type="button" class="btn small" data-room-tpl-cancel>${esc(t('room.templateCancel'))}</button>
+    </div>` : ''}
     <div class="modal-actions">
       ${lobby ? '' : `<button type="button" class="btn small" id="room-revert" data-room-revert>${esc(t('room.revert'))}</button>`}
       ${kind === 'room' ? `<button type="button" class="btn small" id="room-template" data-room-template>${esc(t('room.template'))}</button>` : ''}
@@ -500,6 +518,10 @@ function updateSettingsStatus(room) {
   if (tpl) {
     tpl.disabled = busy || !!settings.tpl || settings.dirty;
     tpl.title = t(settings.dirty ? 'room.templateDirty' : 'room.templateTip');
+    tpl.setAttribute('aria-expanded', String(settings.tplName != null));
+    const ok = $('#room-tpl-ok');
+    ok.disabled = busy || !!settings.tpl || settings.dirty;
+    ok.title = settings.dirty ? t('room.templateDirty') : '';
   }
   const save = $('#room-save');
   if (save) {
@@ -515,6 +537,7 @@ function updateSettingsStatus(room) {
 
 const FIELDS = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd' };
 function onSettingsInput(e) {
+  if (e.target.id === 'room-tpl-name') { settings.tplName = e.target.value; $('#room-action-err').textContent = ''; return; } // 방 입력이 아니다 (dirty 아님)
   const f = FIELDS[e.target.id];
   if (!f) return;
   settings.dirty = true;
@@ -537,7 +560,9 @@ function onSettingsClick(e) {
   if (e.target.closest('[data-room-reload]')) reloadLatest();
   if (e.target.closest('[data-room-cwd-pick]')) pickRoomFolder();
   if (e.target.closest('[data-room-cwd-clear]')) { $('#room-cwd').value = ''; onSettingsInput({ target: $('#room-cwd') }); }
-  if (e.target.closest('[data-room-template]')) saveTemplate();
+  if (e.target.closest('[data-room-template]')) { if (settings.tplName == null) openTemplateName(); else closeTemplateName(); }
+  if (e.target.closest('[data-room-tpl-ok]')) saveTemplate();
+  if (e.target.closest('[data-room-tpl-cancel]')) closeTemplateName();
 }
 
 // 빈칸 위치 (없으면 -1)
@@ -644,17 +669,41 @@ function revertRules(rev) {
   sendPending(msg, { kind: rev != null ? 'revertRev' : 'revert', from: rev, rev: room.rulesRev ?? 0, rulesChanged: true });
 }
 
-// [템플릿으로 저장]: 저장된 이름·규칙·기본 폴더를 템플릿으로 (서버가 roomTemplates를 방송한다)
+// [템플릿으로 저장]: 패널 안 이름 칸을 연다 (기본값은 방 이름). 저장된 이름·규칙·기본 폴더를 템플릿으로 (서버가 roomTemplates를 방송한다)
+function openTemplateName() {
+  const room = currentRoom();
+  if (!room || isOffice() || room.id === LOBBY_ID || settings.dirty || settings.tpl) return;
+  settings.tplName = room.name ?? '';
+  showTemplateRow();
+  const input = $('#room-tpl-name');
+  input.focus();
+  input.select();
+}
+function closeTemplateName() {
+  settings.tplName = null;
+  showTemplateRow();
+  $('#room-template')?.focus();
+}
+// 입력란을 다시 만들어도(renderSettings) 열려 있던 이름 칸과 쓰던 이름을 그대로 둔다
+function showTemplateRow() {
+  const row = $('#room-tpl-row');
+  if (!row) return;
+  const open = settings.tplName != null;
+  row.hidden = !open;
+  const input = $('#room-tpl-name');
+  if (open && input.value !== settings.tplName) input.value = settings.tplName;
+}
 function saveTemplate() {
   const room = currentRoom();
-  if (!room || isOffice() || room.id === LOBBY_ID || settings.dirty || settings.tpl || !ctx.state.connected) return;
-  const name = prompt(t('room.templateNamePrompt'), room.name ?? '');
-  if (name == null) return; // 취소
+  if (!room || isOffice() || room.id === LOBBY_ID || settings.dirty || settings.tpl || !ctx.state.connected || settings.tplName == null) return;
+  const name = settings.tplName.trim();
+  const bad = name && checkName(name); // 템플릿 이름도 방 이름 규칙 (server/rooms.js saveTemplate → validateName)
+  if (bad) { $('#room-action-err').textContent = t(bad, { max: NAME_MAX }); $('#room-tpl-name').focus(); return; }
   const requestId = `room-tpl-${Date.now()}-${++reqSeq}`;
   const msg = { type: 'saveRoomTemplate', roomId: room.id, requestId };
-  if (name.trim()) msg.name = name.trim();
+  if (name) msg.name = name; // 비우면 서버가 방 이름으로
   if (!ctx.send(msg)) return;
-  const tpl = { requestId, list: ctx.state.roomTemplates, name: msg.name || room.name };
+  const tpl = { requestId, name: name || room.name };
   settings.tpl = tpl;
   settings.notice = '';
   $('#room-action-err').textContent = '';
@@ -663,9 +712,13 @@ function saveTemplate() {
 }
 function checkTemplateSaved() {
   const p = settings.tpl;
-  if (!p || (ctx.state.roomTemplates?.length ?? 0) <= (p.list?.length ?? 0)) return; // 목록이 늘면 저장된 것 (다시 연결해 받은 같은 목록과 구분)
+  if (!p || !hasTemplateNamed(ctx.state.roomTemplates, p.name)) return; // 같은 이름은 서버가 거절하므로, 그 이름이 목록에 생기면 저장된 것
   settings.tpl = null;
+  const hadFocus = !!document.activeElement?.closest?.('#room-tpl-row');
+  settings.tplName = null;
+  showTemplateRow();
   settings.notice = t('room.templateSaved', { name: p.name });
+  if (hadFocus) { updateSettingsStatus(currentRoom()); $('#room-template')?.focus(); } // 숨긴 칸에 있던 키보드 포커스를 버튼으로 (대기 중 잠금을 먼저 푼다)
 }
 
 // 서버는 성공 결과를 따로 보내지 않는다 → 다음 rooms(사무소면 office) 방송에서 rev·이름·폴더가 바뀐 것을 보고 안내한다.
