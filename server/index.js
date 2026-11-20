@@ -22,6 +22,12 @@ import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
+import { patchPtyKill } from './pty-safe-kill.js';
+
+// Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
+// 확인한 node-pty 버전·구조가 아니면 감싸지 않고 경고만 — 의존성 업데이트 때 조용히 깨지지 않게
+const ptyKillPatch = patchPtyKill();
+if (!ptyKillPatch.applied && ptyKillPatch.reason !== 'platform') console.warn(t('console.ptyKillPatch', { reason: ptyKillPatch.reason, version: ptyKillPatch.version ?? '?' }));
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 4777);

@@ -496,6 +496,7 @@ const DICT = {
     'console.pack': '🎨 에셋 팩: {name} ({id}@{version})',
     'console.noPack': '⚠️ 사용할 수 있는 에셋 팩이 없어요. packs/quest-guild를 확인해 주세요.',
     'console.readFail': '{file} 읽기 실패:', 'console.saveFail': '{file} 저장 실패:',
+    'console.ptyKillPatch': '⚠️ node-pty 퇴근 처리 보호를 적용하지 못했어요({reason}, node-pty {version}). Windows에서 퇴근할 때 무관한 프로세스가 종료될 수 있어요.',
     'console.hookError': 'hook 처리 오류:', 'console.statusError': '상태줄 처리 오류:', 'console.messageError': '메시지 처리 오류:',
 
     // 에셋 팩 검증 (서버 콘솔)
@@ -1029,6 +1030,7 @@ const DICT = {
     'console.pack': '🎨 Asset pack: {name} ({id}@{version})',
     'console.noPack': '⚠️ No usable asset pack. Check packs/quest-guild.',
     'console.readFail': 'Failed to read {file}:', 'console.saveFail': 'Failed to save {file}:',
+    'console.ptyKillPatch': "⚠️ Couldn't apply the node-pty dismiss protection ({reason}, node-pty {version}). On Windows, an unrelated process may be terminated when a teammate leaves.",
     'console.hookError': 'Error handling hook:', 'console.statusError': 'Error handling status line:', 'console.messageError': 'Error handling message:',
 
     'pack.badPath': '{where}: invalid path "{src}"', 'pack.outside': '{where}: path outside the pack folder "{src}"',
