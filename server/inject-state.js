@@ -21,7 +21,7 @@ export function same(effective, injected) {
 }
 
 // 새 모양 offer({ room?, prompt? })인지. 예전 평평한 모양({ roomId, rulesRev, text })은 room 하나로 본다
-const isWrapped = (o) => !!o && ('room' in o || 'prompt' in o || 'office' in o);
+const isWrapped = (o) => !!o && ('room' in o || 'prompt' in o || 'office' in o || 'deferred' in o);
 const roomPartOf = (offer) => { const o = norm(offer); return isWrapped(o) ? norm(o.room) : o; };
 
 // ack된 offer의 room 부분(offer.room) → 새 injected. 해제 블록(text null)이면 null
@@ -146,7 +146,17 @@ function freezeOffer(offer) {
   if (norm(o.room)) out.room = freezeRoom(o.room);
   if (norm(o.prompt)) out.prompt = freezePrompt(o.prompt);
   if (norm(o.office)) out.office = freezeOffice(o.office);
+  const d = deferredOf(o);
+  if (d.length) out.deferred = Object.freeze(d);
   return Object.freeze(out);
+}
+
+// 나눠 보내기(qa D3-1): 길이 한도 때문에 이번 응답에서 빠진 부분 이름들. 모르는 값은 버린다
+//  SessionStart의 ack 때 이 부분들의 주입 상태(injected·promptInjected·officeInjected와 record)를 null로 비운다 (dev4)
+export const DEFERRABLE_PARTS = Object.freeze(['prompt', 'office', 'room']);
+export function deferredOf(offer) {
+  const d = norm(offer)?.deferred;
+  return Array.isArray(d) ? DEFERRABLE_PARTS.filter((k) => d.includes(k)) : [];
 }
 
 // 동료 1명분 nonce Map. ttlMs 지난 항목은 add/take/prune 때 정리한다
