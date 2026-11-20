@@ -826,6 +826,24 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-notice:empty { display: none; }
 .room-modal .modal-actions { align-items: center; }
 .room-spacer { flex: 1; }
+/* 2단계: 기본 폴더 · 변경 이력 · 사무소 규칙 · 고용 창 폴더 추천 칩 */
+.room-modal .room-cwd-row { margin-bottom: 2px; }
+.room-cwd-hint { display: block; color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+.room-office-note { margin: 0 0 10px !important; }
+.room-history { margin: 6px 0 0; }
+.room-hist > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.room-hist-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 240px; overflow-y: auto; font-size: 12px; }
+.room-hist-item { padding: 4px 0; border-top: 1px dashed var(--border); }
+.room-hist-item summary { cursor: pointer; }
+.room-hist-item pre { margin: 4px 0; max-height: 160px; overflow: auto; }
+.room-hist-at { color: var(--muted); margin-right: 4px; font-variant-numeric: tabular-nums; }
+.room-hist-cur { color: var(--good); font-weight: 700; }
+.room-hist-preview { color: var(--muted); overflow-wrap: anywhere; }
+.cwd-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 10px; }
+.cwd-suggest[hidden] { display: none; }
+.cwd-suggest small { color: var(--muted); }
+.cwd-chip { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwd-chip.on { border-color: var(--border-hi); }
 .hire-room select { display: block; width: 100%; margin-top: 4px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 8px; font: inherit; }
 
 .card .room-chip { display: inline-block; max-width: 100%; margin-top: 3px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 9px;
