@@ -251,3 +251,78 @@ test('stdin이 JSON이 아니면 주입 없이 그대로 전달만 한다', asyn
     await s.close();
   }
 });
+
+// 방 잠금 hook 겹 (업무 계획 7.2, 기획서 부록 B ③): PreToolUse는 deny 모양 하나만 그대로 내보내고 ack는 하지 않는다
+const DENY = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: "오츠카레 사무소: '결제 모듈' 방에서는 Edit 도구가 잠겨 있어요." } };
+
+test('PreToolUse deny: 정확한 모양이면 그 JSON 한 줄만 stdout, nonce 헤더가 있어도 ack 없음', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY), headers: { 'x-jimusho-nonce': 'abcdef0123456789' } }));
+  try {
+    const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: 'a.txt' } }), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, JSON.stringify(DENY));
+    assert.ok(!r.stdout.includes('\n'), '한 줄');
+    assert.equal(s.acks().length, 0, '판정에는 ack 없음');
+    assert.equal(r.stderr, '');
+  } finally {
+    await s.close();
+  }
+});
+
+test('PreToolUse: deny 모양이 아니면(키 추가·allow·ask·이름 다름·빈 이유·additionalContext·최상위 키) stdout 없음', async () => {
+  const h = DENY.hookSpecificOutput;
+  const bodies = [
+    { hookSpecificOutput: { ...h, updatedInput: { file_path: 'b.txt' } } },
+    { hookSpecificOutput: { ...h, permissionDecision: 'allow' } },
+    { hookSpecificOutput: { ...h, permissionDecision: 'ask' } },
+    { hookSpecificOutput: { ...h, hookEventName: 'PostToolUse' } },
+    { hookSpecificOutput: { ...h, permissionDecisionReason: '' } },
+    { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'x' } },
+    { ...DENY, continue: false },
+  ];
+  for (const body of bodies) {
+    const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(body) }));
+    try {
+      const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port });
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout, '', JSON.stringify(body));
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test('PreToolUse: 서버가 204면 stdout 없음 (잠금 없는 동료 S1)', async () => {
+  const s = await fakeServer(() => ({ status: 204 }));
+  try {
+    const r = await runEmit(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(s.calls.filter((c) => c.url === '/hook').length, 1, '지금처럼 서버에는 전달된다');
+  } finally {
+    await s.close();
+  }
+});
+
+test('PreToolUse: 서버가 1.5초 안에 답하지 않으면 출력 없이 끝난다 → 도구는 그대로 실행(예전 PreToolUse 대기 상한과 같음)', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY), delay: 4000 }));
+  try {
+    const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '', `총 ${r.ms}ms`);
+    assert.ok(r.ms < 3500, `총 ${r.ms}ms — 1.5초 상한 + 기동`);
+  } finally {
+    await s.close();
+  }
+});
+
+test('PreToolUse: 응답 시점에 남은 예산이 0.8초 미만이면 deny도 쓰지 않는다(통과)', async () => {
+  const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY) }));
+  try {
+    const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port, elapsedAtResponse: 3600 });
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, '', `총 ${r.ms}ms`);
+  } finally {
+    await s.close();
+  }
+});

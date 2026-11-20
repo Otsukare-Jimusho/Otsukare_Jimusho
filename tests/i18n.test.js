@@ -21,6 +21,7 @@ const SOURCES = [
   'server/index.js',
   'server/instructions-overlay.js',
   'server/jobs.js',
+  'server/lock-guard.js',
   'server/packs.js',
   'server/recorded-prompt.js',
   'server/rooms.js',
