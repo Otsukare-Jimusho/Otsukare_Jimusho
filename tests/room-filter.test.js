@@ -135,3 +135,67 @@ test('"선택한 동료만" + 방 필터: 선택한 동료가 거르는 방 밖�
   assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'lobby', rooms }), { name: '블로거', room: '로비' });
   assert.match(t('filter.logOutside', { name: '블로거', room: '개발팀' }), /블로거.*개발팀/);
 });
+
+// ───────── initRoomFilter (작은 가짜 DOM) — G2-F1: rooms 방송만 와도 목록·선택이 갱신돼야 한다 ─────────
+function fakeSlot() {
+  const listeners = {};
+  const select = {
+    options: [], _value: '',
+    get value() { return this._value; },
+    set value(v) { this._value = this.options.includes(v) ? v : (this.options[0] ?? ''); },
+    set innerHTML(html) { this.options = [...html.matchAll(/value="([^"]*)"/g)].map((m) => m[1]); this.labels = [...html.matchAll(/>([^<]*)<\/option>/g)].map((m) => m[1]); if (!this.options.includes(this._value)) this._value = this.options[0] ?? ''; },
+    setAttribute() {}, addEventListener: (type, fn) => { listeners[type] = fn; },
+    pick(v) { this.value = v; listeners.change(); },
+  };
+  const label = { textContent: '' };
+  const cls = new Set();
+  const el = { hidden: false, set innerHTML(_) {}, querySelector: (s) => (s === 'select' ? select : label), classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) } };
+  return { el, select, cls };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 전체로 돌아가 전장·로그를 다시 그린다 (G2-F1)', async () => {
+  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const { initRoomFilter } = await import('../public/room-filter.js');
+  let rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_empty', name: '빈 방', order: 1 }];
+  const ag = new Map([['a1', { id: 'a1' }]]); // 로비
+  let draws = 0;
+  const { el, select, cls } = fakeSlot();
+  const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange: () => draws++, storage });
+  f.refresh();
+  select.pick('r_empty');
+  assert.equal(draws, 1);
+  assert.equal(f.value(), 'r_empty');
+  assert.equal(f.agentVisible(ag.get('a1')), false);
+  assert.ok(cls.has('on'));
+  assert.equal(mem.get(STORAGE_KEY), '"r_empty"');
+
+  // 빈 방 삭제: 동료 갱신 없이 rooms 목록만 바뀐다 → refresh 한 번으로 전체·저장·다시 그리기
+  rooms = [rooms[0], { ...rooms[1], deletedAt: 1 }];
+  f.refresh();
+  assert.equal(f.value(), ALL);
+  assert.equal(select.value, ALL);
+  assert.ok(!select.options.includes('r_empty'));
+  assert.ok(!cls.has('on'));
+  assert.equal(mem.get(STORAGE_KEY), '"all"');
+  assert.equal(f.agentVisible(ag.get('a1')), true);
+  await tick();
+  assert.equal(draws, 2, '전장·로그를 다시 그려야 한다');
+  assert.equal(el.hidden, true); // 로비만 남으면 숨김
+
+  // 새 방 생성: 목록에 바로 나오고, 선택이 그대로(전체)라 다시 그리지는 않는다
+  rooms = [...rooms, { id: 'r_new', name: '새 방', order: 2 }];
+  f.refresh();
+  assert.ok(select.options.includes('r_new'));
+  assert.ok(select.labels.includes('새 방 (0)'));
+  assert.equal(el.hidden, false);
+  await tick();
+  assert.equal(draws, 2);
+});
+
+test("app.js: 'rooms' 방송을 받으면 방 필터를 갱신한다 (G2-F1 회귀 방지)", async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf("case 'rooms':"), src.indexOf('break;', src.indexOf("case 'rooms':")));
+  assert.match(body, /roomFilter\.refresh\(\)/);
+});
