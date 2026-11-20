@@ -11,7 +11,19 @@ async function makeRoom(h, name) {
   return (await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.name === name && !r.deletedAt), from)).rooms.find((r) => r.name === name).id;
 }
 const accepted = (h, requestId, from) => h.wait((m) => m.type === 'roomOrderAccepted' && m.requestId === requestId, from);
-const roomLogs = (h) => h.messages.filter((m) => m.type === 'log' && m.entry.text?.k === 'log.roomOrder');
+const isRoomLog = (m) => m.type === 'log' && m.entry.text?.k === 'log.roomOrder';
+const roomLogs = (h) => h.messages.filter(isRoomLog);
+// 로그는 roomOrderAccepted(보낸 창) 뒤에 따로 방송된다 → 부하가 있으면 늦게 도착하므로 응답 직후 바로 읽지 않는다
+//  - 있어야 할 로그: from 뒤에 오는 그 로그를 기다린다
+const roomLogAfter = (h, from) => h.wait(isRoomLog, from).then((m) => m.entry);
+//  - 없어야 할 로그: 서버는 한 연결의 메시지를 받은 순서대로 처리·전송하므로, 뒤에 보낸 메시지의 응답이 오면
+//    그 앞 처리에서 나간 방송은 이미 도착해 있다 (없는 방 orderRoom → 같은 requestId로 error)
+let barrierSeq = 0;
+async function barrier(h) {
+  const requestId = 'barrier-' + ++barrierSeq;
+  const from = h.send({ type: 'orderRoom', roomId: '__barrier__', text: 'x', requestId });
+  await h.wait((m) => m.type === 'error' && m.requestId === requestId, from);
+}
 
 test('방 의뢰: 소속 전원(퇴근한 동료 포함) 큐에 1개씩, 같은 requestId는 중복 없음, onlineOnly는 출근한 동료만', { timeout: 90000 }, async () => {
   const h = await startServer({});
@@ -29,10 +41,11 @@ test('방 의뢰: 소속 전원(퇴근한 동료 포함) 큐에 1개씩, 같은 
     assert.deepEqual([...res.ids].sort(), members);
     // 퇴근했던 동료도 출근한다
     await h.agentAfter(a3.id, (a) => a.status !== 'offline', from, 10000);
+    const entry = await roomLogAfter(h, from);
+    await barrier(h); // 이 의뢰 처리에서 나간 agent·log 방송이 모두 도착한 뒤 센다
     for (const id of members) assert.equal(h.agent(id).queue.length + (h.agent(id).currentTask ? 1 : 0), 1, `${id} 큐에 정확히 1개`);
     assert.equal(h.agent(lobby.id).queue.length, 0, '다른 방 동료는 받지 않는다');
     assert.equal(roomLogs(h).length, 1, '로그는 방 한 줄');
-    const entry = roomLogs(h)[0].entry;
     assert.equal(entry.text.p.room, '블로그팀');
     assert.equal(entry.text.p.count, 3);
     assert.equal(entry.roomId, roomId, 'entry.roomId (log extra)');
@@ -45,6 +58,7 @@ test('방 의뢰: 소속 전원(퇴근한 동료 포함) 큐에 1개씩, 같은 
     res = await accepted(h, 'room-r1', from);
     assert.deepEqual([...res.ids].sort(), members);
     for (const id of members) assert.equal((await h.readData('agents.json')).find((a) => a.id === id).queue.length, 1, `${id} 중복 없음`);
+    await barrier(h);
     assert.equal(roomLogs(h).length, 1);
 
     // onlineOnly: 퇴근한 동료는 빠지고 출근시키지 않는다
@@ -56,7 +70,7 @@ test('방 의뢰: 소속 전원(퇴근한 동료 포함) 큐에 1개씩, 같은 
     const after = await h.readData('agents.json');
     assert.equal(after.find((a) => a.id === a1.id).queue.length, 2);
     assert.equal(after.find((a) => a.id === a3.id).queue.length, 1);
-    assert.equal(roomLogs(h).at(-1).entry.text.p.count, 2);
+    assert.equal((await roomLogAfter(h, from)).text.p.count, 2);
 
     // 각 동료의 개별 receipt는 requestId+':'+id
     assert.ok(after.find((a) => a.id === a1.id).orderReceipts.some((r) => r.requestId === `room-r2:${a1.id}`));
@@ -77,6 +91,7 @@ test('방 의뢰: 없는 방·지운 방·빈 본문은 error, 빈 방은 ids []
     assert.equal((await err({ type: 'orderRoom', roomId, text: '   ', requestId: 'e2' })).message.k, 'err.orderInvalid');
     let from = h.send({ type: 'orderRoom', roomId, text: '아무도 없나요', requestId: 'e3' });
     assert.deepEqual((await accepted(h, 'e3', from)).ids, []);
+    await barrier(h);
     assert.equal(roomLogs(h).length, 0, '받은 사람이 없으면 로그 없음');
     from = h.send({ type: 'deleteRoom', roomId });
     await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.id === roomId && r.deletedAt), from);
@@ -107,7 +122,7 @@ test('방 의뢰: 로비 의뢰는 roomId 없음·지운 방에 남은 동료까
     const from2 = h.send({ type: 'orderRoom', roomId: 'lobby', text: '점검해 줘', requestId: 'lobby-r2' });
     const res = await accepted(h, 'lobby-r2', from2);
     assert.deepEqual([...res.ids].sort(), ['a1', 'a2', 'a3'], '지운 방에 남은 a2 포함, 다른 방 a4 제외');
-    const entry = roomLogs(h).at(-1).entry;
+    const entry = await roomLogAfter(h, from2);
     assert.equal(entry.roomId, 'lobby');
     assert.deepEqual(entry.text.p.room, { k: 'room.lobby' }, "'' 방이 아니라 로비");
     assert.equal(entry.text.p.count, 3);
