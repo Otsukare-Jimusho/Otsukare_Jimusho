@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang, t } from '../public/i18n.js';
-import { clampPos, isFreeLayout, defaultPos, displayPos, posFromPx, pxFromPos, nudgePos, lockCount, FREE_MIN_WIDTH, FREE_HEAD, OFFICE_DEFAULT, LOBBY_ID } from '../public/map.js';
+import { clampPos, isFreeLayout, placeCards, baseHeight, virtualHeight, samePos, posFromPx, pxFromPos, nudgePos, lockCount, FREE_MIN_WIDTH, FREE_HEAD, OFFICE_ID, LOBBY_ID } from '../public/map.js';
 
 test('pos 정리: 0~1로 자르고 소수 3자리, 숫자가 아니면 null (서버 moveRoomPos와 같은 규칙)', () => {
   assert.deepEqual(clampPos({ x: 0.12345, y: 0.5 }), { x: 0.123, y: 0.5 });
@@ -22,14 +22,58 @@ test('자유 배치는 mapLayout free이고 화면 폭 720px 이상일 때만 (�
   assert.equal(isFreeLayout(undefined, 1440), false);
 });
 
-test('pos 없는 카드는 격자(3열) 칸에서 시작, 사무소는 맨 위 가운데', () => {
-  assert.deepEqual(OFFICE_DEFAULT, { x: 0.5, y: 0 });
-  assert.deepEqual([0, 1, 2].map(defaultPos), [{ x: 0, y: 0.28 }, { x: 0.5, y: 0.28 }, { x: 1, y: 0.28 }]);
-  assert.deepEqual(defaultPos(3), { x: 0, y: 0.68 });
-  assert.deepEqual(defaultPos(9), { x: 0, y: 1 }, '아래로 넘치면 1에서 멈춘다');
-  assert.deepEqual(displayPos({ id: 'r1', pos: { x: 0.3, y: 0.4 } }, 5), { x: 0.3, y: 0.4 }, '저장된 pos가 먼저');
-  assert.deepEqual(displayPos({ id: 'r1' }, 1), defaultPos(1));
-  assert.deepEqual(displayPos({ id: 'r1', pos: { x: 'bad' } }, 1), defaultPos(1));
+// qa D5-1: 방이 많아도 기본 자리끼리·기존 카드와 겹치지 않는다
+const overlaps = (a, b, gap = 0) => a.left < b.left + b.w + gap && b.left < a.left + a.w + gap && a.top < b.top + b.h + gap && b.top < a.top + a.h + gap;
+function layout12(extra = []) {
+  const areaW = 900, areaH = virtualHeight(areaW);
+  const items = [{ id: OFFICE_ID, w: 270, h: 120, pos: null, center: true }, { id: LOBBY_ID, w: 270, h: 200, pos: null },
+    ...Array.from({ length: 11 }, (_, i) => ({ id: 'r' + i, w: 270, h: i % 3 ? 190 : 260, pos: null })), ...extra];
+  const placed = placeCards({ areaW, areaH, items });
+  return { areaW, areaH, items, placed, boxes: items.map((it) => ({ id: it.id, w: it.w, h: it.h, ...placed.get(it.id) })) };
+}
+
+test('기준 높이: 보이는 지도(3:2, 최소 560px)의 3배', () => {
+  assert.equal(baseHeight(900), 600);
+  assert.equal(baseHeight(600), 560);
+  assert.equal(virtualHeight(900), 1800);
+});
+
+test('자동 배치: 사무소는 맨 위 가운데, 로비는 왼쪽 위, 읽는 순서(3칸)', () => {
+  const { placed } = layout12();
+  assert.deepEqual(placed.get(OFFICE_ID).pos, { x: 0.5, y: 0 });
+  assert.deepEqual(placed.get(LOBBY_ID).pos, { x: 0, y: 0 });
+  assert.equal(placed.get('r0').pos.x, 1, '첫 방은 사무소 옆 오른쪽');
+});
+
+test('자동 배치: 방 12개 + 사무소, 어느 두 카드도 겹치지 않고 모두 영역 안 (qa D5-1)', () => {
+  const { boxes, areaH } = layout12();
+  for (let i = 0; i < boxes.length; i++) {
+    assert.ok(boxes[i].top >= 0 && boxes[i].top <= areaH - FREE_HEAD, boxes[i].id + ' 영역 안');
+    for (let j = i + 1; j < boxes.length; j++) assert.ok(!overlaps(boxes[i], boxes[j]), `${boxes[i].id} · ${boxes[j].id} 겹침`);
+  }
+  const lowest = Math.max(...boxes.map((b) => b.top + b.h));
+  assert.ok(lowest > baseHeight(900), '12개면 보이는 지도 한 장보다 아래로 내려간다 → 캔버스가 늘어나 스크롤');
+});
+
+test('자동 배치: 저장된 카드는 그 자리 그대로, 빈자리만 채운다 (자유 배치 중 새 방)', () => {
+  const fixed = { id: 'saved', w: 270, h: 200, pos: { x: 0.5, y: 0.2 } };
+  const { placed, boxes, areaW, areaH } = layout12([fixed]);
+  assert.deepEqual(placed.get('saved').pos, { x: 0.5, y: 0.2 });
+  assert.deepEqual({ left: placed.get('saved').left, top: placed.get('saved').top }, pxFromPos({ x: 0.5, y: 0.2 }, { cardW: 270, areaW, areaH }));
+  const s = boxes.find((b) => b.id === 'saved');
+  for (const b of boxes) if (b.id !== 'saved') assert.ok(!overlaps(b, s), b.id + '이(가) 저장된 카드와 겹침');
+});
+
+test('자동 배치: 자리가 모자라면 맨 아래 왼쪽, 넘는 것은 이 경우뿐', () => {
+  const areaW = 900, areaH = 700;
+  const items = Array.from({ length: 30 }, (_, i) => ({ id: 'r' + i, w: 270, h: 300, pos: null }));
+  const placed = placeCards({ areaW, areaH, items });
+  assert.deepEqual(placed.get('r29').pos, { x: 0, y: 1 });
+});
+
+test('samePos', () => {
+  assert.ok(samePos({ x: 0.1, y: 0.2 }, { x: 0.1, y: 0.2 }));
+  assert.ok(!samePos({ x: 0.1, y: 0.2 }, null));
 });
 
 test('px ↔ pos: 카드가 영역 밖으로 안 나가는 범위의 비율, 왕복하면 같은 자리', () => {
