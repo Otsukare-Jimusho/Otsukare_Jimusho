@@ -248,3 +248,61 @@ test('S1(b) emit.js: 에이전트 환경 변수가 없으면(사무소 밖 실�
     assert.equal(hits.length, 0);
   } finally { server.close(); }
 });
+
+// ───────── (c) 2단계 사무소 규칙 (qa, 11-20 · v4-work-plan.md 6.1) ─────────
+// 사무소 규칙을 쓰지 않은 사용자(rooms.json 없음 · officeRules null · 빈 규칙 · 썼다가 지운 뒤 한 번도 주입받지 않은 동료)는
+// 실제 서버 + 실제 hooks/emit.js 경로에서 모든 hook의 stdout이 0바이트이고 ack도 없다 — 1단계·1.5와 같다.
+// 2단계 머지 전 feat/map(2e42f72)에서 먼저 통과시켜 고정했다. 이 테스트를 고쳐서 통과시키지 말 것.
+import { startServer } from './helpers/server-harness.js';
+
+const LOBBY_ONLY = { 'rooms.json': null };
+const ROOM_NO_RULES = { id: 'r_blank', name: '빈 방', rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null };
+const OFFICE_CASES = [
+  ['rooms.json 없음', LOBBY_ONLY],
+  ['officeRules null', { 'rooms.json': { officeRules: null, rooms: [{ id: 'lobby', name: null, order: 0 }, ROOM_NO_RULES] } }],
+  ['officeRules 빈 규칙(rev 0)', { 'rooms.json': { officeRules: { rules: '', rulesRev: 0, prevRules: null, history: [] }, rooms: [{ id: 'lobby', name: null, order: 0 }, ROOM_NO_RULES], templates: [] } }],
+  ['officeRules 썼다가 지움(rev 2, 주입받은 적 없음)', { 'rooms.json': { officeRules: { rules: '', rulesRev: 2, prevRules: '답 끝에 🍌', history: [{ at: 1, kind: 'rules', rev: 1, rules: '답 끝에 🍌' }, { at: 2, kind: 'rules', rev: 2, rules: '' }] }, rooms: [{ id: 'lobby', name: null, order: 0 }, ROOM_NO_RULES] } }],
+];
+const HOOKS = (sid) => [
+  { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' },
+  { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: '안녕' },
+  { hook_event_name: 'SubagentStart', session_id: sid, agent_id: 'sub1', agent_type: 'general-purpose' },
+  { hook_event_name: 'SessionStart', session_id: sid, source: 'compact' },
+  { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: '다음 일' },
+  { hook_event_name: 'Stop', session_id: sid },
+];
+
+for (const lang of ['ko', 'en']) {
+  for (const [label, data] of OFFICE_CASES) {
+    test(`S1(c) 사무소 규칙 없음 [${lang} · ${label}]: 로비·빈 방 동료와 도우미 모두 stdout 0바이트, /hook 204, 칩 대기 없음`, { timeout: 60000 }, async () => {
+      const files = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null));
+      const h = await startServer({ lang, data: files });
+      try {
+        const hasRoom = 'rooms.json' in files;
+        const who = [await h.hire({ name: '로비동료' })];
+        if (hasRoom) who.push(await h.hire({ name: '빈방동료', roomId: 'r_blank' }));
+        for (const a of who) {
+          const sid = a.run.argv[a.run.argv.indexOf('--session-id') + 1];
+          assert.ok(sid, `${a.name}: 새 대화 --session-id`);
+          for (const ev of HOOKS(sid)) {
+            const r = await h.runEmit(a.run, ev);
+            assert.equal(r.code, 0, `${a.name} ${ev.hook_event_name}`);
+            assert.equal(r.stdout, '', `${a.name} ${ev.hook_event_name}/${ev.source ?? ''}: stdout must be empty, got ${JSON.stringify(r.stdout)}`);
+            const res = await h.postHook(a.id, ev);
+            assert.equal(res.status, 204, `${a.name} ${ev.hook_event_name}: /hook 204`);
+            assert.equal(res.nonce, null);
+            assert.equal(res.text, '');
+          }
+          const pub = await h.agent(a.id);
+          assert.ok(!pub.rulesPending && !pub.promptPending && !pub.officePending, `${a.name}: 칩 ↻ 없음 ${JSON.stringify({ r: pub.rulesPending, p: pub.promptPending, o: pub.officePending })}`);
+          assert.ok(pub.officeInjected == null, `${a.name}: officeInjected 없음`);
+        }
+        // 첫 방을 만들기 전에는 rooms.json이 생기지 않는다(1a S1 1-1)
+        if (!hasRoom) assert.equal(await h.readData('rooms.json'), null);
+        assert.equal(h.errors, '');
+      } finally {
+        await h.close();
+      }
+    });
+  }
+}
