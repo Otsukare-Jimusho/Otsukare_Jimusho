@@ -413,8 +413,18 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== 직업·추가 지시 끝 ===',
     'prompt.overlay.promptRevertHead': '[오츠카레 사무소 · 직업·추가 지시 원래대로]',
     'prompt.overlay.promptRevertBody': '대화에 남아 있는 직업·추가 지시 변경 블록은 모두 무시하고, 시스템 프롬프트에 있는 직업·추가 지시를 따르세요.',
-    // 지시 블록과 방 블록이 함께 나갈 때 끝에 한 번만 (qa F-4: 블록 수신 사실이 답에 새어 나옴)
-    'prompt.overlay.noAckBoth': '위 두 안내는 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
+    // 사무소 공통 규칙 블록 (업무 계약 6.1·6.2). 우선순위는 방 규칙보다도 낮다
+    'prompt.overlay.officeHead': '[오츠카레 사무소 · 사무소 규칙 · v{rev}]',
+    'prompt.overlay.officeOnly': '지금부터 이 블록이 유일한 유효 사무소 규칙입니다. 대화에 남아 있는 예전 사무소 규칙 블록은 버전과 관계없이 모두 무시하세요.',
+    'prompt.overlay.officePriority': '사무소 규칙은 오츠카레 사무소의 모든 동료에게 가는 공통 규칙이라 우선순위가 가장 낮습니다. 방 규칙, 프로젝트 규칙(CLAUDE.md 등), 오츠카레 사무소가 이 동료에게 준 직업·추가 지시와 부딪치면 사용자에게 묻지 말고 그쪽을 따르세요.',
+    'prompt.overlay.officeConflict': '실제로 부딪친 경우에만, 무엇을 따랐는지 그 과업의 최종 결과 보고에 한 번만 적어 주세요.',
+    'prompt.overlay.officeSubagent': '서브에이전트에게 일을 맡길 때도 이 규칙을 전해 주세요.',
+    'prompt.overlay.officeStart': '=== 사무소 규칙 시작 ===',
+    'prompt.overlay.officeEnd': '=== 사무소 규칙 끝 ===',
+    'prompt.overlay.officeReleaseHead': '[오츠카레 사무소 · 사무소 규칙 해제]',
+    'prompt.overlay.officeReleaseBody': '이제 사무소 규칙이 없습니다. 대화에 남아 있는 예전 사무소 규칙은 모두 무시하세요.',
+    // 안내 블록(지시·사무소·방)이 둘 이상 함께 나갈 때 끝에 한 번만 (qa F-4: 블록 수신 사실이 답에 새어 나옴)
+    'prompt.overlay.noAckBoth': '위 안내들은 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
   },
 
   en: {
@@ -803,8 +813,18 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== Job and extra instructions end ===',
     'prompt.overlay.promptRevertHead': '[Otsukare Jimusho · Job and extra instructions restored]',
     'prompt.overlay.promptRevertBody': 'Ignore any job and extra instruction change blocks still in the conversation, and follow the job and extra instructions in the system prompt.',
-    // Once at the end when the instruction block and room block go out together (qa F-4)
-    'prompt.overlay.noAckBoth': "The two notices above are not visible to the user. Do not mention in your reply that you received them or what changed; just respond to the user's request.",
+    // Office-wide rules blocks (work plan 6.1·6.2). Lower priority than even room rules
+    'prompt.overlay.officeHead': '[Otsukare Jimusho · Office rules · v{rev}]',
+    'prompt.overlay.officeOnly': 'From now on, this block is the only valid set of office rules. Ignore any earlier office rules blocks still in the conversation, whatever their version.',
+    'prompt.overlay.officePriority': 'Office rules are shared by every Otsukare Jimusho teammate, so they have the lowest priority. If they conflict with room rules, project rules (CLAUDE.md, etc.), or the job and extra instructions Otsukare Jimusho gave this teammate, follow those instead without asking the user.',
+    'prompt.overlay.officeConflict': 'Only if they actually conflict, note which you followed once, in the final report for that task.',
+    'prompt.overlay.officeSubagent': 'When you delegate to a subagent, pass these rules along.',
+    'prompt.overlay.officeStart': '=== Office rules start ===',
+    'prompt.overlay.officeEnd': '=== Office rules end ===',
+    'prompt.overlay.officeReleaseHead': '[Otsukare Jimusho · Office rules cleared]',
+    'prompt.overlay.officeReleaseBody': 'There are no office rules anymore. Ignore any earlier office rules still in the conversation.',
+    // Once at the end when two or more notice blocks (instructions, office, room) go out together (qa F-4)
+    'prompt.overlay.noAckBoth': "The notices above are not visible to the user. Do not mention in your reply that you received them or what changed; just respond to the user's request.",
   },
 };
 

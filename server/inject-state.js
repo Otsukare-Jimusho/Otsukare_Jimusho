@@ -5,8 +5,9 @@
 // 1.5 (업무 계약 5.1·5.5): 직업·추가 지시 변경도 같은 모양으로 다룬다
 //  - promptTarget:   null | { parts, text }  (recorded-prompt.js promptTargetOf — promptState가 stale일 때만)
 //  - promptInjected: ack로 확인된 마지막 지시 변경 주입 — null | { parts, text }  (되돌림 블록이 ack되면 null)
-//  - offer:          { room?: { roomId, rulesRev, text|null }, prompt?: { parts|null, text|null } }
-//                    ack 때 room이 있으면 injected, prompt가 있으면 promptInjected만 갱신한다 (없는 쪽은 건드리지 않는다)
+//  - offer:          { prompt?: { parts|null, text|null }, office?: { rulesRev, text|null }, room?: { roomId, rulesRev, text|null } }
+//                    ack 때 room이 있으면 injected, prompt가 있으면 promptInjected, office가 있으면 officeInjected만 갱신한다
+//                    (없는 쪽은 건드리지 않는다)
 import { randomBytes } from 'node:crypto';
 import { sameParts } from './recorded-prompt.js';
 
@@ -20,7 +21,7 @@ export function same(effective, injected) {
 }
 
 // 새 모양 offer({ room?, prompt? })인지. 예전 평평한 모양({ roomId, rulesRev, text })은 room 하나로 본다
-const isWrapped = (o) => !!o && ('room' in o || 'prompt' in o);
+const isWrapped = (o) => !!o && ('room' in o || 'prompt' in o || 'office' in o);
 const roomPartOf = (offer) => { const o = norm(offer); return isWrapped(o) ? norm(o.room) : o; };
 
 // ack된 offer의 room 부분(offer.room) → 새 injected. 해제 블록(text null)이면 null
@@ -88,7 +89,50 @@ export function promptPending(agent, target) {
   return !samePrompt(target, agent.promptInjected);
 }
 
+// ── 사무소 공통 규칙 (2단계, 업무 계약 6.2) ──
+//  - officeEffective: rooms.js officeEffectiveOf — null | { rulesRev, rules }
+//  - officeInjected:  ack로 확인된 마지막 사무소 규칙 주입 — null | { rulesRev, text }  (해제 블록이 ack되면 null)
+//  - offer.office:    { rulesRev, text|null }  (text null = 해제 블록)
+
+const officeOk = (v) => { const o = norm(v); return o && Number.isFinite(o.rulesRev) && typeof o.text === 'string' && o.text ? o : null; };
+
+// rulesRev로 비교한다(텍스트·언어 무시). 둘 다 null이면 같다
+export function sameOffice(effective, injected) {
+  const a = norm(effective), b = norm(injected);
+  if (!a || !b) return !a && !b;
+  return a.rulesRev === b.rulesRev;
+}
+
+// ack된 offer의 office 부분(offer.office) → 새 officeInjected. 해제 블록(text null)이면 null
+//  (offer 전체를 넘겨도 office 부분을 쓴다)
+export function officeInjectedFromOffer(officeOffer) {
+  const w = norm(officeOffer);
+  const o = officeOk(w && 'office' in w ? w.office : w);
+  return o ? { rulesRev: o.rulesRev, text: o.text } : null;
+}
+
+// officeInjected → agents.json에 저장할 officeInjectedRecord
+export function officeRecordOf(officeInjected, sessionId) {
+  const o = officeOk(officeInjected);
+  return o && sessionId ? { sessionId, rulesRev: o.rulesRev, text: o.text } : null;
+}
+
+// 출근·SessionStart(대화 바뀜): 같은 대화(sessionId)면 복원, 새 대화거나 형식이 깨졌으면 null
+export function restoreOfficeInjected(record, sessionId) {
+  const r = norm(record);
+  if (!r || !sessionId || r.sessionId !== sessionId) return null;
+  const o = officeOk(r);
+  return o ? { rulesRev: o.rulesRev, text: o.text } : null;
+}
+
+// 출근 중이고 사무소 규칙과 확인된 주입이 다르면 true (사무소 규칙이 없으면 null == null 이라 false)
+export function officePending(agent, officeEffective) {
+  if (!agent || !agent.status || agent.status === 'offline') return false;
+  return !sameOffice(officeEffective, agent.officeInjected);
+}
+
 // offer를 넣은 시점의 사본으로 굳힌다. 없는 쪽은 키 자체를 두지 않는다
+const freezeOffice = (o) => Object.freeze({ rulesRev: Number.isFinite(o.rulesRev) ? o.rulesRev : null, text: typeof o.text === 'string' ? o.text : null });
 const freezeRoom = (r) => Object.freeze({ roomId: r.roomId ?? null, rulesRev: r.rulesRev ?? null, text: r.text ?? null });
 const freezePrompt = (p) => Object.freeze({
   parts: norm(p.parts) ? Object.freeze(copyParts(p.parts)) : null,
@@ -101,6 +145,7 @@ function freezeOffer(offer) {
   const out = {};
   if (norm(o.room)) out.room = freezeRoom(o.room);
   if (norm(o.prompt)) out.prompt = freezePrompt(o.prompt);
+  if (norm(o.office)) out.office = freezeOffice(o.office);
   return Object.freeze(out);
 }
 
