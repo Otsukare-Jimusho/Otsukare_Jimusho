@@ -101,6 +101,9 @@ const DICT = {
     'room.err.templatesFull': '템플릿은 {max}개까지 저장할 수 있어요. 안 쓰는 템플릿을 지워 주세요', 'room.err.templateNotFound': '템플릿을 찾을 수 없어요',
     'log.office': "사무소 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.officeCleared': '사무소 규칙을 비웠어요(v{rev})',
     'log.roomOrder': "'{room}' 방 {count}명에게 의뢰: '{text}'",
+    'log.lockBlocked': "'{room}' 방 잠금으로 {name}의 {tool} 호출을 막았어요",
+    'log.injectTooLong': '{name}에게 넣을 지시가 너무 길어 일부가 전달되지 않을 수 있어요({length}자)',
+    'hook.lockDenied': "오츠카레 사무소: '{room}' 방에서는 {tool} 도구가 잠겨 있어요. 이 도구는 다시 시도하지 말고, 꼭 필요하면 사용자에게 잠금을 풀어 달라고 하세요.",
     'log.roomRules': "'{room}' 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.roomRulesCleared': "'{room}' 규칙을 비웠어요(v{rev})",
     // 방 설정 패널 · 고용 창 방 선택 (public/room-ui.js)
     'room.lobby': '로비', 'room.field': '방',
@@ -585,6 +588,9 @@ const DICT = {
     'room.err.templatesFull': 'You can save up to {max} templates. Delete one you no longer use', 'room.err.templateNotFound': 'Template not found',
     'log.office': "Updated the office rules (v{rev}): '{rules}'", 'log.officeCleared': 'Cleared the office rules (v{rev})',
     'log.roomOrder': "Sent a quest to {count} {count, plural, one {member} other {members}} in '{room}': '{text}'",
+    'log.lockBlocked': "Blocked {name}'s {tool} call with the '{room}' room lock",
+    'log.injectTooLong': 'The instructions for {name} are too long, so part of them may not get through ({length} characters)',
+    'hook.lockDenied': "Otsukare Jimusho: {tool} is locked in the '{room}' room. Don't retry this tool. If you really need it, ask the user to unlock it.",
     'log.roomRules': "Updated the rules for '{room}' (v{rev}): '{rules}'", 'log.roomRulesCleared': "Cleared the rules for '{room}' (v{rev})",
     // Room settings panel · room picker in the hire window (public/room-ui.js)
     'room.lobby': 'Lobby', 'room.field': 'Room',
