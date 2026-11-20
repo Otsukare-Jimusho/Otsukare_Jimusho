@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
+import { freePort, spawnRetry } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 
@@ -18,18 +19,29 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
   const win = process.platform === 'win32';
   const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
   await writeFile(fake, win ? '@more\r\n' : '#!/bin/sh\nexec cat\n'); if (!win) await chmod(fake, 0o755);
-  const port = 15000 + process.pid % 20000;
-  const base = `http://127.0.0.1:${port}`;
+  // 포트: 비어 있는 포트를 골라 쓴다. 예전처럼 pid로 고정하면 병렬로 도는 다른 테스트와 겹쳐 EADDRINUSE가 났다(qa 11-20).
+  //  고른 뒤 띄우기 전에 다른 테스트가 가져갈 수 있으므로, EADDRINUSE면 새 포트로 두 번까지 다시 띄운다(재시작도 같다 — 데이터는 폴더에 있다)
+  let port = 17777; // TEMP
+  let base = `http://127.0.0.1:${port}`;
   let server, ws;
-  const start = async () => {
-    server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'workflow-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const startOnce = async () => {
+    server = await spawnRetry(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'workflow-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let errors = '';
     server.stderr.on('data', (d) => errors += d);
     await Promise.race([
       // 에셋 팩 로그가 먼저 찍히므로 listen 안내(http://...)가 나올 때까지 기다린다
       new Promise((ok) => { let out = ''; server.stdout.on('data', (d) => { out += d; if (out.includes('http://')) ok(); }); }),
-      once(server, 'exit').then(([code]) => { throw new Error(`server exited ${code}: ${errors}`); }),
+      once(server, 'exit').then(([code]) => { throw Object.assign(new Error(`server exited ${code}: ${errors}`), { inUse: errors.includes('EADDRINUSE') }); }),
     ]);
+  };
+  const start = async () => {
+    for (let i = 0; ; i++) {
+      try { return await startOnce(); } catch (e) {
+        if (!e.inUse || i >= 2) throw e;
+        port = await freePort();
+        base = `http://127.0.0.1:${port}`;
+      }
+    }
   };
   const connect = async () => {
     ws = new WebSocket(base.replace('http:', 'ws:'));
