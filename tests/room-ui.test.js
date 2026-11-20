@@ -5,7 +5,7 @@ import { validateName, validateRules } from '../server/rooms.js';
 import {
   liveRooms, roomName, roomOfAgent, checkName, checkRules, normalizeRules, applySummary, summaryText,
   chipModel, promptViewModel, savedPromptOf, blankAt, RULES_MAX,
-  OFFICE_ID, officeAsRoom, historyModel, historyText, folderSuggestions, folderFill, folderLabel,
+  OFFICE_ID, officeAsRoom, historyModel, historyText, folderSuggestions, folderFill, folderLabel, hasTemplateNamed,
 } from '../public/room-ui.js';
 
 const ROOMS = [
@@ -222,8 +222,21 @@ test('고용 창 폴더 추천: 방 기본 폴더 먼저, 동료 폴더(worktree
   ]);
   assert.deepEqual(folderSuggestions('r_b', rooms, agents).map((s) => s.path), ['C:\\blog'], '기본 폴더가 없는 방');
   assert.deepEqual(folderSuggestions('r_old', rooms, []), [], '지운 방의 기본 폴더는 추천하지 않는다');
+  // N-2: 지운 방·없는 방에 남은 동료는 로비 동료로 추천한다 (roomOfAgent 기준, 서버 roomIdOf와 같음)
+  const left = [{ roomId: 'r_old', cwd: 'C:\\left' }, { roomId: 'nope', cwd: 'C:\\ghost' }, { cwd: 'C:\\lobby' }];
+  assert.deepEqual(folderSuggestions('lobby', rooms, left).map((s) => s.path), ['C:\\left', 'C:\\ghost', 'C:\\lobby']);
+  assert.deepEqual(folderSuggestions('r_old', rooms, left), [], '지운 방 쪽에는 안 나온다');
   assert.equal(folderLabel('C:\\work\\pay\\'), 'pay');
   assert.equal(folderLabel('/home/me/blog'), 'blog');
+});
+
+test('템플릿 저장 판정 (N-3): 그 이름이 목록에 있는지 — 앞뒤 공백·대소문자 무시, 빈 이름은 아님', () => {
+  const list = [{ id: 't_1', name: 'Blog Team' }, { id: 't_2', name: '결제' }];
+  assert.equal(hasTemplateNamed(list, 'blog team'), true);
+  assert.equal(hasTemplateNamed(list, '  결제 '), true);
+  assert.equal(hasTemplateNamed(list, 'Blog'), false);
+  assert.equal(hasTemplateNamed(list, ''), false);
+  assert.equal(hasTemplateNamed(undefined, 'x'), false);
 });
 
 test('고용 창 폴더 채우기: 비었거나 직전 추천값(또는 서버 기본값)일 때만, 사용자가 쓴 값은 덮지 않는다', () => {
