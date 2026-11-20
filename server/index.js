@@ -19,7 +19,7 @@ import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX } from './rooms.js';
+import { createRoomStore, effectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
 import { rulesPending, promptPending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -178,8 +178,10 @@ const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
 const cue = (a, event, variant = null, ctx = {}) => broadcast({ type: 'cue', id: a.id, event, variant, ctx });
 
 // text: 메시지 객체 m(키, 값) — 화면이 현재 언어로 번역한다 (public/i18n.js)
-function log(agentId, icon, text, level = 'info') {
+// extra.roomId: 방에 대한 로그(방 규칙·방 의뢰)면 그 방 id — 화면의 방 필터가 쓴다
+function log(agentId, icon, text, level = 'info', extra = {}) {
   const entry = { id: randomUUID(), t: Date.now(), agentId, icon, text, level };
+  if (typeof extra?.roomId === 'string' && extra.roomId) entry.roomId = extra.roomId;
   logs.push(entry);
   if (logs.length > MAX_LOGS) logs.shift();
   broadcast({ type: 'log', entry });
@@ -190,9 +192,11 @@ function snapshot() {
     type: 'snapshot',
     jobPresets: Object.keys(JOB_PRESETS),
     jobs: savedJobs,
-    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX },
+    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX, roomTemplates: ROOM_TEMPLATES_MAX },
     agents: [...agents.values()].map(publicAgent),
     rooms: rooms.list(),
+    office: rooms.office(),
+    roomTemplates: rooms.templates(),
     logs,
     doneTasks,
     defaultCwd: DEFAULT_CWD,
@@ -950,11 +954,42 @@ function roomChange(err, op, roomId) {
   for (const a of roomMembers(roomId ?? res.room?.id)) pushAgent(a);
   return res;
 }
-// 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…'
+// 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…' (entry.roomId = 그 방)
 function logRules(room) {
-  if (room.rules) log(null, '📜', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }));
-  else log(null, '📜', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }));
+  const extra = { roomId: room.id };
+  if (room.rules) log(null, '📜', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }), 'info', extra);
+  else log(null, '📜', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }), 'info', extra);
 }
+// 사무소 규칙 (로비 포함 모든 동료): office 방송 + 전원 agent
+function officeChange(err, op) {
+  const undo = rooms.checkpoint();
+  const res = op();
+  if (res.error) return err(res.error), null;
+  if (!res.rulesChanged) return res; // 바뀐 게 없으면 저장도 방송도 하지 않는다 (빈 규칙을 처음 저장해도 rooms.json이 생기지 않게)
+  if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
+  broadcast({ type: 'office', office: rooms.office() });
+  for (const a of agents.values()) pushAgent(a);
+  const o = res.office;
+  if (o.rules) log(null, '🏢', m('log.office', { rev: o.rulesRev, rules: clip(o.rules, 40) }));
+  else log(null, '🏢', m('log.officeCleared', { rev: o.rulesRev }));
+  return res;
+}
+// 방 템플릿 저장·삭제: roomTemplates 방송
+function templateChange(err, op) {
+  const undo = rooms.checkpoint();
+  const res = op();
+  if (res.error) return err(res.error), null;
+  if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
+  broadcast({ type: 'roomTemplates', templates: rooms.templates() });
+  return res;
+}
+// 방 기본 폴더가 이 컴퓨터에 있는 폴더인가 (비우기는 언제나 허용. 형식 검사는 rooms.js validateCwd)
+function cwdMissing(value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try { return !statSync(value.trim()).isDirectory(); } catch { return true; }
+}
+// 화면이 보낸 rev: 정수면 그 값, 없으면 undefined(직전 규칙)
+const revOf = (v) => (v == null || v === '' ? undefined : Number(v));
 
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
@@ -1019,22 +1054,55 @@ function handle(ws, msg) {
       log(a.id, '✏️', m(updateLogKey(a, { promptChanged, online: !!runtime.get(a.id) }), { name: a.name }));
       break;
     }
-    case 'createRoom':
-      roomChange(err, () => rooms.create(msg.name));
+    case 'createRoom': {
+      // 템플릿에서 만들면 rules·defaultCwd도 온다
+      if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
+      const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd }));
+      if (res?.room.rules) logRules(res.room);
       break;
+    }
     case 'updateRoom': {
       const patch = {};
       if ('name' in msg) patch.name = msg.name;
       if ('rules' in msg) patch.rules = msg.rules;
+      if ('defaultCwd' in msg) {
+        if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
+        patch.defaultCwd = msg.defaultCwd;
+      }
       const res = roomChange(err, () => rooms.update(String(msg.roomId), patch), String(msg.roomId));
       if (res?.rulesChanged) logRules(res.room);
       break;
     }
     case 'revertRoomRules': {
-      const res = roomChange(err, () => rooms.revertRules(String(msg.roomId)), String(msg.roomId));
+      const res = roomChange(err, () => rooms.revertRules(String(msg.roomId), { rev: revOf(msg.rev) }), String(msg.roomId));
       if (res?.rulesChanged) logRules(res.room);
       break;
     }
+    case 'updateOffice':
+      officeChange(err, () => rooms.updateOffice({ rules: msg.rules }));
+      break;
+    case 'revertOffice':
+      officeChange(err, () => rooms.revertOffice({ rev: revOf(msg.rev) }));
+      break;
+    case 'reorderRooms': {
+      const undo = rooms.checkpoint();
+      const res = rooms.reorder(Array.isArray(msg.ids) ? msg.ids.map(String) : null);
+      if (res.error) {
+        // 낡은 목록: 보낸 창에 최신 목록을 다시 보내 고쳐 그리게 한다
+        err(res.error);
+        return ws.send(JSON.stringify({ type: 'rooms', rooms: rooms.list() }));
+      }
+      if (!res.changed) return;
+      if (!rooms.save()) { undo(); return err(m('err.saveFailed')); }
+      broadcastRooms();
+      break;
+    }
+    case 'saveRoomTemplate':
+      templateChange(err, () => rooms.saveTemplate(String(msg.roomId), msg.name));
+      break;
+    case 'deleteRoomTemplate':
+      templateChange(err, () => rooms.removeTemplate(String(msg.templateId)));
+      break;
     case 'deleteRoom':
       roomChange(err, () => rooms.remove(String(msg.roomId)), String(msg.roomId));
       break;
