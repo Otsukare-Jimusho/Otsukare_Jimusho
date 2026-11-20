@@ -1,21 +1,23 @@
 // node-pty Windows 퇴근 kill이 확인되지 않은 PID(재사용됐을 수 있음)를 죽이지 않게 하는 패치 (server/pty-safe-kill.js)
-//  원인(dev4, G3 exit 1): node-pty 1.1.0 kill()은 콘솔 목록 agent가 AttachConsole에 실패하면 5초 뒤 이미 죽은 innerPid에
+//  원인(dev4, G3-B1): node-pty 1.1.0 kill()은 콘솔 목록 agent가 AttachConsole에 실패하면 5초 뒤 이미 죽은 innerPid에
 //  process.kill을 보낸다 → 그 PID를 재사용한 무관한 프로세스가 종료 코드 1로 죽는다
+//  보완(PM 11-20): 목록을 못 받았는데 이 pty의 프로세스가 아직 안 끝났으면 원래 대비책대로 innerPid를 정리한다
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { patchPtyKill, KNOWN_VERSIONS } from '../server/pty-safe-kill.js';
 
 const V = KNOWN_VERSIONS[0];
+const AGENT_PID = 7777;
 // 가짜 node-pty 모듈과 가짜 fork: agent가 어떻게 끝나는지 고를 수 있다
 function fakes(behave) {
   const original = function () { return Promise.resolve([this._innerPid]); };
   const mod = { WindowsPtyAgent: function () {} };
-  mod.WindowsPtyAgent.prototype._getConsoleProcessList = original;
-  mod.WindowsPtyAgent.prototype.kill = function () {};
+  Object.assign(mod.WindowsPtyAgent.prototype, { _getConsoleProcessList: original, kill() {}, _$onProcessExit(code) { this._exitCode = code; } });
   const forks = [];
   const fork = (path, args, opts) => {
     const agent = new EventEmitter();
+    agent.pid = AGENT_PID;
     agent.kill = () => { agent.killed = true; };
     agent.stdout = { resume() {} };
     agent.stderr = { resume() {} };
@@ -25,8 +27,15 @@ function fakes(behave) {
   };
   return { mod, fork, forks, original };
 }
-const agentOf = (mod, innerPid = 4242) => Object.assign(Object.create(mod.WindowsPtyAgent.prototype), { _innerPid: innerPid });
-const patch = (f, over = {}) => patchPtyKill({ platform: 'win32', mod: f.mod, agentPath: 'agent.js', version: V, fork: f.fork, ...over });
+// 한 pty의 WindowsPtyAgent 흉내. exited면 이미 종료 콜백을 받은 상태(_exitCode)
+const ptyAgent = (mod, { innerPid = 4242, exited = false } = {}) => {
+  const a = Object.create(mod.WindowsPtyAgent.prototype);
+  a._innerPid = innerPid;
+  if (exited) a._exitCode = 0;
+  return a;
+};
+const patch = (f, over = {}) => patchPtyKill({ platform: 'win32', mod: f.mod, agentPath: 'agent.js', version: V, fork: f.fork, timeoutMs: 300, ...over });
+const timed = async (p) => { const t = Date.now(); const v = await p; return { v, ms: Date.now() - t }; };
 
 test('Windows가 아니면 아무것도 바꾸지 않는다 (경고도 필요 없음)', () => {
   const f = fakes(() => {});
@@ -34,44 +43,75 @@ test('Windows가 아니면 아무것도 바꾸지 않는다 (경고도 필요 �
   assert.equal(f.mod.WindowsPtyAgent.prototype._getConsoleProcessList, f.original);
 });
 
-test('확인한 버전(1.1.0)이 아니거나 구조가 다르면 감싸지 않고 이유를 돌려준다 (부르는 쪽이 경고)', () => {
+test('확인한 버전이 아니거나 구조(종료 표시 _$onProcessExit 포함)가 다르면 감싸지 않고 이유를 돌려준다', () => {
   const f = fakes(() => {});
   assert.deepEqual(patch(f, { version: '1.2.0' }), { applied: false, reason: 'version', version: '1.2.0' });
   assert.equal(f.mod.WindowsPtyAgent.prototype._getConsoleProcessList, f.original);
   assert.deepEqual(patch(f, { mod: {} }), { applied: false, reason: 'shape', version: V });
+  const g = fakes(() => {});
+  delete g.mod.WindowsPtyAgent.prototype._$onProcessExit;
+  assert.deepEqual(patch(g), { applied: false, reason: 'shape', version: V });
 });
 
-test('agent가 목록을 보내면 그 목록 그대로 (지금 동작과 같다)', async () => {
-  const f = fakes((agent) => { agent.emit('message', { consoleProcessList: [4242, 5151] }); agent.emit('exit', 0); });
+test('agent가 목록을 보내면 그 목록에서 agent 자신의 PID만 빼고 그대로', async () => {
+  const f = fakes((agent) => { agent.emit('message', { consoleProcessList: [4242, 5151, AGENT_PID] }); agent.emit('exit', 0); });
   assert.deepEqual(patch(f), { applied: true, version: V });
-  assert.deepEqual(await agentOf(f.mod)._getConsoleProcessList(), [4242, 5151]);
+  assert.deepEqual(await ptyAgent(f.mod)._getConsoleProcessList(), [4242, 5151]);
   assert.deepEqual(f.forks[0].args, ['4242']);
   assert.equal(f.forks[0].opts.silent, true, 'agent 출력(AttachConsole failed 스택)은 서버 stderr로 흘리지 않는다');
 });
 
-test('AttachConsole 실패처럼 목록 없이 끝나면 [] — 이미 죽은 innerPid를 죽이지 않는다', async () => {
+test('평소 퇴근: AttachConsole 실패로 목록 없이 끝나고 이 pty는 이미 끝났다 → 바로 [] (이미 죽은 innerPid를 죽이지 않는다)', async () => {
   const f = fakes((agent) => agent.emit('exit', 1));
-  patch(f);
-  assert.deepEqual(await agentOf(f.mod)._getConsoleProcessList(), []);
+  patch(f, { timeoutMs: 2000 });
+  const { v, ms } = await timed(ptyAgent(f.mod, { exited: true })._getConsoleProcessList());
+  assert.deepEqual(v, []);
+  assert.ok(ms < 1000, `타임아웃까지 기다리지 않는다 (${ms}ms)`);
 });
 
-test('agent가 응답하지 않으면 타임아웃 뒤 [] (예전엔 [innerPid])', async () => {
-  const f = fakes(() => {});
-  patch(f, { timeoutMs: 50 });
-  assert.deepEqual(await agentOf(f.mod)._getConsoleProcessList(), []);
+test('목록 없이 끝났는데 아직 안 끝난 pty → 그사이 종료 콜백이 오면 [] (끝난 걸 확인하고 나서는 죽이지 않는다)', async () => {
+  const f = fakes((agent) => agent.emit('exit', 1));
+  patch(f, { timeoutMs: 2000 });
+  const a = ptyAgent(f.mod);
+  setTimeout(() => a._$onProcessExit(0), 250); // node-pty 네이티브 종료 콜백이 조금 늦게 도착
+  const { v, ms } = await timed(a._getConsoleProcessList());
+  assert.deepEqual(v, []);
+  assert.ok(ms < 1000, `종료가 확인되면 바로 끝낸다 (${ms}ms)`);
+});
+
+test('콘솔이 닫혀도 안 끝나는 프로세스: 목록도 못 받고 타임아웃까지 안 끝나면 [innerPid] (원래 대비책)', async () => {
+  for (const behave of [(agent) => agent.emit('exit', 1), (agent) => agent.emit('error', new Error('spawn EPERM')), () => {}]) {
+    const f = fakes(behave);
+    patch(f, { timeoutMs: 300 });
+    const { v, ms } = await timed(ptyAgent(f.mod, { innerPid: 9191 })._getConsoleProcessList());
+    assert.deepEqual(v, [9191]);
+    assert.ok(ms >= 300, `타임아웃까지 지켜본 뒤 (${ms}ms)`);
+  }
+  const g = fakes(() => {});
+  patch(g, { fork: () => { throw new Error('EMFILE'); }, timeoutMs: 300 });
+  assert.deepEqual(await ptyAgent(g.mod, { innerPid: 9191 })._getConsoleProcessList(), [9191], 'fork가 던져도 같은 규칙');
+});
+
+test('타임아웃 바로 그때 종료 콜백이 쌓여 있으면 [] (한 번 더 이벤트 루프를 돌린 뒤 판단)', async () => {
+  const f = fakes(() => {}); // agent 응답 없음
+  patch(f, { timeoutMs: 200 });
+  const a = ptyAgent(f.mod);
+  setTimeout(() => a._$onProcessExit(0), 205); // 타임아웃 직후 도착
+  assert.deepEqual(await a._getConsoleProcessList(), []);
   assert.equal(f.forks[0].agent.killed, true, '멈춘 agent는 정리한다');
 });
 
-test('fork가 던지거나 agent가 error를 내도 []', async () => {
-  const f = fakes((agent) => agent.emit('error', new Error('spawn EPERM')));
-  patch(f);
-  assert.deepEqual(await agentOf(f.mod)._getConsoleProcessList(), []);
-  const g = fakes(() => {});
-  patch(g, { fork: () => { throw new Error('EMFILE'); } });
-  assert.deepEqual(await agentOf(g.mod)._getConsoleProcessList(), []);
+test('판정은 그 pty 인스턴스 기준 — 다른 pty의 종료와 섞이지 않는다', async () => {
+  const f = fakes((agent) => agent.emit('exit', 1));
+  patch(f, { timeoutMs: 300 });
+  const alive = ptyAgent(f.mod, { innerPid: 1001 });
+  const dead = ptyAgent(f.mod, { innerPid: 1002, exited: true });
+  const [a, b] = await Promise.all([alive._getConsoleProcessList(), dead._getConsoleProcessList()]);
+  assert.deepEqual(a, [1001]);
+  assert.deepEqual(b, []);
 });
 
-test('두 번 불러도 한 번만 감싼다', () => {
+test('두 번 불러도 한 번만 감싸고, 설정(fork·타임아웃)만 바꾼다', () => {
   const f = fakes(() => {});
   patch(f);
   const once = f.mod.WindowsPtyAgent.prototype._getConsoleProcessList;
@@ -81,25 +121,23 @@ test('두 번 불러도 한 번만 감싼다', () => {
 
 // 실제 node-pty (Windows에서만)
 const win = process.platform !== 'win32';
-async function watchKills(ms, fn) {
+const STUBBORN = "process.on('SIGHUP',()=>{});process.on('SIGINT',()=>{});process.on('SIGBREAK',()=>{});setInterval(()=>{},1000);";
+async function watchKills(fn) {
   const killed = [];
   const real = process.kill;
   process.kill = (pid, sig) => { killed.push(pid); return real.call(process, pid, sig); };
-  try {
-    await fn();
-    await new Promise((r) => setTimeout(r, ms));
-  } finally {
-    process.kill = real;
-  }
+  try { await fn(); } finally { process.kill = real; }
   return killed;
 }
+const waitExit = (p, ms) => Promise.race([new Promise((r) => p.onExit(() => r('exited'))), new Promise((r) => setTimeout(() => r('timeout'), ms))]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('실제 node-pty: 끝난 프로세스의 pty kill() 뒤 6초 동안 process.kill 호출 0회', { skip: win, timeout: 20000 }, async () => {
+test('실제 node-pty: 평소 퇴근(이미 끝난 pty kill) 뒤 6초 동안 process.kill 0회', { skip: win, timeout: 20000 }, async () => {
   assert.equal(patchPtyKill().applied, true);
   const pty = (await import('node-pty')).default;
   const p = pty.spawn(process.execPath, ['-e', 'process.exit(0)'], { name: 'xterm', cols: 80, rows: 24 });
   await new Promise((r) => p.onExit(r));
-  const killed = await watchKills(6000, () => p.kill());
+  const killed = await watchKills(async () => { p.kill(); await sleep(6000); });
   assert.deepEqual(killed, [], `이미 죽은 PID ${p.pid}에 process.kill을 보내지 않는다`);
 });
 
@@ -107,9 +145,43 @@ test('실제 node-pty: 살아 있는 pty kill()은 지금처럼 그 프로세스
   assert.equal(patchPtyKill().applied, true);
   const pty = (await import('node-pty')).default;
   const p = pty.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { name: 'xterm', cols: 80, rows: 24 });
-  await new Promise((r) => setTimeout(r, 800));
-  const exited = new Promise((r) => p.onExit(r));
+  await sleep(800);
   p.kill();
-  const result = await Promise.race([exited.then(() => 'exited'), new Promise((r) => setTimeout(() => r('timeout'), 8000))]);
-  assert.equal(result, 'exited', 'pty kill로 프로세스가 끝난다');
+  assert.equal(await waitExit(p, 8000), 'exited');
+});
+
+test('실제 node-pty: 콘솔이 닫혀도 안 끝나려는 프로세스도 kill() 뒤 정리된다(목록 경로) — agent PID는 죽이지 않는다', { skip: win, timeout: 20000 }, async () => {
+  assert.equal(patchPtyKill().applied, true);
+  const pty = (await import('node-pty')).default;
+  const p = pty.spawn(process.execPath, ['-e', STUBBORN], { name: 'xterm', cols: 80, rows: 24 });
+  await sleep(800);
+  let result;
+  const killed = await watchKills(async () => { p.kill(); result = await waitExit(p, 9000); });
+  assert.equal(result, 'exited', '고아로 남지 않는다');
+  assert.ok(killed.includes(p.pid), `받은 목록으로 그 프로세스를 정리 ${JSON.stringify(killed)}`);
+});
+
+// 실측(dev4 11-20): 콘솔 신호를 모두 무시하는 프로세스도 ClosePseudoConsole 뒤 약 1초 안에 Windows가 끝낸다.
+// 그래서 실제 pty로는 "끝까지 안 끝나는" 경우를 만들 수 없다 — [innerPid] 대비책의 판정은 위의 가짜 agent 테스트로 고정하고,
+// 여기서는 목록 조회가 실패해도 ① 고아로 남지 않고 ② 죽인 PID가 있다면 그 pty의 innerPid뿐인 것을 본다
+test('실제 node-pty: 목록 조회가 실패해도(대비책 경로) 안 끝나려는 프로세스는 정리되고, 죽이는 PID는 그 pty의 것뿐 · 이미 끝난 pty는 0회', { skip: win, timeout: 30000 }, async () => {
+  const broken = () => { throw new Error('agent 실패 흉내'); };
+  try {
+    assert.equal(patchPtyKill({ fork: broken }).applied, true);
+    const pty = (await import('node-pty')).default;
+    const s = pty.spawn(process.execPath, ['-e', STUBBORN], { name: 'xterm', cols: 80, rows: 24 });
+    await sleep(800);
+    let res;
+    const k1 = await watchKills(async () => { s.kill(); res = await waitExit(s, 12000); await sleep(5500); });
+    assert.equal(res, 'exited', '고아로 남지 않는다');
+    assert.ok(k1.every((pid) => pid === s.pid), `그 pty의 innerPid 말고는 죽이지 않는다 ${JSON.stringify(k1)}`);
+    assert.ok(k1.length <= 1);
+    // 이미 끝난 pty: 같은 실패에서도 process.kill 0회
+    const d = pty.spawn(process.execPath, ['-e', 'process.exit(0)'], { name: 'xterm', cols: 80, rows: 24 });
+    await new Promise((r) => d.onExit(r));
+    const k2 = await watchKills(async () => { d.kill(); await sleep(6000); });
+    assert.deepEqual(k2, []);
+  } finally {
+    patchPtyKill(); // 기본 fork로 되돌린다
+  }
 });
