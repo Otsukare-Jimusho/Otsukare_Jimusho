@@ -576,9 +576,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         const suffix = ` (${n})`;
         name = graphemes(room.name).slice(0, NAME_MAX - suffix.length).join('').trimEnd() + suffix;
       }
-      // 지운 동안은 재지 않았으므로 되살릴 때 합계 한도를 본다 (qa D2-2). 넘으면 되살리지 않는다
-      const e = tooLong({ ...room, deletedAt: null }, { fresh: true });
-      if (e) return e;
+      // 합계 한도로 막지 않는다 (qa D2-3, PM 결정): 지운 방은 규칙을 고칠 수 없어 막으면 풀 길이 없고, 나눠 보내기로 주입은 깨지지 않는다.
+      // 되살린 뒤에는 늘리는 변경만 거부된다 (tooLong의 예전 데이터 규칙)
       record(room, name === room.name ? { kind: 'restored' } : { kind: 'restored', before: room.name, after: name });
       room.name = name;
       room.deletedAt = null;

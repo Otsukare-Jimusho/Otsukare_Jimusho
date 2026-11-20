@@ -28,10 +28,33 @@ export function labeledFor(a) {
   return !!r && r.labeled === true && r.sessionId === a.sessionId;
 }
 
+// 방 잠금(3단계, 계약 7.2): 잠금이 있으면 --settings에 permissions.deny로 싣는다 → Claude Code가 직접 막는다(설정 겹)
+//   잠금이 없으면 settings를 그대로 돌려준다 → --settings JSON이 지금과 바이트 동일(S1, permissions 키를 넣지 않는다)
+//   locks: rooms.js locksOf()가 만든 정렬·중복 제거된 deny 규칙. 혹시 settings에 이미 deny가 있으면 지우지 않고 뒤에 붙인다
+export function settingsWithLocks(settings, locks = []) {
+  const list = normalizeLocks(locks);
+  if (!list.length) return settings;
+  const prev = Array.isArray(settings?.permissions?.deny) ? settings.permissions.deny : [];
+  return { ...settings, permissions: { ...settings?.permissions, deny: [...new Set([...prev, ...list])] } };
+}
+// 문자열만, 앞뒤 공백 제거, 빈 값·중복 제거, 정렬 (비교·표시용으로 모양을 하나로)
+export function normalizeLocks(locks) {
+  return [...new Set((Array.isArray(locks) ? locks : []).filter((s) => typeof s === 'string').map((s) => s.trim()).filter(Boolean))].sort();
+}
+export function sameLocks(x, y) {
+  const a = normalizeLocks(x), b = normalizeLocks(y);
+  return a.length === b.length && a.every((s, i) => s === b[i]);
+}
+// 공개 필드 locksPending: 출근 중이고, 이번 출근 실행 인자의 잠금(launchLocks)이 지금 방 잠금과 다르면 true
+//   퇴근 중이면 다음 출근 때 지금 잠금으로 뜨므로 false. launchLocks가 없으면(잠금 없이 출근) 빈 목록으로 본다
+export function locksPendingOf({ online, launchLocks, locks }) {
+  return !!online && !sameLocks(launchLocks, locks);
+}
+
 // 대화 기록이 있으면 resume, 없으면 정해 둔 새 세션 ID로 시작한다 (sessionId는 호출하는 쪽이 미리 정한다)
-export function summonArgs(a, { settings, t }) {
+export function summonArgs(a, { settings, t, locks = [] }) {
   return [
-    '--settings', JSON.stringify(settings),
+    '--settings', JSON.stringify(settingsWithLocks(settings, locks)),
     '--append-system-prompt', systemPromptOf(a, t, { labeled: labeledFor(a) }),
     '-n', a.name,
     ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),

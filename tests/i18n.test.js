@@ -16,17 +16,19 @@ const SOURCES = [
   'public/room-filter.js',
   'public/pack-engine.js',
   'public/room-ui.js',
+  'public/bundle-ui.js',
   'server/describe.js',
   'server/index.js',
   'server/instructions-overlay.js',
   'server/jobs.js',
+  'server/lock-guard.js',
   'server/packs.js',
   'server/recorded-prompt.js',
   'server/rooms.js',
   'server/worktree.js',
 ];
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
-const DYNAMIC = ['class.', 'room.ex.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
+const DYNAMIC = ['class.', 'room.ex.', 'room.lockPreset.', 'room.importDropped.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
 test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
   const ko = dictKeys('ko').sort();

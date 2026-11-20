@@ -11,15 +11,16 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
-import { summonArgs } from './summon-args.js';
-import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, promptTargetOf } from './recorded-prompt.js';
+import { summonArgs, locksPendingOf } from './summon-args.js';
+import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
+import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
+import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +64,15 @@ const activeSkin = skinCss(activePack);
 /** @type {Map<string, any>} */
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
+// 방 잠금 hook 겹 (업무 계획 7.1·7.2): PreToolUse를 지금 방 잠금으로 판정 — 이유 문구는 주입 블록처럼 서버 언어
+const lockGuard = createLockGuard({ locksFor: (a) => locksOf(a, rooms), roomNameFor: (a) => rooms.get(roomIdOf(a, rooms))?.name ?? '', t, onError: (e) => console.error(t('console.hookError'), e) });
+// 막은 호출 (동료별, 최근 50개): { id: tool_use_id, rule, room, roomId }
+//  - 그 호출의 PostToolUseFailure·PermissionDenied는 실패·거절·❗ 대기 연출을 만들지 않게 onHook에 넘기지 않는다
+//  - PostToolUse(성공)가 오면 deny가 늦어 도구가 실제로 실행된 것 → onHook에 넘기고 경고 로그 (PM D4-1)
+const lockBlockedCalls = new Map();
+const rememberBlocked = (a, entry) => { if (!entry.id) return; const l = lockBlockedCalls.get(a.id) ?? []; l.push(entry); if (l.length > 50) l.shift(); lockBlockedCalls.set(a.id, l); };
+const blockedCall = (a, ev) => (ev?.tool_use_id ? lockBlockedCalls.get(a.id)?.find((e) => e.id === ev.tool_use_id) ?? null : null);
+const forgetBlocked = (a, entry) => { const l = lockBlockedCalls.get(a.id); if (l) lockBlockedCalls.set(a.id, l.filter((e) => e !== entry)); };
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
@@ -167,7 +177,13 @@ function publicAgent(a) {
   return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
-    officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null };
+    officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
+    ...lockFields(a) };
+}
+// 방 잠금(3단계): locks = 지금 방의 deny 규칙, locksPending = 출근 중인데 이번 출근 실행 인자(rt.launchLocks)의 잠금과 다름 → 다음 출근부터 확실히 걸림
+function lockFields(a) {
+  const locks = locksOf(a, rooms);
+  return { locks, locksPending: locksPendingOf({ online: !!a.status && a.status !== 'offline', launchLocks: runtime.get(a.id)?.launchLocks, locks }) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -242,7 +258,9 @@ function summon(a, { fresh = false } = {}) {
   injector.restore(a); // 같은 대화면 확인된 방 규칙·지시 변경·사무소 규칙 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
-  const args = summonArgs(a, { settings: hookSettings(), t });
+  // 방 잠금은 --settings permissions.deny로 → Claude Code가 직접 막는다(설정 겹). 잠금이 없으면 인자 바이트 동일(S1)
+  const locks = locksOf(a, rooms);
+  const args = summonArgs(a, { settings: hookSettings(), t, locks });
   // 이 PTY의 실행 인자. 기록 없이 출근하면 이 값이 새 대화에 기록된다(resume이면 기록값 유지, compact·clear 때 다시 씀)
   const launch = launchOf(a, t);
   a.recordedPrompt = recordOnLaunch(a, launch);
@@ -263,7 +281,7 @@ function summon(a, { fresh = false } = {}) {
     return;
   }
 
-  const rt = { pty: p, launch, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt = { pty: p, launch, launchLocks: locks, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -273,6 +291,9 @@ function summon(a, { fresh = false } = {}) {
   // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
   const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
+  // "🔒 잠금 N개와 함께 출근" — N은 화면 기준(프리셋 수 + 직접 쓴 규칙 수). 잠금 없으면 줄 없음
+  const lockLog = locks.length ? locksArrivalLog(a, rooms.get(roomIdOf(a, rooms))?.locks) : null;
+  if (lockLog) log(a.id, lockLog.icon, m(lockLog.key, lockLog.params));
   cue(a, 'app.summon');
 
   p.onData((d) => {
@@ -896,6 +917,7 @@ function fireAgent(a, cleanup) {
     rt.pty.kill();
   }
   agents.delete(a.id);
+  lockBlockedCalls.delete(a.id);
   injector.forget(a); // 이 동료의 nonce Map 정리 (해고 뒤 늦은 ack는 동료가 없어 무시된다)
   saveAgents();
   broadcast({ type: 'agentRemoved', id: a.id });
@@ -1452,11 +1474,32 @@ const server = http.createServer((req, res) => {
       try { ev = JSON.parse(body); } catch {}
       // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
       let reply = { status: 204 };
-      try { if (a && ev) reply = injector.reply(a, ev); } catch (e) { console.error(t('console.hookError'), e); }
+      try {
+        if (a && ev?.hook_event_name === 'PreToolUse') reply = lockGuard.reply(a, ev); // 잠금 없는 동료는 204 그대로 (S1)
+        else if (a && ev) reply = injector.reply(a, ev);
+      } catch (e) { console.error(t('console.hookError'), e); }
       if (reply.status === 200) {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
       } else res.writeHead(204).end();
       if (!a) return;
+      // 주입 블록이 너무 길면(모델에 일부만 갈 수 있다) 출근·대화당 한 번 경고. 출력은 자르지 않는다 (업무 계획 7, dev3 overLimit)
+      if (reply.warnLength) log(a.id, '⚠️', m('log.injectTooLong', { name: a.name, length: reply.warnLength }), 'warn');
+      // 잠금으로 막은 호출은 실행되지 않으므로 전투 연출·도구 수·소환 추적(onHook PreToolUse)에 넘기지 않고 로그만 남긴다
+      if (reply.blocked) {
+        const roomId = roomIdOf(a, rooms);
+        rememberBlocked(a, { id: ev.tool_use_id, rule: reply.blocked.rule, room: reply.blocked.room, roomId });
+        log(a.id, '🔒', m('log.lockBlocked', { name: a.name, room: reply.blocked.room, tool: reply.blocked.rule }), 'warn', { roomId });
+        return;
+      }
+      const late = blockedCall(a, ev);
+      if (late) {
+        if (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied') return;
+        if (ev.hook_event_name === 'PostToolUse') {
+          // deny가 늦어(emit 예산·서버 지연) 도구가 실제로 실행됐다 — 있는 그대로 반영하고 알린다
+          forgetBlocked(a, late);
+          log(a.id, '🔒', m('log.lockLate', { name: a.name, room: late.room, tool: late.rule }), 'warn', { roomId: late.roomId });
+        }
+      }
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
     });
     return;

@@ -9,6 +9,9 @@
 // - 응답 본문이 정확히 {hookSpecificOutput:{hookEventName:<입력과 같은 이름>, additionalContext:<string>}}일 때만 출력한다.
 // - stdout 쓰기가 끝난 뒤, 응답 헤더 x-jimusho-nonce가 있을 때만 POST /hook-ack {nonce}.
 // - 204/빈 응답이면 stdout도 ack도 없다.
+// PreToolUse(방 잠금 hook 겹, 업무 계획 7.1·7.2): 지금처럼 PASSIVE_WAIT_MS 안에서 응답을 기다리고,
+// 본문이 정확히 {hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"deny", permissionDecisionReason:<string>}}일 때만 출력한다.
+// ack는 보내지 않는다(서버 상태를 바꾸지 않는 판정). 서버가 없거나 늦거나 예산이 모자라면 아무것도 쓰지 않는다 → 도구는 그대로 실행된다.
 const START = Date.now();
 const BUDGET_MS = 4000;
 const INJECT_WAIT_MS = 3000;
@@ -16,6 +19,7 @@ const MIN_LEFT_MS = 800;
 const ACK_WAIT_MS = 500;
 const PASSIVE_WAIT_MS = 1500;
 const INJECT_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'SubagentStart']);
+const DECIDE_EVENTS = new Set(['PreToolUse']);
 
 const agentId = process.env.JIMUSHO_AGENT_ID;
 const port = process.env.JIMUSHO_PORT;
@@ -46,7 +50,7 @@ const hasExactKeys = (o, keys) => {
 
 // 화이트리스트 검사. 통과하면 stdout에 쓸 문자열, 아니면 null.
 function outputFor(event, text) {
-  if (!INJECT_EVENTS.has(event) || !text) return null;
+  if ((!INJECT_EVENTS.has(event) && !DECIDE_EVENTS.has(event)) || !text) return null;
   let body;
   try {
     body = JSON.parse(text);
@@ -55,6 +59,11 @@ function outputFor(event, text) {
   }
   if (!isPlainObject(body) || !hasExactKeys(body, ['hookSpecificOutput'])) return null;
   const h = body.hookSpecificOutput;
+  if (DECIDE_EVENTS.has(event)) {
+    if (!isPlainObject(h) || !hasExactKeys(h, ['hookEventName', 'permissionDecision', 'permissionDecisionReason'])) return null;
+    if (h.hookEventName !== event || h.permissionDecision !== 'deny' || typeof h.permissionDecisionReason !== 'string' || !h.permissionDecisionReason) return null;
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: h.permissionDecisionReason } });
+  }
   if (!isPlainObject(h) || !hasExactKeys(h, ['hookEventName', 'additionalContext'])) return null;
   if (h.hookEventName !== event || typeof h.additionalContext !== 'string') return null;
   return JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: h.additionalContext } });
@@ -79,18 +88,18 @@ async function passive(raw) {
   }
 }
 
-async function inject(raw, event) {
+async function inject(raw, event, maxWait = INJECT_WAIT_MS) {
   let out = null;
   let nonce = '';
   try {
-    const wait = Math.min(INJECT_WAIT_MS, left());
+    const wait = Math.min(maxWait, left());
     if (wait <= 0) return;
     const signal = AbortSignal.timeout(wait);
     const res = await fetch(`http://127.0.0.1:${port}/hook`, { method: 'POST', headers: headers(), body: raw, signal });
     if (res.status !== 200) return;
     const text = await res.text(); // 본문 읽기도 같은 signal 안에서 끝나야 한다
     out = outputFor(event, text);
-    nonce = (res.headers.get('x-jimusho-nonce') || '').trim();
+    nonce = DECIDE_EVENTS.has(event) ? '' : (res.headers.get('x-jimusho-nonce') || '').trim(); // 판정에는 ack 없음
   } catch {
     return;
   }
@@ -118,6 +127,7 @@ process.stdin.on('end', async () => {
   try {
     const event = eventNameOf(raw);
     if (event && INJECT_EVENTS.has(event)) await inject(raw, event);
+    else if (event && DECIDE_EVENTS.has(event)) await inject(raw, event, PASSIVE_WAIT_MS); // 대기 상한은 예전 PreToolUse와 같다
     else await passive(raw);
   } catch {
     // 무시
