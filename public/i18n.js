@@ -117,6 +117,10 @@ const DICT = {
     'scene.guildSpot': 'AI 에이전트 길드에서 에이전트 고용',
     'scene.hireHint': '🤝 클릭해서 동료 고용',
     'scene.empty': '🌾 아직 전장에 아무도 없어요 — 길드에서 동료를 고용해 보세요',
+    // 전장·로그 방 필터 (public/room-filter.js, dev1)
+    'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방', 'filter.all': '전체',
+    'filter.emptyRoom': '🌾 이 방에는 지금 동료가 없어요 — 위에서 다른 방이나 전체를 골라 보세요',
+    'pack.mapLabel': '{map} 보기', // 팩 ui.room.names.map이 있을 때 지도 버튼 설명
     'guild.welcome': '어서 오세요! 동료를 고용해 보세요.',
     'guild.waiting': '{names}이(가) 확인을 기다리고 있어요!',
     'guild.working': '모두 열심히 일하는 중이에요.',
@@ -382,7 +386,8 @@ const DICT = {
     'pack.contract': '지원하지 않는 계약 버전 {got} (필요: {want})',
     'pack.idMismatch': 'manifest id "{got}"가 폴더 이름 "{id}"와 달라요',
     'pack.emptySection': '"{section}" 섹션이 비어 있어요', 'pack.notObject': '{where}: 객체가 아니에요', 'pack.aliases': '{where}: 문자열 배열이어야 해요',
-    'pack.mustObject': '{where}: 객체여야 해요', 'pack.noSprite': '{where}: 스프라이트 "{key}" 없음',
+    'pack.mustObject': '{where}: 객체여야 해요', 'pack.roomName': '{where}: 이름 키는 map·lobby만, 값은 {max}자 이하 한 줄 글자여야 해요(<>{} 불가)',
+'pack.noSprite': '{where}: 스프라이트 "{key}" 없음',
     'pack.unknownState': '{where}: 알 수 없는 상태', 'pack.unknownAction': '{where}: 알 수 없는 행동 종류',
     'pack.unknownEvent': '{where}: 알 수 없는 이벤트', 'pack.eventShape': '{where}: 배열 또는 객체여야 해요',
     'pack.unusable': '사용할 수 없어요 — {error}',
@@ -528,6 +533,10 @@ const DICT = {
     'scene.guildSpot': 'Hire an agent at the AI agent guild',
     'scene.hireHint': '🤝 Click to hire a teammate',
     'scene.empty': '🌾 Nobody on the field yet — hire a teammate at the guild',
+    // Field & log room filter (public/room-filter.js, dev1)
+    'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log', 'filter.all': 'All',
+    'filter.emptyRoom': '🌾 No teammates in this room right now — pick another room or All above',
+    'pack.mapLabel': 'Open {map}', // map button label when the pack sets ui.room.names.map
     'guild.welcome': 'Welcome! Hire your first teammate.',
     'guild.waiting': '{names} {count, plural, one {is} other {are}} waiting for you!',
     'guild.working': 'Everyone is hard at work.',
@@ -783,7 +792,8 @@ const DICT = {
     'pack.contract': 'unsupported contract version {got} (required: {want})',
     'pack.idMismatch': 'manifest id "{got}" does not match the folder name "{id}"',
     'pack.emptySection': 'the "{section}" section is empty', 'pack.notObject': '{where}: not an object', 'pack.aliases': '{where}: must be an array of strings',
-    'pack.mustObject': '{where}: must be an object', 'pack.noSprite': '{where}: sprite "{key}" not found',
+    'pack.mustObject': '{where}: must be an object', 'pack.roomName': '{where}: name keys must be map or lobby, values a single line of at most {max} characters (no <>{})',
+'pack.noSprite': '{where}: sprite "{key}" not found',
     'pack.unknownState': '{where}: unknown state', 'pack.unknownAction': '{where}: unknown action kind',
     'pack.unknownEvent': '{where}: unknown event', 'pack.eventShape': '{where}: must be an array or an object',
     'pack.unusable': 'unusable — {error}',
@@ -860,9 +870,14 @@ function format(str, params, lang, full) {
     .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang, full) : all));
 }
 
+// 팩이 바꾸는 문구 (ui.room.names → 로비 기본 이름·지도 제목·지도 버튼). { ko: { key: '…' }, en: {…} }
+//  사전보다 먼저 본다. 팩이 그 언어 값을 주지 않으면 사전 값 그대로 (public/pack-engine.js roomTerms)
+let overrides = {};
+export function setOverrides(o) { overrides = o && typeof o === 'object' ? o : {}; }
+
 // full: true면 clip()으로 줄인 값을 원문으로 보여 준다
 export function t(key, params = {}, lang = current, full = false) {
-  const str = DICT[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
+  const str = overrides[lang]?.[key] ?? DICT[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
   return str == null ? key : format(str, params || {}, lang, full);
 }
 

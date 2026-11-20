@@ -1,0 +1,124 @@
+// 전장·로그 방 필터 (public/room-filter.js) — v4-work-plan 6.1
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setLang, setOverrides, t } from '../public/i18n.js';
+import { ALL, STORAGE_KEY, effectiveFilter, isGone, agentVisible, logVisible, filterOptions, readFilter, writeFilter } from '../public/room-filter.js';
+import { roomTerms } from '../public/pack-engine.js';
+import { roomName } from '../public/room-ui.js';
+
+setLang('ko');
+const rooms = [
+  { id: 'lobby', name: null, order: 0 },
+  { id: 'r_blog', name: '블로그팀', order: 2 },
+  { id: 'r_dev', name: '개발팀', order: 1 },
+  { id: 'r_old', name: '옛 방', order: 3, deletedAt: 1 },
+];
+const agents = new Map([
+  ['a1', { id: 'a1', roomId: 'r_blog' }],
+  ['a2', { id: 'a2', roomId: 'r_dev' }],
+  ['a3', { id: 'a3' }], // 소속 없음 → 로비
+  ['a4', { id: 'a4', roomId: 'r_old' }], // 삭제된 방 → 로비
+]);
+
+test('실제로 거를 방: 전체·살아 있는 방만, 로비뿐이거나 없는 방이면 전체', () => {
+  assert.equal(effectiveFilter(ALL, rooms), ALL);
+  assert.equal(effectiveFilter('r_blog', rooms), 'r_blog');
+  assert.equal(effectiveFilter('lobby', rooms), 'lobby');
+  assert.equal(effectiveFilter('r_old', rooms), ALL); // 삭제된 방
+  assert.equal(effectiveFilter('r_nope', rooms), ALL); // 목록에 없음
+  assert.equal(effectiveFilter('lobby', [{ id: 'lobby' }]), ALL); // 로비뿐이면 고를 것이 없다
+  assert.equal(effectiveFilter('r_blog', []), ALL); // 아직 목록을 받기 전
+  assert.equal(effectiveFilter(null, rooms), ALL);
+});
+
+test('저장한 선택은 방 목록을 받은 뒤 그 방이 사라졌을 때만 지운다', () => {
+  assert.equal(isGone('r_old', rooms), true);
+  assert.equal(isGone('r_nope', rooms), true);
+  assert.equal(isGone('r_blog', rooms), false);
+  assert.equal(isGone(ALL, rooms), false);
+  assert.equal(isGone('lobby', rooms), false);
+  // 연결 전(빈 목록)·방 기능 없는 서버에서는 지우지 않는다 → 새로고침 후에도 선택 유지
+  assert.equal(isGone('r_blog', []), false);
+  assert.equal(isGone('r_blog', undefined), false);
+});
+
+test('전장: 지금 소속으로 거른다 (소속 없음·삭제된 방은 로비)', () => {
+  const shown = (sel) => [...agents.values()].filter((a) => agentVisible(a, sel, rooms)).map((a) => a.id);
+  assert.deepEqual(shown(ALL), ['a1', 'a2', 'a3', 'a4']);
+  assert.deepEqual(shown('r_blog'), ['a1']);
+  assert.deepEqual(shown('lobby'), ['a3', 'a4']);
+  assert.deepEqual(shown('r_old'), ['a1', 'a2', 'a3', 'a4']); // 사라진 방 → 전체
+});
+
+test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있으면 보인다', () => {
+  const logs = [
+    { agentId: 'a1', text: '블로그 동료 일' },
+    { agentId: 'a2', text: '개발 동료 일' },
+    { agentId: null, roomId: 'r_blog', text: '블로그팀 방 규칙' },
+    { agentId: null, text: '사무소 공통 로그' },
+    { agentId: 'gone', text: '해고된 동료' },
+    { agentId: 'a2', roomId: 'r_blog', text: '블로그 방 의뢰(지금은 개발팀 소속)' },
+  ];
+  const shown = (sel, ag = agents) => logs.filter((e) => logVisible(e, sel, ag, rooms)).map((e) => e.text);
+  assert.equal(shown(ALL).length, logs.length);
+  assert.deepEqual(shown('r_blog'), ['블로그 동료 일', '블로그팀 방 규칙', '블로그 방 의뢰(지금은 개발팀 소속)']);
+  assert.deepEqual(shown('r_dev'), ['개발 동료 일', '블로그 방 의뢰(지금은 개발팀 소속)']);
+  // 동료가 방을 옮기면 그 동료의 예전 로그도 새 방에서 보인다 (지금 소속 기준)
+  const moved = new Map(agents); moved.set('a1', { id: 'a1', roomId: 'r_dev' });
+  assert.deepEqual(shown('r_dev', moved), ['블로그 동료 일', '개발 동료 일', '블로그 방 의뢰(지금은 개발팀 소속)']);
+  // 배열로 넘겨도 같다
+  assert.deepEqual(shown('r_dev', [...moved.values()]), shown('r_dev', moved));
+});
+
+test('선택 칸 항목: 전체 + 로비 + 지도 순서의 방, 인원 수', () => {
+  assert.deepEqual(filterOptions(rooms, agents), [
+    { value: ALL, label: '전체' },
+    { value: 'lobby', label: '로비 (2)' },
+    { value: 'r_dev', label: '개발팀 (1)' },
+    { value: 'r_blog', label: '블로그팀 (1)' },
+  ]);
+  setLang('en');
+  assert.equal(filterOptions(rooms, [])[0].label, 'All');
+  assert.equal(filterOptions(rooms, [])[1].label, 'Lobby (0)');
+  setLang('ko');
+});
+
+test('저장: JSON 문자열, 읽기·쓰기 실패(사생활 보호 창 등)는 전체로 조용히', () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  assert.equal(readFilter(storage), ALL);
+  writeFilter(storage, 'r_blog');
+  assert.equal(mem.get(STORAGE_KEY), '"r_blog"');
+  assert.equal(readFilter(storage), 'r_blog');
+  mem.set(STORAGE_KEY, '{깨진');
+  assert.equal(readFilter(storage), ALL);
+  mem.set(STORAGE_KEY, '42');
+  assert.equal(readFilter(storage), ALL);
+  const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('quota'); } };
+  assert.equal(readFilter(broken), ALL);
+  assert.doesNotThrow(() => writeFilter(broken, 'r_blog'));
+  assert.equal(readFilter(null), ALL);
+});
+
+test('팩 ui.room.names → 로비 기본 이름·지도 제목·버튼 (사용자 이름 우선, 없는 언어는 기본값)', () => {
+  const terms = roomTerms({ ko: { map: '길드 지도', lobby: '길드 홀' }, en: { lobby: 'Guild Hall' } });
+  assert.deepEqual(terms, {
+    ko: { 'top.map': '🗺 길드 지도', 'map.title': '🗺 길드 지도', 'top.mapLabel': '길드 지도 보기', 'room.lobby': '길드 홀' },
+    en: { 'room.lobby': 'Guild Hall' },
+  });
+  assert.deepEqual(roomTerms(undefined), {});
+  try {
+    setOverrides(terms);
+    assert.equal(roomName({ id: 'lobby', name: null }), '길드 홀');
+    assert.equal(roomName({ id: 'lobby', name: '우리 집' }), '우리 집'); // 사용자가 바꾼 이름 우선
+    assert.equal(filterOptions(rooms, [])[1].label, '길드 홀 (0)');
+    assert.equal(t('top.map'), '🗺 길드 지도');
+    assert.equal(t('room.field'), '방'); // 문장 속 "방"은 바꾸지 않는다
+    setLang('en');
+    assert.equal(t('room.lobby'), 'Guild Hall');
+    assert.equal(t('top.map'), '🗺 Map'); // en 값이 없으면 사전 그대로
+    setLang('ko');
+    setOverrides(null);
+    assert.equal(t('room.lobby'), '로비');
+  } finally { setOverrides(null); setLang('ko'); }
+});
