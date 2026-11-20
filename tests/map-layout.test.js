@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang, t } from '../public/i18n.js';
-import { clampPos, isFreeLayout, placeCards, baseHeight, virtualHeight, samePos, posFromPx, pxFromPos, nudgePos, lockCount, FREE_MIN_WIDTH, FREE_HEAD, OFFICE_ID, LOBBY_ID } from '../public/map.js';
+import { clampPos, isFreeLayout, placeCards, baseHeight, virtualHeight, VIRTUAL_H, cardWidth, samePos, posFromPx, pxFromPos, nudgePos, lockCount, FREE_MIN_WIDTH, FREE_HEAD, OFFICE_ID, LOBBY_ID } from '../public/map.js';
 
 test('pos 정리: 0~1로 자르고 소수 3자리, 숫자가 아니면 null (서버 moveRoomPos와 같은 규칙)', () => {
   assert.deepEqual(clampPos({ x: 0.12345, y: 0.5 }), { x: 0.123, y: 0.5 });
@@ -32,10 +32,33 @@ function layout12(extra = []) {
   return { areaW, areaH, items, placed, boxes: items.map((it) => ({ id: it.id, w: it.w, h: it.h, ...placed.get(it.id) })) };
 }
 
-test('기준 높이: 보이는 지도(3:2, 최소 560px)의 3배', () => {
+test('세로 기준은 폭과 무관한 1680px, 카드 폭은 고정 172px (qa D5-2)', () => {
+  assert.equal(VIRTUAL_H, 1680);
+  assert.equal(virtualHeight(600), 1680);
+  assert.equal(virtualHeight(1400), 1680);
   assert.equal(baseHeight(900), 600);
   assert.equal(baseHeight(600), 560);
-  assert.equal(virtualHeight(900), 1800);
+  assert.deepEqual([554, 800, 1200].map(cardWidth), [172, 172, 172]);
+  assert.ok(3 * cardWidth(554) + 2 * 16 <= 554, '가장 좁은 자유 배치 영역(창 720px)에서도 세 칸 + 16px 간격');
+});
+
+// qa D5-2: 한 폭에서 자동 배치한 pos를 다른 폭(다른 탭·창 크기)에서 다시 해석해도 겹치지 않는다
+//  창 폭 → 지도 영역 폭(대략): 720→554, 900→760, 1040→880, 1440→1240. 카드 폭·높이는 px 고정
+test('자동 배치 12개: 1040px에서 놓은 자리를 720·900·1440px로 다시 해석해도 겹침 0', () => {
+  const H = (i) => (i % 3 ? 190 : 260);
+  const ids = [OFFICE_ID, LOBBY_ID, ...Array.from({ length: 12 }, (_, i) => 'r' + i)];
+  const at = (areaW, posOf) => ids.map((id, i) => {
+    const w = cardWidth(areaW), h = id === OFFICE_ID ? 120 : H(i);
+    return { id, w, h, ...pxFromPos(posOf(id), { cardW: w, areaW, areaH: virtualHeight(areaW) }) };
+  });
+  const W0 = 880;
+  const placed = placeCards({ areaW: W0, areaH: virtualHeight(W0), items: ids.map((id, i) => ({ id, w: cardWidth(W0), h: id === OFFICE_ID ? 120 : H(i), pos: null, center: id === OFFICE_ID })) });
+  for (const areaW of [554, 760, 880, 1240]) {
+    const boxes = at(areaW, (id) => placed.get(id).pos);
+    const bad = [];
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (overlaps(boxes[i], boxes[j])) bad.push(boxes[i].id + '/' + boxes[j].id);
+    assert.deepEqual(bad, [], `영역 폭 ${areaW}px에서 겹침`);
+  }
 });
 
 test('자동 배치: 사무소는 맨 위 가운데, 로비는 왼쪽 위, 읽는 순서(3칸)', () => {

@@ -801,15 +801,29 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-order-field textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }
 /* ───────── 지도 3단계: 자유 배치 (public/map.js) ─────────
    .map-canvas = 지도 영역. 카드 pos {x,y}는 --x·--y 비율: left = (영역 폭 − 카드 폭)·x, top = (--hv − 64px)·y
-   --hv(pos 기준 높이 = 보이는 지도 3:2의 3배)와 실제 높이(가장 아래 카드까지)는 map.js layoutFree가 정한다 (64px = FREE_HEAD) */
+   --hv(pos 세로 기준, 폭과 무관한 1680px = map.js VIRTUAL_H)와 실제 높이(가장 아래 카드까지)는 map.js layoutFree가 정한다 (64px = FREE_HEAD) */
 .map-tools { gap: 8px; align-items: center; flex-wrap: wrap; }
 .map-layout-note { color: var(--sign-text); font-size: 12px; padding: 2px 8px; border-radius: 4px; background: color-mix(in srgb, var(--sign-wood) 80%, transparent); }
-.map-canvas { position: relative; width: 100%; min-height: 560px; margin-top: 8px; --card-w: clamp(200px, 30%, 300px); }
+.map-canvas { position: relative; width: 100%; min-height: 560px; margin-top: 8px; --card-w: 172px; } /* 고정 폭(map.js FREE_CARD_W): 폭이 달라도 카드 높이가 같아 다른 창 폭에서 겹치지 않는다 */
 .map-canvas > .room-card, .map-canvas > .office-card { position: absolute; box-sizing: border-box; width: var(--card-w); margin: 0;
   left: calc((100% - var(--card-w)) * var(--x, 0)); top: calc((var(--hv, 1680px) - 64px) * var(--y, 0)); }
 .map-canvas > .room-card:focus-within, .map-canvas > .office-card:focus-within { z-index: 3; }
 .map-canvas > .moving { z-index: 6; opacity: .92; box-shadow: 0 0 0 3px #e9c46a, 0 12px 26px #000b; }
 .map-free .room-grip { cursor: move; }
+/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📜·🔒·인원·⋯ (이름이 잘리지 않게) */
+.map-canvas .room-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 10px 6px 16px; }
+.map-canvas .room-name { flex: 1 0 calc(100% - 32px); font-size: 14px; }
+.map-canvas .room-more { margin-right: 0; }
+.map-canvas .room-people { min-height: 70px; gap: 4px; }
+.map-canvas > .room-card { padding: 0 6px 8px; }
+.map-canvas .room-head { margin: 0 -6px; }
+/* 초상화를 조금 작게: 팩 테두리가 있어도 한 줄에 둘 */
+.map-canvas .map-agent { width: 54px; }
+.map-canvas .map-portrait { width: 42px; height: 42px; }
+.map-canvas .map-portrait img { width: 63px; height: 63px; margin: -9px 0 0 -10px; }
+.map-canvas > .office-card { padding: 8px 10px 9px; }
+.map-canvas .office-head { flex-wrap: wrap; row-gap: 1px; }
+.map-canvas .office-title { font-size: 14px; white-space: nowrap; }
 .office-card .room-grip { align-self: flex-start; margin: 0 2px 0 -6px; }
 /* 카드 잠금 개수 (rooms[].locks) */
 .room-locks { flex: none; color: #f6e5c2; font-size: 12px; white-space: nowrap; cursor: help; text-shadow: 0 1px 0 var(--sign-edge); }

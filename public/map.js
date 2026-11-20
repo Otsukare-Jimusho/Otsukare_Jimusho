@@ -110,13 +110,20 @@ export function placeRoom(rooms, roomId, targetId, after = false) {
 // ───────── 지도 자유 배치 (3단계, v4-work-plan 7.1) ─────────
 //  mapLayout 'grid'|'free'는 모든 탭이 공유(서버 rooms.json). 방(로비 포함)·사무소 카드 pos {x, y}는 지도 영역 비율 0~1
 //  x·y는 카드가 영역 밖으로 나가지 않는 범위의 비율이다: left = (영역 폭 − 카드 폭)·x, top = (영역 높이 − 머리 높이)·y
-//  영역 높이는 화면에 보이는 지도(3:2, 최소 560px)의 3배(virtualHeight) — 방이 많아도 겹치지 않게 아래로 내려 둘 자리가 있게.
-//  실제 캔버스 높이는 가장 아래 카드에 맞춰 늘어나고(스크롤), pos 해석은 카드 수와 무관하게 폭에만 달려 있다
+//  세로 기준(영역 높이)은 폭과 무관한 고정값 VIRTUAL_H = 1680px (qa D5-2): 카드 높이가 px로 고정이라, 세로 기준이 폭에 비례하면
+//  다른 폭(다른 탭·창 크기)에서 같은 pos가 겹친다. 가로는 폭 비율 + 카드 폭 clamp(cardWidth) — 카드 폭도 폭에 비례해 겹치지 않는다.
+//  실제 캔버스 높이는 가장 아래 카드에 맞춰 늘어난다(스크롤)
 export const FREE_MIN_WIDTH = 720; // 이보다 좁은 화면은 자유 배치여도 격자로 보여 준다 (pos는 그대로)
 export const OFFICE_ID = 'office';
 export const FREE_HEAD = 64; // y=1이어도 카드 머리(손잡이)는 영역 안에 보이게 남기는 높이(px)
 export const baseHeight = (areaW) => Math.max(560, Math.round(areaW * 2 / 3)); // 화면에 보이는 지도 한 장 (지도 그림과 같은 3:2)
-export const virtualHeight = (areaW) => 3 * baseHeight(areaW);
+export const VIRTUAL_H = 1680; // = 3 × 560
+export const virtualHeight = () => VIRTUAL_H;
+// 자유 배치 카드 폭: 고정(style.css .map-canvas --card-w와 같은 값). 폭에 따라 카드 폭이 바뀌면 줄바꿈으로 높이가 달라져
+//  한 폭에서 겹치지 않게 놓은 자리가 다른 폭에서 겹친다(qa D5-2). 가장 좁은 자유 배치 영역(창 720px → 약 554px)에서도
+//  세 칸 + 간격이 들어가는 폭
+export const FREE_CARD_W = 172;
+export const cardWidth = () => FREE_CARD_W;
 const round3 = (n) => Math.round(n * 1000) / 1000;
 // pos 정리: 숫자가 아니면 null, 0~1로 자르고 소수 3자리
 export function clampPos(pos) {
