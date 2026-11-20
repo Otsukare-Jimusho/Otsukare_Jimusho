@@ -19,7 +19,8 @@ export const HISTORY_MAX = 30; // 방·사무소 규칙마다 남기는 변경 �
 export const TEMPLATES_MAX = 20; // 사용자가 저장하는 방 템플릿 수
 export const CWD_MAX = 1024; // 기본 폴더 경로 길이(UTF-16)
 // 3단계(업무 계획 7.1·7.2)
-export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
+// noShell의 Monitor: Monitor 도구도 명령을 실행한다 (G3-0 실측, PM 계약 변경)
+export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell', 'Monitor'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
 export const LOCK_RULES_MAX = 30; // 직접 쓰는 deny 규칙 수
 export const LOCK_RULE_MAX = 200; // 규칙 한 줄 길이
 export const BUNDLES_MAX = 30; // 규칙 묶음 수
@@ -102,6 +103,21 @@ export function validateLocks(locks) {
   if (out.length > LOCK_RULES_MAX) return { error: m('room.err.lockTooMany', { max: LOCK_RULES_MAX }) };
   return { locks: { presets: Object.keys(LOCK_PRESETS).filter((k) => presets.includes(k)), rules: out } };
 }
+// 파일에서 읽은 잠금: 항목별로 걸러 아는 프리셋·모양 맞는 규칙만 남긴다 (통째로 버리면 잠금이 조용히 풀린다 — qa D2-1)
+//  규칙은 앞에서부터 LOCK_RULES_MAX개. 남는 게 없으면 null
+export function sanitizeLocks(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const presets = Array.isArray(raw.presets) ? Object.keys(LOCK_PRESETS).filter((k) => raw.presets.includes(k)) : [];
+  const rules = [];
+  for (const r of Array.isArray(raw.rules) ? raw.rules : []) {
+    if (typeof r !== 'string') continue;
+    const v = r.trim();
+    if (!v || v.length > LOCK_RULE_MAX || LINE_BREAK.test(v) || !LOCK_RULE.test(v) || rules.includes(v)) continue;
+    rules.push(v);
+  }
+  const locks = { presets, rules: rules.slice(0, LOCK_RULES_MAX) };
+  return noLocks(locks) ? null : locks;
+}
 const noLocks = (l) => !l || (!l.presets?.length && !l.rules?.length);
 const sameLocks = (a, b) => JSON.stringify(a ?? { presets: [], rules: [] }) === JSON.stringify(b ?? { presets: [], rules: [] });
 // 잠금 → Claude Code deny 규칙 목록 (정렬·중복 제거)
@@ -148,7 +164,9 @@ function normTemplates(list) {
     if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !x.id || seen.has(x.id)) continue;
     if (typeof x.name !== 'string' || !x.name.trim()) continue;
     seen.add(x.id);
-    out.push({ ...x, rules: typeof x.rules === 'string' ? x.rules : '', defaultCwd: typeof x.defaultCwd === 'string' && x.defaultCwd ? x.defaultCwd : null });
+    const t = { ...x, rules: typeof x.rules === 'string' ? x.rules : '', defaultCwd: typeof x.defaultCwd === 'string' && x.defaultCwd ? x.defaultCwd : null };
+    if ('locks' in t) { const locks = sanitizeLocks(t.locks); if (locks) t.locks = locks; else delete t.locks; }
+    out.push(t);
   }
   return out.slice(0, TEMPLATES_MAX);
 }
@@ -171,8 +189,8 @@ function normRoom3(room, bundleIds) {
   if ('pos' in room && !validPos(room.pos)) delete room.pos; // 숫자면 그대로 둔다(1a의 예약 필드). 0~1 자르기는 setPos에서
   if (room.id === LOBBY_ID) { delete room.locks; delete room.bundleIds; return; }
   if ('locks' in room) {
-    const v = validateLocks(room.locks);
-    if (v.error || noLocks(v.locks)) delete room.locks; else room.locks = v.locks;
+    const locks = sanitizeLocks(room.locks);
+    if (locks) room.locks = locks; else delete room.locks;
   }
   if ('bundleIds' in room) {
     const ids = Array.isArray(room.bundleIds) ? [...new Set(room.bundleIds.filter((id) => bundleIds.has(id)))].slice(0, ROOM_BUNDLES_MAX) : [];
@@ -358,6 +376,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       if (r.error) return r;
       const c = validateCwd(opts?.defaultCwd);
       if (c.error) return c;
+      const l = validateLocks(opts?.locks);
+      if (l.error) return l;
       const order = Math.max(0, ...data.rooms.map((x) => x.order)) + 1;
       const room = {
         id: newId('r', find), name: v.name, rules: '', rulesRev: 0, prevRules: null, defaultCwd: c.cwd,
@@ -367,6 +387,7 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       if (e) return e;
       record(room, { kind: 'created', name: v.name });
       if (r.rules) { setRules(room, r.rules); room.prevRules = null; } // 만들 때의 빈 본문으로 되돌릴 일은 없다
+      setLocks(room, l.locks); // 템플릿의 잠금 (없으면 아무것도 안 함)
       data.rooms.push(room);
       return { room: clone(room) };
     },
@@ -399,10 +420,11 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       }
       let locks, bundleIds;
       if ('locks' in patch && patch.locks !== undefined) {
-        if (room.id === LOBBY_ID) return { error: m('room.err.lockLobby') };
         const v = validateLocks(patch.locks);
         if (v.error) return v;
-        locks = v.locks;
+        // 로비: 빈 잠금(null 포함)은 무시, 실제 잠금이 있을 때만 오류 (PM 결정)
+        if (room.id === LOBBY_ID) { if (!noLocks(v.locks)) return { error: m('room.err.lockLobby') }; }
+        else locks = v.locks;
       }
       if ('bundleIds' in patch && patch.bundleIds !== undefined) {
         if (room.id === LOBBY_ID) return { error: m('room.err.lobbyRules') };
@@ -554,6 +576,9 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         const suffix = ` (${n})`;
         name = graphemes(room.name).slice(0, NAME_MAX - suffix.length).join('').trimEnd() + suffix;
       }
+      // 지운 동안은 재지 않았으므로 되살릴 때 합계 한도를 본다 (qa D2-2). 넘으면 되살리지 않는다
+      const e = tooLong({ ...room, deletedAt: null }, { fresh: true });
+      if (e) return e;
       record(room, name === room.name ? { kind: 'restored' } : { kind: 'restored', before: room.name, after: name });
       room.name = name;
       room.deletedAt = null;
@@ -598,7 +623,7 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       return { rooms: sorted(), changed };
     },
 
-    // ── 방 템플릿: 이름·규칙·기본 폴더만 담는다. name이 없으면 방 이름 ──
+    // ── 방 템플릿: 이름·규칙·기본 폴더·잠금을 담는다(묶음은 지워질 수 있어 넣지 않음, PM 결정). name이 없으면 방 이름 ──
     saveTemplate(roomId, name) {
       const room = find(roomId);
       if (!room) return { error: m('room.err.notFound') };
@@ -612,6 +637,7 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         id: newId('t', (id) => data.templates.some((x) => x.id === id)),
         name: v.name, rules: room.rules || '', defaultCwd: room.defaultCwd ?? null, createdAt: now(),
       };
+      if (room.locks) template.locks = clone(room.locks);
       data.templates.push(template);
       return { template: clone(template) };
     },

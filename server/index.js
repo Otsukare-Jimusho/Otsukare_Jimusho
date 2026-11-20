@@ -1116,7 +1116,7 @@ function handle(ws, msg) {
     case 'createRoom': {
       // 템플릿에서 만들면 rules·defaultCwd도 온다
       if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
-      const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd }));
+      const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd, locks: msg.locks }));
       if (res?.room.rules) logRules(res.room);
       break;
     }

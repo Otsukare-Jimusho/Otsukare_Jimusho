@@ -176,6 +176,11 @@ test('서버: 잠금 · 규칙 묶음 · 지도 배치 WS 메시지', { timeout:
     assert.ok(after.rooms.every((x) => !('bundleIds' in x)));
     assert.equal((await h.wait((x) => x.type === 'log' && x.entry.text.k === 'log.bundleDeleted', r.from)).entry.text.p.count, 2);
 
+    // 템플릿 잠금으로 방 만들기 (PM 결정) · 로비에 빈 잠금은 무시
+    r = await ok({ type: 'createRoom', name: 'L', locks: { presets: ['noWeb'] } }, 'rooms');
+    assert.deepEqual(r.res.rooms.find((x) => x.name === 'L').locks, { presets: ['noWeb'], rules: [] });
+    await ok({ type: 'updateRoom', roomId: 'lobby', name: '홀', locks: null }, 'rooms');
+
     // ── 지도 배치 ──
     r = await ok({ type: 'setMapLayout', layout: 'free' }, 'mapLayout');
     assert.deepEqual([r.res.layout, r.res.officePos], ['free', null]);
