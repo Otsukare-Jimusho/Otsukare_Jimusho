@@ -839,6 +839,39 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-hist-at { color: var(--muted); margin-right: 4px; font-variant-numeric: tabular-nums; }
 .room-hist-cur { color: var(--good); font-weight: 700; }
 .room-hist-preview { color: var(--muted); overflow-wrap: anywhere; }
+/* 3단계: 잠금 · 규칙 묶음 · AGENTS.md 절, 묶음 관리 창, 칩 🔒 */
+.room-sec { margin: 8px 0 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; }
+.room-sec > summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+.room-sec[open] > summary { margin-bottom: 6px; }
+.room-sec-count { color: var(--muted); font-weight: 400; }
+.room-lock-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; margin: 4px 0 8px; }
+.room-lock-preset small { color: var(--muted); }
+.room-modal #room-lock-rules, .room-modal #room-import-text { min-height: 60px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.room-bundle-list { margin: 4px 0 6px; padding-left: 20px; }
+.room-bundle-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; }
+.room-bundle-item small, .room-bundle-preview { color: var(--muted); font-size: 12px; }
+.room-bundle-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.room-bundle-none { list-style: none; margin-left: -20px; }
+.room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.room-effective, #room-total, #bundle-total { color: var(--muted); }
+.room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
+.room-count-row #room-total:not(:empty)::after, .room-count-row #bundle-total:not(:empty)::after { content: ' ·'; }
+.room-import-preview { margin: 6px 0; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 4px; }
+.room-import-preview[hidden] { display: none; }
+.room-import-preview pre { max-height: 180px; overflow: auto; }
+.room-import-bundles { list-style: none; margin: 0; padding: 0; }
+.bundle-modal { width: min(640px, 94vw); }
+.bundle-list { list-style: none; margin: 6px 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.bundle-item { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-top: 1px dashed var(--border); }
+.bundle-item.editing { background: #ffffff08; }
+.bundle-head { display: flex; align-items: center; gap: 6px; }
+.bundle-users, .bundle-preview { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.bundle-edit { margin: 8px 0 0; border: 1px solid var(--border-hi); border-radius: 4px; padding: 6px 10px; }
+.bundle-edit legend { font-weight: 700; padding: 0 4px; }
+.card .room-chip .room-chip-lock { margin-right: 2px; }
+.prompt-locks { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.prompt-locks small { color: var(--muted); }
 .room-tpl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 6px 8px; border: 1px dashed var(--border); border-radius: 4px; }
 .room-tpl-row[hidden] { display: none; }
 .room-tpl-row label { font-size: 12px; color: var(--muted); }
