@@ -306,3 +306,115 @@ for (const lang of ['ko', 'en']) {
     });
   }
 }
+
+// ───────── (d) 3단계 잠금·묶음 (qa, 11-20 · v4-work-plan.md 7.1 S1) ─────────
+// 잠금·묶음을 쓰지 않은 동료는 출근 때 --settings JSON이 지금과 바이트 동일하고(`permissions` 키 없음),
+// 모든 hook(PreToolUse 포함)의 stdout이 0바이트, /hook 204다. 다른 방에 잠금이 있어도 로비·잠금 없는 방 동료는 그대로.
+// 3단계 머지 전 feat/map(5b98b9d)에서 먼저 통과시켜 고정했다. 이 테스트를 고쳐서 통과시키지 말 것.
+// 골든: hookSettings 모양. 명령 경로(node·임시 폴더)는 환경마다 달라 자리표시(__EMIT__·__STATUS__)로 두고,
+// 실제 값은 JSON 이스케이프로 끼워 넣어 바이트 비교한다.
+const SETTINGS_HOOKS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'SessionEnd', 'PermissionRequest', 'PermissionDenied', 'Elicitation', 'ElicitationResult', 'PreCompact', 'PostCompact', 'TaskCreated', 'TaskCompleted', 'CwdChanged', 'PostToolBatch', 'WorktreeRemove', 'UserPromptExpansion', 'MessageDisplay', 'InstructionsLoaded', 'ConfigChange', 'TeammateIdle', 'Setup'];
+const SETTINGS_MATCHER = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+const SETTINGS_GOLDEN = '{"hooks":{' + SETTINGS_HOOKS.map((n) => `"${n}":[{${SETTINGS_MATCHER.has(n) ? '"matcher":"*",' : ''}"hooks":[{"type":"command","command":"__EMIT__","timeout":5}]}]`).join(',') + '},"statusLine":{"type":"command","command":"__STATUS__","padding":0}}';
+const SETTINGS_GOLDEN_SHA256 = '1fc90a238b2fe635fde21f02621bbfcaf356776d80ada5f1eedf04ef8eddfef1';
+const settingsFor = (emitCmd, statusCmd) => SETTINGS_GOLDEN.replaceAll('"__EMIT__"', JSON.stringify(emitCmd)).replaceAll('"__STATUS__"', JSON.stringify(statusCmd));
+
+test('S1(d) --settings 골든 리터럴 자체가 변경 전 값 그대로다', () => {
+  assert.equal(SETTINGS_GOLDEN.length, 2404);
+  assert.equal(createHash('sha256').update(SETTINGS_GOLDEN, 'utf8').digest('hex'), SETTINGS_GOLDEN_SHA256);
+  assert.ok(!SETTINGS_GOLDEN.includes('permissions'));
+});
+
+test('S1(d) summonArgs: locks 없음·빈 배열이면 --settings가 넘긴 settings 그대로(바이트 동일), permissions 키 없음', () => {
+  const settingsRaw = settingsFor('node emit.js', 'node statusline.js');
+  const settings = JSON.parse(settingsRaw);
+  const [, job, role, want] = GOLDEN_LABELED[4];
+  for (const opt of [{}, { locks: [] }, { locks: undefined }]) {
+    for (const hasHistory of [false, true]) {
+      const a = { name: 'dev1', job, role, sessionId: 'sid-1', hasHistory,
+        ...(hasHistory ? { recordedPrompt: { sessionId: 'sid-1', parts: { job, role }, text: 'x', at: 1, labeled: true } } : {}) };
+      const got = summonArgs(a, { settings, t: tl('ko'), ...opt });
+      const tag = `${JSON.stringify(opt)} hasHistory=${hasHistory}`;
+      assert.equal(got[0], '--settings', tag);
+      assert.equal(Buffer.compare(Buffer.from(got[1], 'utf8'), Buffer.from(settingsRaw, 'utf8')), 0, tag);
+      assert.ok(!('permissions' in JSON.parse(got[1])), tag);
+      assert.deepEqual(got.slice(2), argsOf('dev1', want, a).slice(2), tag);
+    }
+  }
+});
+
+// 3단계 필드를 빈 값으로 가진 rooms.json(묶음 0개·bundleIds []·locks 빈 값·mapLayout·pos)과, 다른 방에만 잠금·묶음이 있는 rooms.json
+const room3 = (id, name, extra = {}) => ({ id, name, rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null, ...extra });
+const LOCK_CASES = [
+  ['rooms.json 없음', {}, [null]],
+  ['2단계 모양 방(잠금 필드 없음)', { 'rooms.json': { officeRules: null, rooms: [{ id: 'lobby', name: null, order: 0 }, room3('r_plain', '보통 방')], templates: [] } }, [null, 'r_plain']],
+  ['3단계 빈 값(locks 빈·bundleIds []·bundles []·free·pos)', { 'rooms.json': { officeRules: null, mapLayout: 'free', bundles: [],
+    rooms: [{ id: 'lobby', name: null, order: 0, pos: { x: 0.1, y: 0.1 } }, room3('r_empty', '빈 잠금 방', { locks: { presets: [], rules: [] }, bundleIds: [], pos: { x: 0.5, y: 0.5 } })], templates: [] } }, [null, 'r_empty']],
+  ['다른 방에만 잠금·묶음', { 'rooms.json': { officeRules: null, mapLayout: 'grid',
+    bundles: [{ id: 'b_1', name: '공통', rules: '답 끝에 🍋', rev: 1, history: [] }],
+    rooms: [{ id: 'lobby', name: null, order: 0 }, room3('r_locked', '잠긴 방', { locks: { presets: ['noEdit', 'noShell'], rules: ['Bash(git push *)'] }, bundleIds: ['b_1'] }), room3('r_free', '열린 방', { order: 2, locks: { presets: [], rules: [] }, bundleIds: [] })], templates: [] } }, [null, 'r_free']],
+];
+const TOOLS = [
+  ['Edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }], ['Write', { file_path: 'a.txt', content: 'x' }], ['NotebookEdit', { notebook_path: 'n.ipynb', new_source: 'x' }],
+  ['Bash', { command: 'git push origin main' }], ['PowerShell', { command: 'Remove-Item x' }], ['WebFetch', { url: 'https://example.com', prompt: 'x' }],
+  ['WebSearch', { query: 'x' }], ['Agent', { description: 'd', prompt: 'p', subagent_type: 'general-purpose' }], ['mcp__x__y', {}], ['Read', { file_path: '.env' }],
+];
+const TOOL_HOOKS = (sid) => [
+  ...TOOLS.flatMap(([tool_name, tool_input]) => [
+    { hook_event_name: 'PreToolUse', session_id: sid, tool_name, tool_input, tool_use_id: 'tu_' + tool_name },
+    { hook_event_name: 'PreToolUse', session_id: sid, agent_id: 'sub1', agent_type: 'general-purpose', tool_name, tool_input, tool_use_id: 'tu_s_' + tool_name },
+    { hook_event_name: 'PostToolUse', session_id: sid, tool_name, tool_input, tool_response: {}, tool_use_id: 'tu_' + tool_name },
+  ]),
+  { hook_event_name: 'PermissionDenied', session_id: sid, tool_name: 'Edit', tool_input: {}, reason: 'x' },
+];
+
+for (const lang of ['ko', 'en']) {
+  for (const [label, files, roomIds] of LOCK_CASES) {
+    test(`S1(d) 잠금·묶음 없음 [${lang} · ${label}]: 실제 출근 --settings 바이트 동일, 도구·주입 hook stdout 0바이트, /hook 204`, { timeout: 120000 }, async () => {
+      const h = await startServer({ lang, data: files });
+      try {
+        const emitCmd = `"${process.execPath}" "${resolve(h.dir, 'hooks', 'emit.js')}"`;
+        const statusCmd = `"${process.execPath}" "${resolve(h.dir, 'hooks', 'statusline.js')}"`;
+        const want = Buffer.from(settingsFor(emitCmd, statusCmd), 'utf8');
+        for (const [i, roomId] of roomIds.entries()) {
+          const a = await h.hire({ name: `동료${i}`, ...(roomId ? { roomId } : {}) });
+          // 첫 출근 + 퇴근 뒤 다시 출근, 두 번 다 같은 바이트
+          const runs = [a.run];
+          await h.dismiss(a.id);
+          runs.push(await h.summon(a.id));
+          for (const [k, run] of runs.entries()) {
+            const tag = `${a.name}(${roomId ?? 'lobby'}) 출근${k}`;
+            assert.equal(run.argv[0], '--settings', tag);
+            assert.equal(run.argv.filter((x) => x === '--settings').length, 1, tag);
+            const raw = run.argv[1];
+            assert.equal(Buffer.compare(Buffer.from(raw, 'utf8'), want), 0, `${tag}: --settings 바이트가 다르다\n got: ${raw.slice(0, 300)}`);
+            assert.ok(!('permissions' in JSON.parse(raw)), `${tag}: permissions 키 없음`);
+            const flags = run.argv.filter((x) => x.startsWith('--'));
+            assert.ok(!flags.some((x) => /^--(permission-mode|allowedTools|disallowedTools|allowed-tools|disallowed-tools|dangerously-skip-permissions)$/.test(x)), `${tag}: 권한 플래그가 끼지 않는다 ${JSON.stringify(flags)}`);
+          }
+          const run = runs[1];
+          const sid = run.argv[run.argv.indexOf(run.argv.includes('--resume') ? '--resume' : '--session-id') + 1];
+          assert.ok(sid, `${a.name}: 세션 ID`);
+          for (const ev of [...HOOKS(sid), ...TOOL_HOOKS(sid)]) {
+            const tag = `${a.name} ${ev.hook_event_name}${ev.tool_name ? '(' + ev.tool_name + (ev.agent_id ? '·도우미' : '') + ')' : ''}`;
+            const r = await h.runEmit(run, ev);
+            assert.equal(r.code, 0, tag);
+            assert.equal(r.stdout, '', `${tag}: stdout must be empty, got ${JSON.stringify(r.stdout)}`);
+            const res = await h.postHook(a.id, ev);
+            assert.equal(res.status, 204, `${tag}: /hook 204`);
+            assert.equal(res.nonce, null, tag);
+            assert.equal(res.text, '', tag);
+          }
+          const pub = h.agent(a.id);
+          assert.ok(!pub.locksPending, `${a.name}: 🔒 대기 없음`);
+          assert.ok(!pub.rulesPending && !pub.promptPending && !pub.officePending, `${a.name}: 칩 ↻ 없음`);
+          assert.ok(!(pub.locks?.length), `${a.name}: 지금 방 잠금 없음 ${JSON.stringify(pub.locks)}`);
+        }
+        if (!('rooms.json' in files)) assert.equal(await h.readData('rooms.json'), null);
+        assert.equal(h.errors, '');
+      } finally {
+        await h.close();
+      }
+    });
+  }
+}
