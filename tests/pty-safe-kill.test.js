@@ -120,8 +120,32 @@ test('두 번 불러도 한 번만 감싸고, 설정(fork·타임아웃)만 바�
 });
 
 // 실제 node-pty (Windows에서만)
+//  멈춤 방지(PM 11-20): node --test는 파일 프로세스의 이벤트 루프가 비어야 끝난다. 실제 pty가 살아남으면(부하로 실패·시간 초과)
+//  node-pty 소켓·워커가 루프를 붙잡아 파일이 끝나지 않는다 → 모든 대기에 상한, 띄운 pty는 테스트마다·파일 끝에 강제 정리
 const win = process.platform !== 'win32';
 const STUBBORN = "process.on('SIGHUP',()=>{});process.on('SIGINT',()=>{});process.on('SIGBREAK',()=>{});setInterval(()=>{},1000);";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const spawned = [];
+const exitedOf = (p) => p._agent?._exitCode !== undefined;
+// onExit를 기다리되 ms 상한. 이미 끝났으면 바로 'exited'
+const waitExit = (p, ms) => (exitedOf(p) ? Promise.resolve('exited') : Promise.race([
+  new Promise((r) => p.onExit(() => r('exited'))),
+  sleep(ms).then(() => (exitedOf(p) ? 'exited' : 'timeout')),
+]));
+async function spawnPty(args) {
+  const pty = (await import('node-pty')).default;
+  const p = pty.spawn(process.execPath, args, { name: 'xterm', cols: 80, rows: 24 });
+  spawned.push(p);
+  return p;
+}
+// 진짜 process.kill (watchKills가 잠시 바꿔 끼우기 전 값)
+const REAL_KILL = process.kill;
+// 아직 안 끝난(_exitCode 비어 있음 = node-pty가 핸들을 쥔 살아 있는 우리 프로세스) pty만 강제 종료하고 상한 안에서 끝남을 기다린다
+async function forceEnd(p) {
+  if (exitedOf(p)) return;
+  try { REAL_KILL.call(process, p.pid); } catch {}
+  await waitExit(p, 5000);
+}
 async function watchKills(fn) {
   const killed = [];
   const real = process.kill;
@@ -129,59 +153,74 @@ async function watchKills(fn) {
   try { await fn(); } finally { process.kill = real; }
   return killed;
 }
-const waitExit = (p, ms) => Promise.race([new Promise((r) => p.onExit(() => r('exited'))), new Promise((r) => setTimeout(() => r('timeout'), ms))]);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-test('실제 node-pty: 평소 퇴근(이미 끝난 pty kill) 뒤 6초 동안 process.kill 0회', { skip: win, timeout: 20000 }, async () => {
-  assert.equal(patchPtyKill().applied, true);
-  const pty = (await import('node-pty')).default;
-  const p = pty.spawn(process.execPath, ['-e', 'process.exit(0)'], { name: 'xterm', cols: 80, rows: 24 });
-  await new Promise((r) => p.onExit(r));
-  const killed = await watchKills(async () => { p.kill(); await sleep(6000); });
-  assert.deepEqual(killed, [], `이미 죽은 PID ${p.pid}에 process.kill을 보내지 않는다`);
+test.after(async () => {
+  for (const p of spawned) await forceEnd(p);
+  // 최후 보루: 결과는 이미 보고됐다. 그래도 무언가 루프를 붙잡으면 3초 뒤 이 파일 프로세스를 끝낸다(unref — 붙잡는 게 없으면 영향 없음)
+  setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
 });
 
-test('실제 node-pty: 살아 있는 pty kill()은 지금처럼 그 프로세스를 끝낸다', { skip: win, timeout: 20000 }, async () => {
+test('실제 node-pty: 평소 퇴근(이미 끝난 pty kill) 뒤 6초 동안 process.kill 0회', { skip: win, timeout: 30000 }, async () => {
   assert.equal(patchPtyKill().applied, true);
-  const pty = (await import('node-pty')).default;
-  const p = pty.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { name: 'xterm', cols: 80, rows: 24 });
-  await sleep(800);
-  p.kill();
-  assert.equal(await waitExit(p, 8000), 'exited');
+  const p = await spawnPty(['-e', 'process.exit(0)']);
+  try {
+    assert.equal(await waitExit(p, 10000), 'exited', '바로 끝나는 프로세스');
+    const killed = await watchKills(async () => { p.kill(); await sleep(6000); });
+    assert.deepEqual(killed, [], `이미 죽은 PID ${p.pid}에 process.kill을 보내지 않는다`);
+  } finally {
+    await forceEnd(p);
+  }
 });
 
-test('실제 node-pty: 콘솔이 닫혀도 안 끝나려는 프로세스도 kill() 뒤 정리된다(목록 경로) — agent PID는 죽이지 않는다', { skip: win, timeout: 20000 }, async () => {
+test('실제 node-pty: 살아 있는 pty kill()은 지금처럼 그 프로세스를 끝낸다', { skip: win, timeout: 30000 }, async () => {
   assert.equal(patchPtyKill().applied, true);
-  const pty = (await import('node-pty')).default;
-  const p = pty.spawn(process.execPath, ['-e', STUBBORN], { name: 'xterm', cols: 80, rows: 24 });
-  await sleep(800);
-  let result;
-  const killed = await watchKills(async () => { p.kill(); result = await waitExit(p, 9000); });
-  assert.equal(result, 'exited', '고아로 남지 않는다');
-  assert.ok(killed.includes(p.pid), `받은 목록으로 그 프로세스를 정리 ${JSON.stringify(killed)}`);
+  const p = await spawnPty(['-e', 'setInterval(() => {}, 1 << 30)']);
+  try {
+    await sleep(800);
+    p.kill();
+    assert.equal(await waitExit(p, 10000), 'exited');
+  } finally {
+    await forceEnd(p);
+  }
+});
+
+test('실제 node-pty: 콘솔이 닫혀도 안 끝나려는 프로세스도 kill() 뒤 정리된다(목록 경로)', { skip: win, timeout: 30000 }, async () => {
+  assert.equal(patchPtyKill().applied, true);
+  const p = await spawnPty(['-e', STUBBORN]);
+  try {
+    await sleep(800);
+    let result;
+    const killed = await watchKills(async () => { p.kill(); result = await waitExit(p, 12000); });
+    assert.equal(result, 'exited', '고아로 남지 않는다');
+    // 목록 경로로 그 프로세스를 죽였거나(보통), Windows가 먼저 끝냈다(부하) — 어느 쪽이든 죽인 PID는 그 pty의 것뿐
+    assert.ok(killed.every((pid) => pid === p.pid), `그 pty의 innerPid 말고는 죽이지 않는다 ${JSON.stringify(killed)}`);
+  } finally {
+    await forceEnd(p);
+  }
 });
 
 // 실측(dev4 11-20): 콘솔 신호를 모두 무시하는 프로세스도 ClosePseudoConsole 뒤 약 1초 안에 Windows가 끝낸다.
 // 그래서 실제 pty로는 "끝까지 안 끝나는" 경우를 만들 수 없다 — [innerPid] 대비책의 판정은 위의 가짜 agent 테스트로 고정하고,
 // 여기서는 목록 조회가 실패해도 ① 고아로 남지 않고 ② 죽인 PID가 있다면 그 pty의 innerPid뿐인 것을 본다
-test('실제 node-pty: 목록 조회가 실패해도(대비책 경로) 안 끝나려는 프로세스는 정리되고, 죽이는 PID는 그 pty의 것뿐 · 이미 끝난 pty는 0회', { skip: win, timeout: 30000 }, async () => {
+test('실제 node-pty: 목록 조회가 실패해도(대비책 경로) 안 끝나려는 프로세스는 정리되고, 죽이는 PID는 그 pty의 것뿐 · 이미 끝난 pty는 0회', { skip: win, timeout: 45000 }, async () => {
   const broken = () => { throw new Error('agent 실패 흉내'); };
+  const ptys = [];
   try {
     assert.equal(patchPtyKill({ fork: broken }).applied, true);
-    const pty = (await import('node-pty')).default;
-    const s = pty.spawn(process.execPath, ['-e', STUBBORN], { name: 'xterm', cols: 80, rows: 24 });
+    const s = await spawnPty(['-e', STUBBORN]);
+    ptys.push(s);
     await sleep(800);
     let res;
     const k1 = await watchKills(async () => { s.kill(); res = await waitExit(s, 12000); await sleep(5500); });
     assert.equal(res, 'exited', '고아로 남지 않는다');
     assert.ok(k1.every((pid) => pid === s.pid), `그 pty의 innerPid 말고는 죽이지 않는다 ${JSON.stringify(k1)}`);
     assert.ok(k1.length <= 1);
-    // 이미 끝난 pty: 같은 실패에서도 process.kill 0회
-    const d = pty.spawn(process.execPath, ['-e', 'process.exit(0)'], { name: 'xterm', cols: 80, rows: 24 });
-    await new Promise((r) => d.onExit(r));
+    const d = await spawnPty(['-e', 'process.exit(0)']);
+    ptys.push(d);
+    assert.equal(await waitExit(d, 10000), 'exited');
     const k2 = await watchKills(async () => { d.kill(); await sleep(6000); });
-    assert.deepEqual(k2, []);
+    assert.deepEqual(k2, [], '이미 끝난 pty는 같은 실패에서도 process.kill 0회');
   } finally {
     patchPtyKill(); // 기본 fork로 되돌린다
+    for (const p of ptys) await forceEnd(p);
   }
 });

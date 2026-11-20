@@ -1522,6 +1522,7 @@ const server = http.createServer((req, res) => {
         return;
       }
       const late = blockedCall(a, ev);
+      let lateSpawnId = null;
       if (late) {
         if (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied') return;
         if (ev.hook_event_name === 'PostToolUse') {
@@ -1530,9 +1531,13 @@ const server = http.createServer((req, res) => {
           forgetBlocked(a, late);
           log(a.id, '🔒', m('log.lockLate', { name: a.name, room: late.room, tool: late.rule }), 'warn', { roomId: late.roomId });
           try { onHook(a, late.ev); } catch (e) { console.error(t('console.hookError'), e); }
+          // 늦게 실행된 소환 호출: 재생한 PreToolUse가 넣은 소환 대기 항목은, 실제 SubagentStart가 이미 지나가 아무도 가져가지 않는다
+          // → 아래 PostToolUse 처리(markAsyncSpawn이 그 항목을 읽는다) 뒤에 뺀다. 남겨 두면 다음 소환수가 bg를 잘못 물려받는다 (qa nit)
+          if (isSpawnTool(late.ev)) lateSpawnId = ev.tool_use_id;
         }
       }
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+      if (lateSpawnId) dropSpawn(runtime.get(a.id), lateSpawnId);
     });
     return;
   }
