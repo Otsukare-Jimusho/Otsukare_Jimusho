@@ -175,7 +175,7 @@ export function createMap(deps) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const dialog = $('#map-dialog'), body = $('#map-body'), menu = $('#map-menu'), ask = $('#map-ask'), toastEl = $('#map-toast');
   // menu: null | { kind:'room', roomId } | { kind:'agent', agentId }
-  const ui = { menu: null, anchor: null, ask: null, toast: null };
+  const ui = { menu: null, anchor: null, ask: null, toast: null, order: null, lastCreate: null };
 
   const rooms = () => deps.getRooms() || [];
   const agents = () => [...deps.getAgents().values()];
@@ -304,21 +304,25 @@ export function createMap(deps) {
   }
 
   // ───────── 앱 안 입력·확인 창 (#map-ask) ─────────
-  // spec: { kind:'create'|'rename'|'delete', roomId? }
+  // spec: { kind:'create'|'rename'|'delete'|'cwdRetry', roomId?, msg? }
+  //  cwdRetry: 템플릿의 기본 폴더가 사라져 createRoom이 room.err.cwdInvalid로 거부됐을 때 "폴더 없이 만들까요?"
   function openAsk(spec) {
     ui.ask = spec;
     const r = spec.roomId && findRoom(spec.roomId);
     const input = $('#map-ask-name'), err = $('#map-ask-error');
-    const del = spec.kind === 'delete';
-    $('#map-ask-title').textContent = t(del ? 'map.deleteTitle' : spec.kind === 'create' ? 'map.createTitle' : 'map.renameTitle');
-    $('#map-ask-text').textContent = del ? deleteConfirmText(r, groupAgents(agents(), rooms())[r.id]) : spec.kind === 'create' ? t('map.nameHint') : '';
+    const del = spec.kind === 'delete', retry = spec.kind === 'cwdRetry', confirmOnly = del || retry;
+    const title = { delete: 'map.deleteTitle', create: 'map.createTitle', rename: 'map.renameTitle', cwdRetry: 'map.cwdRetryTitle' }[spec.kind];
+    $('#map-ask-title').textContent = t(title);
+    $('#map-ask-text').textContent = del ? deleteConfirmText(r, groupAgents(agents(), rooms())[r.id])
+      : retry ? t('map.cwdRetryText', { name: spec.msg.name, path: spec.msg.defaultCwd })
+        : spec.kind === 'create' ? t('map.nameHint') : '';
     $('#map-ask-text').hidden = !$('#map-ask-text').textContent;
-    $('#map-ask-field').hidden = del;
+    $('#map-ask-field').hidden = confirmOnly;
     input.value = spec.kind === 'rename' ? roomName(r) : '';
-    input.required = !del;
+    input.required = !confirmOnly;
     err.textContent = '';
     const ok = $('#map-ask-ok');
-    ok.textContent = t(del ? 'map.deleteOk' : spec.kind === 'create' ? 'map.create' : 'map.save');
+    ok.textContent = t(del ? 'map.deleteOk' : retry ? 'map.cwdRetryOk' : spec.kind === 'create' ? 'map.create' : 'map.save');
     ok.classList.toggle('danger', del); ok.classList.toggle('primary', !del);
     // 만들기: "빈 방 / 템플릿에서" (템플릿은 이름·규칙·기본 폴더를 채운다)
     $('#map-ask-source').hidden = spec.kind !== 'create';
@@ -328,9 +332,16 @@ export function createMap(deps) {
       renderTemplatePick();
     } else $('#map-ask-tpl').hidden = true;
     ask.showModal();
-    (del ? $('#map-ask-cancel') : input).focus();
-    if (!del) input.select();
+    (del ? $('#map-ask-cancel') : retry ? ok : input).focus();
+    if (!confirmOnly) input.select();
   }
+  // 템플릿에서 만든 방은 requestId를 붙여 보낸다. 서버 오류가 같은 requestId로 오면 그 오류가 이 만들기의 것이다
+  const sendCreate = (msg) => {
+    const out = { ...msg, requestId: newRequestId() };
+    if (!deps.send(out)) return false;
+    ui.lastCreate = out;
+    return true;
+  };
   function submitAsk() {
     const spec = ui.ask;
     if (!spec) return;
@@ -339,14 +350,29 @@ export function createMap(deps) {
       if (r && deps.send({ type: 'deleteRoom', roomId: r.id })) showUndo(r);
       return ask.close();
     }
+    if (spec.kind === 'cwdRetry') {
+      const { defaultCwd, requestId, ...rest } = spec.msg;
+      if (sendCreate(rest)) ask.close();
+      return;
+    }
     const name = $('#map-ask-name').value.trim();
     if (spec.kind === 'rename' && name === roomName(r)) return ask.close();
     const errKey = nameError(name, rooms(), spec.kind === 'rename' ? spec.roomId : null);
     if (errKey) { $('#map-ask-error').textContent = t(errKey); $('#map-ask-name').focus(); return; }
     const tpl = spec.kind === 'create' && spec.src === 'template' ? currentTemplate() : null;
     if (spec.kind === 'create' && spec.src === 'template' && !tpl) { $('#map-ask-error').textContent = t('map.tplNone'); return; }
-    const sent = spec.kind === 'create' ? deps.send(createRoomMsg(name, tpl)) : deps.send({ type: 'updateRoom', roomId: spec.roomId, name });
+    const sent = spec.kind === 'create' ? sendCreate(createRoomMsg(name, tpl)) : deps.send({ type: 'updateRoom', roomId: spec.roomId, name });
     if (sent) ask.close();
+  }
+  // createRoom이 room.err.cwdInvalid로 거부되면(템플릿 폴더가 사라짐) 폴더 없이 만들지 묻는다 → 처리했으면 true
+  function onCreateError(m) {
+    const last = ui.lastCreate;
+    if (!last || !m?.requestId || m.requestId !== last.requestId) return false;
+    ui.lastCreate = null;
+    if (m.message?.k !== 'room.err.cwdInvalid' || !last.defaultCwd) return false;
+    if (ask.open) ask.close();
+    openAsk({ kind: 'cwdRetry', msg: last });
+    return true;
   }
 
   // 방 만들기 창의 템플릿 고르기. 사용자 템플릿 목록이 바뀌면(다른 탭에서 저장·삭제) 다시 그린다
@@ -827,14 +853,15 @@ export function createMap(deps) {
   $('#map-ask-form').addEventListener('submit', (e) => { e.preventDefault(); submitAsk(); });
   $('#map-ask-name').addEventListener('input', () => { $('#map-ask-error').textContent = ''; });
   $('#map-ask-cancel').onclick = () => ask.close();
-  ask.addEventListener('close', () => { ui.ask = null; });
+  // close 이벤트는 늦게 올 수 있다: 그사이 새 창(예: 폴더 없이 만들까요?)이 열렸으면 그 상태는 지우지 않는다
+  ask.addEventListener('close', () => { if (!ask.open) ui.ask = null; });
 
   return {
     open, close, render,
     get isOpen() { return dialog.open; },
     // 지도가 열려 있을 때 서버 오류는 모달 뒤의 전역 토스트 대신 지도 안에 보여 준다.
     //  m(오류 메시지)의 requestId가 방 의뢰 창의 것이면 그 창 안에 적는다
-    showError(text, m) { if (onOrderError(m, text)) return; if (dialog.open) showToast(text); },
+    showError(text, m) { if (onOrderError(m, text) || onCreateError(m)) return; if (dialog.open) showToast(text); },
     onRoomOrderAccepted,
   };
 }
