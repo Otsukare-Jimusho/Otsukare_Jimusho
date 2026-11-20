@@ -458,7 +458,22 @@ function dropSpawn(rt, toolUseId) {
   const i = toolUseId ? rt.spawnModes.findIndex((x) => x.toolUseId === toolUseId) : rt.spawnModes.length - 1;
   if (i >= 0) rt.spawnModes.splice(i, 1);
 }
-const clearSpawns = (rt) => { if (rt) rt.spawnModes = []; };
+const clearSpawns = (rt) => { if (rt) { rt.spawnModes = []; rt.spawnedBy = null; } };
+// 소환 호출의 결과가 비동기 실행(isAsync·async_launched)이면 백그라운드 소환수다. claude 2.1.329부터 Agent는 run_in_background 없이도
+// 기본값으로 백그라운드에서 돌 수 있어 입력만으로는 알 수 없다 → 결과로 바로잡는다 (Stop 때 포그라운드로 보고 지우지 않게)
+// 포그라운드 소환수의 PostToolUse는 서브가 끝난 뒤 오고 결과도 비동기가 아니므로 영향이 없다
+const isAsyncSpawn = (res) => !!res && typeof res === 'object' && (res.isAsync === true || res.status === 'async_launched');
+function markAsyncSpawn(a, rt, ev) {
+  const res = ev.tool_response;
+  if (!isAsyncSpawn(res)) return;
+  const toolUseId = ev.tool_use_id || null;
+  const subId = (typeof res.agentId === 'string' && res.agentId) || (toolUseId && rt?.spawnedBy?.get(toolUseId)) || null;
+  const sub = subId ? (a.subagents || []).find((s) => s.id === subId) : null;
+  if (sub) { sub.bg = true; return; }
+  // SubagentStart가 아직 오지 않았으면 대기 기록 쪽을 고쳐 둔다
+  const wait = toolUseId ? rt?.spawnModes?.find((x) => x.toolUseId === toolUseId) : null;
+  if (wait) wait.bg = true;
+}
 
 function holdForSummons(a, ev) {
   const t = a.currentTask;
@@ -661,6 +676,7 @@ function onHook(a, ev) {
       break;
     }
     case 'PostToolUse': {
+      if (isSpawnTool(ev)) markAsyncSpawn(a, rt, ev);
       if (!a.currentTask) return;
       a.status = 'working';
       a.waitingKind = null;
@@ -793,7 +809,9 @@ function onHook(a, ev) {
       // 재개·팀원 메시지마다 다시 올 수 있어 같은 agent_id는 한 번만 센다
       // 다시 온 시작 이벤트는 등장 연출도 다시 틀지 않는다
       if (!ev.agent_id || a.subagents.some((s) => s.id === ev.agent_id)) return;
-      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '', bg: rt?.spawnModes?.length ? rt.spawnModes.shift().bg : null });
+      const spawn = rt?.spawnModes?.length ? rt.spawnModes.shift() : null;
+      if (spawn?.toolUseId) (rt.spawnedBy ||= new Map()).set(spawn.toolUseId, ev.agent_id); // 결과(PostToolUse)에 agentId가 없을 때 대비
+      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '', bg: spawn ? spawn.bg : null });
       log(a.id, '🧚', m('log.summoned', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       break;
     }
