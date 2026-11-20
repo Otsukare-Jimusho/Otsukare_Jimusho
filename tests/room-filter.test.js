@@ -122,3 +122,16 @@ test('팩 ui.room.names → 로비 기본 이름·지도 제목·버튼 (사용�
     assert.equal(t('room.lobby'), '로비');
   } finally { setOverrides(null); setLang('ko'); }
 });
+
+test('"선택한 동료만" + 방 필터: 선택한 동료가 거르는 방 밖이면 안내 (qa 경미)', async () => {
+  const { logOutsideNote } = await import('../public/room-filter.js');
+  const a1 = { ...agents.get('a1'), name: '블로거' }; // 블로그팀
+  assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_dev', rooms }), { name: '블로거', room: '개발팀' });
+  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_blog', rooms }), null); // 같은 방
+  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: ALL, rooms }), null); // 거르지 않음
+  assert.equal(logOutsideNote({ logAgent: false, agent: a1, sel: 'r_dev', rooms }), null); // 동료만 보기 꺼짐
+  assert.equal(logOutsideNote({ logAgent: true, agent: undefined, sel: 'r_dev', rooms }), null); // 선택 없음
+  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_old', rooms }), null); // 사라진 방 → 전체
+  assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'lobby', rooms }), { name: '블로거', room: '로비' });
+  assert.match(t('filter.logOutside', { name: '블로거', room: '개발팀' }), /블로거.*개발팀/);
+});
