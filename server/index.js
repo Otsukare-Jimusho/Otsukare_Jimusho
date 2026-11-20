@@ -12,7 +12,7 @@ import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
 import { summonArgs, locksPendingOf } from './summon-args.js';
-import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, promptTargetOf } from './recorded-prompt.js';
+import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
@@ -996,11 +996,16 @@ function logBundles(room) {
   else log(null, '🧩', m('log.bundleDetachedAll', { room: room.name, rev: room.rulesRev }), 'info', extra);
 }
 // 잠금이 바뀌었으면: 🔒 '결제 모듈' 방 잠금을 바꿨어요: Bash · Edit … (다음 출근부터 확실히 걸린다)
+//  개수·목록은 화면(방 설정)과 같은 기준: 프리셋 수 + 직접 쓴 규칙 수, 프리셋은 이름(room.lockPreset.*), 규칙은 원문
+const LOCK_LOG_ITEMS = 6; // 목록에 보이는 항목 수 (넘으면 '…')
 function logLocks(room) {
-  const deny = rooms.denyRules(room.id);
+  const locks = room.locks;
+  const count = lockCountOf(locks);
   const extra = { roomId: room.id };
-  if (deny.length) log(null, '🔒', m('log.locks', { room: room.name, count: deny.length, locks: clip(deny.join(' · '), 60) }), 'info', extra);
-  else log(null, '🔒', m('log.locksCleared', { room: room.name }), 'info', extra);
+  if (!count) return log(null, '🔒', m('log.locksCleared', { room: room.name }), 'info', extra);
+  const items = [...(locks.presets || []).map((p) => m(`room.lockPreset.${p}`)), ...(locks.rules || []).map((r) => clip(r, 40))];
+  const shown = items.length > LOCK_LOG_ITEMS ? [...items.slice(0, LOCK_LOG_ITEMS), '…'] : items;
+  log(null, '🔒', m('log.locks', { room: room.name, count, locks: shown }), 'info', extra);
 }
 // 규칙 묶음 만들기·고치기·지우기: bundles + (쓰는 방 rev가 바뀌었으면) rooms 방송 + 그 방 소속 동료
 function bundleChange(err, op, logIt) {
