@@ -82,7 +82,7 @@ export async function removeDir(dir) {
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
 
-async function freePort() {
+export async function freePort() {
   const s = createServer();
   s.listen(0, '127.0.0.1');
   await once(s, 'listening');
