@@ -606,7 +606,8 @@ function saveSettings() {
   }
   if (!lobby) {
     const rules = normalizeRules($('#room-rules').value);
-    const err = checkRules(rules);
+    let err = checkRules(rules);
+    if (office && err === 'room.err.rulesTooLong') err = 'room.err.officeTooLong'; // 서버(rooms.js updateOffice)와 같은 문구
     if (err) { $('#room-rules-err').textContent = t(err, { max: RULES_MAX }); $('#room-rules').focus(); return; }
     if (rules !== (room.rules ?? '')) {
       // 예시 칩의 빈칸(___)이 남아 있으면 한 번 경고한다. 같은 글로 다시 누르면(그대로 저장) 저장한다
