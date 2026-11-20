@@ -19,7 +19,7 @@ import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
+import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -195,11 +195,14 @@ function snapshot() {
     type: 'snapshot',
     jobPresets: Object.keys(JOB_PRESETS),
     jobs: savedJobs,
-    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX, roomTemplates: ROOM_TEMPLATES_MAX },
+    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX, roomTemplates: ROOM_TEMPLATES_MAX, effectiveTotal: EFFECTIVE_TOTAL_MAX, bundles: BUNDLES_MAX, roomBundles: ROOM_BUNDLES_MAX, lockRules: LOCK_RULES_MAX, lockRule: LOCK_RULE_MAX },
     agents: [...agents.values()].map(publicAgent),
     rooms: rooms.list(),
     office: rooms.office(),
     roomTemplates: rooms.templates(),
+    bundles: rooms.bundles(),
+    mapLayout: rooms.layout(),
+    officePos: rooms.officePos(),
     logs,
     doneTasks,
     defaultCwd: DEFAULT_CWD,
@@ -963,6 +966,37 @@ function logRules(room) {
   if (room.rules) log(null, '📜', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }), 'info', extra);
   else log(null, '📜', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }), 'info', extra);
 }
+// 붙은 묶음이 바뀌었으면: 🧩 '결제 모듈' 방 묶음을 바꿨어요(v4): 보안 · 테스트
+function logBundles(room) {
+  const names = (room.bundleIds || []).map((id) => rooms.bundles().find((b) => b.id === id)?.name).filter(Boolean);
+  const extra = { roomId: room.id };
+  if (names.length) log(null, '🧩', m('log.bundleAttached', { room: room.name, rev: room.rulesRev, bundles: names.join(' · ') }), 'info', extra);
+  else log(null, '🧩', m('log.bundleDetachedAll', { room: room.name, rev: room.rulesRev }), 'info', extra);
+}
+// 잠금이 바뀌었으면: 🔒 '결제 모듈' 방 잠금을 바꿨어요: Bash · Edit … (다음 출근부터 확실히 걸린다)
+function logLocks(room) {
+  const deny = rooms.denyRules(room.id);
+  const extra = { roomId: room.id };
+  if (deny.length) log(null, '🔒', m('log.locks', { room: room.name, count: deny.length, locks: clip(deny.join(' · '), 60) }), 'info', extra);
+  else log(null, '🔒', m('log.locksCleared', { room: room.name }), 'info', extra);
+}
+// 규칙 묶음 만들기·고치기·지우기: bundles + (쓰는 방 rev가 바뀌었으면) rooms 방송 + 그 방 소속 동료
+function bundleChange(err, op, logIt) {
+  const undo = rooms.checkpoint();
+  const res = op();
+  if (res.error) return err(res.error), null;
+  if (res.changed === false) return res;
+  if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
+  broadcast({ type: 'bundles', bundles: rooms.bundles() });
+  const ids = res.roomIds || [];
+  if (ids.length) {
+    broadcastRooms();
+    for (const id of ids) for (const a of roomMembers(id)) pushAgent(a);
+  }
+  logIt(res.bundle, ids);
+  return res;
+}
+const broadcastLayout = () => broadcast({ type: 'mapLayout', layout: rooms.layout(), officePos: rooms.officePos() });
 // 사무소 규칙 (로비 포함 모든 동료): office 방송 + 전원 agent
 function officeChange(err, op) {
   const undo = rooms.checkpoint();
@@ -1082,7 +1116,7 @@ function handle(ws, msg) {
     case 'createRoom': {
       // 템플릿에서 만들면 rules·defaultCwd도 온다
       if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
-      const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd }));
+      const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd, locks: msg.locks }));
       if (res?.room.rules) logRules(res.room);
       break;
     }
@@ -1094,8 +1128,42 @@ function handle(ws, msg) {
         if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
         patch.defaultCwd = msg.defaultCwd;
       }
+      if ('locks' in msg) patch.locks = msg.locks;
+      if ('bundleIds' in msg) patch.bundleIds = msg.bundleIds;
       const res = roomChange(err, () => rooms.update(String(msg.roomId), patch), String(msg.roomId));
-      if (res?.rulesChanged) logRules(res.room);
+      if (res?.ownRulesChanged) logRules(res.room);
+      if (res?.bundlesChanged) logBundles(res.room);
+      if (res?.locksChanged) logLocks(res.room);
+      break;
+    }
+    case 'createBundle':
+      bundleChange(err, () => rooms.createBundle(msg.name, msg.rules), (b) => log(null, '🧩', m('log.bundleCreated', { bundle: b.name })));
+      break;
+    case 'updateBundle':
+      bundleChange(err, () => rooms.updateBundle(String(msg.bundleId), { name: msg.name, rules: msg.rules }),
+        (b, ids) => log(null, '🧩', m('log.bundleUpdated', { bundle: b.name, count: ids.length })));
+      break;
+    case 'deleteBundle':
+      bundleChange(err, () => rooms.removeBundle(String(msg.bundleId)), (b, ids) => log(null, '🧩', m('log.bundleDeleted', { bundle: b.name, count: ids.length })));
+      break;
+    case 'setMapLayout': {
+      const undo = rooms.checkpoint();
+      const res = rooms.setLayout(msg.layout);
+      if (res.error) return err(res.error);
+      if (!res.changed) return;
+      if (!rooms.save()) { undo(); return err(m('err.saveFailed')); }
+      broadcastLayout();
+      break;
+    }
+    case 'moveRoomPos': {
+      // 지도 자유 배치: 방(로비 포함) 또는 사무소 카드('office')의 위치. 이력·로그 없음
+      const id = String(msg.roomId);
+      const undo = rooms.checkpoint();
+      const res = rooms.setPos(id, msg.pos);
+      if (res.error) return err(res.error);
+      if (!res.changed) return;
+      if (!rooms.save()) { undo(); return err(m('err.saveFailed')); }
+      if (id === OFFICE_POS_ID) broadcastLayout(); else broadcastRooms();
       break;
     }
     case 'revertRoomRules': {
