@@ -164,6 +164,7 @@ import { initRoomFilter } from './room-filter.js';
   // ───────── 렌더링 ─────────
   function renderAll() {
     roomFilter.refresh(); // 전장·로그 방 필터 (public/room-filter.js) — 방이 사라졌으면 먼저 전체로
+    renderLogNote(); // 선택·소속이 바뀌면 '선택한 동료만' 안내도 갱신
     renderStats();
     renderParty();
     renderField();
@@ -646,6 +647,13 @@ import { initRoomFilter } from './room-filter.js';
     $('#log').innerHTML = '';
     state.logs.filter((e) => (!state.logAgent || e.agentId === state.selected) && roomFilter.logVisible(e)).forEach(appendLog);
     state.unread = 0; updateLogButton(); $('#log').scrollTop = $('#log').scrollHeight;
+    renderLogNote();
+  }
+  // 선택한 동료가 방 필터 밖이면 "선택한 동료만" 로그가 비는 까닭을 알린다 (public/room-filter.js)
+  function renderLogNote() {
+    const note = roomFilter.logOutsideNote(state.logAgent, state.agents.get(state.selected));
+    $('#log-note').hidden = !note;
+    $('#log-note').textContent = note ? t('filter.logOutside', note) : '';
   }
   function addLog(e) {
     const ul = $('#log');
