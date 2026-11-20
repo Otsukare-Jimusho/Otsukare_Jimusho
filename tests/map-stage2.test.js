@@ -57,7 +57,10 @@ test('방에 의뢰: 기본은 소속 전원(퇴근한 동료는 출근), 일하
   assert.deepEqual(on.recipients.map((a) => a.id), ['a1', 'a2']);
   assert.deepEqual(on.skipped.map((a) => a.id), ['a3']);
   assert.deepEqual(on.waking, []);
-  assert.deepEqual(roomOrderPlan(LOBBY_ID, agents, ROOMS).recipients.map((a) => a.id), ['a5']);
+  // qa F-1: 서버 orderRoom과 같은 roomIdOf 기준 — 지운 방·없는 방·roomId 없음은 로비 방 의뢰에 들어가고, 원래 방 의뢰에는 안 들어간다
+  const more = [...agents, { id: 'a6', name: '여섯', roomId: 'r_gone', status: 'idle' }, { id: 'a7', name: '일곱', status: 'offline' }];
+  assert.deepEqual(roomOrderPlan(LOBBY_ID, more, ROOMS).recipients.map((a) => a.id), ['a5', 'a6', 'a7']);
+  assert.deepEqual(roomOrderPlan('r_x', more, ROOMS).members, [], '지운 방에는 의뢰 대상이 없다');
   assert.deepEqual(roomOrderPlan('r_c', agents, ROOMS).recipients, []);
   assert.deepEqual(roomOrderPlan('r_nope', agents, ROOMS).members, []);
 });
