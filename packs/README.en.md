@@ -225,7 +225,7 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
 "map":    { "src": "ui/unfolded-map-bg.png" },
 "room": {
   "frame": { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "14px" },
-  "names": { "ko": { "map": "길드 지도", "lobby": "길드 홀" }, "en": { "map": "Guild Map", "lobby": "Guild Hall" } }
+  "names": { "ko": { "map": "길드 지도" }, "en": { "map": "Guild Map" } }
 },
 "logo": { "src": "ui/logo.png", "alt": "Otsukare Jimusho" }
 ```
@@ -235,7 +235,8 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
   - `frame` (optional): room card border, the same 9-slice shape as `panel`. When set, cards use this border instead of the wooden sign (CSS variables `--skin-room`, `--skin-room-slice`, `--skin-room-width`).
   - `names` (optional): names per language, `{ "<lang>": { "map"?, "lobby"? } }`. Values are a single line of at most 20 characters (no `<>{}`); only the keys `map` and `lobby` are used. If a language has no value, the app's default name is used.
     - `map`: the map button, the map title (the app adds the 🗺 icon in front) and the map button label ("Open <name>").
-    - `lobby`: the default name of the lobby. If the user renames the lobby in room settings, that name wins.
+    - `lobby`: the default name of the lobby (where the name is shown, such as map cards and the room picker). If the user renames the lobby in room settings, that name wins.
+      Note: "Lobby" inside sentences (e.g. the room delete confirmation "will go to the Lobby") does not change, so pick a name that means the same as "Lobby" (e.g. "Hall", "Waiting Room").
     - Words like "room" and "map" inside sentences are not replaced (Korean particles would break).
 
 Button slots

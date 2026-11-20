@@ -185,7 +185,7 @@
     "map": { "src": "ui/unfolded-map-bg.png" },
     "room": {
       "frame": { "src": "ui/panel-frame.png", "slice": "80 fill", "width": "14px" },
-      "names": { "ko": { "map": "길드 지도", "lobby": "길드 홀" }, "en": { "map": "Guild Map", "lobby": "Guild Hall" } }
+      "names": { "ko": { "map": "길드 지도" }, "en": { "map": "Guild Map" } }
     },
     "logo": { "src": "ui/logo.png", "alt": { "ko": "오츠카레 사무소 (Otukare! Jimusho)", "en": "Otsukare Jimusho (Otukare! Jimusho)" } }
   }

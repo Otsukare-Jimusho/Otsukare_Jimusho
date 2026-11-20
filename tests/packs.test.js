@@ -103,7 +103,7 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
 test('ui.room: 기본 팩 예시의 테두리·이름을 읽고 --skin-room 변수를 만든다', () => {
   const p = loadPack(PACKS, 'quest-guild').pack;
   assert.deepEqual(p.ui.room.frame, { url: '/packs/quest-guild/ui/panel-frame.png', slice: '80 fill', width: '14px' });
-  assert.deepEqual(p.ui.room.names, { ko: { map: '길드 지도', lobby: '길드 홀' }, en: { map: 'Guild Map', lobby: 'Guild Hall' } });
+  assert.deepEqual(p.ui.room.names, { ko: { map: '길드 지도' }, en: { map: 'Guild Map' } }); // 기본 팩은 로비 이름을 바꾸지 않는다(문장 속 '로비'와 어긋나지 않게)
   const css = skinCss(p);
   assert.match(css, /--skin-room: url\("\/packs\/quest-guild\/ui\/panel-frame\.png"\);/);
   assert.match(css, /--skin-room-slice: 80 fill;/);
