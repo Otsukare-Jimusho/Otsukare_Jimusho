@@ -1389,6 +1389,8 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
       } else res.writeHead(204).end();
       if (!a) return;
+      // 주입 블록이 너무 길면(모델에 일부만 갈 수 있다) 출근·대화당 한 번 경고. 출력은 자르지 않는다 (업무 계획 7, dev3 overLimit)
+      if (reply.warnLength) log(a.id, '⚠️', m('log.injectTooLong', { name: a.name, length: reply.warnLength }), 'warn');
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
     });
     return;
