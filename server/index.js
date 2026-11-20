@@ -19,7 +19,7 @@ import { createInjector } from './hook-inject.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, officeEffectiveOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
+import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1232,7 +1232,8 @@ function handle(ws, msg) {
       const text = String(msg.text || '').trim();
       const requestId = String(msg.requestId || '').slice(0, 100);
       if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
-      const targets = roomMembers(roomId).filter((x) => !msg.onlineOnly || x.status !== 'offline');
+      // 소속은 roomIdOf로 판단한다: 지운 방·없는 방에 남은 동료는 로비 소속 (화면·주입과 같은 기준)
+      const targets = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId && (!msg.onlineOnly || x.status !== 'offline'));
       const ids = [], fresh = [];
       for (const x of targets) {
         const r = enqueueOrder(x, text, requestId + ':' + x.id);
@@ -1242,7 +1243,7 @@ function handle(ws, msg) {
       }
       if (targets.length && !ids.length) return err(m('err.saveFailed'));
       ws.send(JSON.stringify({ type: 'roomOrderAccepted', roomId, requestId, ids }));
-      if (fresh.length) log(null, '📮', m('log.roomOrder', { room: room.name, count: fresh.length, text: clip(text, 40) }), 'info', { roomId });
+      if (fresh.length) log(null, '📮', m('log.roomOrder', { room: room.name ?? m('room.lobby'), count: fresh.length, text: clip(text, 40) }), 'info', { roomId });
       for (const x of fresh) startOrder(x);
       break;
     }

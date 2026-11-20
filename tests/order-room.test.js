@@ -85,3 +85,33 @@ test('방 의뢰: 없는 방·지운 방·빈 본문은 error, 빈 방은 ids []
     await h.close();
   }
 });
+
+// qa F-1·F-2: 소속은 roomIdOf 기준 — 지운 방에 남은 동료는 로비 소속이라 로비 의뢰를 받는다. 로비 로그의 방 이름은 room.lobby
+test('방 의뢰: 로비 의뢰는 roomId 없음·지운 방에 남은 동료까지 받고, 로그 방 이름은 로비(중첩 메시지)', { timeout: 60000 }, async () => {
+  const row = (id, over = {}) => ({ id, name: id, job: { preset: 'developer' }, role: '', cwd: process.cwd(), sessionId: `s-${id}`, hasHistory: true, xp: 0, createdAt: 1, queue: [], ...over });
+  const h = await startServer({
+    data: {
+      'agents.json': [row('a1', { roomId: 'lobby' }), row('a2', { roomId: 'r_del' }), row('a3'), row('a4', { roomId: 'r_live' })],
+      'rooms.json': { officeRules: null, rooms: [
+        { id: 'lobby', name: null, order: 0 },
+        { id: 'r_del', name: '지운방', rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: Date.now() },
+        { id: 'r_live', name: '살아있는방', rules: '', rulesRev: 0, prevRules: null, order: 2, createdAt: 1, deletedAt: null },
+      ] },
+    },
+  });
+  try {
+    await h.snapshot();
+    const from = h.send({ type: 'orderRoom', roomId: 'lobby', text: '점검해 줘', requestId: 'lobby-r1', onlineOnly: true });
+    // onlineOnly: 모두 퇴근 상태라 아무도 받지 않는다 → 출근시키지 않고 ids []
+    assert.deepEqual((await accepted(h, 'lobby-r1', from)).ids, []);
+    const from2 = h.send({ type: 'orderRoom', roomId: 'lobby', text: '점검해 줘', requestId: 'lobby-r2' });
+    const res = await accepted(h, 'lobby-r2', from2);
+    assert.deepEqual([...res.ids].sort(), ['a1', 'a2', 'a3'], '지운 방에 남은 a2 포함, 다른 방 a4 제외');
+    const entry = roomLogs(h).at(-1).entry;
+    assert.equal(entry.roomId, 'lobby');
+    assert.deepEqual(entry.text.p.room, { k: 'room.lobby' }, "'' 방이 아니라 로비");
+    assert.equal(entry.text.p.count, 3);
+  } finally {
+    await h.close();
+  }
+});

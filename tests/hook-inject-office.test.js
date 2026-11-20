@@ -122,3 +122,21 @@ test('다른 대화의 늦은 ack는 무시한다', () => {
   assert.equal(inj.ack(a, r.nonce), false);
   assert.equal(a.officeInjected, null);
 });
+
+// qa N-1: officeEffectiveOf는 hook 응답·publicAgent마다 불리므로 이력을 복사하지 않는다 (rulesRev·rules만)
+test('officeEffectiveOf: 지금 본문만(이력 없음), 빈 규칙이면 null, 돌려준 값을 고쳐도 저장소는 그대로', async () => {
+  const { createRoomStore, officeEffectiveOf } = await import('../server/rooms.js');
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const store = createRoomStore(join(await mkdtemp(join(tmpdir(), 'jimusho-office-')), 'rooms.json'));
+  assert.equal(officeEffectiveOf(store), null);
+  store.updateOffice({ rules: '하나' });
+  store.updateOffice({ rules: '둘' });
+  const eff = officeEffectiveOf(store);
+  assert.deepEqual(eff, { rulesRev: 2, rules: '둘' });
+  eff.rules = '바꿈';
+  assert.equal(officeEffectiveOf(store).rules, '둘');
+  store.updateOffice({ rules: '' });
+  assert.equal(officeEffectiveOf(store), null);
+});
