@@ -65,6 +65,7 @@ const DICT = {
     'room.err.lobbyTemplate': '로비는 템플릿으로 저장할 수 없어요', 'room.err.templateNameTaken': "'{name}' 템플릿이 이미 있어요",
     'room.err.templatesFull': '템플릿은 {max}개까지 저장할 수 있어요. 안 쓰는 템플릿을 지워 주세요', 'room.err.templateNotFound': '템플릿을 찾을 수 없어요',
     'log.office': "사무소 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.officeCleared': '사무소 규칙을 비웠어요(v{rev})',
+    'log.roomOrder': "'{room}' 방 {count}명에게 의뢰: '{text}'",
     'log.roomRules': "'{room}' 규칙을 고쳤어요(v{rev}): '{rules}'", 'log.roomRulesCleared': "'{room}' 규칙을 비웠어요(v{rev})",
     // 방 설정 패널 · 고용 창 방 선택 (public/room-ui.js)
     'room.lobby': '로비', 'room.field': '방',
@@ -483,6 +484,7 @@ const DICT = {
     'room.err.lobbyTemplate': 'The lobby cannot be saved as a template', 'room.err.templateNameTaken': "A template named '{name}' already exists",
     'room.err.templatesFull': 'You can save up to {max} templates. Delete one you no longer use', 'room.err.templateNotFound': 'Template not found',
     'log.office': "Updated the office rules (v{rev}): '{rules}'", 'log.officeCleared': 'Cleared the office rules (v{rev})',
+    'log.roomOrder': "Sent a quest to {count} {count, plural, one {member} other {members}} in '{room}': '{text}'",
     'log.roomRules': "Updated the rules for '{room}' (v{rev}): '{rules}'", 'log.roomRulesCleared': "Cleared the rules for '{room}' (v{rev})",
     // Room settings panel · room picker in the hire window (public/room-ui.js)
     'room.lobby': 'Lobby', 'room.field': 'Room',
