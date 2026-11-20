@@ -137,3 +137,64 @@ test('안전장치: 마지막 소환수가 끝났는데 완료 알림 턴이 오
     await h.close();
   }
 });
+
+// qa F-1: 포그라운드 소환수의 SubagentStop이 한 번 빠져도 그 뒤 과업이 '작업 중'에 갇히지 않는다
+test('포그라운드 소환수는 붙잡지 않고, Stop 때 남아 있으면 정리한다. 띄운 방식을 모르는 소환수도 붙잡지 않는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { hook, doneOf } = await setup(h, '포그라운드');
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일1' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: 'x', prompt: 'x' } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'ghost', agent_type: 'Explore' });
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent' });
+    let a = await hook({ hook_event_name: 'Stop', last_assistant_message: '끝1' }); // SubagentStop 없이
+    assert.equal(a.status, 'idle');
+    assert.equal(a.currentTask, null);
+    assert.equal(a.subagents.length, 0, '놓친 포그라운드 소환수 정리');
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일2' });
+    a = await hook({ hook_event_name: 'Stop', last_assistant_message: '끝2' });
+    assert.equal(a.status, 'idle');
+    assert.deepEqual(doneOf().map((t) => `${t.text}:${t.result}`), ['일2:review', '일1:review']);
+
+    // PreToolUse Agent 없이 온 SubagentStart(재개·팀원·내부 에이전트): 소환수로는 남기되 과업은 붙잡지 않는다
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일3' });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'mate', agent_type: 'teammate' });
+    a = await hook({ hook_event_name: 'Stop', last_assistant_message: '끝3' });
+    assert.equal(a.status, 'idle');
+    assert.equal(a.currentTask, null);
+    assert.equal(a.subagents.length, 1);
+
+    // 백그라운드와 포그라운드를 함께 띄우면 백그라운드만 기다린다
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일4' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'bg', run_in_background: true } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'bg1' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'fg' } });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'fg1' });
+    a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기다리는 중' }); // fg1의 SubagentStop 누락
+    assert.equal(a.status, 'working');
+    assert.equal(a.currentTask.text, '일4');
+    assert.deepEqual(a.subagents.map((s) => s.id).sort(), ['bg1', 'mate']);
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
+
+// qa N-2: 붙잡을 때는 Stop 연출 신호를 보내지 않는다 (Stop.default가 있는 팩에서 완료 연출이 재생되지 않게)
+test('붙잡을 때는 Stop cue가 없고, 최종 Stop에서 한 번만 나온다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id, hook, launch } = await setup(h, '연출');
+    const stopCues = () => h.messages.filter((x) => x.type === 'cue' && x.id === id && x.event === 'Stop');
+    const before = stopCues().length;
+    await launch('조사해 줘', 'subE');
+    assert.equal(stopCues().length, before);
+    await hook({ hook_event_name: 'SubagentStop', agent_id: 'subE' });
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: notification('subE') });
+    await hook({ hook_event_name: 'Stop', last_assistant_message: '끝' });
+    assert.equal(stopCues().length, before + 1);
+    assert.equal(stopCues().at(-1).variant, 'review');
+  } finally {
+    await h.close();
+  }
+});

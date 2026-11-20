@@ -408,25 +408,30 @@ function finishTask(a, result) {
 // 안전장치: 마지막 소환수가 끝났는데 SUMMON_GRACE_MS 안에 완료 알림 턴이 시작되지 않으면 지금까지의 결과로 끝낸다.
 const SUMMON_GRACE_MS = Number(process.env.JIMUSHO_SUMMON_GRACE_MS) || 30000;
 
+// 붙잡는 대상은 run_in_background로 띄운 소환수만이다 (qa F-1). 포그라운드 소환수는 메인 턴 안에서 끝나므로
+// Stop 때 남아 있으면 SubagentStop을 놓친 것 → 정리한다. 어떻게 띄웠는지 모르는 소환수(재개·팀원·내부 에이전트, bg=null)는
+// 그대로 두되 과업을 붙잡지 않는다.
+const bgSummons = (a) => (a.subagents || []).filter((s) => s.bg === true).length;
+
 function holdForSummons(a, ev) {
   const t = a.currentTask;
   t.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : t.summary;
   t.held = true;
   a.status = 'working';
   a.waitingKind = null; a.waitingMessage = null; a.compacting = false;
-  a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: a.subagents.length }) };
-  log(a.id, '🧚', m('log.waitingSummons', { name: a.name, count: a.subagents.length }));
+  a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: bgSummons(a) }) };
+  log(a.id, '🧚', m('log.waitingSummons', { name: a.name, count: bgSummons(a) }));
 }
 
 function armSummonGrace(a) {
   const rt = runtime.get(a.id);
-  if (!rt || !a.currentTask?.held || a.subagents.length) return;
+  if (!rt || !a.currentTask?.held || bgSummons(a)) return;
   clearTimeout(rt.summonTimer);
   const id = a.currentTask.id;
   rt.summonTimer = setTimeout(() => {
     rt.summonTimer = null;
     if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
-    if (a.currentTask?.id !== id || !a.currentTask.held || a.subagents.length) return;
+    if (a.currentTask?.id !== id || !a.currentTask.held || bgSummons(a)) return;
     a.status = 'idle'; a.action = null; a.monster = null;
     log(a.id, '🧚', m('log.summonsLost', { name: a.name }), 'warn');
     finishTask(a, 'review');
@@ -577,6 +582,8 @@ function onHook(a, ev) {
       break;
     }
     case 'PreToolUse': {
+      // 메인 에이전트가 소환수를 띄울 때 백그라운드인지 기억해 두었다가 이어지는 SubagentStart에 붙인다 (qa F-1)
+      if (rt && !ev.agent_id && (ev.tool_name === 'Agent' || ev.tool_name === 'Task')) (rt.spawnModes ||= []).push(ev.tool_input?.run_in_background === true);
       // 종료 뒤 늦게 도착한 이벤트로 완료된 과업을 다시 시작하지 않는다.
       if (!a.currentTask) return;
       const d = describeTool(ev.tool_name, ev.tool_input);
@@ -735,7 +742,7 @@ function onHook(a, ev) {
       // 재개·팀원 메시지마다 다시 올 수 있어 같은 agent_id는 한 번만 센다
       // 다시 온 시작 이벤트는 등장 연출도 다시 틀지 않는다
       if (!ev.agent_id || a.subagents.some((s) => s.id === ev.agent_id)) return;
-      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '' });
+      a.subagents.push({ id: ev.agent_id, type: ev.agent_type || '', bg: rt?.spawnModes?.length ? rt.spawnModes.shift() : null });
       log(a.id, '🧚', m('log.summoned', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       break;
     }
@@ -746,7 +753,7 @@ function onHook(a, ev) {
       a.subagents = a.subagents.filter((s) => s.id !== ev.agent_id);
       log(a.id, '🧚', m('log.summonDone', { name: a.name, suffix: ev.agent_type ? ` (${ev.agent_type})` : '' }));
       if (a.currentTask?.held) {
-        if (a.subagents.length) a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: a.subagents.length }) };
+        if (bgSummons(a)) a.action = { kind: 'think', icon: '🧚', text: m('action.waitingSummons', { count: bgSummons(a) }) };
         else { a.action = { kind: 'think', icon: '💭', text: m('action.reviewing') }; armSummonGrace(a); }
       }
       break;
@@ -771,11 +778,15 @@ function onHook(a, ev) {
       break;
     }
     case 'Stop': {
-      // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다 (연출 없음: 팩에 'summons' 변형이 없다)
-      if (a.currentTask && a.subagents?.length) {
-        variant = 'summons';
+      if (rt) rt.spawnModes = [];
+      // 포그라운드로 띄운 소환수가 아직 남아 있으면 SubagentStop을 놓친 것이다 → 정리 (남겨 두면 다음 과업들이 붙잡힌다)
+      if (a.subagents?.some((s) => s.bg === false)) a.subagents = a.subagents.filter((s) => s.bg !== false);
+      // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다
+      if (a.currentTask && bgSummons(a)) {
+        // 연출 cue는 보내지 않는다: Stop.default가 있는 팩이면 완료 연출이 재생되므로 (qa N-2)
         holdForSummons(a, ev);
-        break;
+        pushAgent(a);
+        return;
       }
       variant = a.currentTask ? 'review' : 'noTask';
       // 상태 전환을 먼저 해 둔다 (뒤의 기록·저장이 실패해도 캐릭터가 공격 모션에 갇히지 않게)

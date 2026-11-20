@@ -32,6 +32,9 @@ test('peerTaskText: 다른 세션 메시지는 태그를 벗겨 "[보낸 이] �
   assert.equal(peerTaskText(raw), '[pm] [PM] F-5 구현해 주세요');
   assert.equal(peerTaskText('<cross-session-message from="x">본문만</cross-session-message>'), '본문만');
   assert.equal(peerTaskText('  <cross-session-message>\n여러 줄\n둘째 줄\n</cross-session-message>\n'), '여러 줄\n둘째 줄');
+  // qa N-1: 닫는 태그 뒤에 글이 붙거나 블록이 둘이어도 첫 블록 본문만 이름이 된다
+  assert.equal(peerTaskText(raw + '\n\nThis came from another Claude session'), '[pm] [PM] F-5 구현해 주세요');
+  assert.equal(peerTaskText(raw + '\n<cross-session-message from-name="qa">둘째</cross-session-message>'), '[pm] [PM] F-5 구현해 주세요');
   for (const p of ['보고서 써 줘', '이건 <cross-session-message>…</cross-session-message>', '<cross-session-message from="pm">닫는 태그 없음', '<cross-session-messages>x</cross-session-messages>', null, undefined])
     assert.equal(peerTaskText(p), null, String(p));
 });
