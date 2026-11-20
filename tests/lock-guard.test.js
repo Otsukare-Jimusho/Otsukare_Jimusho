@@ -125,3 +125,18 @@ test('splitCommand: 구분자·따옴표', () => {
   assert.deepEqual(splitCommand("echo 'a && b' && c"), ["echo 'a && b'", 'c']);
   assert.deepEqual(splitCommand('  ;; '), []);
 });
+
+// qa 후속: 백그라운드 &와 |&도 구분자. &&는 하나의 구분자, 리디렉션의 &는 나누지 않는다
+test('splitCommand·matchLock: & (백그라운드)와 |&', () => {
+  const rules = ['Bash(git push *)'];
+  assert.equal(matchLock(rules, 'Bash', { command: 'sleep 1 & git push' }), 'Bash(git push *)');
+  assert.equal(matchLock(rules, 'Bash', { command: 'ls |& git push' }), 'Bash(git push *)');
+  assert.equal(matchLock(rules, 'Bash', { command: 'git status 2>&1 && git push origin' }), 'Bash(git push *)');
+  assert.equal(matchLock(rules, 'Bash', { command: "echo 'a & git push'" }), null, '따옴표 안');
+  assert.deepEqual(splitCommand('a && b'), ['a', 'b'], '&&는 하나의 구분자(빈 하위 명령 없음)');
+  assert.deepEqual(splitCommand('sleep 1 & git push'), ['sleep 1', 'git push']);
+  assert.deepEqual(splitCommand('ls |& grep x'), ['ls', 'grep x']);
+  assert.deepEqual(splitCommand('make 2>&1 | tee log'), ['make 2>&1', 'tee log'], '2>&1은 나누지 않는다');
+  assert.deepEqual(splitCommand('cmd &>out.txt & next'), ['cmd &>out.txt', 'next'], '&>는 리디렉션');
+  assert.deepEqual(splitCommand('cmd >&2'), ['cmd >&2']);
+});
