@@ -139,7 +139,7 @@ const rulesResult = (effective, lang) => {
   const args = { name: effective.name, rev: effective.rulesRev, rules: effective.rules, lang, locks: effective.locks };
   const text = rulesBlock(args);
   // offer.text(→ injected.text, SubagentStart가 그대로 씀)는 언제나 단독 방 블록
-  return { text, bare: rulesBlock({ ...args, noAck: false }), offer: { roomId: effective.roomId, rulesRev: effective.rulesRev, text } };
+  return { text, bare: rulesBlock({ ...args, noAck: false }), offer: { roomId: effective.roomId, rulesRev: effective.rulesRev, text }, deferrable: true };
 };
 const releaseResult = (lang) => ({ text: releaseBlock({ lang }), bare: releaseBlock({ lang, noAck: false }), offer: { roomId: null, rulesRev: null, text: null } });
 // promptInjected.text에는 블록 전체가 아니라 지시 본문을 남긴다(받는 지시 보기에서 그대로 보여 준다)
@@ -147,6 +147,7 @@ const promptResult = (target, lang) => ({
   text: promptBlock({ text: target.text, lang }),
   bare: promptBlock({ text: target.text, lang, noAck: false }),
   offer: { parts: target.parts, text: target.text },
+  deferrable: true,
 });
 const revertResult = (lang) => ({ text: promptRevertBlock({ lang }), bare: promptRevertBlock({ lang, noAck: false }), offer: { parts: null, text: null } });
 
@@ -154,7 +155,7 @@ const revertResult = (lang) => ({ text: promptRevertBlock({ lang }), bare: promp
 const officeResult = (oe, lang) => {
   const args = { rev: oe.rulesRev, rules: oe.rules, lang };
   const text = officeBlock(args);
-  return { text, bare: officeBlock({ ...args, noAck: false }), offer: { rulesRev: oe.rulesRev, text } };
+  return { text, bare: officeBlock({ ...args, noAck: false }), offer: { rulesRev: oe.rulesRev, text }, deferrable: true };
 };
 const officeReleaseResult = (lang) => ({ text: officeReleaseBlock({ lang }), bare: officeReleaseBlock({ lang, noAck: false }), offer: { rulesRev: null, text: null } });
 
@@ -201,7 +202,8 @@ function promptPart(event, target, pi, lang) {
 //    text = 지시 블록 + "\n\n" + 사무소 블록 + "\n\n" + 방 블록 (있는 것만, 일반 → 구체 순서)
 //           하나뿐이면 그 블록 그대로 — 사무소 규칙이 없으면 예전 출력과 바이트 동일
 //           둘 이상이면 각 블록의 noAck 줄 대신 끝에 "\n\n" + noAckBoth 한 줄
-//    offer = { prompt?, office?, room? } (있는 쪽만)   SubagentStart의 offer는 null: nonce·ack 없음
+//    offer = { prompt?, office?, room?, deferred? } (있는 쪽만)   SubagentStart의 offer는 null: nonce·ack 없음
+//    deferred = ['office'|'room'|'prompt', …]: 길이 한도 때문에 이번에 빠진 부분 (아래 나눠 보내기)
 export function overlayContext({ event, effective = null, injected = null, officeEffective = null, officeInjected = null, promptTarget = null, promptInjected = null, lang } = {}) {
   const eff = effective || null;
   const inj = injected || null;
@@ -218,15 +220,39 @@ export function overlayContext({ event, effective = null, injected = null, offic
   const room = roomPart(event, eff, inj, lang);
   const office = officePart(event, officeEffective || null, officeInjected || null, lang);
   const prompt = promptPart(event, validTarget(promptTarget), promptInjected || null, lang);
-  const parts = [['prompt', prompt], ['office', office], ['room', room]].filter(([, p]) => p);
-  if (!parts.length) return null;
+  const all = [['prompt', prompt], ['office', office], ['room', room]].filter(([, p]) => p);
+  if (!all.length) return null;
+  // 나눠 보내기 (qa D3-1, PM 결정): 방 → 사무소 → 지시 순서로 고르되, 넣으면 합친 text가 OVERLAY_TEXT_WARN을 넘는 부분은
+  // 이번 응답에서 빼고 offer.deferred에 적는다. 빠진 부분은 pending으로 남아 다음 UserPromptSubmit에 간다
+  //  (SessionStart면 ack 때 그 부분의 주입 상태를 null로 비운다 — dev4)
+  //  - 고르는 순서: 압축 뒤 대화에 사본이 없을 수 있는 방·사무소가 먼저. 지시 변경이 빠져도 시스템 프롬프트의 예전
+  //    직업·추가 지시는 남고, 도우미는 원래 지시를 받지 않는다. 사무소+방은 합계 5,000 한도라 늘 함께 들어간다
+  //  - 글 순서는 그대로 지시 + 사무소 + 방 (바이트 동일)
+  //  - 해제·되돌림 블록은 짧고, 비우면 다시 나갈 근거가 사라지므로 언제나 넣는다(deferrable 아님)
+  //  - 처음 고른 부분은 단독으로 늘 한도 안이라 빼지 않는다
+  const PICK = ['room', 'office', 'prompt'];
+  const byText = (a, b) => all.indexOf(a) - all.indexOf(b);
+  const picked = [];
+  const deferred = [];
+  for (const part of [...all].sort((a, b) => PICK.indexOf(a[0]) - PICK.indexOf(b[0]))) {
+    const trial = [...picked, part].sort(byText);
+    if (part[1].deferrable && picked.length && joinParts(trial, lang).length > OVERLAY_TEXT_WARN) deferred.push(part[0]);
+    else picked.push(part);
+  }
+  const parts = picked.sort(byText);
+  deferred.sort((a, b) => all.findIndex(([k]) => k === a) - all.findIndex(([k]) => k === b));
   const offer = {};
   for (const [k, p] of parts) offer[k] = p.offer;
-  // 둘 이상이면 각 블록의 noAck 줄을 빼고, 끝에 안내들을 함께 가리키는 더 분명한 줄을 한 번만 둔다 (qa F-4)
-  const text = parts.length > 1
-    ? [...parts.map(([, p]) => p.bare), t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
-    : parts[0][1].text;
+  if (deferred.length) offer.deferred = deferred;
+  const text = joinParts(parts, lang);
   // 안전장치 (업무 계약 7.2): additionalContext는 1만 자를 넘으면 앞 2천 자 미리보기만 간다. 자르지 않고 표시만
   if (text.length > OVERLAY_TEXT_WARN) return { text, offer, overLimit: true, length: text.length };
   return { text, offer };
+}
+
+// 하나면 그 블록 그대로. 둘 이상이면 각 블록의 noAck 줄을 빼고, 끝에 안내들을 함께 가리키는 줄을 한 번만 둔다 (qa F-4)
+function joinParts(parts, lang) {
+  return parts.length > 1
+    ? [...parts.map(([, p]) => p.bare), t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
+    : parts[0][1].text;
 }

@@ -60,17 +60,21 @@ test('잠금만 바뀌면 다시 넣지 않는다 (same은 rev만), 사본에는
 test('overLimit: 최종 text가 9,800자를 넘을 때만 표시하고 자르지 않는다', () => {
   const small = overlayContext({ event: 'SessionStart', effective: eff(), lang: 'ko' });
   assert.equal('overLimit' in small, false);
-  const big = overlayContext({
+  // 두 부분이 합쳐 넘치면 나눠 보낸다(tests/overlay-split.test.js). 한 부분만으로 넘치는 것(한도 이전 예전 데이터)은 표시만
+  const split = overlayContext({
     event: 'SessionStart',
     effective: eff({ rules: 'r'.repeat(6000) }),
     officeEffective: { rulesRev: 1, rules: 'o'.repeat(4000) },
     lang: 'en',
   });
+  assert.equal(split.overLimit, undefined);
+  assert.deepEqual(split.offer.deferred, ['office'], '방이 먼저 고른다');
+  const big = overlayContext({ event: 'SessionStart', effective: eff({ rules: 'r'.repeat(9800) }), lang: 'en' });
   assert.equal(big.overLimit, true);
   assert.equal(big.length, big.text.length);
   assert.ok(big.text.length > OVERLAY_TEXT_WARN);
-  assert.ok(big.text.includes('r'.repeat(6000)) && big.text.includes('o'.repeat(4000)), '자르지 않는다');
-  assert.deepEqual(Object.keys(big.offer), ['office', 'room']);
+  assert.ok(big.text.includes('r'.repeat(9800)), '자르지 않는다');
+  assert.deepEqual(Object.keys(big.offer), ['room']);
   // SubagentStart 합친 사본도
   const sub = overlayContext({
     event: 'SubagentStart',

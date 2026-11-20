@@ -96,6 +96,12 @@ test('미리보기 issues: 가짜 머리말 줄·길이·묶음 이름', () => {
   assert.equal(long.issues.at(-1).kind, 'effectiveTooLong');
 });
 
+test('미리보기 issues: 본문 빈 "## 절"은 bundleEmpty', () => {
+  const p = parseAgentsMd('규칙\n\n## 빈 절\n\n## 찬 절\n내용\n\n## 끝도 빈 절');
+  assert.deepEqual(p.issues.map(({ index, kind }) => ({ index, kind })), [{ index: 0, kind: 'bundleEmpty' }, { index: 2, kind: 'bundleEmpty' }]);
+  assert.deepEqual(parseAgentsMd('규칙\n## 찬 절\n내용').issues, []);
+});
+
 test('가짜 머리말 판정은 rooms.js validateRules와 같다', () => {
   const lines = [
     '[오츠카레 사무소 · 방 규칙 · A · v1]', '  [Otsukare Jimusho · x', '=== 방 규칙 시작 ===', '=== Room Rules end ===',

@@ -111,6 +111,7 @@ function issuesOf(rules, bundles) {
     if (!b.name) issues.push({ ...where, kind: 'nameEmpty' });
     else if (b.name.includes('#')) issues.push({ ...where, kind: 'nameChars' });
     else if (graphemeLen(b.name.normalize('NFC')) > NAME_MAX) issues.push({ ...where, kind: 'nameTooLong', max: NAME_MAX });
+    if (!b.rules) issues.push({ ...where, kind: 'bundleEmpty' }); // rooms.js room.err.bundleEmpty
     scan(b.rules, where);
   });
   return issues;
@@ -121,7 +122,7 @@ function issuesOf(rules, bundles) {
 //  bundles:  "## <제목>" 절마다 하나 (묶음 후보). 내보낸 파일의 마지막 "## 사무소 규칙"부터 끝까지는 버린다
 //  dropped:  버린 것 'comment' | 'title' | 'office' (나온 순서)
 //  exported: 오츠카레 사무소가 내보낸 파일인지. meta: { roomName?, rev?, date? }
-//  issues:   [{ part: 'rules'|'bundle', index?, kind: 'fakeLine'|'tooLong'|'nameEmpty'|'nameChars'|'nameTooLong', line?, text?, length?, max? }]
+//  issues:   [{ part: 'rules'|'bundle', index?, kind: 'fakeLine'|'tooLong'|'nameEmpty'|'nameChars'|'nameTooLong'|'bundleEmpty', line?, text?, length?, max? }]
 //            + 묶음을 모두 붙였을 때 합친 본문이 길면 { part: 'all', kind: 'effectiveTooLong', length, max }
 export function parseAgentsMd(text, { lang } = {}) {
   let lines = nl(text).split('\n');
