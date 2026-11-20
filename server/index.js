@@ -16,10 +16,11 @@ import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicReco
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
+import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
+import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, locksOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +64,12 @@ const activeSkin = skinCss(activePack);
 /** @type {Map<string, any>} */
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
+// 방 잠금 hook 겹 (업무 계획 7.1·7.2): PreToolUse를 지금 방 잠금으로 판정 — 이유 문구는 주입 블록처럼 서버 언어
+const lockGuard = createLockGuard({ locksFor: (a) => locksOf(a, rooms), roomNameFor: (a) => rooms.get(roomIdOf(a, rooms))?.name ?? '', t, onError: (e) => console.error(t('console.hookError'), e) });
+// 막은 호출의 tool_use_id (동료별, 최근 50개) — 그 호출의 늦은 후속 hook(PostToolUseFailure·PermissionDenied)이 실패·거절 연출을 만들지 않게
+const lockBlockedCalls = new Map();
+const rememberBlocked = (a, id) => { if (!id) return; const l = lockBlockedCalls.get(a.id) ?? []; l.push(id); if (l.length > 50) l.shift(); lockBlockedCalls.set(a.id, l); };
+const wasBlocked = (a, ev) => !!ev?.tool_use_id && (ev.hook_event_name === 'PostToolUseFailure' || ev.hook_event_name === 'PermissionDenied' || ev.hook_event_name === 'PostToolUse') && !!lockBlockedCalls.get(a.id)?.includes(ev.tool_use_id);
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 const logs = []; // 최근 로그
@@ -896,6 +903,7 @@ function fireAgent(a, cleanup) {
     rt.pty.kill();
   }
   agents.delete(a.id);
+  lockBlockedCalls.delete(a.id);
   injector.forget(a); // 이 동료의 nonce Map 정리 (해고 뒤 늦은 ack는 동료가 없어 무시된다)
   saveAgents();
   broadcast({ type: 'agentRemoved', id: a.id });
@@ -1452,13 +1460,24 @@ const server = http.createServer((req, res) => {
       try { ev = JSON.parse(body); } catch {}
       // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
       let reply = { status: 204 };
-      try { if (a && ev) reply = injector.reply(a, ev); } catch (e) { console.error(t('console.hookError'), e); }
+      try {
+        if (a && ev?.hook_event_name === 'PreToolUse') reply = lockGuard.reply(a, ev); // 잠금 없는 동료는 204 그대로 (S1)
+        else if (a && ev) reply = injector.reply(a, ev);
+      } catch (e) { console.error(t('console.hookError'), e); }
       if (reply.status === 200) {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
       } else res.writeHead(204).end();
       if (!a) return;
       // 주입 블록이 너무 길면(모델에 일부만 갈 수 있다) 출근·대화당 한 번 경고. 출력은 자르지 않는다 (업무 계획 7, dev3 overLimit)
       if (reply.warnLength) log(a.id, '⚠️', m('log.injectTooLong', { name: a.name, length: reply.warnLength }), 'warn');
+      // 잠금으로 막은 호출은 실행되지 않으므로 전투 연출·도구 수·소환 추적(onHook PreToolUse)에 넘기지 않고 로그만 남긴다
+      if (reply.blocked) {
+        rememberBlocked(a, ev.tool_use_id);
+        const roomId = roomIdOf(a, rooms);
+        log(a.id, '🔒', m('log.lockBlocked', { name: a.name, room: reply.blocked.room, tool: reply.blocked.rule }), 'warn', { roomId });
+        return;
+      }
+      if (wasBlocked(a, ev)) return;
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
     });
     return;
