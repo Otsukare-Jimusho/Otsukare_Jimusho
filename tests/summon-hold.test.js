@@ -198,3 +198,54 @@ test('붙잡을 때는 Stop cue가 없고, 최종 Stop에서 한 번만 나온�
     await h.close();
   }
 });
+
+// qa F-2: 소환되지 않은 Agent 호출(거절·실패·중단)의 백그라운드 표시가 다음 소환에 붙지 않는다
+test('거절·중단된 소환 호출의 표시는 다음 소환에 붙지 않는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id, hook, doneOf } = await setup(h, '거절');
+    const bgOf = (sub) => h.agent(id).subagents.find((s) => s.id === sub)?.bg;
+    const spawnFg = async (sub, toolUseId) => {
+      await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: toolUseId, tool_input: { prompt: 'fg' } });
+      await hook({ hook_event_name: 'SubagentStart', agent_id: sub });
+    };
+
+    // R3-a 같은 턴: bg 호출 거절 → fg 소환
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일1' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu1', tool_input: { run_in_background: true } });
+    await hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'Agent', tool_use_id: 'tu1', error: 'denied' });
+    await spawnFg('fgA', 'tu2');
+    assert.equal(bgOf('fgA'), false);
+    // auto 모드 거절(PermissionDenied)과 실패 hook이 함께 와도 한 번만 뺀다 → 다른 호출 기록은 그대로
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu3', tool_input: { run_in_background: true } });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tu4', tool_input: { run_in_background: true } });
+    await hook({ hook_event_name: 'PermissionDenied', tool_name: 'Agent', tool_use_id: 'tu3', tool_input: {} });
+    await hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'Agent', tool_use_id: 'tu3', error: 'denied' });
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'bgA' });
+    assert.equal(bgOf('bgA'), true, 'tu4의 표시');
+    await hook({ hook_event_name: 'SubagentStop', agent_id: 'fgA' });
+    await hook({ hook_event_name: 'SubagentStop', agent_id: 'bgA' });
+    await hook({ hook_event_name: 'Stop', last_assistant_message: 'x' });
+
+    // R3-b 다음 턴: bg 호출 뒤 Esc 중단(Stop 없음) → 다음 턴 fg 소환. tool_use_id가 없어도 같다
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일2' });
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { run_in_background: true } });
+    await hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'Agent', is_interrupt: true });
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일3' });
+    await spawnFg('fgB');
+    assert.equal(bgOf('fgB'), false);
+
+    // 실패 hook 없이 턴이 끊겨도(다음 사람 의뢰) 앞 턴 기록은 버린다
+    await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { run_in_background: true } });
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일4' });
+    await spawnFg('fgC');
+    assert.equal(bgOf('fgC'), false);
+    const a = await hook({ hook_event_name: 'Stop', last_assistant_message: 'y' }); // fgB·fgC의 SubagentStop 누락
+    assert.equal(a.status, 'idle');
+    assert.equal(a.subagents.length, 0);
+    assert.equal(doneOf()[0].text, '일4');
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
