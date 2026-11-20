@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { spawnRetry } from './helpers/server-harness.js';
 
 const EMIT = fileURLToPath(new URL('../hooks/emit.js', import.meta.url));
 // 예산 테스트용 시계 preload: 응답 시점의 경과 시간을 정해 둔다 (tests/helpers/emit-clock.mjs)
@@ -39,24 +39,29 @@ async function fakeServer(hook, { ackDelay = 0 } = {}) {
 }
 
 // elapsedAtResponse: /hook 응답을 받는 순간 emit.js 안의 시계를 '시작 후 그 ms'로 맞춘다 (실제 기동·응답 지연과 무관하게 남은 예산을 정함)
-function runEmit(input, { port, env = {}, stdinDelay = 0, elapsedAtResponse = null } = {}) {
+// 프로세스 생성이 Windows에서 EPERM·EBUSY로 잠깐 실패하면 하네스 spawnRetry로 다시 띄운다(qa f588a49).
+// close(stdout·stderr 끝까지 받은 뒤)에 끝내고, 실패 메시지에 쓸 why(r)를 함께 돌려준다
+async function runEmit(input, { port, env = {}, stdinDelay = 0, elapsedAtResponse = null } = {}) {
+  const started = Date.now();
+  const clock = elapsedAtResponse == null ? {} : { EMIT_TEST_ELAPSED_AT_RESPONSE: String(elapsedAtResponse) };
+  const args = elapsedAtResponse == null ? [EMIT] : ['--import', EMIT_CLOCK, EMIT];
+  const child = await spawnRetry(process.execPath, args, {
+    env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...clock, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   return new Promise((resolve) => {
-    const started = Date.now();
-    const clock = elapsedAtResponse == null ? {} : { EMIT_TEST_ELAPSED_AT_RESPONSE: String(elapsedAtResponse) };
-    const args = elapsedAtResponse == null ? [EMIT] : ['--import', EMIT_CLOCK, EMIT];
-    const child = spawn(process.execPath, args, {
-      env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...clock, ...env },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c) => (stdout += c));
     child.stderr.on('data', (c) => (stderr += c));
-    child.on('close', (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    child.stdin.on('error', () => {}); // 자식이 먼저 끝나 stdin이 닫혀도 테스트 프로세스가 죽지 않게
+    child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr, ms: Date.now() - started }));
     const text = typeof input === 'string' ? input : JSON.stringify(input);
     setTimeout(() => child.stdin.end(text), stdinDelay);
   });
 }
+// 실패 메시지: 종료 코드·신호·소요 시간·stdout·stderr
+const why = (r) => `code ${r.code} signal ${r.signal} · ${r.ms}ms · stdout ${JSON.stringify(r.stdout.slice(0, 200))} · stderr ${JSON.stringify(r.stderr.slice(0, 1500))}`;
 
 const ev = (name, extra = {}) => ({ hook_event_name: name, session_id: 's1', ...extra });
 
@@ -64,8 +69,8 @@ test('주입 이외 이벤트: 서버로 전달하고 stdout 없이 빨리 끝�
   const s = await fakeServer(() => ({ status: 200, body: ok('PreToolUse'), headers: { 'x-jimusho-nonce': 'n1' } }));
   try {
     const r = await runEmit(ev('PreToolUse', { tool_name: 'Bash' }), { port: s.port });
-    assert.equal(r.code, 0);
-    assert.equal(r.stdout, '');
+    assert.equal(r.code, 0, why(r));
+    assert.equal(r.stdout, '', why(r));
     assert.equal(s.acks().length, 0);
     const hook = s.calls.find((c) => c.url === '/hook');
     assert.equal(hook.headers['x-agent-id'], AGENT);
@@ -81,7 +86,7 @@ for (const name of ['SessionStart', 'UserPromptSubmit']) {
     const s = await fakeServer(() => ({ status: 200, body: ok(name), headers: { 'x-jimusho-nonce': 'nonce-xyz' } }));
     try {
       const r = await runEmit(ev(name), { port: s.port });
-      assert.equal(r.code, 0);
+      assert.equal(r.code, 0, why(r));
       assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok(name)));
       const acks = s.acks();
       assert.equal(acks.length, 1);
@@ -114,7 +119,7 @@ test('SubagentStart: nonce 헤더가 없으면 출력만 하고 ack하지 않는
   const s = await fakeServer(() => ({ status: 200, body: ok('SubagentStart') }));
   try {
     const r = await runEmit(ev('SubagentStart'), { port: s.port });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, why(r));
     assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('SubagentStart')));
     assert.equal(s.acks().length, 0);
   } finally {
@@ -127,8 +132,8 @@ test('204 / 200 빈 본문이면 stdout도 ack도 없다', async () => {
     const s = await fakeServer(() => reply);
     try {
       const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
-      assert.equal(r.code, 0);
-      assert.equal(r.stdout, '');
+      assert.equal(r.code, 0, why(r));
+      assert.equal(r.stdout, '', why(r));
       assert.equal(s.acks().length, 0);
     } finally {
       await s.close();
@@ -153,7 +158,7 @@ test('화이트리스트: 모양이 조금이라도 다르면 stdout도 ack도 �
     const s = await fakeServer(() => ({ status: 200, body, headers: { 'x-jimusho-nonce': 'n' } }));
     try {
       const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
-      assert.equal(r.code, 0);
+      assert.equal(r.code, 0, why(r));
       assert.equal(r.stdout, '', `출력되면 안 됨: ${body}`);
       assert.equal(s.acks().length, 0, `ack되면 안 됨: ${body}`);
     } finally {
@@ -166,7 +171,7 @@ test('200이 아닌 상태 코드는 본문이 올바르더라도 무시한다',
   const s = await fakeServer(() => ({ status: 500, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
     const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
-    assert.equal(r.stdout, '');
+    assert.equal(r.stdout, '', why(r));
     assert.equal(s.acks().length, 0);
   } finally {
     await s.close();
@@ -178,11 +183,10 @@ test('예산 부족: 응답 시점에 남은 예산이 0.8초 미만이면 stdou
   const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
     const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, elapsedAtResponse: 3600 });
-    const why = `총 ${r.ms}ms, stdout ${JSON.stringify(r.stdout.slice(0, 80))}, stderr ${JSON.stringify(r.stderr.slice(0, 200))}`;
-    assert.equal(r.code, 0, why);
-    assert.equal(r.stdout, '', why);
-    assert.equal(s.acks().length, 0, why);
-    assert.ok(r.ms < 4800, `총 ${r.ms}ms`);
+    assert.equal(r.code, 0, why(r));
+    assert.equal(r.stdout, '', why(r));
+    assert.equal(s.acks().length, 0, why(r));
+    assert.ok(r.ms < 4800, why(r));
   } finally {
     await s.close();
   }
@@ -193,11 +197,10 @@ test('예산 대조군: 응답 시점에 남은 예산이 0.8초 이상이면 �
   const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
     const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, elapsedAtResponse: 2600 });
-    const why = `총 ${r.ms}ms, stdout ${JSON.stringify(r.stdout.slice(0, 80))}, stderr ${JSON.stringify(r.stderr.slice(0, 200))}`;
-    assert.equal(r.code, 0, why);
-    assert.ok(r.stdout, why);
+    assert.equal(r.code, 0, why(r));
+    assert.ok(r.stdout, why(r));
     assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('UserPromptSubmit')));
-    assert.equal(s.acks().length, 1, why);
+    assert.equal(s.acks().length, 1, why(r));
   } finally {
     await s.close();
   }
@@ -207,8 +210,8 @@ test('서버가 응답하지 않으면 최대 3초만 기다리고 exit 0, 출�
   const s = await fakeServer(() => ({ status: 200, body: ok('SessionStart'), delay: 10_000 }));
   try {
     const r = await runEmit(ev('SessionStart'), { port: s.port });
-    assert.equal(r.code, 0);
-    assert.equal(r.stdout, '');
+    assert.equal(r.code, 0, why(r));
+    assert.equal(r.stdout, '', why(r));
     assert.ok(r.ms >= 2900 && r.ms < 4500, `총 ${r.ms}ms`);
   } finally {
     await s.close();
@@ -219,7 +222,7 @@ test('ack가 늦어도 0.5초 안에 포기하고 exit 0 (stdout은 이미 써 �
   const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }), { ackDelay: 5000 });
   try {
     const r = await runEmit(ev('UserPromptSubmit'), { port: s.port });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, why(r));
     assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('UserPromptSubmit')));
     assert.ok(r.ms < 2000, `총 ${r.ms}ms`);
   } finally {
@@ -243,8 +246,8 @@ test('stdin이 JSON이 아니면 주입 없이 그대로 전달만 한다', asyn
   const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
     const r = await runEmit('garbage', { port: s.port });
-    assert.equal(r.code, 0);
-    assert.equal(r.stdout, '');
+    assert.equal(r.code, 0, why(r));
+    assert.equal(r.stdout, '', why(r));
     assert.equal(s.calls.find((c) => c.url === '/hook').body, 'garbage');
     assert.equal(s.acks().length, 0);
   } finally {
@@ -259,7 +262,7 @@ test('PreToolUse deny: 정확한 모양이면 그 JSON 한 줄만 stdout, nonce 
   const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY), headers: { 'x-jimusho-nonce': 'abcdef0123456789' } }));
   try {
     const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit', tool_input: { file_path: 'a.txt' } }), { port: s.port });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, why(r));
     assert.equal(r.stdout, JSON.stringify(DENY));
     assert.ok(!r.stdout.includes('\n'), '한 줄');
     assert.equal(s.acks().length, 0, '판정에는 ack 없음');
@@ -284,7 +287,7 @@ test('PreToolUse: deny 모양이 아니면(키 추가·allow·ask·이름 다름
     const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(body) }));
     try {
       const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port });
-      assert.equal(r.code, 0);
+      assert.equal(r.code, 0, why(r));
       assert.equal(r.stdout, '', JSON.stringify(body));
     } finally {
       await s.close();
@@ -296,8 +299,8 @@ test('PreToolUse: 서버가 204면 stdout 없음 (잠금 없는 동료 S1)', asy
   const s = await fakeServer(() => ({ status: 204 }));
   try {
     const r = await runEmit(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }), { port: s.port });
-    assert.equal(r.code, 0);
-    assert.equal(r.stdout, '');
+    assert.equal(r.code, 0, why(r));
+    assert.equal(r.stdout, '', why(r));
     assert.equal(s.calls.filter((c) => c.url === '/hook').length, 1, '지금처럼 서버에는 전달된다');
   } finally {
     await s.close();
@@ -308,7 +311,7 @@ test('PreToolUse: 서버가 1.5초 안에 답하지 않으면 출력 없이 끝�
   const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY), delay: 4000 }));
   try {
     const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, why(r));
     assert.equal(r.stdout, '', `총 ${r.ms}ms`);
     assert.ok(r.ms < 3500, `총 ${r.ms}ms — 1.5초 상한 + 기동`);
   } finally {
@@ -320,7 +323,7 @@ test('PreToolUse: 응답 시점에 남은 예산이 0.8초 미만이면 deny도 
   const s = await fakeServer(() => ({ status: 200, body: JSON.stringify(DENY) }));
   try {
     const r = await runEmit(ev('PreToolUse', { tool_name: 'Edit' }), { port: s.port, elapsedAtResponse: 3600 });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, why(r));
     assert.equal(r.stdout, '', `총 ${r.ms}ms`);
   } finally {
     await s.close();
