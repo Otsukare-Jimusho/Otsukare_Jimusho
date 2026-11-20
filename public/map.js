@@ -6,7 +6,9 @@
 import { t, getLang } from './i18n.js';
 // 로비 id·방 표시 이름(로비 null → room.lobby)과 방 설정·받는 지시 보기 창은 public/room-ui.js(dev6)와 같이 쓴다
 import { LOBBY_ID, roomName, openRoomSettings, openPromptView } from './room-ui.js';
-import { templatesHtml, attachTemplates } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2)
+// 사무소 규칙 설정 패널 openOfficeSettings()도 room-ui.js(dev6) export. 머지 전에도 깨지지 않게 이름공간으로 부른다
+import * as roomUI from './room-ui.js';
+import { templatesHtml, attachTemplates, roomTemplateList, suggestRoomName, createRoomMsg } from './map-templates.js'; // 1b 빈 지도 템플릿 (dev2) · 2단계 방 템플릿
 
 export { LOBBY_ID, roomName };
 export const NAME_MAX = 20; // grapheme (server/rooms.js와 같은 규칙)
@@ -82,6 +84,49 @@ export function deleteConfirmText(room, members) {
   return t(hasRules(room) ? 'map.deleteConfirm' : 'map.deleteConfirmMove', { name, who });
 }
 
+// ───────── 방 순서 바꾸기 (2단계) ─────────
+// 서버 reorderRooms {ids}에 보낼 목록: 로비를 뺀 살아 있는 방 전체, 지금 순서대로 (로비는 항상 맨 앞)
+export const orderIds = (rooms = []) => liveRooms(rooms).filter((r) => r.id !== LOBBY_ID).map((r) => r.id);
+// ⋯ 앞으로(-1)/뒤로(+1). 끝이라 못 옮기면 null
+export function shiftRoom(rooms, roomId, delta) {
+  const ids = orderIds(rooms);
+  const i = ids.indexOf(roomId), j = i + delta;
+  if (i < 0 || j < 0 || j >= ids.length) return null;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  return ids;
+}
+// 끌어 놓기: roomId를 targetId 앞(after=false) 또는 뒤에 놓는다. 로비 위에 놓으면 맨 앞. 순서가 그대로면 null
+export function placeRoom(rooms, roomId, targetId, after = false) {
+  const before = orderIds(rooms);
+  if (!before.includes(roomId) || roomId === targetId) return null;
+  const ids = before.filter((id) => id !== roomId);
+  let at = targetId === LOBBY_ID ? 0 : ids.indexOf(targetId);
+  if (at < 0) return null;
+  if (after && targetId !== LOBBY_ID) at += 1;
+  ids.splice(at, 0, roomId);
+  return ids.join('\n') === before.join('\n') ? null : ids;
+}
+
+// ───────── 방에 의뢰 (2단계) ─────────
+// 확인창의 받는 사람. 기본은 소속 전원(퇴근한 동료도 출근), onlineOnly면 퇴근한 동료를 뺀다. 최종 판단은 서버(orderRoom)
+export function roomOrderPlan(roomId, agents = [], rooms = [], onlineOnly = false) {
+  const members = groupAgents(agents, rooms)[roomId] || [];
+  const off = members.filter((a) => a.status === 'offline');
+  return onlineOnly
+    ? { members, recipients: members.filter((a) => a.status !== 'offline'), waking: [], skipped: off }
+    : { members, recipients: members, waking: off, skipped: [] };
+}
+
+// ───────── 사무소 규칙 카드 (2단계) ─────────
+// office: null | { rules, rulesRev, … } (snapshot.office / {type:'office'}) → 카드에 보일 요약
+export function officeSummary(office) {
+  const rules = String(office?.rules ?? '').trim();
+  if (!rules) return { has: false };
+  const first = rules.split('\n').find((l) => l.trim())?.trim() || '';
+  const chars = [...first];
+  return { has: true, rev: office.rulesRev ?? null, preview: chars.length > 60 ? chars.slice(0, 60).join('') + '…' : first, lines: rules.split('\n').filter((l) => l.trim()).length };
+}
+
 // ───────── 이동 토스트 (1b) ─────────
 // 토스트가 떠 있는 동안 이어진 이동은 한 묶음으로 합친다. batch: [{ agentId, from, to }]
 //  같은 동료를 또 옮기면 처음 방(from)은 두고 to만 바꾸고, 처음 방으로 돌아오면 묶음에서 뺀다
@@ -124,7 +169,7 @@ export function moveToastText(batch, agents, rooms = []) {
 
 // ───────── 화면 ─────────
 // deps: { send, getAgents():Map, getRooms():[], portraitImg(hero,alt), heroName(hero), statusOf(agent)→{color,label},
-//         openHire(roomId), isConnected() }
+//         openHire(roomId), isConnected(), getOffice()?, getRoomTemplates()?, toast(text)? }
 export function createMap(deps) {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -135,7 +180,9 @@ export function createMap(deps) {
   const rooms = () => deps.getRooms() || [];
   const agents = () => [...deps.getAgents().values()];
   const findRoom = (id) => liveRooms(rooms()).find((r) => r.id === id);
-  const FOCUS_KEYS = ['data-map-agent', 'data-map-room-menu', 'data-map-hire', 'data-map-create', 'data-map-template'];
+  const FOCUS_KEYS = ['data-map-agent', 'data-map-room-menu', 'data-map-room-grip', 'data-map-hire', 'data-map-create', 'data-map-template', 'data-map-office'];
+  const office = () => deps.getOffice?.() ?? null;
+  const userTemplates = () => deps.getRoomTemplates?.() || [];
 
   function open() { dialog.showModal(); render(); body.scrollTop = 0; }
   function close() { closeMenu(); dialog.close(); }
@@ -154,9 +201,10 @@ export function createMap(deps) {
         return `<button type="button" class="map-agent${a.status === 'offline' ? ' off' : ''}" data-map-agent="${esc(a.id)}" title="${label}" aria-label="${label}" aria-haspopup="menu">`
           + `<span class="map-portrait">${deps.portraitImg(a.hero, '')}</span><i class="dot" style="background:${st.color}"></i><span class="map-agent-name">${esc(a.name)}</span></button>`;
       }).join('');
+      const grip = lobby ? '' : `<button type="button" class="room-grip" data-map-room-grip="${esc(r.id)}" aria-label="${esc(t('map.gripLabel', { name }))}" title="${esc(t('map.gripLabel', { name }))}"${online}>⠿</button>`;
       return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}">
         <header class="room-head">
-          <h3 class="room-name">${esc(name)}</h3>
+          ${grip}<h3 class="room-name">${esc(name)}</h3>
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
           <span class="room-count">${esc(t('map.members', { count: members.length }))}</span>
           <button type="button" class="btn small room-more" data-map-room-menu="${esc(r.id)}" aria-haspopup="menu" aria-label="${esc(t('map.roomMenu', { name }))}" title="${esc(t('map.roomMenu', { name }))}">⋯</button>
@@ -166,7 +214,7 @@ export function createMap(deps) {
       </section>`;
     }).join('');
     const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}${templatesHtml(esc, online)}</p>` : '';
-    const html = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button></div>${intro}<div class="map-grid">${cards}</div>`;
+    const html = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button></div>${officeHtml()}${intro}<div class="map-grid">${cards}</div>`;
     if (body.renderedHTML !== html) {
       // 다시 그리면 버튼 노드가 바뀌어 초점이 사라진다 → 같은 data 속성의 버튼으로 초점을 옮긴다 (동료가 다른 방으로 옮겨져도 따라간다)
       const f = document.activeElement && body.contains(document.activeElement) ? document.activeElement : null;
@@ -180,8 +228,22 @@ export function createMap(deps) {
     // 열린 메뉴·입력 창의 대상이 사라졌으면 닫고, 아니면 내용을 새로 그린다 (다른 탭의 변경도 rooms 방송이 덮어쓴다)
     if (ui.menu) renderMenu();
     if (ui.ask?.roomId && !findRoom(ui.ask.roomId)) ask.close();
+    if (ui.ask?.kind === 'create') renderTemplatePick();
+    if (ui.order) { if (findRoom(ui.order.roomId)) renderOrder(); else orderDlg.close(); }
+    if (rdrag.on) markReorder();
     if (ui.toast) drawToast(); // 이름·방 이름·언어가 바뀌면 토스트 문구도 따라간다
     if (drag.on) { if (deps.getAgents().has(drag.id)) markDrag(); else endDrag(); }
+  }
+
+  // 지도 맨 위 사무소 규칙 카드 (누르면 room-ui.js의 사무소 규칙 설정)
+  function officeHtml() {
+    const o = officeSummary(office());
+    const state = o.has ? t('map.officeRev', { rev: o.rev ?? '?', count: o.lines }) : t('map.officeNone');
+    const label = esc(t('map.officeLabel', { state }));
+    return `<button type="button" class="office-card${o.has ? ' has' : ''}" data-map-office aria-label="${label}" title="${label}">`
+      + `<span class="office-head"><b class="office-title">${esc(t('map.officeTitle'))}</b><span class="office-state">${esc(state)}</span></span>`
+      + `<span class="office-text">${esc(o.has ? o.preview : t('map.officeEmpty'))}</span>`
+      + `<span class="office-hint">${esc(t('map.officeHint'))}</span></button>`;
   }
 
   // ───────── 팝업 메뉴 (⋯ / 초상화 → 방 옮기기 ▸) ─────────
@@ -216,8 +278,13 @@ export function createMap(deps) {
     if (spec.kind === 'room') {
       const r = findRoom(spec.roomId);
       if (!r) return closeMenu();
-      const item = (act, key, cls = '') => `<button type="button" role="menuitem" class="map-menu-item ${cls}" data-map-act="${act}">${esc(t(key))}</button>`;
-      html = item('rename', 'map.rename') + (r.id === LOBBY_ID ? '' : item('settings', 'map.settings') + item('delete', 'map.delete', 'danger'));
+      const item = (act, key, cls = '', off = false) => `<button type="button" role="menuitem" class="map-menu-item ${cls}" data-map-act="${act}"${off ? ' disabled' : ''}>${esc(t(key))}</button>`;
+      const all = rooms(), members = groupAgents(agents(), all)[r.id] || [];
+      const sep = '<hr class="map-menu-sep">';
+      html = item('rename', 'map.rename') + (r.id === LOBBY_ID ? '' : item('settings', 'map.settings'))
+        + item('order', 'map.orderRoom', '', !members.length)
+        + (r.id === LOBBY_ID ? '' : sep + item('forward', 'map.moveForward', '', !shiftRoom(all, r.id, -1)) + item('back', 'map.moveBack', '', !shiftRoom(all, r.id, 1))
+          + sep + item('delete', 'map.delete', 'danger'));
     } else {
       const a = deps.getAgents().get(spec.agentId);
       if (!a) return closeMenu();
@@ -253,6 +320,13 @@ export function createMap(deps) {
     const ok = $('#map-ask-ok');
     ok.textContent = t(del ? 'map.deleteOk' : spec.kind === 'create' ? 'map.create' : 'map.save');
     ok.classList.toggle('danger', del); ok.classList.toggle('primary', !del);
+    // 만들기: "빈 방 / 템플릿에서" (템플릿은 이름·규칙·기본 폴더를 채운다)
+    $('#map-ask-source').hidden = spec.kind !== 'create';
+    if (spec.kind === 'create') {
+      spec.src = 'blank'; spec.tplId = null; spec.prefill = '';
+      for (const el of document.querySelectorAll('input[name="map-ask-src"]')) el.checked = el.value === 'blank';
+      renderTemplatePick();
+    } else $('#map-ask-tpl').hidden = true;
     ask.showModal();
     (del ? $('#map-ask-cancel') : input).focus();
     if (!del) input.select();
@@ -269,9 +343,63 @@ export function createMap(deps) {
     if (spec.kind === 'rename' && name === roomName(r)) return ask.close();
     const errKey = nameError(name, rooms(), spec.kind === 'rename' ? spec.roomId : null);
     if (errKey) { $('#map-ask-error').textContent = t(errKey); $('#map-ask-name').focus(); return; }
-    const sent = spec.kind === 'create' ? deps.send({ type: 'createRoom', name }) : deps.send({ type: 'updateRoom', roomId: spec.roomId, name });
+    const tpl = spec.kind === 'create' && spec.src === 'template' ? currentTemplate() : null;
+    if (spec.kind === 'create' && spec.src === 'template' && !tpl) { $('#map-ask-error').textContent = t('map.tplNone'); return; }
+    const sent = spec.kind === 'create' ? deps.send(createRoomMsg(name, tpl)) : deps.send({ type: 'updateRoom', roomId: spec.roomId, name });
     if (sent) ask.close();
   }
+
+  // 방 만들기 창의 템플릿 고르기. 사용자 템플릿 목록이 바뀌면(다른 탭에서 저장·삭제) 다시 그린다
+  const templates = () => roomTemplateList(userTemplates());
+  const currentTemplate = () => (ui.ask?.tplId && templates().find((x) => x.id === ui.ask.tplId)) || null;
+  function renderTemplatePick() {
+    const spec = ui.ask;
+    if (!spec || spec.kind !== 'create') return;
+    const box = $('#map-ask-tpl'), sel = $('#map-ask-tpl-select');
+    box.hidden = spec.src !== 'template';
+    const list = templates();
+    if (spec.tplId && !list.some((x) => x.id === spec.tplId)) spec.tplId = null; // 지워진 템플릿
+    if (spec.src === 'template' && !spec.tplId && list[0]) spec.tplId = list[0].id;
+    const opt = (x) => `<option value="${esc(x.id)}"${x.id === spec.tplId ? ' selected' : ''}>${esc(x.name)}</option>`;
+    const mine = list.filter((x) => !x.builtin);
+    const html = `<optgroup label="${esc(t('map.tplBuiltin'))}">${list.filter((x) => x.builtin).map(opt).join('')}</optgroup>`
+      + (mine.length ? `<optgroup label="${esc(t('map.tplMine', { count: mine.length }))}">${mine.map(opt).join('')}</optgroup>` : '');
+    if (sel.renderedHTML !== html) { sel.innerHTML = html; sel.renderedHTML = html; }
+    if (spec.tplId) sel.value = spec.tplId;
+    const tpl = currentTemplate();
+    $('#map-ask-tpl-rules').textContent = tpl ? (tpl.rules.trim() || t('map.tplNoRules')) : '';
+    $('#map-ask-tpl-cwd').hidden = !tpl?.defaultCwd;
+    $('#map-ask-tpl-cwd').textContent = tpl?.defaultCwd ? t('map.tplCwd', { path: tpl.defaultCwd }) : '';
+    const delBtn = $('#map-ask-tpl-delete');
+    delBtn.hidden = !tpl || tpl.builtin;
+    if (delBtn.dataset.confirm && delBtn.dataset.confirm !== tpl?.id) delete delBtn.dataset.confirm;
+    if (!delBtn.dataset.confirm) delBtn.textContent = t('map.tplDelete');
+    $('#map-ask-text').textContent = t(spec.src === 'template' ? 'map.tplHint' : 'map.nameHint');
+    // 이름 칸이 비었거나 직전 템플릿이 채운 값 그대로면 템플릿 이름으로 채운다 (사용자가 쓴 이름은 덮지 않는다)
+    const input = $('#map-ask-name');
+    const fill = spec.src === 'template' && tpl ? suggestRoomName(tpl.name, rooms()) : '';
+    if (!input.value.trim() || input.value === spec.prefill) { input.value = fill; spec.prefill = fill; }
+  }
+  $('#map-ask-source').addEventListener('change', (e) => {
+    if (!ui.ask || e.target.name !== 'map-ask-src') return;
+    ui.ask.src = e.target.value;
+    $('#map-ask-error').textContent = '';
+    renderTemplatePick();
+  });
+  $('#map-ask-tpl-select').addEventListener('change', (e) => {
+    if (!ui.ask) return;
+    ui.ask.tplId = e.target.value;
+    renderTemplatePick();
+  });
+  $('#map-ask-tpl-delete').addEventListener('click', () => {
+    const tpl = currentTemplate();
+    if (!tpl || tpl.builtin) return;
+    // 지우기 전에 한 번 더 묻는다 (버튼 글자가 '정말 지우기'로 바뀌고, 다시 누르면 지운다)
+    const btn = $('#map-ask-tpl-delete');
+    if (btn.dataset.confirm !== tpl.id) { btn.dataset.confirm = tpl.id; btn.textContent = t('map.tplDeleteConfirm', { name: tpl.name }); return; }
+    delete btn.dataset.confirm; btn.textContent = t('map.tplDelete');
+    deps.send({ type: 'deleteRoomTemplate', templateId: tpl.id });
+  });
 
   // ───────── 지도 안 토스트 (모달 위에 보여야 해서 #map-dialog 안에 둔다) ─────────
   // ui.toast: null | { kind:'msg'|'delete'|'move', text?, roomId?, batch?, left, deadline, timer }
@@ -424,9 +552,188 @@ export function createMap(deps) {
   addEventListener('pointercancel', (e) => { if (drag.id && e.pointerId === drag.pid) endDrag(); });
   body.addEventListener('dragstart', (e) => e.preventDefault()); // 초상화 img의 기본 끌기(HTML5 DnD)가 포인터 이벤트를 끊지 않게
 
+  // ───────── 방 순서 바꾸기 (2단계): ⋯ 앞으로/뒤로 · 카드 머리 손잡이(⠿) 끌기 · 손잡이에서 화살표 키 ─────────
+  // 화면은 미리 바꾸지 않는다. 서버가 rooms를 방송하면 그 순서로 다시 그린다 (낡은 목록이면 room.err.reorderStale)
+  function sendOrder(ids) { if (ids) deps.send({ type: 'reorderRooms', ids }); }
+  // 손잡이 끌기: 동료 끌기(초상화)와 따로 센다. 손잡이에 touch-action:none을 줘서 터치로도 끈다
+  const rdrag = { id: null, pid: null, x0: 0, y0: 0, on: false, target: null, after: false, ghost: null, justDropped: false };
+  const gridCols = () => {
+    const g = body.querySelector('.map-grid');
+    return g ? getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length : 1;
+  };
+  function startReorder() {
+    const r = findRoom(rdrag.id);
+    if (!r) return endReorder();
+    closeMenu();
+    rdrag.on = true;
+    const g = document.createElement('div');
+    g.className = 'map-drag-ghost room-ghost';
+    g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = `<span class="map-drag-text"><b>⠿ ${esc(roomName(r))}</b><small>${esc(t('map.reorderHint'))}</small></span>`;
+    dialog.append(g);
+    rdrag.ghost = g;
+    dialog.classList.add('map-dragging');
+    markReorder();
+  }
+  function reorderTo(x, y) {
+    rdrag.ghost.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+    const card = document.elementFromPoint(x, y)?.closest?.('.room-card');
+    const id = card && body.contains(card) ? card.dataset.room : null;
+    if (id && id !== rdrag.id) {
+      const b = card.getBoundingClientRect();
+      // 여러 열이면 가로 가운데, 한 열이면 세로 가운데를 기준으로 앞/뒤를 나눈다
+      rdrag.target = id;
+      rdrag.after = id !== LOBBY_ID && (gridCols() > 1 ? x > b.left + b.width / 2 : y > b.top + b.height / 2);
+    } else if (!id) rdrag.target = null;
+    markReorder();
+    const bb = body.getBoundingClientRect();
+    if (y < bb.top + 40) body.scrollTop -= 14;
+    else if (y > bb.bottom - 40) body.scrollTop += 14;
+  }
+  function markReorder() {
+    for (const el of body.querySelectorAll('.room-card.reordering, .room-card.drop-before, .room-card.drop-after')) el.classList.remove('reordering', 'drop-before', 'drop-after');
+    if (!rdrag.on) return;
+    const card = (id) => body.querySelector(`.room-card[data-room="${CSS.escape(id)}"]`);
+    card(rdrag.id)?.classList.add('reordering');
+    const ok = rdrag.target && placeRoom(rooms(), rdrag.id, rdrag.target, rdrag.after);
+    if (ok) card(rdrag.target)?.classList.add(rdrag.after ? 'drop-after' : 'drop-before');
+  }
+  function endReorder() {
+    rdrag.ghost?.remove();
+    Object.assign(rdrag, { id: null, pid: null, on: false, target: null, after: false, ghost: null });
+    if (!drag.on) dialog.classList.remove('map-dragging');
+    markReorder();
+  }
+  body.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('[data-map-room-grip]');
+    if (!grip || e.button !== 0 || grip.disabled) return;
+    Object.assign(rdrag, { id: grip.dataset.mapRoomGrip, pid: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, target: null });
+    e.preventDefault(); // 글자 선택이 시작되지 않게
+  });
+  addEventListener('pointermove', (e) => {
+    if (!rdrag.id || e.pointerId !== rdrag.pid) return;
+    if (!rdrag.on) {
+      if (Math.hypot(e.clientX - rdrag.x0, e.clientY - rdrag.y0) < 6) return;
+      startReorder();
+      if (!rdrag.on) return;
+    }
+    reorderTo(e.clientX, e.clientY);
+  });
+  addEventListener('pointerup', (e) => {
+    if (!rdrag.id || e.pointerId !== rdrag.pid) return;
+    const { on, id, target, after } = rdrag;
+    endReorder();
+    if (!on) return;
+    rdrag.justDropped = true;
+    setTimeout(() => { rdrag.justDropped = false; }, 0);
+    if (target) sendOrder(placeRoom(rooms(), id, target, after));
+  });
+  addEventListener('pointercancel', (e) => { if (rdrag.id && e.pointerId === rdrag.pid) endReorder(); });
+  // 키보드: 손잡이에서 ←/↑ 앞으로, →/↓ 뒤로 (다시 그려져도 FOCUS_KEYS로 손잡이에 초점이 남는다)
+  body.addEventListener('keydown', (e) => {
+    const grip = e.target.closest?.('[data-map-room-grip]');
+    if (!grip || grip.disabled) return;
+    const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    sendOrder(shiftRoom(rooms(), grip.dataset.mapRoomGrip, delta));
+  });
+
+  // ───────── 방에 의뢰 (2단계): ⋯ → 📮 방에 의뢰 확인창 (#map-order) ─────────
+  // ui.order: null | { roomId, requestId, sentText, sending, timer }
+  //  같은 글을 다시 보내면 같은 requestId를 쓴다 → 서버가 중복 없이 한 번만 넣는다. 글을 고치면 새 requestId
+  const orderDlg = $('#map-order');
+  const ORDER_WAIT_MS = 8000;
+  const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `ro-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  function openOrder(roomId) {
+    if (!findRoom(roomId)) return;
+    ui.order = { roomId, requestId: null, sentText: null, sending: false, timer: null };
+    $('#map-order-text').value = '';
+    $('#map-order-online').checked = false;
+    $('#map-order-error').textContent = '';
+    renderOrder();
+    orderDlg.showModal();
+    $('#map-order-text').focus();
+  }
+  function renderOrder() {
+    const o = ui.order;
+    if (!o) return;
+    const r = findRoom(o.roomId);
+    const plan = roomOrderPlan(o.roomId, agents(), rooms(), $('#map-order-online').checked);
+    $('#map-order-title').textContent = t('map.orderTitle', { name: roomName(r) });
+    $('#map-order-who').textContent = plan.recipients.length ? t('map.orderWho', { count: plan.recipients.length }) : t('map.orderNobody');
+    const html = plan.members.map((a) => {
+      const st = deps.statusOf(a), out = !plan.recipients.includes(a);
+      return `<li class="${out ? 'skip' : ''}"><i class="dot" style="background:${st.color}"></i><span class="who">${esc(a.name)}</span><small>${esc(out ? t('map.orderSkipped') : a.status === 'offline' ? t('map.orderWillArrive') : st.label)}</small></li>`;
+    }).join('');
+    const list = $('#map-order-list');
+    if (list.renderedHTML !== html) { list.innerHTML = html; list.renderedHTML = html; }
+    const note = $('#map-order-offline');
+    note.textContent = plan.waking.length ? t('map.orderWaking', { count: plan.waking.length }) : plan.skipped.length ? t('map.orderSkipNote', { count: plan.skipped.length }) : '';
+    note.hidden = !note.textContent;
+    $('#map-order-online').closest('label').hidden = !plan.members.some((a) => a.status === 'offline');
+    const ok = $('#map-order-ok');
+    ok.disabled = o.sending || !plan.recipients.length || !deps.isConnected();
+    ok.textContent = t(o.sending ? 'map.orderSending' : 'map.orderSend', { count: plan.recipients.length });
+  }
+  function submitOrder() {
+    const o = ui.order;
+    if (!o || o.sending) return;
+    const text = $('#map-order-text').value.trim();
+    if (!text) { $('#map-order-error').textContent = t('map.orderEmpty'); $('#map-order-text').focus(); return; }
+    const onlineOnly = $('#map-order-online').checked;
+    if (!roomOrderPlan(o.roomId, agents(), rooms(), onlineOnly).recipients.length) return;
+    const key = `${onlineOnly ? 1 : 0}\n${text}`;
+    if (o.sentText !== key) { o.requestId = newRequestId(); o.sentText = key; }
+    $('#map-order-error').textContent = '';
+    if (!deps.send({ type: 'orderRoom', roomId: o.roomId, text, requestId: o.requestId, onlineOnly })) return;
+    o.sending = true;
+    clearTimeout(o.timer);
+    o.timer = setTimeout(() => {
+      if (ui.order !== o || !o.sending) return;
+      o.sending = false;
+      $('#map-order-error').textContent = t('map.orderNoReply');
+      renderOrder();
+    }, ORDER_WAIT_MS);
+    renderOrder();
+  }
+  // 서버 roomOrderAccepted {roomId, requestId, ids} (보낸 창에만 온다)
+  function onRoomOrderAccepted(m) {
+    const o = ui.order;
+    const room = findRoom(m.roomId);
+    const text = t('map.orderDone', { name: roomName(room), count: (m.ids || []).length });
+    if (o && o.requestId === m.requestId) { clearTimeout(o.timer); o.sending = false; orderDlg.close(); }
+    if (dialog.open) showToast(text); else deps.toast?.(text);
+  }
+  // 서버 오류 중 이 창이 보낸 요청이면 창 안에 적고 다시 보낼 수 있게 푼다
+  function onOrderError(m, text) {
+    const o = ui.order;
+    if (!o || !m?.requestId || m.requestId !== o.requestId) return false;
+    clearTimeout(o.timer); o.sending = false;
+    $('#map-order-error').textContent = text;
+    renderOrder();
+    return true;
+  }
+  $('#map-order-form').addEventListener('submit', (e) => { e.preventDefault(); submitOrder(); });
+  $('#map-order-online').addEventListener('change', renderOrder);
+  $('#map-order-text').addEventListener('input', () => { $('#map-order-error').textContent = ''; });
+  $('#map-order-cancel').onclick = () => orderDlg.close();
+  orderDlg.addEventListener('close', () => {
+    const o = ui.order;
+    clearTimeout(o?.timer); ui.order = null;
+    if (o && dialog.open) body.querySelector(`[data-map-room-menu="${CSS.escape(o.roomId)}"]`)?.focus();
+  });
+
   // ───────── 이벤트 ─────────
   body.addEventListener('click', (e) => {
-    if (drag.justDropped) return;
+    if (drag.justDropped || rdrag.justDropped) return;
+    if (e.target.closest('[data-map-room-grip]')) return closeMenu(); // 손잡이는 끌기·화살표 키 전용
+    if (e.target.closest('[data-map-office]')) {
+      closeMenu();
+      if (typeof roomUI.openOfficeSettings === 'function') roomUI.openOfficeSettings();
+      else showToast(t('map.officeUnavailable'));
+      return;
+    }
     const roomMenu = e.target.closest('[data-map-room-menu]');
     if (roomMenu) {
       const same = ui.menu?.kind === 'room' && ui.menu.roomId === roomMenu.dataset.mapRoomMenu;
@@ -464,6 +771,11 @@ export function createMap(deps) {
     if (act === 'rename') openAsk({ kind: 'rename', roomId });
     else if (act === 'delete') openAsk({ kind: 'delete', roomId });
     else if (act === 'settings') openRoomSettings(roomId);
+    else if (act === 'order') openOrder(roomId);
+    else if (act === 'forward' || act === 'back') {
+      sendOrder(shiftRoom(rooms(), roomId, act === 'forward' ? -1 : 1));
+      body.querySelector(`[data-map-room-menu="${CSS.escape(roomId)}"]`)?.focus();
+    }
   });
   // 메뉴 안 위아래 화살표로 항목 이동
   menu.addEventListener('keydown', (e) => {
@@ -503,11 +815,14 @@ export function createMap(deps) {
   dialog.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (drag.on) { e.preventDefault(); e.stopPropagation(); endDrag(); return; } // 끄는 중 Esc → 끌기만 취소
+    if (rdrag.on) { e.preventDefault(); e.stopPropagation(); endReorder(); return; }
     escMenu(e);
   });
-  dialog.addEventListener('cancel', (e) => { if (drag.on) { e.preventDefault(); endDrag(); } else escMenu(e); });
-  dialog.addEventListener('close', () => { endDrag(); closeMenu(); hideToast(); });
-  body.addEventListener('scroll', () => { if (!drag.on) closeMenu(); }, { passive: true });
+  dialog.addEventListener('cancel', (e) => {
+    if (drag.on) { e.preventDefault(); endDrag(); } else if (rdrag.on) { e.preventDefault(); endReorder(); } else escMenu(e);
+  });
+  dialog.addEventListener('close', () => { endDrag(); endReorder(); closeMenu(); hideToast(); });
+  body.addEventListener('scroll', () => { if (!drag.on && !rdrag.on) closeMenu(); }, { passive: true });
   addEventListener('resize', () => { if (ui.menu) place(); });
   $('#map-ask-form').addEventListener('submit', (e) => { e.preventDefault(); submitAsk(); });
   $('#map-ask-name').addEventListener('input', () => { $('#map-ask-error').textContent = ''; });
@@ -517,7 +832,9 @@ export function createMap(deps) {
   return {
     open, close, render,
     get isOpen() { return dialog.open; },
-    // 지도가 열려 있을 때 서버 오류는 모달 뒤의 전역 토스트 대신 지도 안에 보여 준다
-    showError(text) { if (dialog.open) showToast(text); },
+    // 지도가 열려 있을 때 서버 오류는 모달 뒤의 전역 토스트 대신 지도 안에 보여 준다.
+    //  m(오류 메시지)의 requestId가 방 의뢰 창의 것이면 그 창 안에 적는다
+    showError(text, m) { if (onOrderError(m, text)) return; if (dialog.open) showToast(text); },
+    onRoomOrderAccepted,
   };
 }
