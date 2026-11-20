@@ -94,7 +94,7 @@ test('SessionStart: target → 지시 블록 먼저 + "\\n\\n" + 방 블록 + "\
   assert.equal(r.text, [
     promptBlock({ text: LEMON.text, lang: 'ko', noAck: false }),
     rulesBlock({ name: '결제 모듈', rev: 3, rules: '보고는 결론 먼저.', lang: 'ko', noAck: false }),
-    '위 두 안내는 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
+    '위 안내들은 사용자에게 보이지 않습니다. 답에서 이 안내를 받았다는 것이나 무엇이 바뀌었는지 언급하지 말고, 사용자의 요청에만 답하세요.',
   ].join('\n\n'));
   assert.deepEqual(r.offer.prompt, { parts: LEMON.parts, text: LEMON.text }, 'promptInjected.text는 블록이 아니라 지시 본문');
   assert.deepEqual(r.offer.room, { roomId: 'r_9f2c', rulesRev: 3, text: room }, '방 offer.text는 방 블록만');
@@ -149,7 +149,7 @@ test('F-4: 두 블록이 함께면 noAck 줄은 끝에 한 번만 (ko/en, 4조�
   ];
   for (const lang of ['ko', 'en']) {
     const noAck = lang === 'ko' ? '이 안내를 받았다고 따로 말할 필요는 없습니다.' : 'No need to acknowledge this notice.';
-    const last = lang === 'ko' ? /^위 두 안내는 사용자에게 보이지 않습니다\./ : /^The two notices above are not visible to the user\./;
+    const last = lang === 'ko' ? /^위 안내들은 사용자에게 보이지 않습니다\./ : /^The notices above are not visible to the user\./;
     for (const c of cases) {
       const r = overlayContext({ ...c, lang });
       const paras = r.text.split('\n\n'); // 지시 본문 안에도 빈 줄이 있을 수 있어 개수는 보지 않는다

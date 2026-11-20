@@ -4,7 +4,7 @@
 //  - 문구는 public/i18n.js의 prompt.overlay.* (서버 언어로 렌더). 언어가 바뀌어도 rev가 같으면 다시 넣지 않는다
 //    → 비교는 텍스트가 아니라 roomId·rulesRev로 한다 (inject-state.js same())
 import { t, getLang, normalizeLang } from '../public/i18n.js';
-import { same, samePrompt } from './inject-state.js';
+import { same, samePrompt, sameOffice } from './inject-state.js';
 
 export const OVERLAY_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'];
 const NAME_CLIP = 40;
@@ -28,7 +28,7 @@ export function escapeName(name) {
 // 사용자 규칙 안에 블록 머리말·구분선처럼 보이는 줄이 있으면 앞에 공백 두 칸을 붙여 무력화한다
 // (저장할 때 rooms.js validateRules가 거부하지만, 예전 데이터나 우회 입력에 대비한 2차 방어)
 // 추가 지시(사용자가 쓴 글)도 지시 변경 블록 안에 들어가므로 같은 규칙으로 막는다 (업무 계약 5.3)
-const FAKE_LINE = /^[ \t]*(\[(오츠카레 사무소|Otsukare Jimusho)\s*·|===\s*(방 규칙|Room rules|직업·추가 지시|Job and extra instructions))/i;
+const FAKE_LINE = /^[ \t]*(\[(오츠카레 사무소|Otsukare Jimusho)\s*·|===\s*(방 규칙|Room rules|사무소 규칙|Office rules|직업·추가 지시|Job and extra instructions))/i;
 export function neutralizeRules(rules) {
   return String(rules ?? '')
     .replace(/\r\n?/g, '\n')
@@ -60,6 +60,28 @@ export function rulesBlock({ name, rev, rules, lang, noAck = true }) {
 export function releaseBlock({ lang, noAck = true } = {}) {
   const L = langOf(lang);
   return withoutFalse([t('prompt.overlay.releaseHead', {}, L), t('prompt.overlay.releaseBody', {}, L), noAck && t('prompt.overlay.noAck', {}, L)]);
+}
+
+// 사무소 공통 규칙 블록 (업무 계약 6.1·6.2). 방 규칙과 같은 모양, 우선순위는 방 규칙보다도 낮다
+export function officeBlock({ rev, rules, lang, noAck = true }) {
+  const L = langOf(lang);
+  const r = Number(rev) || 0;
+  return withoutFalse([
+    t('prompt.overlay.officeHead', { rev: r }, L),
+    t('prompt.overlay.officeOnly', {}, L),
+    t('prompt.overlay.officePriority', {}, L),
+    t('prompt.overlay.officeConflict', {}, L),
+    t('prompt.overlay.officeSubagent', {}, L),
+    noAck && t('prompt.overlay.noAck', {}, L),
+    t('prompt.overlay.officeStart', {}, L),
+    neutralizeRules(rules),
+    t('prompt.overlay.officeEnd', {}, L),
+  ]);
+}
+
+export function officeReleaseBlock({ lang, noAck = true } = {}) {
+  const L = langOf(lang);
+  return withoutFalse([t('prompt.overlay.officeReleaseHead', {}, L), t('prompt.overlay.officeReleaseBody', {}, L), noAck && t('prompt.overlay.noAck', {}, L)]);
 }
 
 // 직업·추가 지시 변경 블록 (업무 계약 5.3). text는 이름표 붙은 지시 본문(summon-args.js promptTextOf)을 받는다
@@ -98,6 +120,14 @@ const promptResult = (target, lang) => ({
 });
 const revertResult = (lang) => ({ text: promptRevertBlock({ lang }), bare: promptRevertBlock({ lang, noAck: false }), offer: { parts: null, text: null } });
 
+// offer.text(→ officeInjected.text, SubagentStart가 그대로 씀)는 언제나 단독 사무소 블록
+const officeResult = (oe, lang) => {
+  const args = { rev: oe.rulesRev, rules: oe.rules, lang };
+  const text = officeBlock(args);
+  return { text, bare: officeBlock({ ...args, noAck: false }), offer: { rulesRev: oe.rulesRev, text } };
+};
+const officeReleaseResult = (lang) => ({ text: officeReleaseBlock({ lang }), bare: officeReleaseBlock({ lang, noAck: false }), offer: { rulesRev: null, text: null } });
+
 const validTarget = (v) => (v && typeof v === 'object' && v.parts && typeof v.parts === 'object' && typeof v.text === 'string' && v.text ? v : null);
 
 function roomPart(event, eff, inj, lang) {
@@ -108,6 +138,16 @@ function roomPart(event, eff, inj, lang) {
   }
   if (same(eff, inj)) return null;
   return eff ? rulesResult(eff, lang) : releaseResult(lang);
+}
+
+// 방 규칙 2.1과 같은 규칙 (업무 계약 6.2). 빈 규칙은 rooms.js officeEffectiveOf가 null로 준다
+function officePart(event, oe, oi, lang) {
+  if (event === 'SessionStart') {
+    if (oe) return officeResult(oe, lang);
+    return oi ? officeReleaseResult(lang) : null;
+  }
+  if (sameOffice(oe, oi)) return null;
+  return oe ? officeResult(oe, lang) : officeReleaseResult(lang);
 }
 
 // 방 규칙 2.1과 같은 규칙 (업무 계약 5.2)
@@ -123,30 +163,36 @@ function promptPart(event, target, pi, lang) {
 // event: 'SessionStart' | 'UserPromptSubmit' | 'SubagentStart'
 // effective: rooms.js effectiveOf() 결과 (null | { roomId, rulesRev, name, rules })
 // injected: ack로 확인된 마지막 방 규칙 주입 (null | { roomId, rulesRev, text })
+// officeEffective: rooms.js officeEffectiveOf() 결과 (null | { rulesRev, rules })
+// officeInjected: ack로 확인된 마지막 사무소 규칙 주입 (null | { rulesRev, text })
 // promptTarget: recorded-prompt.js promptTargetOf() 결과 (null | { parts, text })
 // promptInjected: ack로 확인된 마지막 지시 변경 주입 (null | { parts, text })
 // → null(빈 응답) | { text, offer }
-//    text = 지시 블록 + "\n\n" + 방 블록 (있는 것만). 지시 변경이 없으면 방 블록만 — 예전 출력과 바이트 동일
-//           둘 다 있으면 각 블록의 noAck 줄 대신 끝에 "\n\n" + noAckBoth 한 줄
-//    offer = { room?, prompt? } (있는 쪽만)   SubagentStart의 offer는 null: nonce·ack 없음
-export function overlayContext({ event, effective = null, injected = null, promptTarget = null, promptInjected = null, lang } = {}) {
+//    text = 지시 블록 + "\n\n" + 사무소 블록 + "\n\n" + 방 블록 (있는 것만, 일반 → 구체 순서)
+//           하나뿐이면 그 블록 그대로 — 사무소 규칙이 없으면 예전 출력과 바이트 동일
+//           둘 이상이면 각 블록의 noAck 줄 대신 끝에 "\n\n" + noAckBoth 한 줄
+//    offer = { prompt?, office?, room? } (있는 쪽만)   SubagentStart의 offer는 null: nonce·ack 없음
+export function overlayContext({ event, effective = null, injected = null, officeEffective = null, officeInjected = null, promptTarget = null, promptInjected = null, lang } = {}) {
   const eff = effective || null;
   const inj = injected || null;
   if (event === 'SubagentStart') {
     // 부모와 같은 버전의 방 규칙을 그대로 준다. 거르지 않는다(Claude Code가 사본 유무로 판단). 서버 상태도 바꾸지 않는다
+    // 사무소 규칙도 같은 방식: 확인된 사본(officeInjected.text)을 방 블록 앞에 "\n\n"으로 잇는다
     // 지시 변경은 넣지 않는다 (서브에이전트는 부모의 append 시스템 프롬프트를 받지 않는다)
-    return typeof inj?.text === 'string' && inj.text ? { text: inj.text, offer: null } : null;
+    const texts = [officeInjected?.text, inj?.text].filter((x) => typeof x === 'string' && x);
+    return texts.length ? { text: texts.join('\n\n'), offer: null } : null;
   }
   if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return null;
   const room = roomPart(event, eff, inj, lang);
+  const office = officePart(event, officeEffective || null, officeInjected || null, lang);
   const prompt = promptPart(event, validTarget(promptTarget), promptInjected || null, lang);
-  if (!room && !prompt) return null;
+  const parts = [['prompt', prompt], ['office', office], ['room', room]].filter(([, p]) => p);
+  if (!parts.length) return null;
   const offer = {};
-  if (prompt) offer.prompt = prompt.offer;
-  if (room) offer.room = room.offer;
-  // 둘 다 있으면 각 블록의 noAck 줄을 빼고, 끝에 두 안내를 함께 가리키는 더 분명한 줄을 한 번만 둔다 (qa F-4)
-  const text = prompt && room
-    ? [prompt.bare, room.bare, t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
-    : (prompt || room).text;
+  for (const [k, p] of parts) offer[k] = p.offer;
+  // 둘 이상이면 각 블록의 noAck 줄을 빼고, 끝에 안내들을 함께 가리키는 더 분명한 줄을 한 번만 둔다 (qa F-4)
+  const text = parts.length > 1
+    ? [...parts.map(([, p]) => p.bare), t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
+    : parts[0][1].text;
   return { text, offer };
 }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import {
   LOBBY_ID, RULES_MAX, NAME_MAX, PURGE_AFTER_MS,
   createRoomStore, validateName, validateRules, effectiveOf, roomIdOf,
+  HISTORY_MAX, TEMPLATES_MAX, validateCwd, officeEffectiveOf,
 } from '../server/rooms.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -73,7 +74,7 @@ test('방 만들기: 살아 있는 방끼리 대소문자 무시 중복 불가, 
   const s = createRoomStore(null, { now });
   const a = s.create('Blog Team');
   assert.ok(a.room.id.startsWith('r_'));
-  assert.deepEqual({ ...a.room, id: undefined }, { id: undefined, name: 'Blog Team', rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: now(), deletedAt: null });
+  assert.deepEqual({ ...a.room, id: undefined }, { id: undefined, name: 'Blog Team', rules: '', rulesRev: 0, prevRules: null, defaultCwd: null, order: 1, createdAt: now(), deletedAt: null, history: [{ at: now(), kind: 'created', name: 'Blog Team' }] });
   assert.equal(errKey(s.create('blog team')), 'room.err.nameTaken');
   assert.deepEqual(s.create(' BLOG TEAM ').error.p, { name: 'BLOG TEAM' });
   const b = s.create('결제 모듈');
@@ -284,4 +285,231 @@ test('checkpoint: 되돌리면 그 시점 상태로 돌아간다', () => {
   s.create('C');
   undo();
   assert.deepEqual(s.list().map((r) => [r.name, r.rulesRev]), [[null, undefined], ['A', 0]]);
+});
+
+// ───────────── 2단계 (업무 계획 6.1·6.2) ─────────────
+const ABS = tmpdir(); // 이 OS에서 절대 경로인 값
+
+test('validateRules: 사무소 규칙·직업·추가 지시 구분선도 거부한다', () => {
+  for (const line of ['=== 사무소 규칙 시작 ===', '  === Office rules end ===', '=== 직업·추가 지시 시작 ===', '=== Job and extra instructions end ===', '[오츠카레 사무소 · 사무소 규칙 v2]']) {
+    assert.equal(errKey(validateRules(`규칙\n${line}\n끝`)), 'room.err.rulesFake', line);
+  }
+  assert.equal(validateRules('사무소 규칙: 한국어로 답하기').rules, '사무소 규칙: 한국어로 답하기', '문장 속 단어는 괜찮다');
+});
+
+test('validateCwd: 비우면 해제, 절대 경로만, 줄바꿈·너무 긴 값 거부', () => {
+  assert.deepEqual(validateCwd(null), { cwd: null });
+  assert.deepEqual(validateCwd(undefined), { cwd: null });
+  assert.deepEqual(validateCwd('   '), { cwd: null });
+  assert.deepEqual(validateCwd(`  ${ABS}  `), { cwd: ABS });
+  assert.equal(errKey(validateCwd('relative/dir')), 'room.err.cwdInvalid');
+  assert.equal(errKey(validateCwd(42)), 'room.err.cwdInvalid');
+  assert.equal(errKey(validateCwd(`${ABS}\nx`)), 'room.err.cwdInvalid');
+  assert.equal(errKey(validateCwd(join(ABS, 'a'.repeat(1100)))), 'room.err.cwdInvalid');
+});
+
+test('사무소 규칙: 처음 빈 규칙은 만들지 않고, 쓰면 v1, 바뀔 때만 rev+1, 지우면 null로 본다', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  assert.equal(s.office(), null);
+  assert.equal(officeEffectiveOf(s), null);
+  assert.deepEqual(s.updateOffice({ rules: '  ' }), { office: null, rulesChanged: false });
+  assert.equal(s.office(), null, '빈 규칙을 처음 저장해도 null 그대로 (S1)');
+  assert.equal(errKey(s.revertOffice()), 'room.err.noPrevRules');
+
+  let r = s.updateOffice({ rules: '과일 이름이 나오면 🍎를 붙이기\r\n' });
+  assert.equal(r.rulesChanged, true);
+  assert.equal(r.office.rules, '과일 이름이 나오면 🍎를 붙이기');
+  assert.equal(r.office.rulesRev, 1);
+  assert.equal(r.office.prevRules, '');
+  assert.deepEqual(r.office.history, [{ at: now(), kind: 'rules', rev: 1, rules: '과일 이름이 나오면 🍎를 붙이기' }]);
+  assert.deepEqual(officeEffectiveOf(s), { rulesRev: 1, rules: '과일 이름이 나오면 🍎를 붙이기' });
+  assert.equal(s.updateOffice({ rules: '과일 이름이 나오면 🍎를 붙이기' }).rulesChanged, false);
+  assert.equal(errKey(s.updateOffice({ rules: '=== 사무소 규칙 시작 ===' })), 'room.err.rulesFake');
+  assert.equal(errKey(s.updateOffice({ rules: 'x'.repeat(RULES_MAX + 1) })), 'room.err.rulesTooLong');
+
+  r = s.updateOffice({ rules: '' });
+  assert.equal(r.rulesChanged, true);
+  assert.equal(r.office.rulesRev, 2);
+  assert.equal(officeEffectiveOf(s), null, '빈 규칙 = 없음');
+  assert.ok(s.office(), '저장소에는 rev가 남는다 (해제 블록용)');
+
+  // 돌려받은 값을 고쳐도 저장소는 그대로
+  s.office().rules = 'hacked';
+  assert.equal(s.office().rules, '');
+});
+
+test('사무소 규칙 되돌리기: 직전 본문, rev를 주면 이력의 그 본문 → 새 rev', () => {
+  const s = createRoomStore(null, { now: clock() });
+  s.updateOffice({ rules: 'A' });
+  s.updateOffice({ rules: 'B' });
+  s.updateOffice({ rules: 'C' });
+  let r = s.revertOffice();
+  assert.deepEqual([r.office.rules, r.office.rulesRev, r.rulesChanged], ['B', 4, true]);
+  r = s.revertOffice({ rev: 1 });
+  assert.deepEqual([r.office.rules, r.office.rulesRev], ['A', 5]);
+  assert.equal(r.office.prevRules, 'B');
+  assert.equal(errKey(s.revertOffice({ rev: 99 })), 'room.err.revNotFound');
+  assert.equal(errKey(s.revertOffice({ rev: 'x' })), 'room.err.revNotFound');
+  assert.equal(s.revertOffice({ rev: 5 }).rulesChanged, false, '지금과 같은 본문이면 rev를 올리지 않는다');
+  assert.deepEqual(s.office().history.map((h) => [h.kind, h.rev, h.rules]), [['rules', 1, 'A'], ['rules', 2, 'B'], ['rules', 3, 'C'], ['rules', 4, 'B'], ['rules', 5, 'A']]);
+});
+
+test('변경 이력: 만들기·이름·규칙·폴더·삭제·복원을 남기고 최신 30개만 둔다', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const id = s.create('블로그팀').room.id;
+  now.add(1); s.update(id, { name: '블로그 팀' });
+  now.add(1); s.update(id, { rules: '존댓말' });
+  now.add(1); s.update(id, { defaultCwd: ABS });
+  now.add(1); s.update(id, { defaultCwd: '' });
+  now.add(1); s.update(id, { name: '블로그 팀', rules: '존댓말', defaultCwd: null }); // 바뀐 게 없으면 남기지 않는다
+  now.add(1); s.remove(id);
+  now.add(1); s.remove(id); // 두 번 지워도 한 줄
+  s.create('블로그 팀');
+  now.add(1); s.restore(id);
+  const h = s.get(id).history;
+  assert.deepEqual(h.map((e) => e.kind), ['created', 'name', 'rules', 'cwd', 'cwd', 'deleted', 'restored']);
+  assert.deepEqual(h[1], { at: now() - 7, kind: 'name', before: '블로그팀', after: '블로그 팀' });
+  assert.deepEqual(h[2], { at: now() - 6, kind: 'rules', rev: 1, rules: '존댓말' });
+  assert.deepEqual(h[3], { at: now() - 5, kind: 'cwd', before: null, after: ABS });
+  assert.deepEqual(h[4], { at: now() - 4, kind: 'cwd', before: ABS, after: null });
+  assert.deepEqual(h[6], { at: now(), kind: 'restored', before: '블로그 팀', after: '블로그 팀 (2)' });
+
+  for (let i = 0; i < HISTORY_MAX + 5; i++) s.update(id, { rules: `v${i}` });
+  const h2 = s.get(id).history;
+  assert.equal(h2.length, HISTORY_MAX);
+  assert.equal(h2.at(-1).rules, `v${HISTORY_MAX + 4}`, '최신이 끝');
+  assert.equal(s.get(id).prevRules, `v${HISTORY_MAX + 3}`, 'prevRules도 계속 채운다');
+  // 이력에서 밀려난 rev로는 되돌릴 수 없다
+  assert.equal(errKey(s.revertRules(id, { rev: 1 })), 'room.err.revNotFound');
+});
+
+test('방 규칙 되돌리기 { rev }: 그 버전 본문으로 새 rev (Q7)', () => {
+  const s = createRoomStore(null, { now: clock() });
+  const id = s.create('A').room.id;
+  s.update(id, { rules: 'r1' });
+  s.update(id, { rules: 'r2' });
+  s.update(id, { rules: 'r3' });
+  const r = s.revertRules(id, { rev: 1 });
+  assert.deepEqual([r.room.rules, r.room.rulesRev, r.rulesChanged], ['r1', 4, true]);
+  assert.equal(s.revertRules(id).room.rules, 'r3', 'rev 없으면 예전처럼 prevRules');
+  assert.equal(errKey(s.revertRules(id, { rev: 42 })), 'room.err.revNotFound');
+  assert.equal(errKey(s.revertRules(LOBBY_ID, { rev: 1 })), 'room.err.lobbyRules');
+});
+
+test('기본 폴더: 방·로비 모두 고칠 수 있고, 잘못된 값이면 아무것도 바뀌지 않는다', () => {
+  const s = createRoomStore(null, { now: clock() });
+  const id = s.create('A').room.id;
+  let r = s.update(id, { defaultCwd: ABS });
+  assert.deepEqual([r.room.defaultCwd, r.cwdChanged, r.rulesChanged], [ABS, true, false]);
+  assert.equal(s.update(id, { defaultCwd: ABS }).cwdChanged, false);
+  assert.equal(errKey(s.update(id, { name: 'B', defaultCwd: 'rel' })), 'room.err.cwdInvalid');
+  assert.equal(s.get(id).name, 'A', '폴더에서 실패하면 이름도 그대로');
+  r = s.update(id, { defaultCwd: null });
+  assert.equal(r.room.defaultCwd, null);
+  // 로비: 처음엔 필드가 없고, 정하면 생긴다
+  assert.equal('defaultCwd' in s.get(LOBBY_ID), false);
+  assert.equal(s.update(LOBBY_ID, { defaultCwd: ABS }).room.defaultCwd, ABS);
+  assert.equal(errKey(s.update(LOBBY_ID, { rules: 'x' })), 'room.err.lobbyRules');
+});
+
+test('create(name, { rules, defaultCwd }): 템플릿으로 만들면 규칙 v1, 이력 created+rules', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const r = s.create('개발팀', { rules: '테스트 먼저', defaultCwd: ABS });
+  assert.equal(r.room.rules, '테스트 먼저');
+  assert.equal(r.room.rulesRev, 1);
+  assert.equal(r.room.prevRules, null, '만들 때의 빈 본문으로 되돌리지 않는다');
+  assert.equal(r.room.defaultCwd, ABS);
+  assert.deepEqual(r.room.history, [{ at: now(), kind: 'created', name: '개발팀' }, { at: now(), kind: 'rules', rev: 1, rules: '테스트 먼저' }]);
+  assert.equal(errKey(s.revertRules(r.room.id)), 'room.err.noPrevRules');
+  assert.equal(errKey(s.create('X', { rules: '=== Room rules start ===' })), 'room.err.rulesFake');
+  assert.equal(errKey(s.create('X', { defaultCwd: 'rel' })), 'room.err.cwdInvalid');
+  assert.equal(s.list().length, 2, '실패하면 방이 생기지 않는다');
+  assert.equal(s.create('빈 방', {}).room.rulesRev, 0);
+});
+
+test('reorder: 살아 있는 방 전체를 받아 순서를 바꾸고, 집합이 다르면 reorderStale', () => {
+  const s = createRoomStore(null, { now: clock() });
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((n) => s.create(n).room.id);
+  s.remove(c);
+  const r = s.reorder([d, a, b]);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.rooms.map((x) => x.id), [LOBBY_ID, d, a, b, c], '로비는 맨 앞, 지운 방은 끝');
+  assert.deepEqual(s.list().map((x) => x.id), [LOBBY_ID, d, a, b, c]);
+  assert.equal(s.reorder([d, a, b]).changed, false);
+  for (const bad of [[d, a], [d, a, b, c], [d, a, a], [d, a, b, LOBBY_ID], [d, a, 'nope'], null, 'x']) {
+    assert.equal(errKey(s.reorder(bad)), 'room.err.reorderStale', JSON.stringify(bad));
+  }
+  assert.deepEqual(s.list().map((x) => x.id), [LOBBY_ID, d, a, b, c], '거부하면 그대로');
+  s.restore(c);
+  assert.deepEqual(s.list().map((x) => x.id), [LOBBY_ID, d, a, b, c]);
+  const e = s.create('E').room.id;
+  assert.equal(s.list().at(-1).id, e, '새 방은 맨 뒤');
+});
+
+test('템플릿: 이름·규칙·기본 폴더만 저장, 이름 중복·로비·20개 한도, 지우기', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const id = s.create('블로그팀').room.id;
+  s.update(id, { rules: '맞춤법 검사', defaultCwd: ABS });
+  const r = s.saveTemplate(id);
+  assert.match(r.template.id, /^t_[0-9a-f]{6}$/);
+  assert.deepEqual({ ...r.template, id: undefined }, { id: undefined, name: '블로그팀', rules: '맞춤법 검사', defaultCwd: ABS, createdAt: now() });
+  assert.equal(errKey(s.saveTemplate(id)), 'room.err.templateNameTaken');
+  assert.equal(errKey(s.saveTemplate(id, ' 블로그팀 ')), 'room.err.templateNameTaken');
+  assert.equal(s.saveTemplate(id, '블로그 v2').template.name, '블로그 v2');
+  assert.equal(errKey(s.saveTemplate(id, 'a#b')), 'room.err.nameChars');
+  assert.equal(errKey(s.saveTemplate(LOBBY_ID)), 'room.err.lobbyTemplate');
+  assert.equal(errKey(s.saveTemplate('nope')), 'room.err.notFound');
+  s.templates()[0].name = 'hacked';
+  assert.equal(s.templates()[0].name, '블로그팀');
+
+  for (let i = s.templates().length; i < TEMPLATES_MAX; i++) assert.ok(s.saveTemplate(id, `t${i}`).template);
+  const full = s.saveTemplate(id, '하나 더');
+  assert.equal(errKey(full), 'room.err.templatesFull');
+  assert.deepEqual(full.error.p, { max: TEMPLATES_MAX });
+
+  const first = s.templates()[0].id;
+  assert.equal(s.removeTemplate(first).template.id, first);
+  assert.equal(errKey(s.removeTemplate(first)), 'room.err.templateNotFound');
+  assert.equal(s.templates().length, TEMPLATES_MAX - 1);
+  s.remove(id);
+  assert.equal(errKey(s.saveTemplate(id, '지운 방')), 'room.err.deleted');
+});
+
+test('2단계 필드 저장·불러오기: officeRules·templates·history·defaultCwd 보존, 잘못된 값 정리', () => {
+  const t = tmp();
+  try {
+    const s = createRoomStore(t.file, { now: clock() });
+    const id = s.create('A', { rules: 'r', defaultCwd: ABS }).room.id;
+    s.updateOffice({ rules: '사무소' });
+    s.saveTemplate(id);
+    assert.equal(s.save(), true);
+    const s2 = createRoomStore(t.file);
+    assert.deepEqual(s2.office(), s.office());
+    assert.deepEqual(s2.templates(), s.templates());
+    assert.deepEqual(s2.get(id), s.get(id));
+
+    writeFileSync(t.file, JSON.stringify({
+      officeRules: { rules: 5, extra: 'keep', history: [{ kind: 'bogus' }, { at: 1, kind: 'rules', rev: 1, rules: 'x' }] },
+      rooms: [{ id: 'lobby', name: null, order: 0, defaultCwd: '' }, { id: 'r_old', name: '예전 방', rules: 'x', rulesRev: 3, order: 1 }],
+      templates: [{ id: 't_1', name: 'ok' }, { id: 't_1', name: 'dup' }, { name: 'no id' }, { id: 't_2', name: '  ' }],
+    }));
+    const s3 = createRoomStore(t.file);
+    assert.deepEqual(s3.office(), { rules: '', rulesRev: 0, prevRules: null, extra: 'keep', history: [{ at: 1, kind: 'rules', rev: 1, rules: 'x' }] });
+    assert.deepEqual(s3.templates(), [{ id: 't_1', name: 'ok', rules: '', defaultCwd: null }]);
+    assert.deepEqual(s3.get(LOBBY_ID), { id: LOBBY_ID, name: null, order: 0 }, '로비의 빈 폴더 값은 지운다');
+    const old = s3.get('r_old');
+    assert.deepEqual([old.defaultCwd, old.history], [null, []], '1a 파일의 방은 폴더 없음·이력 빈 목록');
+
+    // 1a 파일(officeRules·templates 없음)도 그대로 읽는다
+    writeFileSync(t.file, JSON.stringify({ rooms: [{ id: 'lobby', name: null, order: 0 }] }));
+    const s4 = createRoomStore(t.file);
+    assert.equal(s4.office(), null);
+    assert.deepEqual(s4.templates(), []);
+  } finally {
+    t.done();
+  }
 });
