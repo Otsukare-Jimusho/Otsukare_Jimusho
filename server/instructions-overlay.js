@@ -7,6 +7,9 @@ import { t, getLang, normalizeLang } from '../public/i18n.js';
 import { same, samePrompt, sameOffice } from './inject-state.js';
 
 export const OVERLAY_EVENTS = ['SessionStart', 'UserPromptSubmit', 'SubagentStart'];
+// Claude Code는 additionalContext가 10,000자를 넘으면 파일로 빼고 앞 2,000자 미리보기만 준다 (hooks 문서)
+// 그보다 조금 앞에서 overLimit을 붙여 /hook이 경고 로그를 남기게 한다 (PM 결정, 업무 계약 7.2)
+export const OVERLAY_TEXT_WARN = 9800;
 const NAME_CLIP = 40;
 
 const langOf = (lang) => normalizeLang(lang) || getLang();
@@ -41,7 +44,32 @@ export function neutralizeRules(rules) {
 // noAck: false면 "이 안내를 받았다고…" 줄을 뺀다 (두 부분이 함께 나갈 때 끝에 한 번만 두려고). 기본값은 예전 출력 그대로
 const withoutFalse = (lines) => lines.filter((x) => x !== false).join('\n');
 
-export function rulesBlock({ name, rev, rules, lang, noAck = true }) {
+// 잠금 목록(rooms.js locksOf의 deny 규칙) → 블록 한 줄에 넣을 문자열. 비었거나 잘못된 값은 [] (→ 줄 없음)
+//  저장 때 validateLocks가 모양을 검사하지만, 줄바꿈·제어 문자는 여기서도 한 번 더 지운다
+// 잠금 줄에 보이는 목록 길이(UTF-16). 고급 규칙은 30개 × 200자까지라 그대로 다 적으면 블록이 additionalContext
+// 1만 자 한도(넘으면 앞 2천 자 미리보기만 간다)를 위협한다 → 앞에서부터 이만큼만 적고 "외 N개"
+export const LOCKS_LIST_MAX = 600;
+export function lockListOf(locks) {
+  if (!Array.isArray(locks)) return [];
+  const out = [];
+  for (const x of locks) {
+    const s = typeof x === 'string' ? x.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim() : '';
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+function locksLine(locks, L) {
+  const list = lockListOf(locks);
+  if (!list.length) return false;
+  let shown = list[0].length > LOCKS_LIST_MAX ? `${list[0].slice(0, LOCKS_LIST_MAX - 1)}…` : list[0];
+  let n = 1;
+  while (n < list.length && shown.length + 2 + list[n].length <= LOCKS_LIST_MAX) shown += `, ${list[n++]}`;
+  const more = n < list.length ? t('prompt.overlay.locksMore', { n: list.length - n }, L) : '';
+  return t('prompt.overlay.locks', { list: shown + more }, L);
+}
+
+// locks: 이 방의 잠금(deny 규칙 string[]). 비었으면 잠금 줄이 없다 — 예전 출력과 바이트 동일 (업무 계약 7.2)
+export function rulesBlock({ name, rev, rules, lang, noAck = true, locks = null }) {
   const L = langOf(lang);
   const r = Number(rev) || 0;
   return withoutFalse([
@@ -50,6 +78,7 @@ export function rulesBlock({ name, rev, rules, lang, noAck = true }) {
     t('prompt.overlay.rulesPriority', {}, L),
     t('prompt.overlay.rulesConflict', {}, L),
     t('prompt.overlay.rulesSubagent', {}, L),
+    locksLine(locks, L), // 모델이 막힌 도구를 계속 시도하지 않게. 실제로 막는 것은 설정·hook 겹
     noAck && t('prompt.overlay.noAck', {}, L),
     t('prompt.overlay.rulesStart', {}, L),
     neutralizeRules(rules),
@@ -106,7 +135,8 @@ export function promptRevertBlock({ lang, noAck = true } = {}) {
 // 각 부분: null | { text, bare, offer }
 //  bare: noAck 줄을 뺀 블록 (두 부분이 함께 나갈 때 씀) / offer: room 또는 prompt 한쪽 모양
 const rulesResult = (effective, lang) => {
-  const args = { name: effective.name, rev: effective.rulesRev, rules: effective.rules, lang };
+  // effective.locks: rooms.js effectiveOf가 잠금이 있을 때만 붙인다. same()은 rev만 보므로 잠금만 바뀌면 다시 넣지 않는다
+  const args = { name: effective.name, rev: effective.rulesRev, rules: effective.rules, lang, locks: effective.locks };
   const text = rulesBlock(args);
   // offer.text(→ injected.text, SubagentStart가 그대로 씀)는 언제나 단독 방 블록
   return { text, bare: rulesBlock({ ...args, noAck: false }), offer: { roomId: effective.roomId, rulesRev: effective.rulesRev, text } };
@@ -161,7 +191,7 @@ function promptPart(event, target, pi, lang) {
 }
 
 // event: 'SessionStart' | 'UserPromptSubmit' | 'SubagentStart'
-// effective: rooms.js effectiveOf() 결과 (null | { roomId, rulesRev, name, rules })
+// effective: rooms.js effectiveOf() 결과 (null | { roomId, rulesRev, name, rules, locks? })
 // injected: ack로 확인된 마지막 방 규칙 주입 (null | { roomId, rulesRev, text })
 // officeEffective: rooms.js officeEffectiveOf() 결과 (null | { rulesRev, rules })
 // officeInjected: ack로 확인된 마지막 사무소 규칙 주입 (null | { rulesRev, text })
@@ -180,7 +210,9 @@ export function overlayContext({ event, effective = null, injected = null, offic
     // 사무소 규칙도 같은 방식: 확인된 사본(officeInjected.text)을 방 블록 앞에 "\n\n"으로 잇는다
     // 지시 변경은 넣지 않는다 (서브에이전트는 부모의 append 시스템 프롬프트를 받지 않는다)
     const texts = [officeInjected?.text, inj?.text].filter((x) => typeof x === 'string' && x);
-    return texts.length ? { text: texts.join('\n\n'), offer: null } : null;
+    if (!texts.length) return null;
+    const text = texts.join('\n\n');
+    return text.length > OVERLAY_TEXT_WARN ? { text, offer: null, overLimit: true, length: text.length } : { text, offer: null };
   }
   if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return null;
   const room = roomPart(event, eff, inj, lang);
@@ -194,5 +226,7 @@ export function overlayContext({ event, effective = null, injected = null, offic
   const text = parts.length > 1
     ? [...parts.map(([, p]) => p.bare), t('prompt.overlay.noAckBoth', {}, langOf(lang))].join('\n\n')
     : parts[0][1].text;
+  // 안전장치 (업무 계약 7.2): additionalContext는 1만 자를 넘으면 앞 2천 자 미리보기만 간다. 자르지 않고 표시만
+  if (text.length > OVERLAY_TEXT_WARN) return { text, offer, overLimit: true, length: text.length };
   return { text, offer };
 }

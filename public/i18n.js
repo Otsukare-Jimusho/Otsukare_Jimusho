@@ -465,6 +465,12 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== 직업·추가 지시 끝 ===',
     'prompt.overlay.promptRevertHead': '[오츠카레 사무소 · 직업·추가 지시 원래대로]',
     'prompt.overlay.promptRevertBody': '대화에 남아 있는 직업·추가 지시 변경 블록은 모두 무시하고, 시스템 프롬프트에 있는 직업·추가 지시를 따르세요.',
+    // AGENTS.md 내보내기 (업무 계약 7.1·7.2, public/agents-md.js). 불러오기는 두 언어 모두 알아본다
+    'agentsMd.exportedComment': '오츠카레 사무소에서 내보냄 · 방 규칙 v{rev} · {date}',
+    'agentsMd.officeHeading': '사무소 규칙',
+    // 방 잠금 안내 줄 (업무 계약 7.1·7.2). 잠금이 없으면 줄 자체가 없다
+    'prompt.overlay.locks': '이 방에서는 다음 도구가 잠겨 있습니다: {list}. 잠긴 도구는 시도하지 말고 다른 방법으로 진행하세요. 그 도구 없이 할 수 없는 일이면 그 과업의 최종 결과 보고에 적어 주세요.',
+    'prompt.overlay.locksMore': ' 외 {n}개',
     // 사무소 공통 규칙 블록 (업무 계약 6.1·6.2). 우선순위는 방 규칙보다도 낮다
     'prompt.overlay.officeHead': '[오츠카레 사무소 · 사무소 규칙 · v{rev}]',
     'prompt.overlay.officeOnly': '지금부터 이 블록이 유일한 유효 사무소 규칙입니다. 대화에 남아 있는 예전 사무소 규칙 블록은 버전과 관계없이 모두 무시하세요.',
@@ -916,6 +922,12 @@ const DICT = {
     'prompt.overlay.promptEnd': '=== Job and extra instructions end ===',
     'prompt.overlay.promptRevertHead': '[Otsukare Jimusho · Job and extra instructions restored]',
     'prompt.overlay.promptRevertBody': 'Ignore any job and extra instruction change blocks still in the conversation, and follow the job and extra instructions in the system prompt.',
+    // AGENTS.md export (work plan 7.1·7.2, public/agents-md.js). Import recognizes both languages
+    'agentsMd.exportedComment': 'Exported from Otsukare Jimusho · Room rules v{rev} · {date}',
+    'agentsMd.officeHeading': 'Office rules',
+    // Room lock notice line (work plan 7.1·7.2). No line at all when there are no locks
+    'prompt.overlay.locks': "These tools are locked in this room: {list}. Don't try locked tools; proceed another way. If the work can't be done without them, note it in the final report for that task.",
+    'prompt.overlay.locksMore': ' and {n} more',
     // Office-wide rules blocks (work plan 6.1·6.2). Lower priority than even room rules
     'prompt.overlay.officeHead': '[Otsukare Jimusho · Office rules · v{rev}]',
     'prompt.overlay.officeOnly': 'From now on, this block is the only valid set of office rules. Ignore any earlier office rules blocks still in the conversation, whatever their version.',
