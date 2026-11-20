@@ -846,6 +846,9 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-sec-count { color: var(--muted); font-weight: 400; }
 .room-lock-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 12px; margin: 4px 0 8px; }
 .room-lock-preset small { color: var(--muted); }
+.room-lock-preset > span { white-space: nowrap; } /* ko '명령 실행 금지'가 두 줄로 갈라지지 않게 (도구 목록 small만 줄바꿈) */
+.room-import-issues { margin: 2px 0 4px; padding-left: 18px; color: var(--warn); font-size: 12px; }
+.room-import-bundles li.has-issue > label { opacity: .6; }
 .room-modal #room-lock-rules, .room-modal #room-import-text { min-height: 60px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .room-bundle-list { margin: 4px 0 6px; padding-left: 20px; }
 .room-bundle-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; }
