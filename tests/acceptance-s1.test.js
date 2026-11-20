@@ -50,6 +50,8 @@ const GOLDEN = [
 const GOLDEN_SHA256 = '255b4580c2812b46a16c15e0638bbfe4a9d8bc57a33d47f337560a8c9423ba5e'; // 기대 문자열 24개를 \0으로 이은 값 — 리터럴이 실수로 바뀌는 것을 막는다
 
 const tl = (lang) => (k, p) => t(k, p, lang);
+// emit.js 종료 코드가 0이 아닐 때 원인을 바로 보이게: stderr(앞 2천 자)·소요 시간 (qa 11-20, 간헐 exit 1 추적)
+const diag = (r) => `stderr=${JSON.stringify(String(r.stderr ?? "").slice(0, 2000))} ms=${r.ms} pid=${r.pid ?? "?"}`;
 
 // 1.5 새 대화용(이름표) 골든 — GOLDEN과 같은 순서·같은 입력. 계약 5.4 형식으로 qa가 고정
 const GOLDEN_LABELED = [
@@ -205,7 +207,7 @@ async function runEmit(input, env) {
     p.stderr.on('data', (c) => err.push(c));
     const started = Date.now();
     p.on('error', fail);
-    p.on('close', (code) => ok({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString(), ms: Date.now() - started }));
+    p.on('close', (code) => ok({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString(), ms: Date.now() - started, pid: p.pid }));
     p.stdin.end(input);
   });
 }
@@ -219,7 +221,7 @@ test('S1(b) emit.js: 서버가 204면 모든 이벤트(주입 3종 포함)에서
     for (const name of EVENTS) {
       hits.length = 0;
       const r = await runEmit(hookInput(name), { JIMUSHO_AGENT_ID: 'a1', JIMUSHO_PORT: String(port), JIMUSHO_TOKEN: 'tok' });
-      assert.equal(r.code, 0, `${name} exit code`);
+      assert.equal(r.code, 0, `${name} exit code ${diag(r)}`);
       assert.equal(r.stdout.length, 0, `${name} stdout must be empty, got ${JSON.stringify(r.stdout.toString())}`);
       assert.deepEqual(hits.map((h) => h.url), ['/hook'], `${name}: /hook 한 번만, /hook-ack 없음`);
       assert.equal(hits[0].headers['x-agent-id'], 'a1');
@@ -234,7 +236,7 @@ test('S1(b) emit.js: 대시보드가 꺼져 있어도 stdout 0바이트, exit 0,
   await new Promise((ok) => server.close(ok)); // 포트를 비워 연결 거부 상황을 만든다
   for (const name of ['SessionStart', 'UserPromptSubmit', 'SubagentStart']) {
     const r = await runEmit(hookInput(name), { JIMUSHO_AGENT_ID: 'a1', JIMUSHO_PORT: String(port), JIMUSHO_TOKEN: 'tok' });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, diag(r));
     assert.equal(r.stdout.length, 0);
     assert.ok(r.ms < 4500, `${name} took ${r.ms}ms`);
   }
@@ -244,7 +246,7 @@ test('S1(b) emit.js: 에이전트 환경 변수가 없으면(사무소 밖 실�
   const { server, hits, port } = await fakeServer(204);
   try {
     const r = await runEmit(hookInput('SessionStart'), { JIMUSHO_PORT: String(port) });
-    assert.equal(r.code, 0);
+    assert.equal(r.code, 0, diag(r));
     assert.equal(r.stdout.length, 0);
     assert.equal(hits.length, 0);
   } finally { server.close(); }
@@ -287,7 +289,7 @@ for (const lang of ['ko', 'en']) {
           assert.ok(sid, `${a.name}: 새 대화 --session-id`);
           for (const ev of HOOKS(sid)) {
             const r = await h.runEmit(a.run, ev);
-            assert.equal(r.code, 0, `${a.name} ${ev.hook_event_name}`);
+            assert.equal(r.code, 0, `${a.name} ${ev.hook_event_name} ${diag(r)}`);
             assert.equal(r.stdout, '', `${a.name} ${ev.hook_event_name}/${ev.source ?? ''}: stdout must be empty, got ${JSON.stringify(r.stdout)}`);
             const res = await h.postHook(a.id, ev);
             assert.equal(res.status, 204, `${a.name} ${ev.hook_event_name}: /hook 204`);
@@ -399,7 +401,7 @@ for (const lang of ['ko', 'en']) {
           for (const ev of [...HOOKS(sid), ...TOOL_HOOKS(sid)]) {
             const tag = `${a.name} ${ev.hook_event_name}${ev.tool_name ? '(' + ev.tool_name + (ev.agent_id ? '·도우미' : '') + ')' : ''}`;
             const r = await h.runEmit(run, ev);
-            assert.equal(r.code, 0, tag);
+            assert.equal(r.code, 0, `${tag} ${diag(r)}`);
             assert.equal(r.stdout, '', `${tag}: stdout must be empty, got ${JSON.stringify(r.stdout)}`);
             const res = await h.postHook(a.id, ev);
             assert.equal(res.status, 204, `${tag}: /hook 204`);

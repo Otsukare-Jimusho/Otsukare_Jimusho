@@ -172,3 +172,28 @@ test('불러오기 문제 문구 (F6-1): dev3 parseAgentsMd issues kind마다', 
     assert.equal(importIssueText({ kind: 'nope' }), 'nope', '모르는 kind는 그대로');
   });
 });
+
+test('불러오기 G3-F1: 묶음으로 고르지 않은 "## 절"은 규칙 칸에 되붙는다 (체크 0개·일부·전부·문제 절)', async () => {
+  const { importedRulesText } = await import('../public/room-ui.js');
+  const { parseAgentsMd, rulesWithBundles, exportAgentsMd } = await import('../public/agents-md.js');
+  const md = '# 프로젝트\n공통 규칙\n\n## Build\nnpm run build\n\n## Test\nnpm test\n\n## 스타일\n들여쓰기 2칸';
+  const p = parseAgentsMd(md);
+  assert.equal(p.bundles.length, 3);
+  const none = importedRulesText(p, [], rulesWithBundles);
+  assert.equal(none, md, '체크 0개: 아무 절도 사라지지 않는다');
+  assert.equal(importedRulesText(p, [1], rulesWithBundles), '# 프로젝트\n공통 규칙\n\n## Build\nnpm run build\n\n## 스타일\n들여쓰기 2칸', '일부: 고른 절만 빠지고 순서 유지');
+  assert.equal(importedRulesText(p, [0, 1, 2], rulesWithBundles), '# 프로젝트\n공통 규칙', '전부: 방 규칙만');
+  assert.equal(importedRulesText({ rules: '', bundles: [{ name: 'A', rules: 'a' }] }, ['0'], rulesWithBundles), '', '문자열 번호도 받는다');
+  // 문제가 있어 고를 수 없는 절(빈 절·이름 문제)도 규칙 칸에 남는다
+  const bad = parseAgentsMd('규칙\n\n## a#b\nx\n\n## 빈 절\n');
+  assert.ok(bad.issues.some((x) => x.part === 'bundle'));
+  assert.equal(importedRulesText(bad, [], rulesWithBundles), '규칙\n\n## a#b\nx\n\n## 빈 절');
+  // 방 규칙에 "## " 줄이 있을 때 내보내기 → 불러오기(체크 0개) 왕복이 같다
+  const room = { name: '블로그팀', rules: '존댓말로\n\n## 배포\n금요일엔 배포하지 않기\n\n## 리뷰\n둘 이상 승인', rulesRev: 3 };
+  const back = parseAgentsMd(exportAgentsMd({ room, lang: 'ko', now: 0 }), { lang: 'ko' });
+  assert.equal(importedRulesText(back, [], rulesWithBundles), room.rules);
+  // 붙은 묶음과 함께 내보낸 파일: 묶음 절을 고르면 방 규칙만, 안 고르면 묶음 본문까지 규칙 칸에
+  const back2 = parseAgentsMd(exportAgentsMd({ room: { name: 'x', rules: '본문' }, bundles: [{ name: '보안', rules: '비밀 금지' }], lang: 'ko' }), { lang: 'ko' });
+  assert.equal(importedRulesText(back2, [0], rulesWithBundles), '본문');
+  assert.equal(importedRulesText(back2, [], rulesWithBundles), '본문\n\n## 보안\n비밀 금지');
+});

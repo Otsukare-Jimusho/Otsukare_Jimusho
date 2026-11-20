@@ -82,7 +82,7 @@ export async function removeDir(dir) {
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 }
 
-async function freePort() {
+export async function freePort() {
   const s = createServer();
   s.listen(0, '127.0.0.1');
   await once(s, 'listening');
@@ -250,7 +250,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
     // 'exit'는 stdout·stderr를 다 읽기 전에 올 수 있다 → 끝까지 읽고 돌려준다(진단용 stderr가 비지 않게)
     if (!child.stdout.readableEnded) await once(child.stdout, 'end').catch(() => {});
     if (!child.stderr.readableEnded) await once(child.stderr, 'end').catch(() => {});
-    return { code, stdout: out, stderr: err, ms: Date.now() - started };
+    return { code, stdout: out, stderr: err, ms: Date.now() - started, pid: child.pid }; // pid: 종료 원인 대조용(G3-B1)
   }
 
   // data/의 JSON 파일을 읽는다 (없으면 null)

@@ -110,9 +110,20 @@ export function placeRoom(rooms, roomId, targetId, after = false) {
 // ───────── 지도 자유 배치 (3단계, v4-work-plan 7.1) ─────────
 //  mapLayout 'grid'|'free'는 모든 탭이 공유(서버 rooms.json). 방(로비 포함)·사무소 카드 pos {x, y}는 지도 영역 비율 0~1
 //  x·y는 카드가 영역 밖으로 나가지 않는 범위의 비율이다: left = (영역 폭 − 카드 폭)·x, top = (영역 높이 − 머리 높이)·y
+//  세로 기준(영역 높이)은 폭과 무관한 고정값 VIRTUAL_H = 1680px (qa D5-2): 카드 높이가 px로 고정이라, 세로 기준이 폭에 비례하면
+//  다른 폭(다른 탭·창 크기)에서 같은 pos가 겹친다. 가로는 폭 비율 + 카드 폭 clamp(cardWidth) — 카드 폭도 폭에 비례해 겹치지 않는다.
+//  실제 캔버스 높이는 가장 아래 카드에 맞춰 늘어난다(스크롤)
 export const FREE_MIN_WIDTH = 720; // 이보다 좁은 화면은 자유 배치여도 격자로 보여 준다 (pos는 그대로)
 export const OFFICE_ID = 'office';
 export const FREE_HEAD = 64; // y=1이어도 카드 머리(손잡이)는 영역 안에 보이게 남기는 높이(px)
+export const baseHeight = (areaW) => Math.max(560, Math.round(areaW * 2 / 3)); // 화면에 보이는 지도 한 장 (지도 그림과 같은 3:2)
+export const VIRTUAL_H = 1680; // = 3 × 560
+export const virtualHeight = () => VIRTUAL_H;
+// 자유 배치 카드 폭: 고정(style.css .map-canvas --card-w와 같은 값). 폭에 따라 카드 폭이 바뀌면 줄바꿈으로 높이가 달라져
+//  한 폭에서 겹치지 않게 놓은 자리가 다른 폭에서 겹친다(qa D5-2). 가장 좁은 자유 배치 영역(창 720px → 약 554px)에서도
+//  세 칸 + 간격이 들어가는 폭
+export const FREE_CARD_W = 172;
+export const cardWidth = () => FREE_CARD_W;
 const round3 = (n) => Math.round(n * 1000) / 1000;
 // pos 정리: 숫자가 아니면 null, 0~1로 자르고 소수 3자리
 export function clampPos(pos) {
@@ -120,16 +131,33 @@ export function clampPos(pos) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x: round3(Math.min(1, Math.max(0, x))), y: round3(Math.min(1, Math.max(0, y))) };
 }
+export const samePos = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y;
 export const isFreeLayout = (layout, width) => layout === 'free' && width >= FREE_MIN_WIDTH;
-// pos가 없는 카드의 시작 자리: 격자(3열)와 같은 칸. 사무소는 맨 위 가운데, 방은 그 아래 줄부터 (index: 로비 0)
-export const OFFICE_DEFAULT = { x: 0.5, y: 0 };
-export function defaultPos(index) {
-  const col = index % 3, row = Math.floor(index / 3);
-  return { x: col / 2, y: round3(Math.min(1, 0.28 + row * 0.4)) };
-}
-// 화면에 놓을 자리: 저장된 pos 우선, 없으면 격자 칸
-export function displayPos(room, index) {
-  return clampPos(room?.pos) || defaultPos(index);
+// 카드 자리 정하기. items: [{ id, w, h, pos|null, center? }] (w·h는 실제 카드 크기 px)
+//  pos가 있는 카드는 그 자리. pos가 없는 카드는 위에서부터 읽는 순서로 훑어(세 칸: 왼쪽·가운데·오른쪽, 사무소는 가운데 먼저)
+//  이미 놓인 카드와 gap 이상 떨어진 첫 빈자리에 놓는다. 끝까지 없으면 맨 아래 왼쪽
+//  → Map(id → { left, top, pos })
+export function placeCards({ areaW, areaH, items, step = 20, gap = 16 }) {
+  const out = new Map(), boxes = [];
+  const maxTop = Math.max(0, areaH - FREE_HEAD);
+  const put = (it, pos) => {
+    const px = pxFromPos(pos, { cardW: it.w, areaW, areaH });
+    out.set(it.id, { ...px, pos });
+    boxes.push({ l: px.left, t: px.top, w: it.w, h: it.h });
+  };
+  for (const it of items) { const p = clampPos(it.pos); if (p) put(it, p); }
+  const hit = (l, t, w, h) => boxes.some((b) => l < b.l + b.w + gap && b.l < l + w + gap && t < b.t + b.h + gap && b.t < t + h + gap);
+  for (const it of items) {
+    if (clampPos(it.pos)) continue;
+    const span = Math.max(0, areaW - it.w);
+    const cols = it.center ? [0.5, 0, 1] : [0, 0.5, 1];
+    let spot = null;
+    for (let t = 0; t <= maxTop && !spot; t += step) {
+      for (const c of cols) if (!hit(span * c, t, it.w, it.h)) { spot = { left: span * c, top: t }; break; }
+    }
+    put(it, posFromPx({ ...(spot || { left: 0, top: maxTop }), cardW: it.w, areaW, areaH }));
+  }
+  return out;
 }
 // 끌어 놓은 카드의 화면 위치(px, 영역 기준) → pos
 export function posFromPx({ left, top, cardW, areaW, areaH }) {
@@ -245,7 +273,13 @@ export function createMap(deps) {
     const free = isFreeLayout(lay.layout, innerWidth);
     ui.free = free;
     // 자유 배치: 카드 위치는 CSS 변수 --x·--y(pos 비율)로 준다. 끄는 중인 카드는 손가락 자리(px)를 그대로 둔다
-    const posStyle = (id, pos) => (!free ? '' : fdrag.on && fdrag.id === id ? ` style="left:${fdrag.left}px;top:${fdrag.top}px"` : ` style="--x:${pos.x};--y:${pos.y}"`);
+    // pos가 없는 카드는 data-auto로 그리고, 그린 뒤 실제 크기를 재서 빈자리에 놓는다(layoutFree)
+    const posStyle = (id) => {
+      if (!free) return '';
+      if (fdrag.on && fdrag.id === id) return ` style="left:${fdrag.left}px;top:${fdrag.top}px"`;
+      const pos = shownPos(id);
+      return pos ? ` style="--x:${pos.x};--y:${pos.y}"` : ' data-auto';
+    };
     const gripHtml = (id, name) => {
       const label = esc(t(free ? 'map.layoutGripLabel' : 'map.gripLabel', { name }));
       return `<button type="button" class="room-grip" data-map-room-grip="${esc(id)}" aria-label="${label}" title="${label}"${online}>${free ? '✥' : '⠿'}</button>`;
@@ -263,7 +297,7 @@ export function createMap(deps) {
       const grip = lobby && !free ? '' : gripHtml(r.id, name);
       const locks = lockCount(r);
       const lockLabel = locks ? esc(t('map.layoutLocks', { count: locks })) : '';
-      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}"${posStyle(r.id, displayPos(r, index))}>
+      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}"${posStyle(r.id)}>
         <header class="room-head">
           ${grip}<h3 class="room-name">${esc(name)}</h3>
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
@@ -280,9 +314,8 @@ export function createMap(deps) {
     const toggle = `<button type="button" class="btn small" data-map-layout="${lay.layout === 'free' ? 'grid' : 'free'}"${online}>${esc(t(lay.layout === 'free' ? 'map.layoutGrid' : 'map.layoutFree'))}</button>`;
     const narrow = lay.layout === 'free' && !free ? `<span class="map-layout-note">${esc(t('map.layoutNarrow'))}</span>` : '';
     const tools = `<div class="map-tools"><button type="button" class="btn small primary" data-map-create${online}>${esc(t('map.newRoom'))}</button>${toggle}${narrow}</div>`;
-    const officePos = clampPos(lay.officePos) || OFFICE_DEFAULT;
     const html = free
-      ? `${tools}${intro}<div class="map-canvas">${officeHtml(free, posStyle(OFFICE_ID, officePos), gripHtml)}${cards}</div>`
+      ? `${tools}${intro}<div class="map-canvas">${officeHtml(free, posStyle(OFFICE_ID), gripHtml)}${cards}</div>`
       : `${tools}${officeHtml(false, '', gripHtml)}${intro}<div class="map-grid">${cards}</div>`;
     body.classList.toggle('map-free', free);
     if (body.renderedHTML !== html) {
@@ -292,6 +325,7 @@ export function createMap(deps) {
       const sel = key && `[${key}${f.getAttribute(key) ? `="${CSS.escape(f.getAttribute(key))}"` : ''}]`;
       const scroll = body.scrollTop;
       body.innerHTML = html; body.renderedHTML = html;
+      if (free) layoutFree(); // 스크롤 복원 전에 캔버스 높이를 맞춘다
       if (sel) body.querySelector(sel)?.focus({ preventScroll: true });
       body.scrollTop = scroll;
     }
@@ -740,14 +774,61 @@ export function createMap(deps) {
   });
 
   // ───────── 자유 배치 (3단계): 손잡이로 카드 위치 끌기 · 화살표 1% · Shift 5% ─────────
-  // 화면은 저장된 pos(rooms·mapLayout 방송)를 따른다. 끄는 동안만 카드가 손가락을 따라가고,
-  // 놓으면 moveRoomPos를 보낸 뒤 그 자리에 둔다 → 방송이 오면 같은 자리로 다시 그려지고, 안 오면(거부·같은 값) 잠시 뒤 저장된 자리로 되돌린다
+  // 화면은 저장된 pos(rooms·mapLayout 방송)를 따른다. 예외는 '보낸 뒤 방송을 기다리는 자리'(pending) 하나:
+  //  끌어 놓거나 화살표로 옮긴 자리는 방송이 같은 값으로 오면 지우고, 오지 않으면(거부 등) PENDING_MS 뒤 저장된 자리로 되돌린다.
+  //  화살표 연타는 pending에서 누적해 화면만 옮기고, 멈춘 뒤 KEY_SAVE_MS에 한 번 저장한다
   const fdrag = { id: null, pid: null, x0: 0, y0: 0, on: false, dx: 0, dy: 0, left: 0, top: 0, justDropped: false };
+  const PENDING_MS = 2500, KEY_SAVE_MS = 300;
+  const pending = new Map(); // id → { pos, until, timer }
   const canvasEl = () => body.querySelector('.map-canvas');
   const cardEl = (id) => body.querySelector(`[data-room="${CSS.escape(id)}"]`);
   function sendPos(id, pos) { if (pos) deps.send({ type: 'moveRoomPos', roomId: id, pos }); }
-  let settleTimer = null;
-  const settleSoon = () => { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (fdrag.on) return; body.renderedHTML = ''; render(); }, 1500); };
+  // 서버에 저장된 pos (사무소는 officePos)
+  const storedPos = (id) => clampPos(id === OFFICE_ID ? layout().officePos : liveRooms(rooms()).find((r) => r.id === id)?.pos);
+  // 화면에 보일 pos: 방송을 기다리는 자리가 있으면 그것, 아니면 저장된 pos, 둘 다 없으면 null(빈자리에 자동 배치)
+  function shownPos(id) {
+    const p = pending.get(id);
+    if (p && (samePos(p.pos, storedPos(id)) || Date.now() > p.until)) { clearTimeout(p.timer); pending.delete(id); }
+    return pending.get(id)?.pos || storedPos(id);
+  }
+  // 보낸 자리를 pending으로 두고, PENDING_MS 뒤에도 방송이 같은 값을 안 주면 다시 그려 저장된 자리로
+  //  send:false + wait:true → 화살표 연타 중 (저장 전이라 시간 제한 없음)
+  function holdPos(id, pos, { send = true, wait = false } = {}) {
+    const old = pending.get(id);
+    clearTimeout(old?.timer);
+    const entry = { pos, until: wait ? Infinity : Date.now() + PENDING_MS, timer: null };
+    pending.set(id, entry);
+    if (send) sendPos(id, pos);
+    if (!wait) entry.timer = setTimeout(() => { if (pending.get(id) === entry) { pending.delete(id); render(); } }, PENDING_MS + 50);
+  }
+  // 그린 뒤: 캔버스 기준 높이 --hv를 정하고, pos 없는 카드를 실제 크기로 재서 빈자리에 놓고(그 자리를 한 번 저장),
+  //  캔버스 높이를 가장 아래 카드에 맞춘다(스크롤)
+  const autoSent = new Map(); // id → 보낸 자동 자리 (방송 전 같은 값을 다시 보내지 않게)
+  function layoutFree() {
+    const c = canvasEl();
+    if (!c) return;
+    const areaW = c.clientWidth, areaH = virtualHeight(areaW);
+    c.style.setProperty('--hv', `${areaH}px`);
+    const cards = [...c.querySelectorAll(':scope > [data-room]')];
+    const items = cards.map((el) => ({ id: el.dataset.room, w: el.offsetWidth, h: el.offsetHeight, pos: el.hasAttribute('data-auto') ? null : shownPos(el.dataset.room), center: el.dataset.room === OFFICE_ID }));
+    const placed = placeCards({ areaW, areaH, items });
+    let bottom = 0, autoPlaced = false;
+    for (const el of cards) {
+      const id = el.dataset.room, p = placed.get(id);
+      if (el.hasAttribute('data-auto') && p) {
+        // 자동 자리도 pending으로 잡아 둔다 → 다음 그리기부터 그 자리로 그려지고, 같은 값의 방송이 와도 다시 그리지 않는다
+        el.style.setProperty('--x', p.pos.x); el.style.setProperty('--y', p.pos.y);
+        const fresh = !samePos(autoSent.get(id), p.pos);
+        if (fresh) autoSent.set(id, p.pos);
+        holdPos(id, p.pos, { send: fresh });
+        autoPlaced = true;
+      }
+      const top = fdrag.on && fdrag.id === id ? fdrag.top : p?.top ?? 0;
+      bottom = Math.max(bottom, top + el.offsetHeight);
+    }
+    c.style.height = `${Math.max(baseHeight(areaW), Math.ceil(bottom + 24))}px`;
+    if (autoPlaced) queueMicrotask(render); // data-auto → 정한 자리로 한 번 다시 그린다
+  }
   function freeMove(e) {
     if (!fdrag.on) {
       if (Math.hypot(e.clientX - fdrag.x0, e.clientY - fdrag.y0) < 6) return;
@@ -761,10 +842,14 @@ export function createMap(deps) {
     const card = cardEl(fdrag.id), c = canvasEl();
     if (!card || !c) return endFree(true);
     const cr = c.getBoundingClientRect();
+    const areaH = virtualHeight(c.clientWidth);
     fdrag.left = Math.round(Math.min(Math.max(0, e.clientX - fdrag.dx - cr.left), Math.max(0, cr.width - card.offsetWidth)));
-    fdrag.top = Math.round(Math.min(Math.max(0, e.clientY - fdrag.dy - cr.top), Math.max(0, cr.height - FREE_HEAD)));
+    fdrag.top = Math.round(Math.min(Math.max(0, e.clientY - fdrag.dy - cr.top), Math.max(0, areaH - FREE_HEAD)));
     card.style.left = `${fdrag.left}px`; card.style.top = `${fdrag.top}px`;
     card.classList.add('moving');
+    // 아래로 끌면 캔버스가 따라 늘어난다 (영역 높이 안에서)
+    const need = fdrag.top + card.offsetHeight + 24;
+    if (need > c.clientHeight) c.style.height = `${Math.ceil(need)}px`;
     const bb = body.getBoundingClientRect();
     if (e.clientY < bb.top + 40) body.scrollTop -= 14;
     else if (e.clientY > bb.bottom - 40) body.scrollTop += 14;
@@ -772,13 +857,13 @@ export function createMap(deps) {
   function freeDrop() {
     const { on, id, left, top } = fdrag;
     const card = cardEl(id), c = canvasEl();
-    const pos = on && card && c ? posFromPx({ left, top, cardW: card.offsetWidth, areaW: c.clientWidth, areaH: c.clientHeight }) : null;
+    const pos = on && card && c ? posFromPx({ left, top, cardW: card.offsetWidth, areaW: c.clientWidth, areaH: virtualHeight(c.clientWidth) }) : null;
     endFree(false);
     if (!on) return;
     fdrag.justDropped = true;
     setTimeout(() => { fdrag.justDropped = false; }, 0);
-    sendPos(id, pos);
-    settleSoon();
+    if (pos) holdPos(id, pos);
+    render();
   }
   function endFree(cancel) {
     const was = fdrag.on;
@@ -787,36 +872,18 @@ export function createMap(deps) {
     body.querySelector('.moving')?.classList.remove('moving');
     if (cancel && was) { body.renderedHTML = ''; render(); } // 끌기 취소 → 저장된 자리로
   }
-  // 지금 화면의 pos (키보드 이동의 출발점)
+  // 지금 화면의 pos (키보드 이동의 출발점): pending → 저장된 pos → 자동 배치된 자리
   function currentPos(id) {
-    if (id === OFFICE_ID) return clampPos(layout().officePos) || OFFICE_DEFAULT;
-    const list = liveRooms(rooms());
-    const i = list.findIndex((r) => r.id === id);
-    return i < 0 ? null : displayPos(list[i], i);
+    const shown = shownPos(id);
+    if (shown) return shown;
+    const el = cardEl(id), c = canvasEl();
+    if (!el || !c) return null;
+    const cs = getComputedStyle(el);
+    return clampPos({ x: cs.getPropertyValue('--x'), y: cs.getPropertyValue('--y') });
   }
-  // 격자 → 자유 배치: pos가 없는 카드는 지금 격자 자리를 재서 먼저 저장한다 (자유 배치에서 같은 자리에서 시작)
-  function switchToFree() {
-    const grid = body.querySelector('.map-grid');
-    if (grid && innerWidth >= FREE_MIN_WIDTH) {
-      const areaW = grid.clientWidth;
-      const areaH = Math.max(560, areaW * 2 / 3); // .map-canvas와 같은 크기 (aspect-ratio 3/2, 최소 560px)
-      const top0 = (body.querySelector('.office-card') || grid).getBoundingClientRect().top;
-      const left0 = grid.getBoundingClientRect().left;
-      const cardW = Math.min(300, Math.max(200, areaW * 0.3)); // --card-w
-      const missing = [];
-      if (!clampPos(layout().officePos)) missing.push(OFFICE_ID);
-      for (const r of liveRooms(rooms())) if (!clampPos(r.pos)) missing.push(r.id);
-      for (const id of missing) {
-        const el = cardEl(id);
-        if (!el) continue;
-        const b = el.getBoundingClientRect();
-        // 사무소 카드는 가운데 정렬이라 카드 폭 차이만큼 가운데를 맞춘다
-        const left = id === OFFICE_ID ? (areaW - cardW) / 2 : b.left - left0;
-        sendPos(id, posFromPx({ left, top: b.top - top0, cardW, areaW, areaH }));
-      }
-    }
-    deps.send({ type: 'setMapLayout', layout: 'free' });
-  }
+  // 격자 → 자유 배치. pos 없는 카드는 자유 배치 화면에서 실제 크기를 재서 읽는 순서(3칸)대로 빈자리에 놓고 저장한다(layoutFree)
+  function switchToFree() { deps.send({ type: 'setMapLayout', layout: 'free' }); }
+  let keyTimer = null;
 
   // 키보드: 격자에서는 손잡이 ←/↑ 앞으로, →/↓ 뒤로. 자유 배치에서는 화살표 1%·Shift 5% 이동 (다시 그려져도 FOCUS_KEYS로 손잡이에 초점이 남는다)
   body.addEventListener('keydown', (e) => {
@@ -827,7 +894,11 @@ export function createMap(deps) {
       const next = nudgePos(currentPos(id), e.key, e.shiftKey);
       if (!next) return;
       e.preventDefault();
-      sendPos(id, next);
+      // 연타는 화면에서만 누적하고, 멈춘 뒤 한 번 저장
+      holdPos(id, next, { send: false, wait: true });
+      render();
+      clearTimeout(keyTimer);
+      keyTimer = setTimeout(() => { const p = pending.get(id); if (p && p.until === Infinity) holdPos(id, p.pos); }, KEY_SAVE_MS);
       return;
     }
     const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
@@ -1024,7 +1095,10 @@ export function createMap(deps) {
   dialog.addEventListener('close', () => { endDrag(); endReorder(); endFree(false); closeMenu(); hideToast(); });
   body.addEventListener('scroll', () => { if (!drag.on && !rdrag.on && !fdrag.on) closeMenu(); }, { passive: true });
   // 폭이 720px을 넘나들면 자유 배치 ↔ 격자 보기가 바뀐다 (끄는 중엔 그대로)
-  addEventListener('resize', () => { if (dialog.open && !fdrag.on && ui.free !== isFreeLayout(layout().layout, innerWidth)) render(); if (ui.menu) place(); });
+  addEventListener('resize', () => {
+    if (dialog.open && !fdrag.on) { if (ui.free !== isFreeLayout(layout().layout, innerWidth)) render(); else if (ui.free) layoutFree(); } // 폭이 바뀌면 --hv·캔버스 높이도
+    if (ui.menu) place();
+  });
   $('#map-ask-form').addEventListener('submit', (e) => { e.preventDefault(); submitAsk(); });
   $('#map-ask-name').addEventListener('input', () => { $('#map-ask-error').textContent = ''; });
   $('#map-ask-cancel').onclick = () => ask.close();
