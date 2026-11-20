@@ -1,7 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
-import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError } from './room-ui.js';
+import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicked } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
 
@@ -116,7 +116,7 @@ import { createMap } from './map.js';
         if (merge.id === m.id && $('#merge-dialog').open) $('#merge-dialog').close();
         renderAll();
         break;
-      case 'folderPicked': onFolderPicked(m); break;
+      case 'folderPicked': if (!onRoomFolderPicked(m)) onFolderPicked(m); break; // 방 설정의 기본 폴더 고르기 응답은 room-ui.js
       case 'mergeInfo': onMergeInfo(m); break;
       case 'mergeResult': onMergeResult(m); break;
       case 'jobs':
