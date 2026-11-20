@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const EMIT = fileURLToPath(new URL('../hooks/emit.js', import.meta.url));
+// 예산 테스트용 시계 preload: 응답 시점의 경과 시간을 정해 둔다 (tests/helpers/emit-clock.mjs)
+const EMIT_CLOCK = new URL('./helpers/emit-clock.mjs', import.meta.url).href;
 const TOKEN = 'tok-123';
 const AGENT = 'a1';
 
@@ -36,11 +38,14 @@ async function fakeServer(hook, { ackDelay = 0 } = {}) {
   };
 }
 
-function runEmit(input, { port, env = {}, stdinDelay = 0 } = {}) {
+// elapsedAtResponse: /hook 응답을 받는 순간 emit.js 안의 시계를 '시작 후 그 ms'로 맞춘다 (실제 기동·응답 지연과 무관하게 남은 예산을 정함)
+function runEmit(input, { port, env = {}, stdinDelay = 0, elapsedAtResponse = null } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [EMIT], {
-      env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...env },
+    const clock = elapsedAtResponse == null ? {} : { EMIT_TEST_ELAPSED_AT_RESPONSE: String(elapsedAtResponse) };
+    const args = elapsedAtResponse == null ? [EMIT] : ['--import', EMIT_CLOCK, EMIT];
+    const child = spawn(process.execPath, args, {
+      env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...clock, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -169,27 +174,30 @@ test('200이 아닌 상태 코드는 본문이 올바르더라도 무시한다',
 });
 
 test('예산 부족: 응답 시점에 남은 예산이 0.8초 미만이면 stdout도 ack도 없다', async () => {
-  // stdin이 1초 늦게 닫히고 서버가 2.6초 뒤에 답하면 응답 시점은 시작 후 약 3.6초 → 남은 예산 약 0.4초
-  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' }, delay: 2600 }));
+  // 응답 시점을 emit 시계로 시작 후 정확히 3.6초로 둔다 → 남은 예산 0.4초 (실제 시계로 재면 부하 때 node 기동 지연만큼 경계가 흔들렸다)
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
-    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, stdinDelay: 1000 });
-    assert.equal(r.code, 0);
-    assert.equal(r.stdout, '');
-    assert.equal(s.acks().length, 0);
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, elapsedAtResponse: 3600 });
+    const why = `총 ${r.ms}ms, stdout ${JSON.stringify(r.stdout.slice(0, 80))}, stderr ${JSON.stringify(r.stderr.slice(0, 200))}`;
+    assert.equal(r.code, 0, why);
+    assert.equal(r.stdout, '', why);
+    assert.equal(s.acks().length, 0, why);
     assert.ok(r.ms < 4800, `총 ${r.ms}ms`);
   } finally {
     await s.close();
   }
 });
 
-test('예산 대조군: stdin이 1초 늦어도 남은 예산이 0.8초 이상이면 출력·ack한다', async () => {
-  // 응답 시점은 시작 후 약 2.6초 → 남은 예산 약 1.4초
-  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' }, delay: 1500 }));
+test('예산 대조군: 응답 시점에 남은 예산이 0.8초 이상이면 출력·ack한다', async () => {
+  // 응답 시점을 emit 시계로 시작 후 2.6초로 둔다 → 남은 예산 1.4초
+  const s = await fakeServer(() => ({ status: 200, body: ok('UserPromptSubmit'), headers: { 'x-jimusho-nonce': 'n' } }));
   try {
-    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, stdinDelay: 1000 });
-    assert.equal(r.code, 0);
+    const r = await runEmit(ev('UserPromptSubmit'), { port: s.port, elapsedAtResponse: 2600 });
+    const why = `총 ${r.ms}ms, stdout ${JSON.stringify(r.stdout.slice(0, 80))}, stderr ${JSON.stringify(r.stderr.slice(0, 200))}`;
+    assert.equal(r.code, 0, why);
+    assert.ok(r.stdout, why);
     assert.deepEqual(JSON.parse(r.stdout), JSON.parse(ok('UserPromptSubmit')));
-    assert.equal(s.acks().length, 1);
+    assert.equal(s.acks().length, 1, why);
   } finally {
     await s.close();
   }
