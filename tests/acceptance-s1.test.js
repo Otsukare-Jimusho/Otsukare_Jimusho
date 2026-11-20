@@ -51,7 +51,7 @@ const GOLDEN_SHA256 = '255b4580c2812b46a16c15e0638bbfe4a9d8bc57a33d47f337560a8c9
 
 const tl = (lang) => (k, p) => t(k, p, lang);
 // emit.js 종료 코드가 0이 아닐 때 원인을 바로 보이게: stderr(앞 2천 자)·소요 시간 (qa 11-20, 간헐 exit 1 추적)
-const diag = (r) => `stderr=${JSON.stringify(String(r.stderr ?? "").slice(0, 2000))} ms=${r.ms}`;
+const diag = (r) => `stderr=${JSON.stringify(String(r.stderr ?? "").slice(0, 2000))} ms=${r.ms} pid=${r.pid ?? "?"}`;
 
 // 1.5 새 대화용(이름표) 골든 — GOLDEN과 같은 순서·같은 입력. 계약 5.4 형식으로 qa가 고정
 const GOLDEN_LABELED = [
@@ -207,7 +207,7 @@ async function runEmit(input, env) {
     p.stderr.on('data', (c) => err.push(c));
     const started = Date.now();
     p.on('error', fail);
-    p.on('close', (code) => ok({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString(), ms: Date.now() - started }));
+    p.on('close', (code) => ok({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString(), ms: Date.now() - started, pid: p.pid }));
     p.stdin.end(input);
   });
 }
