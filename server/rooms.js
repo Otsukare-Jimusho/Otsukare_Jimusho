@@ -18,6 +18,19 @@ export const PURGE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 export const HISTORY_MAX = 30; // 방·사무소 규칙마다 남기는 변경 이력 수 (오래된 것부터 버린다)
 export const TEMPLATES_MAX = 20; // 사용자가 저장하는 방 템플릿 수
 export const CWD_MAX = 1024; // 기본 폴더 경로 길이(UTF-16)
+// 3단계(업무 계획 7.1·7.2)
+export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
+export const LOCK_RULES_MAX = 30; // 직접 쓰는 deny 규칙 수
+export const LOCK_RULE_MAX = 200; // 규칙 한 줄 길이
+export const BUNDLES_MAX = 30; // 규칙 묶음 수
+export const ROOM_BUNDLES_MAX = 5; // 방 하나에 붙이는 묶음 수
+// 사무소 규칙 + 효과 방 규칙(방 규칙 + 붙은 묶음) 합친 길이 한도. additionalContext는 문자열당 1만 자이고
+// 넘으면 모델에 앞 2천 자만 가므로 머리말(en 최악 2,588자)·지시 블록(2,094자) 몫을 남긴다 (PM 확정 11-20, dev3 실측). 효과 방 규칙 단독 한도도 같다
+export const EFFECTIVE_TOTAL_MAX = 5000;
+export const EFFECTIVE_MAX = EFFECTIVE_TOTAL_MAX;
+export const LAYOUTS = ['grid', 'free'];
+export const OFFICE_POS_ID = 'office'; // moveRoomPos에서 사무소 카드를 가리키는 id
+const LOCK_RULE = /^[A-Za-z_][\w-]*(\(.+\))?$/;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const graphemes = (s) => [...segmenter.segment(s)].map((x) => x.segment);
@@ -67,9 +80,53 @@ export function validateCwd(value) {
   return { cwd };
 }
 
-const emptyData = () => ({ officeRules: null, rooms: [{ id: LOBBY_ID, name: null, order: 0 }], templates: [] });
+// 방 잠금 검사: { presets: LOCK_PRESETS 키[], rules: deny 규칙[] }. null·undefined → 빈 잠금
+//  presets는 LOCK_PRESETS 순서로, rules는 앞뒤 공백 제거·중복 제거(쓴 순서 유지)
+export function validateLocks(locks) {
+  if (locks == null) return { locks: { presets: [], rules: [] } };
+  if (typeof locks !== 'object' || Array.isArray(locks)) return { error: m('room.err.lockPreset', { preset: String(locks) }) };
+  const presets = locks.presets ?? [];
+  const rules = locks.rules ?? [];
+  if (!Array.isArray(presets)) return { error: m('room.err.lockPreset', { preset: String(presets) }) };
+  if (!Array.isArray(rules)) return { error: m('room.err.lockRule', { rule: String(rules) }) };
+  for (const p of presets) if (typeof p !== 'string' || !Object.hasOwn(LOCK_PRESETS, p)) return { error: m('room.err.lockPreset', { preset: String(p) }) };
+  const out = [];
+  for (const r of rules) {
+    if (typeof r !== 'string') return { error: m('room.err.lockRule', { rule: String(r) }) };
+    const v = r.trim();
+    if (!v) continue;
+    if (v.length > LOCK_RULE_MAX) return { error: m('room.err.lockTooLong', { max: LOCK_RULE_MAX }) };
+    if (LINE_BREAK.test(v) || !LOCK_RULE.test(v)) return { error: m('room.err.lockRule', { rule: v }) };
+    if (!out.includes(v)) out.push(v);
+  }
+  if (out.length > LOCK_RULES_MAX) return { error: m('room.err.lockTooMany', { max: LOCK_RULES_MAX }) };
+  return { locks: { presets: Object.keys(LOCK_PRESETS).filter((k) => presets.includes(k)), rules: out } };
+}
+const noLocks = (l) => !l || (!l.presets?.length && !l.rules?.length);
+const sameLocks = (a, b) => JSON.stringify(a ?? { presets: [], rules: [] }) === JSON.stringify(b ?? { presets: [], rules: [] });
+// 잠금 → Claude Code deny 규칙 목록 (정렬·중복 제거)
+export function denyRulesOf(locks) {
+  if (noLocks(locks)) return [];
+  return [...new Set([...(locks.presets || []).flatMap((p) => LOCK_PRESETS[p] || []), ...(locks.rules || [])])].sort();
+}
 
-const HISTORY_KINDS = new Set(['created', 'rules', 'name', 'cwd', 'deleted', 'restored']);
+// 지도 자유 배치 좌표: 0~1 비율, 소수 3자리 (범위 밖은 끝으로 붙인다)
+export function validatePos(pos) {
+  if (!pos || typeof pos !== 'object') return { error: m('room.err.posInvalid') };
+  const fix = (n) => Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000;
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return { error: m('room.err.posInvalid') };
+  return { pos: { x: fix(pos.x), y: fix(pos.y) } };
+}
+const validPos = (p) => !!p && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y);
+
+// 방 규칙 + 붙은 묶음(bundleIds 순) → 효과 규칙 본문
+export function combineRules(rules, bundles) {
+  return [rules, ...bundles.map((b) => `### ${b.name}\n${b.rules}`)].filter(Boolean).join('\n\n');
+}
+
+const emptyData = () =>({ officeRules: null, rooms: [{ id: LOBBY_ID, name: null, order: 0 }], templates: [] });
+
+const HISTORY_KINDS = new Set(['created', 'rules', 'name', 'cwd', 'deleted', 'restored', 'locks', 'bundle']);
 const normHistory = (h) => (Array.isArray(h) ? h.filter((e) => e && typeof e === 'object' && HISTORY_KINDS.has(e.kind)).slice(-HISTORY_MAX) : []);
 
 // 사무소 규칙: null 또는 { rules, rulesRev, prevRules, history }. 모르는 필드는 남긴다
@@ -96,11 +153,43 @@ function normTemplates(list) {
   return out.slice(0, TEMPLATES_MAX);
 }
 
+// 규칙 묶음: [{ id, name, rules, rev, history, createdAt }] — id·이름·본문 없는 것, 겹치는 id는 버린다
+function normBundles(list) {
+  const seen = new Set();
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !x.id || seen.has(x.id)) continue;
+    if (typeof x.name !== 'string' || !x.name.trim() || typeof x.rules !== 'string' || !x.rules) continue;
+    seen.add(x.id);
+    out.push({ ...x, rev: Number.isInteger(x.rev) && x.rev > 0 ? x.rev : 1, history: normHistory(x.history) });
+  }
+  return out.slice(0, BUNDLES_MAX);
+}
+
+// 3단계 방 필드: 쓴 적이 있을 때만 키가 있다 (아무것도 안 쓰면 rooms.json 모양 그대로)
+function normRoom3(room, bundleIds) {
+  if ('pos' in room && !validPos(room.pos)) delete room.pos; // 숫자면 그대로 둔다(1a의 예약 필드). 0~1 자르기는 setPos에서
+  if (room.id === LOBBY_ID) { delete room.locks; delete room.bundleIds; return; }
+  if ('locks' in room) {
+    const v = validateLocks(room.locks);
+    if (v.error || noLocks(v.locks)) delete room.locks; else room.locks = v.locks;
+  }
+  if ('bundleIds' in room) {
+    const ids = Array.isArray(room.bundleIds) ? [...new Set(room.bundleIds.filter((id) => bundleIds.has(id)))].slice(0, ROOM_BUNDLES_MAX) : [];
+    if (ids.length) room.bundleIds = ids; else delete room.bundleIds;
+  }
+}
+
 // 파일에서 읽은 값을 정리한다: 로비 보장, id 없는/겹치는 방 제거, 로비의 규칙·삭제 표시 제거. 모르는 필드는 남긴다
 function normalize(raw) {
   const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : emptyData();
   data.officeRules = normOffice(data.officeRules);
   data.templates = normTemplates(data.templates);
+  // 3단계 최상위 필드도 쓴 적이 있을 때만 남긴다
+  if ('bundles' in data) { data.bundles = normBundles(data.bundles); if (!data.bundles.length) delete data.bundles; }
+  if ('mapLayout' in data && !LAYOUTS.includes(data.mapLayout)) delete data.mapLayout;
+  if ('officePos' in data && !validPos(data.officePos)) delete data.officePos;
+  const bundleIds = new Set((data.bundles || []).map((b) => b.id));
   const seen = new Set();
   const rooms = [];
   for (const r of Array.isArray(data.rooms) ? data.rooms : []) {
@@ -125,6 +214,7 @@ function normalize(raw) {
       if (typeof room.defaultCwd !== 'string' || !room.defaultCwd) room.defaultCwd = null;
       room.history = normHistory(room.history);
     }
+    normRoom3(room, bundleIds);
     rooms.push(room);
   }
   if (!seen.has(LOBBY_ID)) rooms.unshift({ id: LOBBY_ID, name: null, order: 0 });
@@ -192,6 +282,59 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     return true;
   };
 
+  // ── 3단계: 잠금·묶음 ──
+  const bundles = () => data.bundles || [];
+  const findBundle = (id) => bundles().find((b) => b.id === id) || null;
+  const bundlesOf = (ids) => (ids || []).map(findBundle).filter(Boolean);
+  // 방 규칙 + 묶음 합친 본문. over: 바꿀 값(rules·bundleIds·묶음 하나의 새 모습)을 미리 넣어 길이를 잰다
+  const effectiveText = (room, { rules = room.rules, bundleIds = room.bundleIds, bundle = null } = {}) =>
+    combineRules(rules, bundlesOf(bundleIds).map((b) => (bundle && b.id === bundle.id ? bundle : b)));
+  // 바꾼 뒤 사무소 규칙 + 효과 방 규칙이 한도를 넘으면 오류. 이미 넘던 예전 데이터는 줄이거나 그대로인 변경까지 막지 않는다
+  //  over.office: 바꿀 사무소 규칙 본문 (사무소 규칙을 고칠 때)
+  const officeLen = () => data.officeRules?.rules?.length || 0;
+  const tooLong = (room, over = {}) => {
+    if (room.id === LOBBY_ID || room.deletedAt) return null; // 주입되지 않는 방은 재지 않는다
+    const nextOffice = over.office ?? data.officeRules?.rules ?? '';
+    const next = effectiveText(room, over).length + nextOffice.length;
+    const before = over.fresh ? 0 : effectiveText(room).length + officeLen(); // fresh: 새로 만드는 방
+    if (next <= EFFECTIVE_TOTAL_MAX || next <= before) return null;
+    return nextOffice
+      ? { error: m('room.err.totalTooLong', { max: EFFECTIVE_TOTAL_MAX, room: room.name }) }
+      : { error: m('room.err.effectiveTooLong', { max: EFFECTIVE_TOTAL_MAX, room: room.name }) };
+  };
+  // 사무소 규칙을 이 본문으로 바꾸면 한도를 넘는 살아 있는 방이 있는가 (첫 방의 오류)
+  const officeTooLong = (rules) => {
+    for (const room of data.rooms) { const e = tooLong(room, { office: rules }); if (e) return e; }
+    return null;
+  };
+  const usersOf = (bundleId) => data.rooms.filter((r) => r.bundleIds?.includes(bundleId));
+  // 묶음 때문에 효과 규칙이 바뀐 방: rev +1, 이력 { kind:'bundle', rev, op, … } (방 자신의 규칙 본문·prevRules는 그대로)
+  const bumpBundle = (room, entry) => {
+    room.rulesRev += 1;
+    record(room, { kind: 'bundle', rev: room.rulesRev, ...entry });
+  };
+  const setBundleIds = (room, ids) => {
+    const before = room.bundleIds || [];
+    if (JSON.stringify(before) === JSON.stringify(ids)) return false;
+    if (ids.length) room.bundleIds = ids; else delete room.bundleIds;
+    bumpBundle(room, { op: 'attach', before, after: ids });
+    return true;
+  };
+  const setLocks = (room, locks) => {
+    const before = room.locks ?? { presets: [], rules: [] };
+    if (sameLocks(before, locks)) return false;
+    if (noLocks(locks)) delete room.locks; else room.locks = locks;
+    record(room, { kind: 'locks', before, after: locks }); // 잠금은 rev를 올리지 않는다 (주입 블록과 별개)
+    return true;
+  };
+  const validBundleIds = (ids) => {
+    if (!Array.isArray(ids)) return { error: m('room.err.bundleNotFound') };
+    const out = [...new Set(ids.map(String))];
+    if (out.some((id) => !findBundle(id))) return { error: m('room.err.bundleNotFound') };
+    if (out.length > ROOM_BUNDLES_MAX) return { error: m('room.err.bundleTooMany', { max: ROOM_BUNDLES_MAX }) };
+    return { ids: out };
+  };
+
   return {
     list: sorted,
     get: (roomId) => clone(find(roomId)),
@@ -220,6 +363,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         id: newId('r', find), name: v.name, rules: '', rulesRev: 0, prevRules: null, defaultCwd: c.cwd,
         order, createdAt: now(), deletedAt: null, history: [],
       };
+      const e = tooLong(room, { rules: r.rules, fresh: true });
+      if (e) return e;
       record(room, { kind: 'created', name: v.name });
       if (r.rules) { setRules(room, r.rules); room.prevRules = null; } // 만들 때의 빈 본문으로 되돌릴 일은 없다
       data.rooms.push(room);
@@ -252,11 +397,31 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         if (v.error) return v;
         cwd = v.cwd;
       }
+      let locks, bundleIds;
+      if ('locks' in patch && patch.locks !== undefined) {
+        if (room.id === LOBBY_ID) return { error: m('room.err.lockLobby') };
+        const v = validateLocks(patch.locks);
+        if (v.error) return v;
+        locks = v.locks;
+      }
+      if ('bundleIds' in patch && patch.bundleIds !== undefined) {
+        if (room.id === LOBBY_ID) return { error: m('room.err.lobbyRules') };
+        const v = validBundleIds(patch.bundleIds ?? []);
+        if (v.error) return v;
+        bundleIds = v.ids;
+      }
+      if (rules !== undefined || bundleIds !== undefined) {
+        const e = tooLong(room, { rules: rules ?? room.rules, bundleIds: bundleIds ?? room.bundleIds });
+        if (e) return e;
+      }
       // 검사가 모두 통과한 뒤에 바꾼다 (이름만 바뀌고 규칙에서 실패하는 일이 없게)
       if (name !== undefined) setName(room, name);
-      const rulesChanged = rules !== undefined && setRules(room, rules);
+      // rulesChanged: 효과 규칙(rev)이 바뀌었나 — 방 규칙 본문(ownRulesChanged) 또는 붙은 묶음(bundlesChanged)
+      const ownRulesChanged = rules !== undefined && setRules(room, rules);
+      const bundlesChanged = bundleIds !== undefined && setBundleIds(room, bundleIds);
       const cwdChanged = cwd !== undefined && setCwd(room, cwd);
-      return { room: clone(room), rulesChanged, cwdChanged };
+      const locksChanged = locks !== undefined && setLocks(room, locks);
+      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged };
     },
 
     // { rev? }: 없으면 직전 본문(prevRules), 있으면 이력에 남은 그 rev의 본문 → 새 rev
@@ -267,8 +432,107 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       if (room.deletedAt) return { error: m('room.err.deleted') };
       const src = revertSource(room, rev);
       if (src.error) return src;
+      const e = tooLong(room, { rules: src.rules });
+      if (e) return e;
       const rulesChanged = setRules(room, src.rules);
       return { room: clone(room), rulesChanged };
+    },
+
+    // ── 규칙 묶음 (여러 방이 함께 쓰는 규칙 조각) ──
+    bundles: () => clone(bundles()),
+    createBundle(name, rules) {
+      const v = validateName(name);
+      if (v.error) return v;
+      if (bundles().some((b) => fold(b.name) === fold(v.name))) return { error: m('room.err.bundleNameTaken', { name: v.name }) };
+      const r = validateRules(rules);
+      if (r.error) return r;
+      if (!r.rules) return { error: m('room.err.bundleEmpty') };
+      if (bundles().length >= BUNDLES_MAX) return { error: m('room.err.bundlesFull', { max: BUNDLES_MAX }) };
+      const bundle = { id: newId('b', findBundle), name: v.name, rules: r.rules, rev: 1, createdAt: now(), history: [] };
+      record(bundle, { kind: 'created', name: v.name });
+      record(bundle, { kind: 'rules', rev: 1, rules: r.rules });
+      data.bundles = [...bundles(), bundle];
+      return { bundle: clone(bundle) };
+    },
+    // 이름·본문이 바뀌면 묶음 rev +1, 그 묶음을 쓰는 방마다 rulesRev +1 → { bundle, roomIds, changed }
+    updateBundle(bundleId, patch = {}) {
+      const bundle = findBundle(bundleId);
+      if (!bundle) return { error: m('room.err.bundleNotFound') };
+      let name = bundle.name, rules = bundle.rules;
+      if ('name' in patch && patch.name !== undefined) {
+        const v = validateName(patch.name);
+        if (v.error) return v;
+        if (bundles().some((b) => b.id !== bundle.id && fold(b.name) === fold(v.name))) return { error: m('room.err.bundleNameTaken', { name: v.name }) };
+        name = v.name;
+      }
+      if ('rules' in patch && patch.rules !== undefined) {
+        const v = validateRules(patch.rules);
+        if (v.error) return v;
+        if (!v.rules) return { error: m('room.err.bundleEmpty') };
+        rules = v.rules;
+      }
+      if (name === bundle.name && rules === bundle.rules) return { bundle: clone(bundle), roomIds: [], changed: false };
+      const users = usersOf(bundle.id);
+      for (const room of users) {
+        const e = tooLong(room, { bundle: { ...bundle, name, rules } });
+        if (e) return e;
+      }
+      if (name !== bundle.name) record(bundle, { kind: 'name', before: bundle.name, after: name });
+      bundle.name = name;
+      if (rules !== bundle.rules) { bundle.rules = rules; bundle.rev += 1; record(bundle, { kind: 'rules', rev: bundle.rev, rules }); }
+      for (const room of users) bumpBundle(room, { op: 'edit', bundleId: bundle.id, name, rules });
+      return { bundle: clone(bundle), roomIds: users.map((r) => r.id), changed: true };
+    },
+    // 쓰는 방에서 떼고 지운다 (복원 없음 — 방 이력에 그때 본문을 남긴다) → { bundle, roomIds }
+    removeBundle(bundleId) {
+      const bundle = findBundle(bundleId);
+      if (!bundle) return { error: m('room.err.bundleNotFound') };
+      const users = usersOf(bundle.id);
+      for (const room of users) {
+        const ids = room.bundleIds.filter((id) => id !== bundle.id);
+        if (ids.length) room.bundleIds = ids; else delete room.bundleIds;
+        bumpBundle(room, { op: 'delete', bundleId: bundle.id, name: bundle.name, rules: bundle.rules });
+      }
+      data.bundles = bundles().filter((b) => b.id !== bundle.id);
+      if (!data.bundles.length) delete data.bundles;
+      return { bundle: clone(bundle), roomIds: users.map((r) => r.id) };
+    },
+    // 효과 규칙 본문(주입 계산용, 복사 없음): 방 규칙 + 붙은 묶음
+    effectiveRules(roomId) {
+      const room = find(roomId);
+      return room && room.id !== LOBBY_ID ? effectiveText(room) : '';
+    },
+    // 잠금 → deny 규칙 목록 (로비·없는 방 → [])
+    denyRules(roomId) {
+      const room = find(roomId);
+      return room && room.id !== LOBBY_ID ? denyRulesOf(room.locks) : [];
+    },
+
+    // ── 지도 배치 ──
+    layout: () => data.mapLayout || 'grid',
+    officePos: () => clone(data.officePos ?? null),
+    setLayout(layout) {
+      if (!LAYOUTS.includes(layout)) return { error: m('room.err.layoutInvalid') };
+      const changed = (data.mapLayout || 'grid') !== layout;
+      if (changed) data.mapLayout = layout;
+      return { layout, changed };
+    },
+    // id: 방 id(로비 포함) 또는 'office' → { pos, changed }
+    setPos(id, pos) {
+      const v = validatePos(pos);
+      if (v.error) return v;
+      const same = (p) => p?.x === v.pos.x && p?.y === v.pos.y;
+      if (id === OFFICE_POS_ID) {
+        const changed = !same(data.officePos);
+        data.officePos = v.pos;
+        return { pos: clone(v.pos), changed };
+      }
+      const room = find(id);
+      if (!room) return { error: m('room.err.notFound') };
+      if (room.deletedAt) return { error: m('room.err.deleted') };
+      const changed = !same(room.pos);
+      room.pos = v.pos;
+      return { pos: clone(v.pos), changed };
     },
 
     remove(roomId) {
@@ -303,10 +567,10 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       // 길이 초과 문구는 "방 규칙은…"이 아니라 사무소 규칙용으로 (qa N-1)
       if (v.error?.k === 'room.err.rulesTooLong') return { error: m('room.err.officeTooLong', { max: RULES_MAX }) };
       if (v.error) return v;
-      if (!data.officeRules) {
-        if (!v.rules) return { office: null, rulesChanged: false };
-        data.officeRules = { rules: '', rulesRev: 0, prevRules: null, history: [] };
-      }
+      if (!data.officeRules && !v.rules) return { office: null, rulesChanged: false };
+      const e = officeTooLong(v.rules);
+      if (e) return e;
+      if (!data.officeRules) data.officeRules = { rules: '', rulesRev: 0, prevRules: null, history: [] };
       const rulesChanged = setRules(data.officeRules, v.rules);
       return { office: clone(data.officeRules), rulesChanged };
     },
@@ -314,6 +578,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       if (!data.officeRules) return { error: m('room.err.noPrevRules') };
       const src = revertSource(data.officeRules, rev);
       if (src.error) return src;
+      const e = officeTooLong(src.rules);
+      if (e) return e;
       const rulesChanged = setRules(data.officeRules, src.rules);
       return { office: clone(data.officeRules), rulesChanged };
     },
@@ -385,12 +651,23 @@ export function roomIdOf(agent, store) {
 }
 
 // 동료가 따라야 할 방 규칙: 로비·없는 방·삭제된 방·빈 규칙이면 null (기획서 2.2 effective)
+//  3단계: rules = 방 규칙 + 붙은 묶음("### <이름>\n본문", bundleIds 순). 잠금이 있으면 locks(deny 규칙 string[])도 붙인다
 export function effectiveOf(agent, store) {
   const id = roomIdOf(agent, store);
   if (id === LOBBY_ID) return null;
   const room = store.get(id);
-  if (!room.rules) return null;
-  return { roomId: room.id, rulesRev: room.rulesRev, name: room.name, rules: room.rules };
+  const rules = store.effectiveRules ? store.effectiveRules(id) : room.rules;
+  if (!rules) return null;
+  const eff = { roomId: room.id, rulesRev: room.rulesRev, name: room.name, rules };
+  const locks = store.denyRules ? store.denyRules(id) : [];
+  if (locks.length) eff.locks = locks;
+  return eff;
+}
+
+// 동료의 지금 방 잠금 → Claude Code deny 규칙 (정렬·중복 제거). 로비·소속 없음·삭제된 방·잠금 없음 → []
+export function locksOf(agent, store) {
+  const id = roomIdOf(agent, store);
+  return id === LOBBY_ID ? [] : store.denyRules(id);
 }
 
 // 모든 동료(로비 포함)가 따라야 할 사무소 공통 규칙: 없거나 빈 규칙이면 null

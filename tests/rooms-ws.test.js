@@ -106,3 +106,94 @@ test('서버: 사무소 규칙 · 기본 폴더 · 템플릿 · 순서 · 이력
     await h.close();
   }
 });
+
+// 3단계 (업무 계획 7.2): updateRoom {locks, bundleIds} · createBundle · updateBundle · deleteBundle · setMapLayout · moveRoomPos
+test('서버: 잠금 · 규칙 묶음 · 지도 배치 WS 메시지', { timeout: 60000 }, async () => {
+  const h = await startServer({ data: { 'agents.json': [seed('a1', 'lobby'), seed('a2', 'r_a'), seed('a3', 'r_b')], 'rooms.json': roomsFile } });
+  try {
+    const snap = await h.snapshot();
+    assert.deepEqual([snap.bundles, snap.mapLayout, snap.officePos], [[], 'grid', null]);
+    assert.equal(snap.limits.effectiveTotal, 5000);
+    assert.equal(snap.limits.roomBundles, 5);
+    const ok = async (msg, type) => {
+      const from = h.send(msg);
+      const res = await h.wait((x) => x.type === type || x.type === 'error', from);
+      assert.notEqual(res.type, 'error', `${msg.type}: ${JSON.stringify(res.message)}`);
+      return { res, from };
+    };
+    const fail = async (msg, key) => {
+      const from = h.send({ ...msg, requestId: 'q' });
+      const e = await h.wait((x) => x.type === 'error', from);
+      assert.equal(e.message.k, key, msg.type);
+      return from;
+    };
+    const quiet = async (msg) => {
+      const from = h.send(msg);
+      await sleep(300);
+      assert.deepEqual(h.messages.slice(from).map((x) => x.type), [], `${msg.type}: 바뀐 게 없으면 방송 없음`);
+    };
+
+    // ── 잠금: rev 그대로, 🔒 로그(entry.roomId) ──
+    let r = await ok({ type: 'updateRoom', roomId: 'r_a', locks: { presets: ['noEdit'], rules: ['Bash(git push *)'] } }, 'rooms');
+    const ra = r.res.rooms.find((x) => x.id === 'r_a');
+    assert.deepEqual([ra.locks, ra.rulesRev], [{ presets: ['noEdit'], rules: ['Bash(git push *)'] }, 0]);
+    await h.wait((x) => x.type === 'agent' && x.agent.id === 'a2', r.from);
+    const ll = await h.wait((x) => x.type === 'log' && x.entry.icon === '🔒', r.from);
+    assert.deepEqual([ll.entry.text.k, ll.entry.roomId, ll.entry.text.p.count], ['log.locks', 'r_a', 4]);
+    await fail({ type: 'updateRoom', roomId: 'lobby', locks: { presets: ['noEdit'] } }, 'room.err.lockLobby');
+    await fail({ type: 'updateRoom', roomId: 'r_a', locks: { rules: ['not a rule'] } }, 'room.err.lockRule');
+
+    // ── 묶음 만들기 → 두 방에 붙이기 → 고치기(두 방 rev +1, 소속 동료 방송) → 지우기 ──
+    r = await ok({ type: 'createBundle', name: '보안', rules: '비밀번호 출력 금지' }, 'bundles');
+    const b = r.res.bundles[0];
+    assert.equal((await h.wait((x) => x.type === 'log' && x.entry.icon === '🧩', r.from)).entry.text.k, 'log.bundleCreated');
+    await fail({ type: 'createBundle', name: '보안', rules: 'x' }, 'room.err.bundleNameTaken');
+    for (const id of ['r_a', 'r_b']) {
+      r = await ok({ type: 'updateRoom', roomId: id, bundleIds: [b.id] }, 'rooms');
+      const lg = await h.wait((x) => x.type === 'log' && x.entry.icon === '🧩', r.from);
+      assert.deepEqual([lg.entry.text.k, lg.entry.roomId, lg.entry.text.p.bundles], ['log.bundleAttached', id, '보안']);
+    }
+    const revs = (rooms) => ['r_a', 'r_b'].map((id) => rooms.find((x) => x.id === id).rulesRev);
+    r = await ok({ type: 'updateBundle', bundleId: b.id, rules: '비밀번호·토큰 출력 금지' }, 'bundles');
+    const rooms = await h.wait((x) => x.type === 'rooms', r.from);
+    assert.deepEqual(revs(rooms.rooms), [2, 2]);
+    await h.wait((x) => x.type === 'agent' && x.agent.id === 'a2', r.from);
+    await h.wait((x) => x.type === 'agent' && x.agent.id === 'a3', r.from);
+    assert.equal((await h.wait((x) => x.type === 'log' && x.entry.text.k === 'log.bundleUpdated', r.from)).entry.text.p.count, 2);
+    await quiet({ type: 'updateBundle', bundleId: b.id, rules: '비밀번호·토큰 출력 금지' });
+    await fail({ type: 'updateBundle', bundleId: 'b_nope', rules: 'x' }, 'room.err.bundleNotFound');
+    await fail({ type: 'updateRoom', roomId: 'r_a', bundleIds: ['b_nope'] }, 'room.err.bundleNotFound');
+
+    // 길이 한도: 사무소 규칙과 합쳐 5000자 초과 → totalTooLong {room}
+    await ok({ type: 'updateRoom', roomId: 'r_a', rules: 'a'.repeat(3000) }, 'rooms');
+    const e = await h.wait((x) => x.type === 'error', h.send({ type: 'updateOffice', rules: 'o'.repeat(2500) }));
+    assert.deepEqual([e.message.k, e.message.p.room], ['room.err.totalTooLong', 'A']);
+
+    r = await ok({ type: 'deleteBundle', bundleId: b.id }, 'bundles');
+    assert.deepEqual(r.res.bundles, []);
+    const after = await h.wait((x) => x.type === 'rooms', r.from);
+    assert.deepEqual(revs(after.rooms), [4, 3]);
+    assert.ok(after.rooms.every((x) => !('bundleIds' in x)));
+    assert.equal((await h.wait((x) => x.type === 'log' && x.entry.text.k === 'log.bundleDeleted', r.from)).entry.text.p.count, 2);
+
+    // ── 지도 배치 ──
+    r = await ok({ type: 'setMapLayout', layout: 'free' }, 'mapLayout');
+    assert.deepEqual([r.res.layout, r.res.officePos], ['free', null]);
+    await quiet({ type: 'setMapLayout', layout: 'free' });
+    await fail({ type: 'setMapLayout', layout: 'spiral' }, 'room.err.layoutInvalid');
+    r = await ok({ type: 'moveRoomPos', roomId: 'office', pos: { x: 0.33333, y: 2 } }, 'mapLayout');
+    assert.deepEqual(r.res.officePos, { x: 0.333, y: 1 });
+    r = await ok({ type: 'moveRoomPos', roomId: 'lobby', pos: { x: 0.1, y: 0.2 } }, 'rooms');
+    assert.deepEqual(r.res.rooms.find((x) => x.id === 'lobby').pos, { x: 0.1, y: 0.2 });
+    await quiet({ type: 'moveRoomPos', roomId: 'lobby', pos: { x: 0.1, y: 0.2 } });
+    await fail({ type: 'moveRoomPos', roomId: 'r_a', pos: { x: 'a', y: 0 } }, 'room.err.posInvalid');
+    await fail({ type: 'moveRoomPos', roomId: 'nope', pos: { x: 0, y: 0 } }, 'room.err.notFound');
+    const saved = await h.readData('rooms.json');
+    assert.deepEqual([saved.mapLayout, saved.officePos], ['free', { x: 0.333, y: 1 }]);
+    assert.deepEqual(saved.rooms.find((x) => x.id === 'r_a').locks, { presets: ['noEdit'], rules: ['Bash(git push *)'] });
+
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});
