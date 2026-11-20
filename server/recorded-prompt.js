@@ -91,6 +91,12 @@ export function updateLogKey(a, { promptChanged, online }) {
 
 // 출근 로그: 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
 //   fresh(새 대화로 출근)면 "새 대화로 출근했어요" (방 규칙은 SessionStart가 그대로 넣는다)
+// 잠금과 함께 출근하면 출근 로그 다음에 한 줄 더: "🔒 {name}이(가) 잠금 N개와 함께 출근했어요" (잠금 없으면 null → 로그 없음)
+export function locksArrivalLog(a, locks) {
+  const count = Array.isArray(locks) ? locks.length : 0;
+  return count ? { icon: '🔒', key: 'log.arrivedWithLocks', params: { name: a.name, count } } : null;
+}
+
 export function arrivalLog(a, effective, { fresh = false } = {}) {
   if (fresh) return { icon: '🌱', key: 'log.arrivedFresh', params: { name: a.name } };
   return effective
