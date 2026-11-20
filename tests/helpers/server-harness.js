@@ -20,6 +20,28 @@ const project = resolve(import.meta.dirname, '..', '..');
 const win = process.platform === 'win32';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Windows에서 테스트가 몰릴 때 프로세스 띄우기가 잠깐 EPERM·EBUSY로 실패한다(제품 문제 아님, PM 11-20).
+// 그 두 오류만 짧게 기다렸다가 다시 띄운다. 동기 throw와 'error' 이벤트(띄우기 전) 둘 다 본다. 다른 오류는 그대로 던진다
+export const SPAWN_RETRY_CODES = new Set(['EPERM', 'EBUSY']);
+export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn = spawn } = {}) {
+  for (let i = 0; ; i++) {
+    let child;
+    try {
+      child = spawnFn(cmd, args, opts);
+      await new Promise((ok, fail) => {
+        const onSpawn = () => { child.off('error', onError); ok(); };
+        const onError = (e) => { child.off('spawn', onSpawn); fail(e); };
+        child.once('spawn', onSpawn);
+        child.once('error', onError);
+      });
+      return child;
+    } catch (e) {
+      if (!SPAWN_RETRY_CODES.has(e?.code) || i >= delays.length) throw e;
+      await sleep(delays[i]);
+    }
+  }
+}
+
 const FAKE_CLAUDE = `// 가짜 claude: 인자와 JIMUSHO_* 환경을 기록하고, 퇴근(pty kill)될 때까지 기다린다
 import { appendFileSync } from 'node:fs';
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
@@ -98,7 +120,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   // → EADDRINUSE면 새 포트로 한 번 더 시도한다
   async function launch() {
     const port = await freePort();
-    const server = spawn(process.execPath, ['server/index.js'], {
+    const server = await spawnRetry(process.execPath, ['server/index.js'], {
       cwd: dir,
       env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -217,13 +239,17 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
 
   // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
   async function runEmit(run, event) {
-    const child = spawn(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const exited = once(child, 'exit');
     let out = '', err = '';
     child.stdout.on('data', (d) => out += d);
     child.stderr.on('data', (d) => err += d);
     const started = Date.now();
     child.stdin.end(JSON.stringify(event));
-    const [code] = await once(child, 'exit');
+    const [code] = await exited;
+    // 'exit'는 stdout·stderr를 다 읽기 전에 올 수 있다 → 끝까지 읽고 돌려준다(진단용 stderr가 비지 않게)
+    if (!child.stdout.readableEnded) await once(child.stdout, 'end').catch(() => {});
+    if (!child.stderr.readableEnded) await once(child.stderr, 'end').catch(() => {});
     return { code, stdout: out, stderr: err, ms: Date.now() - started };
   }
 
