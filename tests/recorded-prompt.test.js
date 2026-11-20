@@ -194,3 +194,13 @@ test('서버: 규칙 있는 방의 동료는 "규칙(vN)과 함께 출근", 로�
     await h.close();
   }
 });
+
+test('locksArrivalLog: 잠금과 함께 출근하면 🔒 줄, 없으면 null (3단계)', async () => {
+  const { locksArrivalLog } = await import('../server/recorded-prompt.js');
+  assert.equal(locksArrivalLog({ name: 'dev1' }, []), null);
+  assert.equal(locksArrivalLog({ name: 'dev1' }, undefined), null);
+  assert.deepEqual(locksArrivalLog({ name: 'dev1' }, ['Edit', 'Write']), { icon: '🔒', key: 'log.arrivedWithLocks', params: { name: 'dev1', count: 2 } });
+  assert.equal(t('log.arrivedWithLocks', { name: 'dev1', count: 2 }, 'ko'), 'dev1이(가) 잠금 2개와 함께 출근했어요');
+  assert.equal(t('log.arrivedWithLocks', { name: 'dev1', count: 1 }, 'en'), 'dev1 clocked in with 1 lock');
+  assert.equal(t('log.arrivedWithLocks', { name: 'dev1', count: 3 }, 'en'), 'dev1 clocked in with 3 locks');
+});

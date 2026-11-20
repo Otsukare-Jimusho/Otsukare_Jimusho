@@ -11,8 +11,8 @@ import { hookSettings as buildHookSettings, PASSIVE_HOOKS } from './hook-events.
 import { resolveActivePack, skinCss } from './packs.js';
 import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero, migrateAgent, JOB_NAME_MAX, JOB_PROMPT_MAX } from './jobs.js';
 import { pickFolder } from './pick-folder.js';
-import { summonArgs } from './summon-args.js';
-import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, promptTargetOf } from './recorded-prompt.js';
+import { summonArgs, locksPendingOf } from './summon-args.js';
+import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
@@ -20,7 +20,7 @@ import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, effectiveOf, officeEffectiveOf, roomIdOf, locksOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
+import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -174,7 +174,13 @@ function publicAgent(a) {
   return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
-    officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null };
+    officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
+    ...lockFields(a) };
+}
+// 방 잠금(3단계): locks = 지금 방의 deny 규칙, locksPending = 출근 중인데 이번 출근 실행 인자(rt.launchLocks)의 잠금과 다름 → 다음 출근부터 확실히 걸림
+function lockFields(a) {
+  const locks = locksOf(a, rooms);
+  return { locks, locksPending: locksPendingOf({ online: !!a.status && a.status !== 'offline', launchLocks: runtime.get(a.id)?.launchLocks, locks }) };
 }
 
 // ───────────────────────── 브로드캐스트 ─────────────────────────
@@ -249,7 +255,9 @@ function summon(a, { fresh = false } = {}) {
   injector.restore(a); // 같은 대화면 확인된 방 규칙·지시 변경·사무소 규칙 주입을 되살린다(새 대화면 null)
 
   // 직업 지시는 지금 서버 언어로 넣는다 (에이전트가 답하는 언어도 대체로 이를 따른다)
-  const args = summonArgs(a, { settings: hookSettings(), t });
+  // 방 잠금은 --settings permissions.deny로 → Claude Code가 직접 막는다(설정 겹). 잠금이 없으면 인자 바이트 동일(S1)
+  const locks = locksOf(a, rooms);
+  const args = summonArgs(a, { settings: hookSettings(), t, locks });
   // 이 PTY의 실행 인자. 기록 없이 출근하면 이 값이 새 대화에 기록된다(resume이면 기록값 유지, compact·clear 때 다시 씀)
   const launch = launchOf(a, t);
   a.recordedPrompt = recordOnLaunch(a, launch);
@@ -270,7 +278,7 @@ function summon(a, { fresh = false } = {}) {
     return;
   }
 
-  const rt = { pty: p, launch, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt = { pty: p, launch, launchLocks: locks, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -280,6 +288,8 @@ function summon(a, { fresh = false } = {}) {
   // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
   const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
+  const lockLog = locksArrivalLog(a, locks); // "🔒 잠금 N개와 함께 출근" (잠금 없으면 줄 없음)
+  if (lockLog) log(a.id, lockLog.icon, m(lockLog.key, lockLog.params));
   cue(a, 'app.summon');
 
   p.onData((d) => {
