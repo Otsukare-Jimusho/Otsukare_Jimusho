@@ -4,6 +4,7 @@ import { renderMarkdown } from './markdown.js';
 import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicked } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
+import { initRoomFilter } from './room-filter.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
@@ -162,6 +163,7 @@ import { createMap } from './map.js';
 
   // ───────── 렌더링 ─────────
   function renderAll() {
+    roomFilter.refresh(); // 전장·로그 방 필터 (public/room-filter.js) — 방이 사라졌으면 먼저 전체로
     renderStats();
     renderParty();
     renderField();
@@ -404,11 +406,15 @@ import { createMap } from './map.js';
 
   function renderField() {
     const scene = $('#scene');
-    const empty = state.agents.size === 0;
-    const slots = slotsFor(state.agents.size);
+    // 방 필터에 걸린 동료만 전장에 세운다. 빠진 동료의 유닛은 치운다(cue는 유닛이 없으면 재생하지 않는다)
+    const shown = [...state.agents.values()].filter((a) => roomFilter.agentVisible(a));
+    for (const [id, l] of lanes) if (!shown.some((a) => a.id === id)) { l.remove(); lanes.delete(id); }
+    const empty = shown.length === 0;
+    const slots = slotsFor(shown.length);
+    $('#empty-field').textContent = t(state.agents.size ? 'filter.emptyRoom' : 'scene.empty');
     $('#empty-field').classList.toggle('hidden', !empty);
     scene.classList.toggle('no-agents', empty);
-    [...state.agents.values()].forEach((a, i) => {
+    shown.forEach((a, i) => {
       let lane = lanes.get(a.id);
       if (!lane) {
         const hero = document.createElement('div');
@@ -638,14 +644,14 @@ import { createMap } from './map.js';
   }
   function renderLogs() {
     $('#log').innerHTML = '';
-    state.logs.filter((e) => !state.logAgent || e.agentId === state.selected).forEach(appendLog);
+    state.logs.filter((e) => (!state.logAgent || e.agentId === state.selected) && roomFilter.logVisible(e)).forEach(appendLog);
     state.unread = 0; updateLogButton(); $('#log').scrollTop = $('#log').scrollHeight;
   }
   function addLog(e) {
     const ul = $('#log');
     const following = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 32;
     state.logs.push(e); if (state.logs.length > 300) state.logs.shift();
-    if (!state.logAgent || e.agentId === state.selected) {
+    if ((!state.logAgent || e.agentId === state.selected) && roomFilter.logVisible(e)) {
       appendLog(e);
       const oldHeight = ul.scrollHeight;
       while (ul.children.length > 300) ul.firstChild.remove();
@@ -764,6 +770,10 @@ import { createMap } from './map.js';
     openHire: (roomId) => openHire(null, { roomId }),
   });
   $('#btn-map').onclick = () => map.open();
+  const roomFilter = initRoomFilter({
+    el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
+    onChange: () => { renderField(); renderLogs(); },
+  });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
@@ -1152,6 +1162,8 @@ import { createMap } from './map.js';
   }).then((pack) => {
     engine = createEngine(pack, { scene: $('#scene'), isQuiet: () => state.quiet });
     engine.preload();
+    applyStatic(); // 팩이 바꾼 문구(ui.room.names: 지도 제목·버튼·로비 이름)를 고정 문구에 다시 채운다
+    map.render();
     const logo = $('#logo-img');
     if (pack.ui?.logo?.url) { logo.src = pack.ui.logo.url; logo.alt = loc(pack.ui.logo.alt) || t('app.logoAlt'); logo.hidden = false; }
     layoutScene();

@@ -298,6 +298,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     // 한 번도 쓰지 않았는데 빈 규칙을 저장하면 아무것도 만들지 않는다 (officeRules: null 유지 → S1)
     updateOffice({ rules } = {}) {
       const v = validateRules(rules);
+      // 길이 초과 문구는 "방 규칙은…"이 아니라 사무소 규칙용으로 (qa N-1)
+      if (v.error?.k === 'room.err.rulesTooLong') return { error: m('room.err.officeTooLong', { max: RULES_MAX }) };
       if (v.error) return v;
       if (!data.officeRules) {
         if (!v.rules) return { office: null, rulesChanged: false };

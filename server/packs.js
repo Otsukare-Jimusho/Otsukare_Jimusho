@@ -59,6 +59,43 @@ function checkSteps(steps, where, warnings) {
   });
 }
 
+// ui.room = { frame?: 9-slice(ui.panel과 같은 모양), names?: { <언어>: { map?, lobby? } } }
+//  frame → 방 카드 테두리, names.map → 지도 제목·지도 버튼, names.lobby → 로비 기본 이름. 잘못된 항목만 빼고 경고
+export const ROOM_NAME_KEYS = ['map', 'lobby'];
+export const ROOM_TERM_MAX = 20; // 글자 (지도 버튼·방 카드 머리에 들어갈 길이)
+const BAD_TERM = new RegExp(`[\r\n${String.fromCharCode(0x2028, 0x2029)}<>{}]`); // 줄바꿈(LS/PS 포함)·꺾쇠·중괄호
+function parseRoom(r, frame, warnings) {
+  if (!isObj(r)) { warnings.push(t('pack.mustObject', { where: 'ui.room' })); return null; }
+  const out = {};
+  if (r.frame != null) {
+    const f = isObj(r.frame) ? frame(r.frame, 'ui.room.frame') : (warnings.push(t('pack.mustObject', { where: 'ui.room.frame' })), null);
+    if (f) out.frame = f;
+  }
+  if (r.names != null) {
+    if (!isObj(r.names)) warnings.push(t('pack.mustObject', { where: 'ui.room.names' }));
+    else {
+      const names = {};
+      for (const [lang, v] of Object.entries(r.names)) {
+        const where = `ui.room.names.${lang}`;
+        if (!/^[a-z]{2,3}$/.test(lang) || !isObj(v)) { warnings.push(t('pack.mustObject', { where })); continue; }
+        const one = {};
+        for (const [k, s] of Object.entries(v)) {
+          // 한 줄 글자만 (줄바꿈·꺾쇠는 화면 문구에 섞이면 안 됨), 앞뒤 공백 제거, 비면 없음
+          const text = typeof s === 'string' ? s.trim() : '';
+          if (!ROOM_NAME_KEYS.includes(k) || !text || [...text].length > ROOM_TERM_MAX || BAD_TERM.test(text)) {
+            warnings.push(t('pack.roomName', { where: `${where}.${k}`, max: ROOM_TERM_MAX }));
+            continue;
+          }
+          one[k] = text;
+        }
+        if (Object.keys(one).length) names[lang] = one;
+      }
+      if (Object.keys(names).length) out.names = names;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /**
  * @returns {{ ok: boolean, errors: string[], warnings: string[], pack: any }}
  *   errors가 있으면 사용할 수 없는 팩이다. warnings는 해당 항목만 빼고 계속 쓴다.
@@ -178,6 +215,10 @@ export function loadPack(packsDir, id) {
     }
     if (isObj(m.ui.map)) { const url = fileUrl(packsDir, id, m.ui.map.src, warnings, 'ui.map'); if (url) ui.map = { url }; }
     if (isObj(m.ui.logo)) ui.logo = { url: fileUrl(packsDir, id, m.ui.logo.src, warnings, 'ui.logo'), alt: label(m.ui.logo.alt || m.name, '') };
+    if (m.ui.room != null) {
+      const room = parseRoom(m.ui.room, frame, warnings);
+      if (room) ui.room = room;
+    }
   }
 
   return {
@@ -208,6 +249,7 @@ export function skinCss(pack) {
   const ui = pack?.ui || {};
   frame('panel', ui.panel);
   frame('topbar', ui.topbar);
+  frame('room', ui.room?.frame); // 지도 방 카드 테두리 (style.css :root[data-room-frame] .room-card)
   if (ui.map) vars.push(`--skin-map: ${u(ui.map.url)};`);
   for (const [slot, f] of Object.entries(ui.buttons || {})) frame(`btn-${slot.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`, f);
   const scene = pack?.scene;

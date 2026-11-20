@@ -98,3 +98,54 @@ test('깨진 팩·없는 파일·팩 밖 경로를 걸러내고 기본 팩으로
   assert.ok(r.warnings.some((w) => w.includes('outside the pack folder')));
   assert.ok(r.warnings.some((w) => w.includes('file not found')));
 });
+
+// 2단계: 팩 ui.room (방 카드 테두리·방 명칭) — v4-work-plan 6.1
+test('ui.room: 기본 팩 예시의 테두리·이름을 읽고 --skin-room 변수를 만든다', () => {
+  const p = loadPack(PACKS, 'quest-guild').pack;
+  assert.deepEqual(p.ui.room.frame, { url: '/packs/quest-guild/ui/panel-frame.png', slice: '80 fill', width: '14px' });
+  assert.deepEqual(p.ui.room.names, { ko: { map: '길드 지도' }, en: { map: 'Guild Map' } }); // 기본 팩은 로비 이름을 바꾸지 않는다(문장 속 '로비'와 어긋나지 않게)
+  const css = skinCss(p);
+  assert.match(css, /--skin-room: url\("\/packs\/quest-guild\/ui\/panel-frame\.png"\);/);
+  assert.match(css, /--skin-room-slice: 80 fill;/);
+  assert.match(css, /--skin-room-width: 14px;/);
+});
+
+test('ui.room: 없으면 지금과 같고, 잘못된 항목만 빼고 경고한다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jimusho-packs-room-'));
+  const make = async (id, room) => {
+    await cp(join(PACKS, 'quest-guild'), join(dir, id), { recursive: true });
+    const m = JSON.parse(await readFile(join(dir, id, 'manifest.json'), 'utf8'));
+    m.id = id;
+    if (room === undefined) delete m.ui.room; else m.ui.room = room;
+    await writeFile(join(dir, id, 'manifest.json'), JSON.stringify(m));
+    return loadPack(dir, id);
+  };
+  // 없는 팩: ui.room 없음, CSS 변수 없음, 경고 없음
+  const none = await make('noroom');
+  assert.equal(none.ok, true);
+  assert.equal(none.pack.ui.room, undefined);
+  assert.doesNotMatch(skinCss(none.pack), /--skin-room/);
+  assert.deepEqual(none.warnings, []);
+
+  // 이름만 있는 팩: 테두리 변수 없음
+  const namesOnly = await make('names', { names: { ko: { lobby: '  광장 ' } } });
+  assert.deepEqual(namesOnly.pack.ui.room, { names: { ko: { lobby: '광장' } } });
+  assert.doesNotMatch(skinCss(namesOnly.pack), /--skin-room/);
+
+  // 잘못된 값들: 없는 파일, 모르는 키, 너무 긴 값, 줄바꿈·꺾쇠·중괄호, 잘못된 언어, 객체 아님
+  const bad = await make('badroom', {
+    frame: { src: 'ui/nope.png', slice: '10' },
+    names: { ko: { map: '지'.repeat(21), lobby: '<b>홀</b>', room: '방' }, en: { map: 'Guild\nMap', lobby: 'Hall {x}' }, xx_YY: { map: 'A' }, ja: 'ロビー', es: { map: 'Mapa' } },
+  });
+  assert.equal(bad.ok, true);
+  assert.deepEqual(bad.pack.ui.room, { names: { es: { map: 'Mapa' } } });
+  for (const where of ['ui.room.frame', 'ui.room.names.ko.map', 'ui.room.names.ko.lobby', 'ui.room.names.ko.room', 'ui.room.names.en.map', 'ui.room.names.en.lobby', 'ui.room.names.xx_YY', 'ui.room.names.ja']) {
+    assert.ok(bad.warnings.some((w) => w.includes(where)), `${where} 경고 없음: ${bad.warnings.join(' | ')}`);
+  }
+  // 모양이 틀리면 통째로 없음
+  const wrong = await make('wrongroom', 'frame.png');
+  assert.equal(wrong.pack.ui.room, undefined);
+  assert.ok(wrong.warnings.some((w) => w.includes('ui.room')));
+  const emptyNames = await make('emptyroom', { names: { ko: { map: ' ' } }, frame: 'x' });
+  assert.equal(emptyNames.pack.ui.room, undefined);
+});
