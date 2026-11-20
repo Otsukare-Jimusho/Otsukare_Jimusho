@@ -21,6 +21,7 @@ const BUNDLES = [{ id: 'b_1', name: '커밋', rules: '커밋은 한국어로', r
 test('잠금 프리셋은 서버 LOCK_PRESETS와 같다 (dev2 머지 뒤 비교)', (t) => {
   assert.deepEqual(Object.keys(LOCK_PRESETS), ['noEdit', 'noShell', 'noWeb', 'noSpawn']);
   assert.deepEqual(LOCK_PRESETS.noEdit, ['Edit', 'Write', 'NotebookEdit']);
+  assert.deepEqual(LOCK_PRESETS.noShell, ['Bash', 'PowerShell', 'Monitor'], 'hook 겹이 전체 이름으로 맞추므로 Monitor를 명시');
   if (!rooms.LOCK_PRESETS) return t.skip('server/rooms.js에 아직 LOCK_PRESETS가 없다');
   assert.deepEqual(LOCK_PRESETS, rooms.LOCK_PRESETS);
 });
@@ -56,7 +57,8 @@ test('잠금 검사: 프리셋 키 · 30줄 · 200자 · Tool / Tool(…) 모양
 test('잠금 표시: 프리셋 도구가 모두 있으면 프리셋 이름 하나로, 나머지는 규칙 그대로', () => {
   assert.deepEqual(lockLabels(['Edit', 'Write', 'NotebookEdit', 'Agent', 'Bash(git push *)', 'Bash']),
     [{ preset: 'noEdit' }, { preset: 'noSpawn' }, { rule: 'Bash(git push *)' }, { rule: 'Bash' }]);
-  assert.deepEqual(lockLabels(['Bash', 'PowerShell']), [{ preset: 'noShell' }]);
+  assert.deepEqual(lockLabels(['Bash', 'PowerShell', 'Monitor']), [{ preset: 'noShell' }]);
+  assert.deepEqual(lockLabels(['Bash', 'PowerShell']), [{ rule: 'Bash' }, { rule: 'PowerShell' }], 'Monitor가 빠지면 프리셋이 아니다 (PM 계약 변경 11-20)');
   assert.deepEqual(lockLabels(['Bash']), [{ rule: 'Bash' }], '반쪽 프리셋은 규칙으로');
   assert.deepEqual(lockLabels(undefined), []);
 });

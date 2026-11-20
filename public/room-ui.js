@@ -156,7 +156,7 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
 
 // ───────── 3단계: 잠금 · 묶음 ─────────
 // 잠금 프리셋 (server/rooms.js LOCK_PRESETS와 같은 값 — 테스트가 비교한다)
-export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
+export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell', 'Monitor'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
 export const LOCK_RULES_MAX = 30, LOCK_RULE_LEN = 200;
 const LOCK_RULE_RE = /^[A-Za-z_][\w-]*(\(.+\))?$/;
 // hook 겹(출근 중 바꾼 잠금도 앱이 바로 막음)이 있는지. G3-0 ③ 결과에 따라 정한다 — 칩 툴팁·저장 안내 문구가 달라진다
