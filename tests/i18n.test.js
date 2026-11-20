@@ -8,6 +8,7 @@ import { JOB_PRESETS } from '../server/jobs.js';
 const root = resolve(import.meta.dirname, '..');
 // 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
 const SOURCES = [
+  'public/agents-md.js',
   'public/app.js',
   'public/index.html',
   'public/map.js',

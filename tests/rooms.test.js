@@ -7,6 +7,7 @@ import {
   LOBBY_ID, RULES_MAX, NAME_MAX, PURGE_AFTER_MS,
   createRoomStore, validateName, validateRules, effectiveOf, roomIdOf,
   HISTORY_MAX, TEMPLATES_MAX, validateCwd, officeEffectiveOf,
+  validateLocks, locksOf, LOCK_RULES_MAX, LOCK_RULE_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, EFFECTIVE_TOTAL_MAX, OFFICE_POS_ID,
 } from '../server/rooms.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -514,4 +515,346 @@ test('2단계 필드 저장·불러오기: officeRules·templates·history·defa
   } finally {
     t.done();
   }
+});
+
+// ───────────── 3단계 (업무 계획 7.1·7.2) ─────────────
+
+test('validateLocks: 프리셋은 정해진 4개만, 규칙은 모양·길이·개수 검사, 공백·중복 정리', () => {
+  assert.deepEqual(validateLocks(null), { locks: { presets: [], rules: [] } });
+  assert.deepEqual(validateLocks({}), { locks: { presets: [], rules: [] } });
+  // 프리셋은 LOCK_PRESETS 순서로
+  assert.deepEqual(validateLocks({ presets: ['noWeb', 'noEdit', 'noWeb'] }).locks.presets, ['noEdit', 'noWeb']);
+  assert.equal(errKey(validateLocks({ presets: ['noFun'] })), 'room.err.lockPreset');
+  assert.equal(errKey(validateLocks({ presets: ['toString'] })), 'room.err.lockPreset', '프로토타입 이름은 프리셋이 아니다');
+  assert.equal(errKey(validateLocks({ presets: 'noEdit' })), 'room.err.lockPreset');
+  assert.equal(errKey(validateLocks([])), 'room.err.lockPreset');
+  const ok = ['Bash', 'Bash(git push *)', 'Read(./.env)', 'WebFetch(domain:example.com)', 'mcp__github__create_issue'];
+  assert.deepEqual(validateLocks({ rules: [...ok.map((r) => ` ${r} `), 'Bash', '  '] }).locks.rules, ok);
+  for (const bad of ['bash git', '(Bash)', 'Bash()', '1Bash', 'Ba sh', 'Bash(a)\nEdit']) {
+    assert.equal(errKey(validateLocks({ rules: [bad] })), 'room.err.lockRule', bad);
+  }
+  assert.equal(errKey(validateLocks({ rules: [42] })), 'room.err.lockRule');
+  assert.equal(errKey(validateLocks({ rules: 'Bash' })), 'room.err.lockRule');
+  assert.equal(errKey(validateLocks({ rules: [`Bash(${'x'.repeat(LOCK_RULE_MAX)})`] })), 'room.err.lockTooLong');
+  const many = Array.from({ length: LOCK_RULES_MAX + 1 }, (_, i) => `Tool${i}`);
+  assert.equal(errKey(validateLocks({ rules: many })), 'room.err.lockTooMany');
+  assert.ok(validateLocks({ rules: many.slice(0, LOCK_RULES_MAX) }).locks);
+});
+
+test('잠금: rev를 올리지 않고 이력 kind locks, 로비 불가, 비우면 필드가 사라진다, locksOf는 정렬된 deny 규칙', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const id = s.create('A').room.id;
+  s.update(id, { rules: '규칙' });
+  let r = s.update(id, { locks: { presets: ['noShell', 'noEdit'], rules: ['Bash', 'Read(./.env)'] } });
+  assert.deepEqual([r.locksChanged, r.rulesChanged, r.room.rulesRev], [true, false, 1], '잠금은 rev와 별개');
+  assert.deepEqual(r.room.locks, { presets: ['noEdit', 'noShell'], rules: ['Bash', 'Read(./.env)'] });
+  assert.deepEqual(r.room.history.at(-1), { at: now(), kind: 'locks', before: { presets: [], rules: [] }, after: r.room.locks });
+  assert.equal(s.update(id, { locks: { presets: ['noEdit', 'noShell'], rules: ['Bash', 'Read(./.env)'] } }).locksChanged, false);
+
+  const agent = { roomId: id };
+  assert.deepEqual(locksOf(agent, s), ['Bash', 'Edit', 'Monitor', 'NotebookEdit', 'PowerShell', 'Read(./.env)', 'Write']);
+  assert.deepEqual(effectiveOf(agent, s).locks, locksOf(agent, s), 'effectiveOf에도 locks');
+  assert.deepEqual(locksOf({ roomId: LOBBY_ID }, s), []);
+  assert.deepEqual(locksOf({}, s), []);
+  assert.deepEqual(locksOf({ roomId: 'nope' }, s), []);
+  assert.equal(errKey(s.update(LOBBY_ID, { locks: { presets: ['noEdit'] } })), 'room.err.lockLobby');
+  assert.equal(errKey(s.update(id, { name: 'B', locks: { presets: ['x'] } })), 'room.err.lockPreset');
+  assert.equal(s.get(id).name, 'A', '잠금에서 실패하면 이름도 그대로');
+
+  r = s.update(id, { locks: { presets: [], rules: [] } });
+  assert.equal(r.locksChanged, true);
+  assert.equal('locks' in r.room, false, '잠금이 없으면 키가 없다');
+  assert.equal('locks' in effectiveOf(agent, s), false, '잠금 없으면 effective 모양 그대로');
+
+  s.update(id, { locks: { presets: ['noWeb'] } });
+  s.remove(id);
+  assert.deepEqual(locksOf(agent, s), [], '삭제된 방 → 로비 → []');
+});
+
+test('규칙 묶음: 만들기·이름 중복·빈 본문·30개 한도, 효과 규칙은 방 규칙 + ### 묶음 (bundleIds 순)', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const sec = s.createBundle('보안', '비밀번호를 출력하지 않기').bundle;
+  assert.match(sec.id, /^b_[0-9a-f]{6}$/);
+  assert.deepEqual({ ...sec, id: undefined }, {
+    id: undefined, name: '보안', rules: '비밀번호를 출력하지 않기', rev: 1, createdAt: now(),
+    history: [{ at: now(), kind: 'created', name: '보안' }, { at: now(), kind: 'rules', rev: 1, rules: '비밀번호를 출력하지 않기' }],
+  });
+  assert.equal(errKey(s.createBundle(' 보안 ', 'x')), 'room.err.bundleNameTaken');
+  assert.equal(errKey(s.createBundle('빈 묶음', '  ')), 'room.err.bundleEmpty');
+  assert.equal(errKey(s.createBundle('가짜', '=== 방 규칙 시작 ===')), 'room.err.rulesFake');
+  assert.equal(errKey(s.createBundle('a#b', 'x')), 'room.err.nameChars');
+  const test1 = s.createBundle('테스트', '테스트 먼저').bundle;
+
+  const id = s.create('결제').room.id;
+  const agent = { roomId: id };
+  let r = s.update(id, { bundleIds: [test1.id, sec.id, test1.id] });
+  assert.deepEqual([r.rulesChanged, r.bundlesChanged, r.ownRulesChanged, r.room.rulesRev], [true, true, false, 1]);
+  assert.deepEqual(r.room.bundleIds, [test1.id, sec.id], '중복 제거, 순서 유지');
+  assert.deepEqual(r.room.history.at(-1), { at: now(), kind: 'bundle', rev: 1, op: 'attach', before: [], after: [test1.id, sec.id] });
+  assert.equal(r.room.rules, '', '방 자신의 규칙 본문은 그대로');
+  assert.equal(effectiveOf(agent, s).rules, '### 테스트\n테스트 먼저\n\n### 보안\n비밀번호를 출력하지 않기', '규칙 없이 묶음만 있어도 효과 규칙이 있다');
+  s.update(id, { rules: '존댓말' });
+  assert.deepEqual(effectiveOf(agent, s), { roomId: id, rulesRev: 2, name: '결제', rules: '존댓말\n\n### 테스트\n테스트 먼저\n\n### 보안\n비밀번호를 출력하지 않기' });
+  assert.equal(s.update(id, { bundleIds: [test1.id, sec.id] }).rulesChanged, false, '같으면 rev 그대로');
+
+  assert.equal(errKey(s.update(id, { bundleIds: ['b_nope'] })), 'room.err.bundleNotFound');
+  assert.equal(errKey(s.update(id, { bundleIds: 'x' })), 'room.err.bundleNotFound');
+  assert.equal(errKey(s.update(LOBBY_ID, { bundleIds: [sec.id] })), 'room.err.lobbyRules');
+  const extra = Array.from({ length: ROOM_BUNDLES_MAX }, (_, i) => s.createBundle(`b${i}`, 'x').bundle.id);
+  assert.equal(errKey(s.update(id, { bundleIds: [sec.id, ...extra] })), 'room.err.bundleTooMany');
+  assert.ok(s.update(id, { bundleIds: extra }).room);
+
+  r = s.update(id, { bundleIds: [] });
+  assert.equal('bundleIds' in r.room, false, '다 떼면 키가 사라진다');
+  assert.equal(effectiveOf(agent, s).rules, '존댓말');
+
+  for (let i = s.bundles().length; i < BUNDLES_MAX; i++) assert.ok(s.createBundle(`채움${i}`, 'x').bundle);
+  const full = s.createBundle('하나 더', 'x');
+  assert.equal(errKey(full), 'room.err.bundlesFull');
+  assert.deepEqual(full.error.p, { max: BUNDLES_MAX });
+  s.bundles()[0].name = 'hacked';
+  assert.equal(s.bundles()[0].name, '보안');
+});
+
+test('묶음 고치기·지우기: 쓰는 방마다 rulesRev +1(이력 bundle), 안 쓰는 방은 그대로 (R4)', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const b = s.createBundle('보안', 'v1').bundle;
+  const [x, y, z] = ['X', 'Y', 'Z'].map((n) => s.create(n).room.id);
+  s.update(x, { bundleIds: [b.id] });
+  s.update(y, { rules: '규칙', bundleIds: [b.id] }); // rules rev 1 + 묶음 rev 2
+  const revs = () => [x, y, z].map((id) => s.get(id).rulesRev);
+  assert.deepEqual(revs(), [1, 2, 0]);
+
+  let r = s.updateBundle(b.id, { rules: 'v2' });
+  assert.deepEqual([r.changed, r.roomIds.sort(), r.bundle.rev], [true, [x, y].sort(), 2]);
+  assert.deepEqual(revs(), [2, 3, 0]);
+  assert.deepEqual(s.get(x).history.at(-1), { at: now(), kind: 'bundle', rev: 2, op: 'edit', bundleId: b.id, name: '보안', rules: 'v2' });
+  assert.equal(effectiveOf({ roomId: y }, s).rules, '규칙\n\n### 보안\nv2');
+  assert.deepEqual(s.updateBundle(b.id, { rules: 'v2', name: '보안' }), { bundle: s.bundles()[0], roomIds: [], changed: false });
+  assert.deepEqual(revs(), [2, 3, 0], '바뀐 게 없으면 rev 그대로');
+
+  r = s.updateBundle(b.id, { name: '보안 수칙' });
+  assert.deepEqual(revs(), [3, 4, 0], '이름이 바뀌어도 본문(### 머리)이 바뀌므로 rev +1');
+  assert.equal(r.bundle.rev, 2, '묶음 자신의 rev는 본문이 바뀔 때만');
+  assert.equal(r.bundle.history.at(-1).kind, 'name');
+  assert.equal(errKey(s.updateBundle(b.id, { rules: '' })), 'room.err.bundleEmpty');
+  assert.equal(errKey(s.updateBundle('b_nope', { rules: 'x' })), 'room.err.bundleNotFound');
+  s.createBundle('다른', 'x');
+  assert.equal(errKey(s.updateBundle(b.id, { name: '다른' })), 'room.err.bundleNameTaken');
+
+  r = s.removeBundle(b.id);
+  assert.deepEqual(r.roomIds.sort(), [x, y].sort());
+  assert.deepEqual(revs(), [4, 5, 0]);
+  assert.equal('bundleIds' in s.get(x), false);
+  assert.deepEqual(s.get(y).history.at(-1), { at: now(), kind: 'bundle', rev: 5, op: 'delete', bundleId: b.id, name: '보안 수칙', rules: 'v2' }, '이력에 지운 본문을 남긴다');
+  assert.equal(effectiveOf({ roomId: x }, s), null);
+  assert.equal(effectiveOf({ roomId: y }, s).rules, '규칙');
+  assert.equal(errKey(s.removeBundle(b.id)), 'room.err.bundleNotFound');
+  // 마지막 묶음까지 지우면 최상위 bundles 키도 사라진다
+  s.removeBundle(s.bundles()[0].id);
+  assert.deepEqual(s.bundles(), []);
+});
+
+test('길이 한도: 사무소 규칙 + 효과 방 규칙 ≤ EFFECTIVE_TOTAL_MAX, 어느 쪽을 바꿔도 검사, 예전 데이터는 줄이는 변경 허용', () => {
+  const s = createRoomStore(null, { now: clock() });
+  const half = 'a'.repeat(EFFECTIVE_TOTAL_MAX / 2);
+  const id = s.create('A', { rules: half }).room.id;
+  const b = s.createBundle('큰 묶음', 'b'.repeat(EFFECTIVE_TOTAL_MAX / 2)).bundle;
+  // 사무소 규칙 없음: 효과 방 규칙 단독 한도
+  let e = s.update(id, { bundleIds: [b.id] });
+  assert.equal(errKey(e), 'room.err.effectiveTooLong');
+  assert.deepEqual(e.error.p, { max: EFFECTIVE_TOTAL_MAX, room: 'A' });
+  assert.equal('bundleIds' in s.get(id), false, '거부하면 그대로');
+  const small = s.createBundle('작은', 'c'.repeat(100)).bundle;
+  assert.ok(s.update(id, { bundleIds: [small.id] }).room);
+  assert.equal(errKey(s.updateBundle(small.id, { rules: 'c'.repeat(EFFECTIVE_TOTAL_MAX / 2) })), 'room.err.effectiveTooLong', '묶음 본문을 늘려도 검사');
+
+  // 사무소 규칙과 합쳐서
+  e = s.updateOffice({ rules: 'o'.repeat(EFFECTIVE_TOTAL_MAX / 2) });
+  assert.equal(errKey(e), 'room.err.totalTooLong');
+  assert.equal(e.error.p.room, 'A', '어느 방에서 넘는지');
+  assert.equal(s.office(), null, '처음 쓰는 사무소 규칙이 거부되면 아무것도 만들지 않는다');
+  assert.ok(s.updateOffice({ rules: 'o'.repeat(1500) }).office);
+  assert.equal(errKey(s.update(id, { rules: half + 'a'.repeat(1500) })), 'room.err.totalTooLong');
+  assert.equal(errKey(s.create('B', { rules: 'z'.repeat(RULES_MAX) })), 'room.err.totalTooLong', '템플릿으로 만들 때도');
+  assert.equal(s.list().length, 2);
+  // 지운 방·로비는 재지 않는다
+  s.remove(id);
+  assert.ok(s.updateOffice({ rules: 'o'.repeat(RULES_MAX) }).office);
+
+  assert.equal(errKey(s.restore(id)), 'room.err.totalTooLong', '되살릴 때 검사 (D2-2)');
+});
+
+test('길이 한도: 이미 넘는 예전 데이터는 줄이거나 길이와 무관한 변경은 허용, 늘리는 변경만 거부', () => {
+  const t = tmp();
+  try {
+    createRoomStore(t.file).save();
+    const half = 'a'.repeat(EFFECTIVE_TOTAL_MAX / 2);
+    writeFileSync(t.file, JSON.stringify({
+      officeRules: { rules: 'o'.repeat(RULES_MAX), rulesRev: 1, prevRules: '', history: [] },
+      rooms: [{ id: 'lobby', name: null, order: 0 }, { id: 'r_a', name: 'A', rules: half, rulesRev: 1, order: 1 }],
+    }));
+    const s = createRoomStore(t.file, { now: clock() });
+    assert.ok(s.update('r_a', { name: 'A2' }).room, '길이와 무관한 변경');
+    assert.ok(s.update('r_a', { locks: { presets: ['noEdit'] } }).room, '잠금');
+    assert.ok(s.update('r_a', { rules: half.slice(1) }).room, '줄이는 변경');
+    assert.equal(errKey(s.update('r_a', { rules: half })), 'room.err.totalTooLong', '늘리는 변경');
+    assert.ok(s.updateOffice({ rules: 'o'.repeat(RULES_MAX - 1) }).office, '사무소 규칙을 줄이는 변경');
+    assert.equal(errKey(s.updateOffice({ rules: 'o'.repeat(RULES_MAX) })), 'room.err.totalTooLong', '사무소 규칙을 다시 늘리는 변경');
+  } finally {
+    t.done();
+  }
+});
+
+test('지도 배치: mapLayout grid/free(기본 grid), pos는 0~1·소수 3자리, 로비·사무소 카드도', () => {
+  const s = createRoomStore(null, { now: clock() });
+  assert.equal(s.layout(), 'grid');
+  assert.equal(s.officePos(), null);
+  assert.deepEqual(s.setLayout('grid'), { layout: 'grid', changed: false });
+  assert.deepEqual(s.setLayout('free'), { layout: 'free', changed: true });
+  assert.equal(s.layout(), 'free');
+  assert.equal(errKey(s.setLayout('spiral')), 'room.err.layoutInvalid');
+  const id = s.create('A').room.id;
+  assert.deepEqual(s.setPos(id, { x: 0.12345, y: 1.7 }), { pos: { x: 0.123, y: 1 }, changed: true });
+  assert.deepEqual(s.get(id).pos, { x: 0.123, y: 1 });
+  assert.equal(s.setPos(id, { x: 0.1234, y: 1 }).changed, false, '반올림하면 같은 값');
+  assert.deepEqual(s.setPos(LOBBY_ID, { x: -3, y: 0.5 }).pos, { x: 0, y: 0.5 });
+  assert.deepEqual(s.setPos(OFFICE_POS_ID, { x: 0.5, y: 0 }), { pos: { x: 0.5, y: 0 }, changed: true });
+  assert.deepEqual(s.officePos(), { x: 0.5, y: 0 });
+  for (const bad of [null, {}, { x: '0.5', y: 0 }, { x: NaN, y: 0 }, { x: 0, y: Infinity }]) {
+    assert.equal(errKey(s.setPos(id, bad)), 'room.err.posInvalid', JSON.stringify(bad));
+  }
+  assert.equal(errKey(s.setPos('nope', { x: 0, y: 0 })), 'room.err.notFound');
+  s.remove(id);
+  assert.equal(errKey(s.setPos(id, { x: 0, y: 0 })), 'room.err.deleted');
+  // 격자로 돌려도 pos는 남는다
+  s.setLayout('grid');
+  assert.deepEqual(s.get(id).pos, { x: 0.123, y: 1 });
+});
+
+test('3단계 필드 저장·불러오기: 아무것도 안 쓰면 파일 모양 그대로, 쓰면 보존, 잘못된 값 정리', () => {
+  const t = tmp();
+  try {
+    const s = createRoomStore(t.file, { now: clock() });
+    const id = s.create('A').room.id;
+    s.save();
+    const plain = JSON.parse(readFileSync(t.file, 'utf8'));
+    for (const k of ['bundles', 'mapLayout', 'officePos']) assert.equal(k in plain, false, `최상위 ${k} 없음`);
+    for (const r of plain.rooms) for (const k of ['locks', 'bundleIds', 'pos']) assert.equal(k in r, false, `${r.id}.${k} 없음`);
+
+    const b = s.createBundle('보안', '본문').bundle;
+    s.update(id, { locks: { presets: ['noEdit'] }, bundleIds: [b.id] });
+    s.setLayout('free');
+    s.setPos(id, { x: 0.25, y: 0.5 });
+    s.setPos(OFFICE_POS_ID, { x: 0.5, y: 0.1 });
+    assert.equal(s.save(), true);
+    const s2 = createRoomStore(t.file);
+    assert.deepEqual(s2.bundles(), s.bundles());
+    assert.deepEqual(s2.get(id), s.get(id));
+    assert.deepEqual([s2.layout(), s2.officePos()], ['free', { x: 0.5, y: 0.1 }]);
+    assert.equal(effectiveOf({ roomId: id }, s2).rules, '### 보안\n본문');
+
+    writeFileSync(t.file, JSON.stringify({
+      mapLayout: 'spiral', officePos: { x: 'a' },
+      bundles: [{ id: 'b_1', name: 'ok', rules: 'r' }, { id: 'b_1', name: 'dup', rules: 'r' }, { id: 'b_2', name: 'empty', rules: '' }],
+      rooms: [
+        { id: 'lobby', name: null, order: 0, locks: { presets: ['noEdit'] }, bundleIds: ['b_1'], pos: { x: 0.2, y: 0.3 } },
+        { id: 'r_a', name: 'A', rules: '', rulesRev: 0, order: 1, locks: { presets: ['bogus'] }, bundleIds: ['b_1', 'b_gone', 'b_1'], pos: 'x' },
+        { id: 'r_b', name: 'B', rules: '', rulesRev: 0, order: 2, locks: { presets: [], rules: [] }, bundleIds: ['b_gone'] },
+      ],
+    }));
+    const s3 = createRoomStore(t.file);
+    assert.deepEqual([s3.layout(), s3.officePos()], ['grid', null]);
+    assert.deepEqual(s3.bundles(), [{ id: 'b_1', name: 'ok', rules: 'r', rev: 1, history: [] }]);
+    assert.deepEqual(s3.get(LOBBY_ID), { id: LOBBY_ID, name: null, order: 0, pos: { x: 0.2, y: 0.3 } }, '로비는 잠금·묶음 없음, pos는 남김');
+    const a = s3.get('r_a');
+    assert.deepEqual([a.bundleIds, 'locks' in a, 'pos' in a], [['b_1'], false, false]);
+    const bRoom = s3.get('r_b');
+    assert.deepEqual(['locks' in bRoom, 'bundleIds' in bRoom], [false, false]);
+  } finally {
+    t.done();
+  }
+});
+
+// ───────────── 3단계 qa 후속 (D2-1·D2-2, PM 결정) ─────────────
+
+test('불러올 때 잠금은 항목별로 거른다: 모르는 프리셋·틀린 규칙만 빠지고 나머지는 남는다, 30개에서 자름 (D2-1)', () => {
+  const t = tmp();
+  try {
+    createRoomStore(t.file).save(); // data/ 폴더 만들기
+    const rules = Array.from({ length: LOCK_RULES_MAX + 1 }, (_, i) => `Tool${i}`);
+    rules.splice(3, 0, 'bad rule!', 42, '  ', 'Tool0', `Bash(${'x'.repeat(LOCK_RULE_MAX)})`);
+    writeFileSync(t.file, JSON.stringify({
+      rooms: [
+        { id: 'lobby', name: null, order: 0 },
+        { id: 'r_a', name: 'A', rules: '', rulesRev: 0, order: 1, locks: { presets: ['noEdit', 'bogus', 'noWeb'], rules } },
+        { id: 'r_b', name: 'B', rules: '', rulesRev: 0, order: 2, locks: { presets: 'noEdit', rules: ['Edit', 'bad rule!'] } },
+        { id: 'r_c', name: 'C', rules: '', rulesRev: 0, order: 3, locks: { presets: ['bogus'], rules: ['bad rule!'] } },
+      ],
+      templates: [{ id: 't_1', name: 'T', locks: { presets: ['noShell', 'x'] } }],
+    }));
+    const s = createRoomStore(t.file);
+    const a = s.get('r_a').locks;
+    assert.deepEqual(a.presets, ['noEdit', 'noWeb'], '아는 프리셋은 남는다');
+    assert.equal(a.rules.length, LOCK_RULES_MAX);
+    assert.deepEqual(a.rules.slice(0, 4), ['Tool0', 'Tool1', 'Tool2', 'Tool3'], '틀린 항목만 빠지고 순서 유지');
+    assert.ok(!a.rules.includes('bad rule!'));
+    assert.deepEqual(s.get('r_b').locks, { presets: [], rules: ['Edit'] }, 'presets가 배열이 아니어도 규칙은 남는다');
+    assert.equal('locks' in s.get('r_c'), false, '남는 게 없으면 키 없음');
+    assert.deepEqual(s.templates()[0].locks, { presets: ['noShell'], rules: [] });
+    assert.ok(locksOf({ roomId: 'r_a' }, s).includes('Edit'), '잠금이 실제로 걸린다');
+  } finally {
+    t.done();
+  }
+});
+
+test('restore: 되살리면 합계 한도를 넘는 방은 되살리지 않는다 (D2-2)', () => {
+  const s = createRoomStore(null, { now: clock() });
+  const id = s.create('A', { rules: 'a'.repeat(3000) }).room.id;
+  s.remove(id);
+  assert.ok(s.updateOffice({ rules: 'o'.repeat(2500) }).office, '지운 방은 재지 않는다');
+  const e = s.restore(id);
+  assert.equal(errKey(e), 'room.err.totalTooLong');
+  assert.deepEqual(e.error.p, { max: EFFECTIVE_TOTAL_MAX, room: 'A' });
+  assert.ok(s.get(id).deletedAt, '지운 채로 남는다');
+  assert.equal(s.get(id).history.at(-1).kind, 'deleted', '이력에도 restored가 없다');
+  s.updateOffice({ rules: 'o'.repeat(1000) });
+  assert.equal(s.restore(id).room.deletedAt, null, '줄이면 되살릴 수 있다');
+});
+
+test('템플릿은 잠금을 함께 담고(묶음은 안 담음), createRoom {locks}로 그대로 만든다 (PM 결정)', () => {
+  const now = clock();
+  const s = createRoomStore(null, { now });
+  const b = s.createBundle('보안', 'x').bundle;
+  const id = s.create('A').room.id;
+  s.update(id, { rules: 'r', locks: { presets: ['noShell'], rules: ['Read(./.env)'] }, bundleIds: [b.id] });
+  const tpl = s.saveTemplate(id).template;
+  assert.deepEqual(tpl.locks, { presets: ['noShell'], rules: ['Read(./.env)'] });
+  assert.equal('bundleIds' in tpl, false);
+  const plain = s.create('잠금 없음').room.id;
+  assert.equal('locks' in s.saveTemplate(plain).template, false, '잠금 없으면 키 없음');
+
+  const r = s.create('B', { rules: tpl.rules, locks: tpl.locks });
+  assert.deepEqual(r.room.locks, tpl.locks);
+  assert.equal(r.room.rulesRev, 1, '잠금은 rev와 별개');
+  assert.deepEqual(r.room.history.map((h) => h.kind), ['created', 'rules', 'locks']);
+  assert.equal('locks' in s.create('C', { locks: { presets: [], rules: [] } }).room, false);
+  assert.equal(errKey(s.create('D', { locks: { presets: ['bogus'] } })), 'room.err.lockPreset');
+  assert.equal(s.get('D'), null);
+});
+
+test('로비에 빈 잠금(null 포함)을 보내면 무시, 실제 잠금이 있을 때만 lockLobby (PM 결정)', () => {
+  const s = createRoomStore(null, { now: clock() });
+  for (const locks of [null, { presets: [], rules: [] }, { rules: ['  '] }]) {
+    const r = s.update(LOBBY_ID, { name: '홀', locks });
+    assert.ok(r.room, JSON.stringify(locks));
+    assert.equal(r.locksChanged, false);
+    assert.equal('locks' in r.room, false);
+  }
+  assert.equal(s.get(LOBBY_ID).name, '홀', '함께 보낸 이름은 바뀐다');
+  assert.equal(errKey(s.update(LOBBY_ID, { locks: { presets: ['noEdit'] } })), 'room.err.lockLobby');
+  assert.equal(errKey(s.update(LOBBY_ID, { locks: { presets: ['bogus'] } })), 'room.err.lockPreset', '틀린 값은 여전히 오류');
 });
