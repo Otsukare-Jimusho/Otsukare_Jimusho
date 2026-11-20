@@ -91,9 +91,15 @@ export function updateLogKey(a, { promptChanged, online }) {
 
 // 출근 로그: 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
 //   fresh(새 대화로 출근)면 "새 대화로 출근했어요" (방 규칙은 SessionStart가 그대로 넣는다)
+// 잠금 개수는 화면 기준: 켠 프리셋 수 + 직접 쓴 규칙 수 (방 설정 체크 수·지도 카드 🔒N과 같게, 펼친 deny 규칙 수 아님)
+export function lockCountOf(roomLocks) {
+  const n = (v) => (Array.isArray(v) ? v.length : 0);
+  return roomLocks && typeof roomLocks === 'object' ? n(roomLocks.presets) + n(roomLocks.rules) : 0;
+}
 // 잠금과 함께 출근하면 출근 로그 다음에 한 줄 더: "🔒 {name}이(가) 잠금 N개와 함께 출근했어요" (잠금 없으면 null → 로그 없음)
-export function locksArrivalLog(a, locks) {
-  const count = Array.isArray(locks) ? locks.length : 0;
+//   roomLocks: 지금 방의 { presets, rules } (rooms.json 모양)
+export function locksArrivalLog(a, roomLocks) {
+  const count = lockCountOf(roomLocks);
   return count ? { icon: '🔒', key: 'log.arrivedWithLocks', params: { name: a.name, count } } : null;
 }
 
