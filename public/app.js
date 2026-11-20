@@ -29,7 +29,7 @@ import { initRoomFilter } from './room-filter.js';
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], mapLayout: 'grid', officePos: null, logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
@@ -83,6 +83,7 @@ import { initRoomFilter } from './room-filter.js';
         state.defaultCwd = m.defaultCwd;
         state.rooms = m.rooms || []; // 방 목록(삭제된 방 포함). 서버에 방 기능이 없으면 로비만 있다
         state.office = m.office ?? null; state.roomTemplates = m.roomTemplates || []; // 2단계: 사무소 규칙 · 사용자 방 템플릿
+        state.mapLayout = m.mapLayout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; // 3단계: 지도 자유 배치 (모든 탭 공유)
         state.bundles = m.bundles || []; state.limits = m.limits || {}; // 3단계: 규칙 묶음 · 서버 한도(effectiveTotal 등) — public/room-ui.js·bundle-ui.js
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
@@ -133,6 +134,7 @@ import { initRoomFilter } from './room-filter.js';
       case 'roomTemplates': state.roomTemplates = m.templates || []; map.render(); renderParty(); refreshRoomUI(); break; // 방 만들기 템플릿 목록 · 방 설정 템플릿 저장 안내
       case 'bundles': state.bundles = m.bundles || []; renderParty(); refreshRoomUI(); break; // 방 설정 묶음 목록 · 묶음 관리 창 (public/bundle-ui.js)
       case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
+      case 'mapLayout': state.mapLayout = m.layout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; map.render(); break; // 지도 자유 배치·사무소 카드 자리
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
@@ -785,6 +787,7 @@ import { initRoomFilter } from './room-filter.js';
     portraitImg, heroName: (h) => engine?.heroName(h) || '', statusOf: (a) => STATUS[a.status] || STATUS.offline,
     openHire: (roomId) => openHire(null, { roomId }),
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
+    getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
