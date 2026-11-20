@@ -126,3 +126,40 @@ test('출근 중 잠금 → 다음 PreToolUse부터 deny·막음 로그, 막은 
     await h.close();
   }
 });
+
+// qa nit: noSpawn 잠금 + 늦게 실행 + 소환이 겹칠 때, 재생한 PreToolUse가 넣은 소환 대기 항목(bg)이 남아
+// 다음 소환수가 그 bg를 잘못 물려받지 않는다
+test('늦게 실행된 소환 호출의 소환 대기 항목은 PostToolUse 처리 뒤 빠진다 → 다음 포그라운드 소환수가 bg를 물려받지 않음', { timeout: 60000 }, async () => {
+  const h = await startServer({ data: { 'rooms.json': ROOMS } });
+  try {
+    await h.snapshot();
+    const { id } = await h.hire({ name: '소환동료', roomId: 'r_lock' });
+    const sid = h.agent(id).sessionId;
+    const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
+    let from = h.messages.length;
+    await hook({ hook_event_name: 'SessionStart', source: 'startup' });
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '조사해 줘' });
+    await h.agentAfter(id, (a) => !!a.currentTask, from);
+
+    from = h.send({ type: 'updateRoom', roomId: 'r_lock', locks: { presets: ['noSpawn'], rules: [] } });
+    await h.wait((m) => m.type === 'rooms' && m.rooms.find((r) => r.id === 'r_lock')?.locks?.presets?.includes('noSpawn'), from);
+    // 백그라운드 소환을 막았지만 deny가 늦어 실제로 실행됐다: SubagentStart(이 시점엔 대기 항목이 없다) → 늦은 PostToolUse
+    const blocked = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: '조사', prompt: 'x', run_in_background: true }, tool_use_id: 'tu_bg' });
+    assert.equal(blocked.status, 200);
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub_bg', agent_type: 'general-purpose' });
+    from = h.messages.length;
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { run_in_background: true }, tool_use_id: 'tu_bg', tool_response: { status: 'completed' } });
+    await h.wait((m) => m.type === 'log' && m.entry.agentId === id && m.entry.text?.k === 'log.lockLate', from);
+
+    // 잠금을 풀고 포그라운드 소환 → 새 소환수는 bg false여야 한다(남은 bg:true 항목을 물려받지 않음)
+    from = h.send({ type: 'updateRoom', roomId: 'r_lock', locks: { presets: [], rules: [] } });
+    await h.wait((m) => m.type === 'rooms' && !(m.rooms.find((r) => r.id === 'r_lock')?.locks?.presets?.length), from);
+    assert.equal((await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: '짧게', prompt: 'y' }, tool_use_id: 'tu_fg' })).status, 204);
+    from = h.messages.length;
+    await hook({ hook_event_name: 'SubagentStart', agent_id: 'sub_fg', agent_type: 'general-purpose' });
+    const a = await h.agentAfter(id, (x) => x.subagents?.some((s) => s.id === 'sub_fg'), from);
+    assert.equal(a.subagents.find((s) => s.id === 'sub_fg').bg, false, '포그라운드 소환수 — 늦은 소환의 bg:true를 물려받지 않는다');
+  } finally {
+    await h.close();
+  }
+});
