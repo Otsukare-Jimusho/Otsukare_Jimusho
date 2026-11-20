@@ -12,8 +12,10 @@ const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // /compact가 "Not enough messages to compact"로 바로 끝나는 것처럼, 의뢰를 넣었는데 hook이 하나도 오지 않는 경우
-test('시작되지 않은 의뢰(내장 슬래시 명령 등)가 작업 중으로 남아 대기열을 막지 않는다', { timeout: 20000 }, async () => {
+test('시작되지 않은 의뢰(내장 슬래시 명령 등)가 작업 중으로 남아 대기열을 막지 않는다', { timeout: 20000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-orderstart-'));
+  // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다 → 테스트가 끝난 뒤 따로 정리(테스트 시간 상한에 넣지 않는다, qa 11-20)
+  t.after(() => killStray(dir), { timeout: 60000 });
   await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
@@ -83,6 +85,5 @@ test('시작되지 않은 의뢰(내장 슬래시 명령 등)가 작업 중으�
   } finally {
     ws?.close();
     if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
-    await killStray(dir); // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
   }
 });
