@@ -1,7 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
-import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicked } from './room-ui.js';
+import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicked, roomIsFull, roomAgentsMaxOf, roomName, LOBBY_ID } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
 import { initRoomFilter } from './room-filter.js';
@@ -321,7 +321,14 @@ import { initRoomFilter } from './room-filter.js';
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
         ${roomChipHTML(a)}
       </div>`;
-    }).join('') + (party.mode ? '' : `<button type="button" class="card add" id="btn-hire" data-online><span><b>＋</b>${esc(t('party.hire'))}</span></button>`);
+    }).join('') + (party.mode ? '' : hireCardHTML());
+  }
+  // 방 필터가 걸려 있으면 그 방에 고용한다는 것을 카드에 적는다
+  function hireCardHTML() {
+    const roomId = hireDefaultRoom();
+    const label = roomId === LOBBY_ID && roomFilter.value() === 'all' ? t('party.hire') : t('party.hireIn', { room: roomName(state.rooms.find((r) => r.id === roomId)) });
+    const full = roomFullText(roomId);
+    return `<button type="button" class="card add" id="btn-hire" data-online${full ? ` title="${esc(full)}"` : ''}><span><b>＋</b>${esc(label)}</span></button>`;
   }
 
   // ───────── 장면 배치 ─────────
@@ -809,7 +816,7 @@ import { initRoomFilter } from './room-filter.js';
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderParty(); renderField(); renderLogs(); },
+    onChange: () => { renderParty(); renderField(); renderLogs(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
@@ -859,9 +866,19 @@ import { initRoomFilter } from './room-filter.js';
   //  - 직업: 기본 직업(preset) · 내가 저장한 직업(saved) · 직접 만들기(custom, 이름과 지시를 자유롭게)
   //  - 캐릭터: 활성 팩의 heroes 아무거나. 직접 고르기 전에는 기본 직업에 어울리는 캐릭터(팩 aliases)를 추천한다
   // roomId: 새로 고용할 동료의 방 기본값 (지도 방 카드의 ＋ 고용 → 그 방, 그 밖 → 로비). 방 드롭다운은 public/room-ui.js
+  //  방 필터를 걸어 둔 상태에서 파티·상단 고용 버튼을 누르면 그 방이 기본값이다. 그 방이 가득 찼으면 다른 방으로 몰래 바꾸지 않고 막는다
   const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby' };
-  function openHire(editId = null, { roomId = 'lobby' } = {}) {
+  const hireDefaultRoom = () => { const f = roomFilter.value(); return f && f !== 'all' ? f : LOBBY_ID; };
+  // 그 방에 더 고용할 수 없으면 안내 문구, 아니면 null (서버도 room.err.full로 막는다)
+  function roomFullText(roomId) {
+    const max = roomAgentsMaxOf(state);
+    if (!roomIsFull(roomId, state.rooms, state.agents.values(), { max })) return null;
+    return t('toast.roomFull', { room: roomName(state.rooms.find((r) => r.id === roomId)), max });
+  }
+  function openHire(editId = null, { roomId = hireDefaultRoom() } = {}) {
     if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
+    const full = !editId && roomFullText(roomId);
+    if (full) { toast(full); return; }
     const f = $('#hire-form');
     if (editId || hire.editId) { f.reset(); hire.job = { kind: 'preset', id: null }; hire.hero = null; hire.heroTouched = false; } // 고용 ↔ 수정을 오가면 입력을 비운다
     hire.editId = editId;
@@ -946,6 +963,8 @@ import { initRoomFilter } from './room-filter.js';
   $('#hire-cancel').onclick = () => $('#hire-dialog').close();
   $('#hire-form').addEventListener('submit', (e) => {
     if (!state.connected) { e.preventDefault(); toast(t('toast.waitConnInput')); return; }
+    const full = !hire.editId && roomFullText(hire.roomId); // 창을 연 뒤 그 방이 찼으면 창을 닫지 않고 알린다
+    if (full) { e.preventDefault(); toast(full); return; }
     const f = new FormData(e.target);
     const custom = hire.job.kind !== 'preset';
     const profile = {
