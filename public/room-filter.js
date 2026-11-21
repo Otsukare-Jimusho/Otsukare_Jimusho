@@ -1,5 +1,5 @@
-// 전장·로그 방 필터 (기획서 v4 5장 2단계, 업무 계획 6.1): 화면만 거른다. 서버·파티 목록은 그대로
-//  - 퀘스트 바의 방 선택(전체/로비/각 방) 하나가 전장(#field-zone)과 로그를 함께 거른다
+// 전장·로그·파티 방 필터 (기획서 v4 5장 2단계, 업무 계획 6.1): 화면만 거른다. 서버 목록은 그대로
+//  - 퀘스트 바의 방 선택(전체/로비/각 방) 하나가 전장(#field-zone)·로그·하단 파티 칸을 함께 거른다
 //  - 로그는 entry.roomId가 선택한 방이거나, entry.agentId 동료가 **지금** 그 방에 있으면 보인다
 //  - 선택은 localStorage(jimusho.roomFilter)에 기억. 방이 사라지면(삭제·목록에 없음) 전체로
 //  - 방이 로비 하나뿐이면 고를 것이 없으므로 선택 칸을 숨기고 전체로 본다
@@ -62,7 +62,7 @@ const safeStorage = () => { try { return globalThis.localStorage; } catch { retu
  * 화면 연결. app.js가 한 번 부른다.
  * @param {{ el: HTMLElement, getRooms: () => any[], getAgents: () => Map, onChange: () => void, storage?: Storage }} c
  *   el: 선택 칸을 넣을 자리(퀘스트 바). onChange: 전장·로그를 다시 그린다 (renderAll 안에서 부르지 않는다)
- * @returns {{ refresh(): void, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
+ * @returns {{ refresh(): void, select(roomId): boolean, showAgent(agent): boolean, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
  */
 export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage() }) {
   let sel = readFilter(storage);
@@ -73,13 +73,14 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
     const rooms = getRooms(), f = effectiveFilter(sel, rooms);
     return f === ALL ? ALL : `${f}|${[...getAgents().values()].map((a) => `${a.id}:${agentRoomId(a, rooms)}`).join(',')}`;
   };
-  select.addEventListener('change', () => {
-    sel = select.value || ALL;
+  function choose(v) {
+    sel = v || ALL;
     writeFilter(storage, sel);
     drawn = stamp();
     el.classList.toggle('on', drawn !== ALL);
     onChange();
-  });
+  }
+  select.addEventListener('change', () => choose(select.value));
 
   // 방 목록·이름·인원·언어가 바뀌면 선택 칸을 다시 채운다. 거르는 중에 동료가 방을 옮기면 로그도 다시 거른다
   function refresh() {
@@ -102,6 +103,21 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
 
   return {
     refresh,
+    // 바깥(지도의 방 카드 더블클릭)에서 방을 고른다. 없는(지워진) 방이면 무시하고 false
+    select(roomId) {
+      if (roomId !== ALL && isGone(roomId, getRooms())) return false;
+      choose(roomId);
+      const f = effectiveFilter(sel, getRooms());
+      if (select.value !== f) select.value = f;
+      return true;
+    },
+    // 동료가 있는 방으로 이동 (헤더 "확인 필요"로 동료를 고를 때). 이미 그 방을 보고 있으면 그대로 두고 false
+    showAgent(agent) {
+      if (!agent) return false;
+      const rooms = getRooms(), to = agentRoomId(agent, rooms);
+      if (effectiveFilter(to, rooms) === ALL || effectiveFilter(sel, rooms) === to) return false; // 로비뿐이면 고를 방이 없다
+      return this.select(to);
+    },
     value: () => effectiveFilter(sel, getRooms()),
     agentVisible: (a) => agentVisible(a, sel, getRooms()),
     logVisible: (e) => logVisible(e, sel, getAgents(), getRooms()),

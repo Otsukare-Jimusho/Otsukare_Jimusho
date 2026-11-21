@@ -226,7 +226,7 @@ import { initRoomFilter } from './room-filter.js';
     if (!party.mode) { bar.innerHTML = ''; return; }
     const fire = party.mode === 'fire';
     const n = party.picked.size;
-    const anyEligible = [...state.agents.values()].some(partyEligible);
+    const anyEligible = partyList().some(partyEligible);
     const kind = fire ? 'danger' : 'warn';
     bar.innerHTML = `<p class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</p><div class="party-actions">`
       + `<button class="btn small ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
@@ -274,7 +274,7 @@ import { initRoomFilter } from './room-filter.js';
       if (act === 'mode') setPartyMode(tool.dataset.mode);
       else if (act === 'cancel') setPartyMode(null);
       else if (act === 'selected') runPartyAction([...party.picked]);
-      else if (act === 'all') runPartyAction([...state.agents.keys()]);
+      else if (act === 'all') runPartyAction(partyList().map((a) => a.id)); // 지금 파티 칸에 보이는(거르는 방 소속) 동료만
       return true;
     }
     if (!party.mode) return false;
@@ -289,13 +289,15 @@ import { initRoomFilter } from './room-filter.js';
     return true;
   }
 
+  // 파티 칸에 보일 동료: 퀘스트 바 방 필터로 고른 방에 속한 동료만 (전체면 모두, public/room-filter.js)
+  const partyList = () => [...state.agents.values()].filter((a) => roomFilter.agentVisible(a));
   function renderParty() {
-    const list = [...state.agents.values()];
+    const list = partyList();
     $('#party-count').textContent = `(${list.length})`;
     if (party.mode && !list.length) party.mode = null;
     for (const id of [...party.picked]) {
       const a = state.agents.get(id);
-      if (!a || !partyEligible(a)) party.picked.delete(id);
+      if (!a || !partyEligible(a) || !roomFilter.agentVisible(a)) party.picked.delete(id); // 다른 방으로 옮겼거나 필터를 바꾸면 체크도 푼다
     }
     renderPartyTools();
     const box = $('#party');
@@ -440,7 +442,7 @@ import { initRoomFilter } from './room-filter.js';
         hero.dataset.id = a.id;
         hero.tabIndex = 0; hero.setAttribute('role', 'button');
         hero.innerHTML = `<div class="hpbar"><span class="tag">AI</span><span class="bar"><i></i></span></div>
-          <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
+          <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="name-row"><div class="plate"></div><span class="bg-chip" hidden></span></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
         monster.dataset.id = a.id; // 더블클릭하면 이 몬스터와 싸우는(작업 중인) 동료의 터미널을 연다
@@ -453,7 +455,7 @@ import { initRoomFilter } from './room-filter.js';
           hero, monster, action, heroKey: null, monKey: null, fighting: false, timers: new Set(),
           remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
           refs: {
-            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
+            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), bgChip: q(hero, '.bg-chip'), badge: q(hero, '.badge'),
             mBar: q(monster, '.bar i'), mArt: q(monster, '.mon-art'), mPlate: q(monster, '.plate'),
           },
         };
@@ -502,7 +504,13 @@ import { initRoomFilter } from './room-filter.js';
     refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
-    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText });
+    // 턴이 끝난 뒤에도 도는 백그라운드 작업: 이름표 옆 칩 (몬스터 자리는 비어 있을 수 있어 캐릭터에 붙인다)
+    const bg = a.status === 'offline' ? 0 : a.bgJobs?.length || 0;
+    const bgText = bg ? t('hero.bg', { count: bg }) : '';
+    refs.bgChip.hidden = !bg;
+    refs.bgChip.textContent = bg ? `⚙️ ${bg}` : '';
+    refs.bgChip.title = bg ? [bgText, ...a.bgJobs.map((j) => `· ${j.label}`)].join('\n') : '';
+    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (bg ? ` · ⚙️ ${bgText}` : '');
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -554,7 +562,7 @@ import { initRoomFilter } from './room-filter.js';
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault'))}</span>`
+      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && a.bgJobs?.length ? `⚙️ ${t('hero.bg', { count: a.bgJobs.length })}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
@@ -609,6 +617,9 @@ import { initRoomFilter } from './room-filter.js';
     const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
     let html = a.currentTask ? `<div class="section-label">${T('task.running', { text: tx(a.action?.text) || t('task.workingDefault') })}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((s) => `<li class="${s.done ? 'done' : ''}">${s.done ? '✅' : '▫️'} ${esc(s.subject || t('task.todoDefault'))}</li>`).join('')}</ul>` : ''}</div>` : '';
     if (!a.currentTask && a.subagents?.length) html += `<p class="hint">${T('task.summonsLeft', { count: a.subagents.length })}</p>`;
+    // 턴이 끝난 뒤에도 도는 백그라운드 셸·Monitor: 쉬는 것처럼만 보이지 않게 목록과 안내를 보여 준다
+    const bgJobs = a.status === 'offline' ? [] : a.bgJobs || [];
+    if (bgJobs.length) html += `<div class="task bg-jobs"><div class="t-head"><strong>${T('task.bgTitle', { count: bgJobs.length })}</strong></div><ul class="bg-job-list">${bgJobs.map((j) => `<li><span class="bg-job-tool">${esc(j.tool)}</span> <span class="bg-job-label" title="${esc(j.label)}">${esc(j.label)}</span> <span class="bg-job-since" data-since="${Number(j.startedAt) || Date.now()}"></span></li>`).join('')}</ul><p class="hint">${T(a.currentTask ? 'task.bgHintWorking' : 'task.bgHint')}</p></div>`;
     if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>${T('queue.paused')}</strong><button class="btn primary small" data-act="resumeQueue" data-online>${T('queue.resume')}</button></div><p class="hint">${T('queue.pausedHint', { reason: a.queuePaused.reason })}</p></div>`;
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
@@ -719,7 +730,9 @@ import { initRoomFilter } from './room-filter.js';
       if (isDouble) openTerminal(id, { big: true });
       return;
     }
-    if (e.target.closest('#btn-hire, #btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
+    // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
+    if (e.target.closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
+    if (e.target.closest('#btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
@@ -776,7 +789,10 @@ import { initRoomFilter } from './room-filter.js';
     const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
     if (!waiting.length) return;
     const index = waiting.findIndex((a) => a.id === state.selected);
-    state.panel = 'order'; state.orderView = 'order'; select(waiting[(index + 1) % waiting.length].id);
+    const next = waiting[(index + 1) % waiting.length];
+    roomFilter.showAgent(next); // 전장·로그를 그 동료가 있는 방으로 (어느 방 동료인지 바로 보이게)
+    state.panel = 'order'; state.orderView = 'order'; select(next.id);
+    $(`#field-zone [data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#order-body').scrollTop = 0;
     $('#order-body [data-slot=permission] button')?.focus();
   };
@@ -795,11 +811,12 @@ import { initRoomFilter } from './room-filter.js';
     openHire: (roomId) => openHire(null, { roomId }),
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
     getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
+    goRoom: (roomId) => roomFilter.select(roomId), // 방 카드 더블클릭 → 전장·로그를 그 방으로
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderField(); renderLogs(); renderParty(); }, // 파티의 ＋ 고용 카드가 고를 방 이름을 보여 준다
+    onChange: () => { renderParty(); renderField(); renderLogs(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();

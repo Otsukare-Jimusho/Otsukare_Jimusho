@@ -298,7 +298,7 @@ export function createMap(deps) {
       const grip = lobby && !free ? '' : gripHtml(r.id, name);
       const locks = lockCount(r);
       const lockLabel = locks ? esc(t('map.layoutLocks', { count: locks })) : '';
-      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}"${posStyle(r.id)}>
+      return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}" title="${esc(t('map.goRoomHint', { name }))}"${posStyle(r.id)}>
         <header class="room-head">
           ${grip}<h3 class="room-name">${esc(name)}</h3>
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
@@ -1024,6 +1024,15 @@ export function createMap(deps) {
     const hire = e.target.closest('[data-map-hire]');
     if (hire) return deps.openHire(hire.dataset.mapHire);
     if (e.target.closest('[data-map-create]')) return openAsk({ kind: 'create' });
+  });
+  // 방 카드 더블클릭 → 그 방으로 이동 (전장·로그 방 필터를 그 방으로 바꾸고 지도를 닫는다). 카드 안 버튼 위에서는 무시
+  body.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button, input, select, textarea, a')) return;
+    const card = e.target.closest('[data-room]');
+    if (!card || !findRoom(card.dataset.room) || typeof deps.goRoom !== 'function') return;
+    e.preventDefault();
+    getSelection?.()?.removeAllRanges(); // 더블클릭으로 선택된 방 이름 글자를 지운다
+    if (deps.goRoom(card.dataset.room) !== false) close();
   });
   menu.addEventListener('click', (e) => {
     const spec = ui.menu;

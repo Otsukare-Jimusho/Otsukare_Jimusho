@@ -23,6 +23,7 @@ import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n
 import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, ROOM_AGENTS_MAX, roomFull, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 import { patchPtyKill } from './pty-safe-kill.js';
+import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
 // 확인한 node-pty 버전·구조가 아니면 감싸지 않고 경고만 — 의존성 업데이트 때 조용히 깨지지 않게
@@ -99,7 +100,7 @@ function loadAgents() {
     for (const a of JSON.parse(readFileSync(DATA_FILE, 'utf8'))) {
       // 예전에 고용한 동료는 worktree 정보가 저장돼 있지 않다 → cwd에서 알아낸다
       if (!a.worktree) a.worktree = detectWorktree(a.cwd) || undefined;
-      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], injected: null, promptInjected: null, officeInjected: null });
+      agents.set(a.id, { ...migrateAgent(a, activePack), recordedPrompt: normalizeRecord(a.recordedPrompt), status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: a.queue || [], queuePaused: a.queuePaused || null, currentTask: null, subagents: [], bgJobs: [], injected: null, promptInjected: null, officeInjected: null });
     }
   } catch (e) {
     console.error(t('console.readFail', { file: 'agents.json' }), e.message);
@@ -324,6 +325,7 @@ function summon(a, { fresh = false } = {}) {
     try { rt.afterExit?.(); } catch (e) { console.error(e); }
     if (a.currentTask) finishTask(a, 'interrupted');
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
+    a.bgJobs = []; clearTimeout(rt.bgTimer); // 프로세스가 끝나면 백그라운드 작업도 함께 끝난다
     // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
     if (rt.fired || !agents.has(a.id)) return;
     a.status = 'offline';
@@ -519,6 +521,31 @@ function reopenLastTask(a, rt) {
   return true;
 }
 
+// ───── 백그라운드 작업(셸·Monitor): 과업은 붙잡지 않고 "백그라운드 N개" 표시만 한다 (server/bg-jobs.js) ─────
+// 목록을 바꾸고, 제한 시간이 있는 작업(Monitor)은 가장 이른 만료 때 다시 정리해 화면에 알린다
+function setBgJobs(a, rt, jobs) {
+  a.bgJobs = jobs;
+  if (!rt) return;
+  clearTimeout(rt.bgTimer); rt.bgTimer = null;
+  const next = Math.min(...jobs.map((j) => j.expiresAt || Infinity));
+  if (next === Infinity) return;
+  rt.bgTimer = setTimeout(() => {
+    rt.bgTimer = null;
+    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    const before = a.bgJobs;
+    setBgJobs(a, rt, withoutJobs(before, []));
+    if (a.bgJobs !== before) pushAgent(a);
+  }, Math.max(0, next - Date.now()) + 50);
+}
+// 끝난 작업을 목록에서 빼고 로그를 남긴다
+function endBgJobs(a, rt, ids) {
+  const before = a.bgJobs || [];
+  const left = withoutJobs(before, ids);
+  if (left === before) return;
+  for (const j of before) if (ids.includes(j.id)) log(a.id, '⚙️', m('log.bgDone', { name: a.name, label: j.label }));
+  setBgJobs(a, rt, left);
+}
+
 // ───────────────────────── hook 처리 ─────────────────────────
 // 실패 이유 (i18n 키 stopFail.<error>). 모르는 오류 코드는 그대로 보여 준다
 const STOP_FAILURES = ['rate_limit', 'overloaded', 'authentication_failed', 'oauth_org_not_allowed', 'billing_error',
@@ -630,6 +657,7 @@ function onHook(a, ev) {
         // 완료 알림이 왔다 = 그 서브에이전트는 끝났다 (SubagentStop을 놓쳤어도 소환수 목록에서 뺀다)
         const doneId = notifiedTaskId(ev.prompt);
         if (doneId && a.subagents?.some((s) => s.id === doneId)) a.subagents = a.subagents.filter((s) => s.id !== doneId);
+        endBgJobs(a, rt, endedTaskIds(ev.prompt)); // 끝난 백그라운드 셸·Monitor (Monitor의 중간 이벤트 알림은 <status>가 없어 그대로 둔다)
         if (a.currentTask) delete a.currentTask.held; // 턴이 다시 시작됐다. 이번 Stop에서 남은 소환수가 없으면 끝난다
         if (rt) { clearTimeout(rt.summonTimer); rt.summonTimer = null; }
         // 과업 도중이면 그대로 잇고, 쉬는 중이면 이번 출근의 마지막 과업을 다시 연다(없으면 과업 없이 처리)
@@ -677,7 +705,15 @@ function onHook(a, ev) {
     }
     case 'PostToolUse': {
       if (isSpawnTool(ev)) markAsyncSpawn(a, rt, ev);
-      if (!a.currentTask) return;
+      // 백그라운드로 남은 셸·Monitor를 기억한다 (실행 중 Ctrl+B로 넘긴 셸도 결과에 backgroundTaskId가 온다)
+      const job = bgJobFrom(ev);
+      if (job && !(a.bgJobs || []).some((j) => j.id === job.id)) {
+        setBgJobs(a, rt, [...(a.bgJobs || []), job]);
+        log(a.id, '⚙️', m('log.bgStarted', { name: a.name, label: job.label }));
+      }
+      const stopped = stoppedJobId(ev);
+      if (stopped) endBgJobs(a, rt, [stopped]);
+      if (!a.currentTask) { if (job || stopped) pushAgent(a); return; }
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
@@ -871,6 +907,9 @@ function onHook(a, ev) {
         finishTask(a, 'review');
         saveAgents();
       }
+      // 턴은 끝났지만 백그라운드 작업이 남았다 → 그냥 쉬는 것처럼 보이지 않게 알린다 (끝나면 알림 턴이 끼어든다)
+      setBgJobs(a, rt, withoutJobs(a.bgJobs, []));
+      if (a.bgJobs.length) log(a.id, '⚙️', m('log.bgLeft', { name: a.name, count: a.bgJobs.length }));
       break;
     }
     case 'StopFailure': {
@@ -900,6 +939,7 @@ function onHook(a, ev) {
       a.action = null; a.monster = null;
       a.waitingKind = null; a.waitingMessage = null;
       a.subagents = []; a.compacting = false; a.currentCwd = null;
+      setBgJobs(a, rt, []); // 세션이 바뀌면 옛 백그라운드 작업의 완료 알림은 이 대화로 오지 않는다
       log(a.id, '📕', m('log.says', { name: a.name, text: m(`sessionEnd.${SESSION_END_REASONS.includes(ev.reason) ? ev.reason : 'other'}`) }));
       break;
     }
@@ -1139,7 +1179,7 @@ function handle(ws, msg) {
       const agent = {
         id: randomUUID(), ...profile, roomId, cwd: worktree?.path || cwd, ...(worktree && { worktree }),
         sessionId: randomUUID(), hasHistory: false, xp: 0, createdAt: Date.now(),
-        status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [],
+        status: 'offline', action: null, monster: null, waitingKind: null, waitingMessage: null, queue: [], queuePaused: null, currentTask: null, subagents: [], bgJobs: [],
       };
       agents.set(agent.id, agent);
       saveAgents();
