@@ -732,6 +732,12 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-portrait { width: 48px; height: 48px; overflow: hidden; display: block; }
 .map-portrait img { width: 72px; height: 72px; margin: -10px 0 0 -12px; image-rendering: pixelated; }
 .map-agent.off .map-portrait img { filter: grayscale(1) brightness(.7); }
+/* 작업 중인 동료: 금빛 테두리가 천천히 빛난다 (연출 줄이기·움직임 줄이기에서는 멈춘 빛만) */
+.map-agent.working { border-color: #f0c050; box-shadow: 0 0 0 1px #f0c05066, 0 0 8px #f0c05099; animation: map-working 1.6s ease-in-out infinite; }
+@keyframes map-working { 50% { box-shadow: 0 0 0 1px #f0c050aa, 0 0 14px #f0c050dd; } }
+.quiet-motion .map-agent.working { animation: none; }
+.room-working { flex: none; margin-left: auto; padding: 0 6px; border-radius: 8px; background: #f0c05033; border: 1px solid #f0c05099; color: #ffe7a8; font-size: 12px; white-space: nowrap; }
+.room-working + .room-count { margin-left: 6px; }
 .map-agent .dot { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
 .map-agent-name { max-width: 100%; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-hire { align-self: flex-start; }
