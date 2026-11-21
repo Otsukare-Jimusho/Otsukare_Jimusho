@@ -433,7 +433,7 @@ import { initRoomFilter } from './room-filter.js';
         hero.dataset.id = a.id;
         hero.tabIndex = 0; hero.setAttribute('role', 'button');
         hero.innerHTML = `<div class="hpbar"><span class="tag">AI</span><span class="bar"><i></i></span></div>
-          <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="plate"></div><div class="badge"></div>`;
+          <div class="summon" aria-hidden="true"><div class="summon-art"></div></div><div class="avatar"></div><div class="name-row"><div class="plate"></div><span class="bg-chip" hidden></span></div><div class="badge"></div>`;
         const monster = document.createElement('div');
         monster.className = 'unit monster gone';
         monster.dataset.id = a.id; // 더블클릭하면 이 몬스터와 싸우는(작업 중인) 동료의 터미널을 연다
@@ -446,7 +446,7 @@ import { initRoomFilter } from './room-filter.js';
           hero, monster, action, heroKey: null, monKey: null, fighting: false, timers: new Set(),
           remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
           refs: {
-            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), badge: q(hero, '.badge'),
+            bar: q(hero, '.bar i'), avatar: q(hero, '.avatar'), summon: q(hero, '.summon'), plate: q(hero, '.plate'), bgChip: q(hero, '.bg-chip'), badge: q(hero, '.badge'),
             mBar: q(monster, '.bar i'), mArt: q(monster, '.mon-art'), mPlate: q(monster, '.plate'),
           },
         };
@@ -495,8 +495,13 @@ import { initRoomFilter } from './room-filter.js';
     refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
-    const bg = a.bgJobs?.length || 0;
-    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (bg ? ` · ⚙️ ${t('hero.bg', { count: bg })}` : '');
+    // 턴이 끝난 뒤에도 도는 백그라운드 작업: 이름표 옆 칩 (몬스터 자리는 비어 있을 수 있어 캐릭터에 붙인다)
+    const bg = a.status === 'offline' ? 0 : a.bgJobs?.length || 0;
+    const bgText = bg ? t('hero.bg', { count: bg }) : '';
+    refs.bgChip.hidden = !bg;
+    refs.bgChip.textContent = bg ? `⚙️ ${bg}` : '';
+    refs.bgChip.title = bg ? [bgText, ...a.bgJobs.map((j) => `· ${j.label}`)].join('\n') : '';
+    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (bg ? ` · ⚙️ ${bgText}` : '');
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -517,12 +522,7 @@ import { initRoomFilter } from './room-filter.js';
       refs.mPlate.textContent = `${monName} · ${t(a.status === 'waiting' ? 'mon.waiting' : 'mon.fighting')}`;
       action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${tx(a.waitingMessage) || t('mon.needsCheck')}` : tx(a.action?.text);
     } else {
-      // 쉬는 중에도 백그라운드 작업이 돌고 있으면 알린다 (끝나면 알림 턴으로 다시 움직일 수 있다)
-      const idleParts = a.status === 'idle' ? [
-        a.queue.length && `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}`,
-        bg && `⚙️ ${t('lane.bg', { count: bg })}`,
-      ].filter(Boolean) : [];
-      action.textContent = a.status === 'booting' ? t('lane.booting') : idleParts.join(' · ');
+      action.textContent = a.status === 'booting' ? t('lane.booting') : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}` : '';
     }
   }
 
