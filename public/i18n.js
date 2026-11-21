@@ -238,7 +238,7 @@ const DICT = {
     'scene.hireHint': '🤝 클릭해서 동료 고용',
     'scene.empty': '🌾 아직 전장에 아무도 없어요 — 길드에서 동료를 고용해 보세요',
     // 전장·로그 방 필터 (public/room-filter.js, dev1)
-    'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방', 'filter.all': '전체',
+    'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방',
     'filter.emptyRoom': '🌾 이 방에는 지금 동료가 없어요 — 위에서 다른 방이나 전체를 골라 보세요',
     'filter.logOutside': '선택한 동료 {name}은(는) 지금 보고 있는 방({room})에 없어요 — 방 선택을 바꾸거나 "선택한 동료만"을 꺼 보세요',
     'pack.mapLabel': '{map} 보기', // 팩 ui.room.names.map이 있을 때 지도 버튼 설명
@@ -781,7 +781,7 @@ const DICT = {
     'scene.hireHint': '🤝 Click to hire a teammate',
     'scene.empty': '🌾 Nobody on the field yet — hire a teammate at the guild',
     // Field & log room filter (public/room-filter.js, dev1)
-    'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log', 'filter.all': 'All',
+    'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log',
     'filter.emptyRoom': '🌾 No teammates in this room right now — pick another room or All above',
     'filter.logOutside': 'The selected teammate {name} is not in the room you are viewing ({room}) — change the room or turn off "Selected teammate only"',
     'pack.mapLabel': 'Open {map}', // map button label when the pack sets ui.room.names.map
