@@ -226,7 +226,7 @@ import { initRoomFilter } from './room-filter.js';
     if (!party.mode) { bar.innerHTML = ''; return; }
     const fire = party.mode === 'fire';
     const n = party.picked.size;
-    const anyEligible = [...state.agents.values()].some(partyEligible);
+    const anyEligible = partyList().some(partyEligible);
     const kind = fire ? 'danger' : 'warn';
     bar.innerHTML = `<p class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</p><div class="party-actions">`
       + `<button class="btn small ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
@@ -274,7 +274,7 @@ import { initRoomFilter } from './room-filter.js';
       if (act === 'mode') setPartyMode(tool.dataset.mode);
       else if (act === 'cancel') setPartyMode(null);
       else if (act === 'selected') runPartyAction([...party.picked]);
-      else if (act === 'all') runPartyAction([...state.agents.keys()]);
+      else if (act === 'all') runPartyAction(partyList().map((a) => a.id)); // 지금 파티 칸에 보이는(거르는 방 소속) 동료만
       return true;
     }
     if (!party.mode) return false;
@@ -289,13 +289,15 @@ import { initRoomFilter } from './room-filter.js';
     return true;
   }
 
+  // 파티 칸에 보일 동료: 퀘스트 바 방 필터로 고른 방에 속한 동료만 (전체면 모두, public/room-filter.js)
+  const partyList = () => [...state.agents.values()].filter((a) => roomFilter.agentVisible(a));
   function renderParty() {
-    const list = [...state.agents.values()];
+    const list = partyList();
     $('#party-count').textContent = `(${list.length})`;
     if (party.mode && !list.length) party.mode = null;
     for (const id of [...party.picked]) {
       const a = state.agents.get(id);
-      if (!a || !partyEligible(a)) party.picked.delete(id);
+      if (!a || !partyEligible(a) || !roomFilter.agentVisible(a)) party.picked.delete(id); // 다른 방으로 옮겼거나 필터를 바꾸면 체크도 푼다
     }
     renderPartyTools();
     const box = $('#party');
@@ -712,7 +714,9 @@ import { initRoomFilter } from './room-filter.js';
       if (isDouble) openTerminal(id, { big: true });
       return;
     }
-    if (e.target.closest('#btn-hire, #btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
+    // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
+    if (e.target.closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
+    if (e.target.closest('#btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
@@ -792,7 +796,7 @@ import { initRoomFilter } from './room-filter.js';
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderField(); renderLogs(); },
+    onChange: () => { renderParty(); renderField(); renderLogs(); },
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
