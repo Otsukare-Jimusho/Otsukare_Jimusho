@@ -363,7 +363,7 @@ const DICT = {
     'mon.task': '{monster} — 과업: {text}', 'mon.waiting': '확인 대기', 'mon.fighting': '진행 중',
     'mon.needsCheck': '확인이 필요해요', 'lane.booting': '출근 준비 중…',
     'lane.queue': '대기열 {count}건', 'lane.queuePaused': '대기열 {count}건 · 일시정지',
-    'lane.bg': '백그라운드 {count}개 실행 중', 'hero.bg': '백그라운드 작업 {count}개 실행 중',
+    'hero.bg': '백그라운드 작업 {count}개 실행 중',
     'summon.default': '소환수',
 
     // 고용 창
@@ -912,7 +912,7 @@ const DICT = {
     'mon.task': '{monster} — Quest: {text}', 'mon.waiting': 'Waiting', 'mon.fighting': 'In progress',
     'mon.needsCheck': 'Your confirmation is needed', 'lane.booting': 'Getting ready…',
     'lane.queue': '{count} queued', 'lane.queuePaused': '{count} queued · paused',
-    'lane.bg': '{count} running in background', 'hero.bg': '{count} background {count, plural, one {job} other {jobs}} running',
+    'hero.bg': '{count} background {count, plural, one {job} other {jobs}} running',
     'summon.default': 'Summon',
 
     'hire.title': '🤝 Hire a new agent', 'hire.name': 'Name', 'hire.namePlaceholder': 'e.g. ResearchBot',
