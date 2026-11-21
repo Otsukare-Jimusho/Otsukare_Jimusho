@@ -41,6 +41,9 @@ export function groupAgents(agents, rooms = []) {
   return groups;
 }
 
+// 방에서 지금 작업 중인(status 'working') 동료 수
+export const workingCount = (members = []) => members.filter((a) => a.status === 'working').length;
+
 // 방 ⋯ 메뉴의 일괄 작업 대상: 출근 = 퇴근해 있는 동료, 퇴근 = 출근해 있는 동료, 해고 = 모두
 export function roomBatchTargets(members = []) {
   return {
@@ -300,18 +303,21 @@ export function createMap(deps) {
       const people = members.map((a) => {
         const st = deps.statusOf(a);
         const label = esc(t('map.portraitLabel', { name: a.name, status: st.label }));
-        return `<button type="button" class="map-agent${a.status === 'offline' ? ' off' : ''}" data-map-agent="${esc(a.id)}" title="${label}" aria-label="${label}" aria-haspopup="menu">`
+        return `<button type="button" class="map-agent${a.status === 'offline' ? ' off' : ''}${a.status === 'working' ? ' working' : ''}" data-map-agent="${esc(a.id)}" title="${label}" aria-label="${label}" aria-haspopup="menu">`
           + `<span class="map-portrait">${deps.portraitImg(a.hero, '')}</span><i class="dot" style="background:${st.color}"></i><span class="map-agent-name">${esc(a.name)}</span></button>`;
       }).join('');
       // 손잡이: 격자에서는 순서(로비 제외), 자유 배치에서는 위치(로비 포함)
       const grip = lobby && !free ? '' : gripHtml(r.id, name);
       const locks = lockCount(r);
       const lockLabel = locks ? esc(t('map.layoutLocks', { count: locks })) : '';
+      const working = workingCount(members); // 방 머리에 작업 중 인원 (⚔️ n)
+      const workingLabel = working ? esc(t('map.workingCount', { count: working })) : '';
       return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}" title="${esc(t('map.goRoomHint', { name }))}"${posStyle(r.id)}>
         <header class="room-head">
           ${grip}<h3 class="room-name">${esc(name)}</h3>
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
           ${locks ? `<span class="room-locks" title="${lockLabel}" aria-label="${lockLabel}">🔒${locks}</span>` : ''}
+          ${working ? `<span class="room-working" title="${workingLabel}" aria-label="${workingLabel}">⚔️${working}</span>` : ''}
           <span class="room-count">${esc(t('map.members', { count: members.length }))}</span>
           <button type="button" class="btn small room-more" data-map-room-menu="${esc(r.id)}" aria-haspopup="menu" aria-label="${esc(t('map.roomMenu', { name }))}" title="${esc(t('map.roomMenu', { name }))}">⋯</button>
         </header>

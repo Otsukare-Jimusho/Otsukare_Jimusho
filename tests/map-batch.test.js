@@ -23,3 +23,10 @@ test('일괄 작업 문구: 두 언어 모두 있다', () => {
     }
   }
 });
+
+test('workingCount: 작업 중(working)인 동료만 센다', async () => {
+  const { workingCount } = await import('../public/map.js');
+  assert.equal(workingCount([{ status: 'working' }, { status: 'idle' }, { status: 'waiting' }, { status: 'working' }, { status: 'offline' }]), 2);
+  assert.equal(workingCount([]), 0);
+  for (const lang of ['ko', 'en']) assert.match(t('map.workingCount', { count: 2 }, lang), /2/);
+});
