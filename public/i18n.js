@@ -395,7 +395,7 @@ const DICT = {
     'toast.waitConn': '연결을 기다려 주세요. 작성한 의뢰는 보관되어 있어요.',
     'toast.waitConnInput': '연결을 기다려 주세요. 입력은 유지했어요.',
     'toast.offlineDraft': '연결이 끊겨 있어요. 초안을 보관했어요.',
-    'toast.hireNeedsConn': '연결 후 동료를 고용할 수 있어요.',
+    'toast.hireNeedsConn': '연결 후 동료를 고용할 수 있어요.', 'toast.summonNeedsConn': '연결 후 동료를 출근시킬 수 있어요.',
     'toast.packLoad': '에셋 팩을 불러오지 못했어요 ({status})',
 
     // 행동 (서버 → 화면)
@@ -941,7 +941,7 @@ const DICT = {
     'toast.waitConn': 'Please wait for the connection. Your quest draft is kept.',
     'toast.waitConnInput': 'Please wait for the connection. Your input is kept.',
     'toast.offlineDraft': "You're disconnected. Your draft is kept.",
-    'toast.hireNeedsConn': 'You can hire teammates once connected.',
+    'toast.hireNeedsConn': 'You can hire teammates once connected.', 'toast.summonNeedsConn': 'You can call teammates in once connected.',
     'toast.packLoad': "Couldn't load the asset pack ({status})",
 
     'action.readingOrder': 'Reading the instructions', 'action.planning': 'Planning the attack', 'action.waitingSummons': 'Waiting for {count} {count, plural, one {summon} other {summons}} on a mission',

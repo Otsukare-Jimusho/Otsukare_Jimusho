@@ -727,7 +727,12 @@ import { initRoomFilter } from './room-filter.js';
       const isDouble = lastUnitClick.id === id && now - lastUnitClick.at < 400;
       lastUnitClick = isDouble ? { id: null, at: 0 } : { id, at: now };
       if (state.selected !== id) select(id);
-      if (isDouble) openTerminal(id, { big: true });
+      if (isDouble) {
+        // 퇴근한 동료는 더블클릭으로 출근시킨다 (출근 버튼과 같은 'summon'). 그 밖에는 큰 터미널을 연다
+        if (state.agents.get(id)?.status === 'offline') {
+          if (state.connected) send({ type: 'summon', id }); else toast(t('toast.summonNeedsConn'));
+        } else openTerminal(id, { big: true });
+      }
       return;
     }
     // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
