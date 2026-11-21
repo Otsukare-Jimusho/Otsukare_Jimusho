@@ -239,3 +239,43 @@ test('지도: 방 카드 더블클릭이 deps.goRoom(방 필터 select)으로 �
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /goRoom: \(roomId\) => roomFilter\.select\(roomId\)/);
 });
+
+test('initRoomFilter.showAgent: 확인 필요 동료의 방으로 이동하고, 이미 그 방이거나 로비뿐이면 그대로', async () => {
+  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const { initRoomFilter } = await import('../public/room-filter.js');
+  let rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_ops', name: '운영', order: 2 }];
+  const dev = { id: 'a1', roomId: 'r_dev' }, lobbyer = { id: 'a2' };
+  const ag = new Map([['a1', dev], ['a2', lobbyer]]);
+  let draws = 0;
+  const { el, select } = fakeSlot();
+  const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange: () => draws++, storage });
+  f.refresh();
+  select.pick('r_ops'); draws = 0;
+  assert.equal(f.agentVisible(dev), false, '다른 방을 보는 중이면 안 보인다');
+  assert.equal(f.showAgent(dev), true);
+  assert.equal(f.value(), 'r_dev');
+  assert.equal(select.value, 'r_dev');
+  assert.equal(f.agentVisible(dev), true);
+  assert.equal(draws, 1);
+  assert.equal(f.showAgent(dev), false, '이미 그 방');
+  assert.equal(draws, 1);
+  assert.equal(f.showAgent(lobbyer), true, '방 없는 동료는 로비로');
+  assert.equal(f.value(), 'lobby');
+  select.pick(ALL);
+  assert.equal(f.showAgent(dev), true, '전체 보기에서도 그 방으로 이동');
+  assert.equal(f.value(), 'r_dev');
+  assert.equal(f.showAgent(null), false);
+
+  rooms = [rooms[0]]; select.pick(ALL); draws = 0;
+  assert.equal(f.showAgent(lobbyer), false, '로비뿐이면 고를 방이 없다');
+  assert.equal(draws, 0);
+});
+
+test('app.js: 헤더 "확인 필요" 버튼은 고른 동료의 방으로 방 필터를 옮긴다', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const start = src.indexOf("$('#btn-waiting').onclick");
+  const body = src.slice(start, src.indexOf('};', start));
+  assert.match(body, /roomFilter\.showAgent\(next\)/);
+  assert.ok(body.indexOf('showAgent') < body.indexOf('select(next.id)'), '방을 먼저 바꾸고 고른다');
+});
