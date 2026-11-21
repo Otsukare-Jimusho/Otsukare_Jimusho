@@ -41,6 +41,15 @@ export function groupAgents(agents, rooms = []) {
   return groups;
 }
 
+// 방 ⋯ 메뉴의 일괄 작업 대상: 출근 = 퇴근해 있는 동료, 퇴근 = 출근해 있는 동료, 해고 = 모두
+export function roomBatchTargets(members = []) {
+  return {
+    summon: members.filter((a) => a.status === 'offline'),
+    dismiss: members.filter((a) => a.status !== 'offline'),
+    fire: [...members],
+  };
+}
+
 // '방 옮기기 ▸' 메뉴의 미리보기 줄 → { here } | { keys: [i18n 키...], name }
 //  지금 따르는 규칙(현재 방)과 옮길 방의 규칙을 비교한다. 규칙 없는 방끼리면 "규칙 변화 없음"을 붙인다
 export function movePreview(agent, target, rooms = []) {
@@ -386,11 +395,14 @@ export function createMap(deps) {
     if (spec.kind === 'room') {
       const r = findRoom(spec.roomId);
       if (!r) return closeMenu();
-      const item = (act, key, cls = '', off = false) => `<button type="button" role="menuitem" class="map-menu-item ${cls}" data-map-act="${act}"${off ? ' disabled' : ''}>${esc(t(key))}</button>`;
+      const item = (act, key, cls = '', off = false, params) => `<button type="button" role="menuitem" class="map-menu-item ${cls}" data-map-act="${act}"${off ? ' disabled' : ''}>${esc(t(key, params))}</button>`;
       const all = rooms(), members = groupAgents(agents(), all)[r.id] || [];
       const sep = '<hr class="map-menu-sep">';
+      const batch = roomBatchTargets(members);
+      const batchItem = (kind, key, cls = '') => item(`batch-${kind}`, key, cls, !batch[kind].length, { count: batch[kind].length });
       html = item('rename', 'map.rename') + (r.id === LOBBY_ID ? '' : item('settings', 'map.settings'))
         + item('order', 'map.orderRoom', '', !members.length)
+        + sep + batchItem('summon', 'map.summonRoom') + batchItem('dismiss', 'map.dismissRoom') + batchItem('fire', 'map.fireRoom', 'danger')
         + (r.id === LOBBY_ID ? '' : sep + item('forward', 'map.moveForward', '', !shiftRoom(all, r.id, -1)) + item('back', 'map.moveBack', '', !shiftRoom(all, r.id, 1))
           + sep + item('delete', 'map.delete', 'danger'));
     } else {
@@ -1053,6 +1065,12 @@ export function createMap(deps) {
     else if (act === 'delete') openAsk({ kind: 'delete', roomId });
     else if (act === 'settings') openRoomSettings(roomId);
     else if (act === 'order') openOrder(roomId);
+    else if (act.startsWith('batch-')) {
+      // 방 일괄 출근·퇴근·해고: 확인 창·worktree 정리 질문은 파티 일괄 처리와 같은 것을 쓴다 (app.js)
+      const kind = act.slice(6);
+      const list = roomBatchTargets(groupAgents(agents(), rooms())[roomId] || [])[kind] || [];
+      if (list.length) deps.roomBatch?.(kind, list, roomName(findRoom(roomId)));
+    }
     else if (act === 'forward' || act === 'back') {
       sendOrder(shiftRoom(rooms(), roomId, act === 'forward' ? -1 : 1));
       body.querySelector(`[data-map-room-menu="${CSS.escape(roomId)}"]`)?.focus();
