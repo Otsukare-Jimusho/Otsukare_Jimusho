@@ -20,15 +20,15 @@ const agents = new Map([
   ['a4', { id: 'a4', roomId: 'r_old' }], // 삭제된 방 → 로비
 ]);
 
-test('실제로 거를 방: 전체·살아 있는 방만, 로비뿐이거나 없는 방이면 전체', () => {
-  assert.equal(effectiveFilter(ALL, rooms), ALL);
+test('실제로 거를 방: 살아 있는 방만, 고른 방이 없거나 사라지면 로비, 로비뿐이면 전체', () => {
+  assert.equal(effectiveFilter(ALL, rooms), 'lobby'); // "전체"는 고를 수 없다 (예전 저장값)
   assert.equal(effectiveFilter('r_blog', rooms), 'r_blog');
   assert.equal(effectiveFilter('lobby', rooms), 'lobby');
-  assert.equal(effectiveFilter('r_old', rooms), ALL); // 삭제된 방
-  assert.equal(effectiveFilter('r_nope', rooms), ALL); // 목록에 없음
+  assert.equal(effectiveFilter('r_old', rooms), 'lobby'); // 삭제된 방
+  assert.equal(effectiveFilter('r_nope', rooms), 'lobby'); // 목록에 없음
   assert.equal(effectiveFilter('lobby', [{ id: 'lobby' }]), ALL); // 로비뿐이면 고를 것이 없다
   assert.equal(effectiveFilter('r_blog', []), ALL); // 아직 목록을 받기 전
-  assert.equal(effectiveFilter(null, rooms), ALL);
+  assert.equal(effectiveFilter(null, rooms), 'lobby');
 });
 
 test('저장한 선택은 방 목록을 받은 뒤 그 방이 사라졌을 때만 지운다', () => {
@@ -44,10 +44,11 @@ test('저장한 선택은 방 목록을 받은 뒤 그 방이 사라졌을 때�
 
 test('전장: 지금 소속으로 거른다 (소속 없음·삭제된 방은 로비)', () => {
   const shown = (sel) => [...agents.values()].filter((a) => agentVisible(a, sel, rooms)).map((a) => a.id);
-  assert.deepEqual(shown(ALL), ['a1', 'a2', 'a3', 'a4']);
+  assert.deepEqual(shown(ALL), ['a3', 'a4']); // 고른 방 없음 → 로비
   assert.deepEqual(shown('r_blog'), ['a1']);
   assert.deepEqual(shown('lobby'), ['a3', 'a4']);
-  assert.deepEqual(shown('r_old'), ['a1', 'a2', 'a3', 'a4']); // 사라진 방 → 전체
+  assert.deepEqual(shown('r_old'), ['a3', 'a4']); // 사라진 방 → 로비
+  assert.deepEqual([...agents.values()].filter((a) => agentVisible(a, 'r_blog', [{ id: 'lobby' }])).length, 4); // 로비뿐이면 모두
 });
 
 test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있으면 보인다', () => {
@@ -60,7 +61,7 @@ test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있�
     { agentId: 'a2', roomId: 'r_blog', text: '블로그 방 의뢰(지금은 개발팀 소속)' },
   ];
   const shown = (sel, ag = agents) => logs.filter((e) => logVisible(e, sel, ag, rooms)).map((e) => e.text);
-  assert.equal(shown(ALL).length, logs.length);
+  assert.equal(logs.filter((e) => logVisible(e, 'lobby', agents, [{ id: 'lobby' }])).length, logs.length); // 로비뿐이면 모두
   assert.deepEqual(shown('r_blog'), ['블로그 동료 일', '블로그팀 방 규칙', '블로그 방 의뢰(지금은 개발팀 소속)']);
   assert.deepEqual(shown('r_dev'), ['개발 동료 일', '블로그 방 의뢰(지금은 개발팀 소속)']);
   // 동료가 방을 옮기면 그 동료의 예전 로그도 새 방에서 보인다 (지금 소속 기준)
@@ -70,16 +71,14 @@ test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있�
   assert.deepEqual(shown('r_dev', [...moved.values()]), shown('r_dev', moved));
 });
 
-test('선택 칸 항목: 전체 + 로비 + 지도 순서의 방, 인원 수', () => {
+test('선택 칸 항목: 로비 + 지도 순서의 방, 인원 수 ("전체" 없음)', () => {
   assert.deepEqual(filterOptions(rooms, agents), [
-    { value: ALL, label: '전체' },
     { value: 'lobby', label: '로비 (2)' },
     { value: 'r_dev', label: '개발팀 (1)' },
     { value: 'r_blog', label: '블로그팀 (1)' },
   ]);
   setLang('en');
-  assert.equal(filterOptions(rooms, [])[0].label, 'All');
-  assert.equal(filterOptions(rooms, [])[1].label, 'Lobby (0)');
+  assert.equal(filterOptions(rooms, [])[0].label, 'Lobby (0)');
   setLang('ko');
 });
 
@@ -111,7 +110,7 @@ test('팩 ui.room.names → 로비 기본 이름·지도 제목·버튼 (사용�
     setOverrides(terms);
     assert.equal(roomName({ id: 'lobby', name: null }), '길드 홀');
     assert.equal(roomName({ id: 'lobby', name: '우리 집' }), '우리 집'); // 사용자가 바꾼 이름 우선
-    assert.equal(filterOptions(rooms, [])[1].label, '길드 홀 (0)');
+    assert.equal(filterOptions(rooms, [])[0].label, '길드 홀 (0)');
     assert.equal(t('top.map'), '🗺 길드 지도');
     assert.equal(t('room.field'), '방'); // 문장 속 "방"은 바꾸지 않는다
     setLang('en');
@@ -128,10 +127,10 @@ test('"선택한 동료만" + 방 필터: 선택한 동료가 거르는 방 밖�
   const a1 = { ...agents.get('a1'), name: '블로거' }; // 블로그팀
   assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_dev', rooms }), { name: '블로거', room: '개발팀' });
   assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_blog', rooms }), null); // 같은 방
-  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: ALL, rooms }), null); // 거르지 않음
+  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_blog', rooms: [{ id: 'lobby' }] }), null); // 로비뿐 → 거르지 않음
   assert.equal(logOutsideNote({ logAgent: false, agent: a1, sel: 'r_dev', rooms }), null); // 동료만 보기 꺼짐
   assert.equal(logOutsideNote({ logAgent: true, agent: undefined, sel: 'r_dev', rooms }), null); // 선택 없음
-  assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_old', rooms }), null); // 사라진 방 → 전체
+  assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_old', rooms }), { name: '블로거', room: '로비' }); // 사라진 방 → 로비
   assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'lobby', rooms }), { name: '블로거', room: '로비' });
   assert.match(t('filter.logOutside', { name: '블로거', room: '개발팀' }), /블로거.*개발팀/);
 });
@@ -154,7 +153,7 @@ function fakeSlot() {
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 전체로 돌아가 전장·로그를 다시 그린다 (G2-F1)', async () => {
+test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 돌아가 전장·로그를 다시 그린다 (G2-F1)', async () => {
   const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   const { initRoomFilter } = await import('../public/room-filter.js');
   let rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_empty', name: '빈 방', order: 1 }];
@@ -170,27 +169,30 @@ test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 전체로 
   assert.ok(cls.has('on'));
   assert.equal(mem.get(STORAGE_KEY), '"r_empty"');
 
-  // 빈 방 삭제: 동료 갱신 없이 rooms 목록만 바뀐다 → refresh 한 번으로 전체·저장·다시 그리기
+  // 빈 방 삭제: 동료 갱신 없이 rooms 목록만 바뀐다 → refresh 한 번으로 로비 저장·다시 그리기 (로비뿐이라 모두 보임)
   rooms = [rooms[0], { ...rooms[1], deletedAt: 1 }];
   f.refresh();
   assert.equal(f.value(), ALL);
-  assert.equal(select.value, ALL);
+  assert.equal(select.value, 'lobby');
   assert.ok(!select.options.includes('r_empty'));
+  assert.ok(!select.options.includes(ALL));
   assert.ok(!cls.has('on'));
-  assert.equal(mem.get(STORAGE_KEY), '"all"');
+  assert.equal(mem.get(STORAGE_KEY), '"lobby"');
   assert.equal(f.agentVisible(ag.get('a1')), true);
   await tick();
   assert.equal(draws, 2, '전장·로그를 다시 그려야 한다');
   assert.equal(el.hidden, true); // 로비만 남으면 숨김
 
-  // 새 방 생성: 목록에 바로 나오고, 선택이 그대로(전체)라 다시 그리지는 않는다
+  // 새 방 생성: 목록에 바로 나오고, 로비를 보는 상태가 된다 (a1은 로비 소속이라 그대로 보이지만 기준이 바뀌었으니 다시 그린다)
   rooms = [...rooms, { id: 'r_new', name: '새 방', order: 2 }];
   f.refresh();
   assert.ok(select.options.includes('r_new'));
   assert.ok(select.labels.includes('새 방 (0)'));
+  assert.deepEqual(select.options, ['lobby', 'r_new']);
+  assert.equal(f.value(), 'lobby');
   assert.equal(el.hidden, false);
   await tick();
-  assert.equal(draws, 2);
+  assert.equal(draws, 3);
 });
 
 test("app.js: 'rooms' 방송을 받으면 방 필터를 갱신한다 (G2-F1 회귀 방지)", async () => {
