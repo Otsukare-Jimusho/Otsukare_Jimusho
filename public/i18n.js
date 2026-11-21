@@ -242,7 +242,7 @@ const DICT = {
     'scene.hireHint': '🤝 클릭해서 동료 고용',
     'scene.empty': '🌾 아직 전장에 아무도 없어요 — 길드에서 동료를 고용해 보세요',
     // 전장·로그 방 필터 (public/room-filter.js, dev1)
-    'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방', 'filter.all': '전체',
+    'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방',
     'filter.emptyRoom': '🌾 이 방에는 지금 동료가 없어요 — 위에서 다른 방이나 전체를 골라 보세요',
     'filter.logOutside': '선택한 동료 {name}은(는) 지금 보고 있는 방({room})에 없어요 — 방 선택을 바꾸거나 "선택한 동료만"을 꺼 보세요',
     'pack.mapLabel': '{map} 보기', // 팩 ui.room.names.map이 있을 때 지도 버튼 설명
@@ -399,7 +399,7 @@ const DICT = {
     'toast.waitConn': '연결을 기다려 주세요. 작성한 의뢰는 보관되어 있어요.',
     'toast.waitConnInput': '연결을 기다려 주세요. 입력은 유지했어요.',
     'toast.offlineDraft': '연결이 끊겨 있어요. 초안을 보관했어요.',
-    'toast.hireNeedsConn': '연결 후 동료를 고용할 수 있어요.',
+    'toast.hireNeedsConn': '연결 후 동료를 고용할 수 있어요.', 'toast.summonNeedsConn': '연결 후 동료를 출근시킬 수 있어요.',
     'toast.packLoad': '에셋 팩을 불러오지 못했어요 ({status})',
 
     // 행동 (서버 → 화면)
@@ -796,7 +796,7 @@ const DICT = {
     'scene.hireHint': '🤝 Click to hire a teammate',
     'scene.empty': '🌾 Nobody on the field yet — hire a teammate at the guild',
     // Field & log room filter (public/room-filter.js, dev1)
-    'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log', 'filter.all': 'All',
+    'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log',
     'filter.emptyRoom': '🌾 No teammates in this room right now — pick another room or All above',
     'filter.logOutside': 'The selected teammate {name} is not in the room you are viewing ({room}) — change the room or turn off "Selected teammate only"',
     'pack.mapLabel': 'Open {map}', // map button label when the pack sets ui.room.names.map
@@ -949,7 +949,7 @@ const DICT = {
     'toast.waitConn': 'Please wait for the connection. Your quest draft is kept.',
     'toast.waitConnInput': 'Please wait for the connection. Your input is kept.',
     'toast.offlineDraft': "You're disconnected. Your draft is kept.",
-    'toast.hireNeedsConn': 'You can hire teammates once connected.',
+    'toast.hireNeedsConn': 'You can hire teammates once connected.', 'toast.summonNeedsConn': 'You can call teammates in once connected.',
     'toast.packLoad': "Couldn't load the asset pack ({status})",
 
     'action.readingOrder': 'Reading the instructions', 'action.planning': 'Planning the attack', 'action.waitingSummons': 'Waiting for {count} {count, plural, one {summon} other {summons}} on a mission',

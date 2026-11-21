@@ -10,6 +10,7 @@ const root = resolve(import.meta.dirname, '..');
 const SOURCES = [
   'public/agents-md.js',
   'public/app.js',
+  'public/bg-jobs-ui.js',
   'public/index.html',
   'public/map.js',
   'public/map-templates.js',
