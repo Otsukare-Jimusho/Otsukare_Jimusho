@@ -246,22 +246,37 @@ import { initRoomFilter } from './room-filter.js';
   function runPartyAction(ids) {
     const list = ids.map((id) => state.agents.get(id)).filter((a) => a && partyEligible(a));
     if (!list.length) return;
-    const names = list.map((a) => a.name).join(', ');
-    if (party.mode === 'fire') {
-      if (list.length === 1) {
-        if (!fireOne(list[0])) return;
-      } else {
-        if (!confirm(t('party.fireManyConfirm', { count: list.length, names }))) return;
-        const wts = list.filter((a) => a.worktree);
-        const cleanup = wts.length > 0 && confirm(t('party.fireManyCleanupConfirm', { count: wts.length, names: wts.map((a) => `${a.name} (${a.worktree.branch})`).join('\n') }));
-        for (const a of list) send({ type: 'fire', id: a.id, cleanup: cleanup && !!a.worktree });
-      }
-    } else {
-      if (!confirm(t('party.dismissManyConfirm', { count: list.length, names }))) return;
-      for (const a of list) send({ type: 'dismiss', id: a.id });
-    }
+    if (!(party.mode === 'fire' ? fireMany(list) : dismissMany(list))) return;
     party.mode = null; party.picked.clear();
     renderParty(); renderConnection();
+  }
+  // 여러 명 해고·퇴근·출근 (파티 일괄 처리와 지도 방 ⋯ 메뉴가 같이 쓴다). room: 방 일괄이면 확인 문구에 방 이름. 취소하면 false
+  const namesOf = (list) => list.map((a) => a.name).join(', ');
+  function fireMany(list, room = null) {
+    if (list.length === 1 && !room) return fireOne(list[0]);
+    const p = { count: list.length, names: namesOf(list), room };
+    if (!confirm(t(room ? 'map.fireRoomConfirm' : 'party.fireManyConfirm', p))) return false;
+    const wts = list.filter((a) => a.worktree);
+    const cleanup = wts.length > 0 && confirm(t('party.fireManyCleanupConfirm', { count: wts.length, names: wts.map((a) => `${a.name} (${a.worktree.branch})`).join('\n') }));
+    for (const a of list) send({ type: 'fire', id: a.id, cleanup: cleanup && !!a.worktree });
+    return true;
+  }
+  function dismissMany(list, room = null) {
+    const p = { count: list.length, names: namesOf(list), room };
+    if (!confirm(t(room ? 'map.dismissRoomConfirm' : 'party.dismissManyConfirm', p))) return false;
+    for (const a of list) send({ type: 'dismiss', id: a.id });
+    return true;
+  }
+  function summonMany(list, room) {
+    if (!confirm(t('map.summonRoomConfirm', { count: list.length, names: namesOf(list), room }))) return false;
+    for (const a of list) send({ type: 'summon', id: a.id });
+    return true;
+  }
+  // 지도 방 ⋯ 메뉴의 일괄 작업 (public/map.js roomBatchTargets가 대상을 고른다)
+  function roomBatch(kind, list, room) {
+    if (!state.connected) { toast(t('toast.waitConnInput')); return; }
+    const run = { summon: summonMany, dismiss: dismissMany, fire: fireMany }[kind];
+    if (run?.(list, room)) { party.picked.clear(); renderParty(); renderConnection(); }
   }
 
   // 파티 패널 클릭 처리. 처리했으면 true
@@ -809,6 +824,7 @@ import { initRoomFilter } from './room-filter.js';
     send, getAgents: () => state.agents, getRooms: () => state.rooms, isConnected: () => state.connected,
     portraitImg, heroName: (h) => engine?.heroName(h) || '', statusOf: (a) => STATUS[a.status] || STATUS.offline,
     openHire: (roomId) => openHire(null, { roomId }),
+    roomBatch, // 방 ⋯ 메뉴: 모두 출근·퇴근·해고
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
     getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
     goRoom: (roomId) => roomFilter.select(roomId), // 방 카드 더블클릭 → 전장·로그를 그 방으로
