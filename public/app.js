@@ -5,6 +5,7 @@ import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicke
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
 import { initRoomFilter } from './room-filter.js';
+import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
@@ -505,12 +506,11 @@ import { initRoomFilter } from './room-filter.js';
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
     // 턴이 끝난 뒤에도 도는 백그라운드 작업: 이름표 옆 칩 (몬스터 자리는 비어 있을 수 있어 캐릭터에 붙인다)
-    const bg = a.status === 'offline' ? 0 : a.bgJobs?.length || 0;
-    const bgText = bg ? t('hero.bg', { count: bg }) : '';
-    refs.bgChip.hidden = !bg;
-    refs.bgChip.textContent = bg ? `⚙️ ${bg}` : '';
-    refs.bgChip.title = bg ? [bgText, ...a.bgJobs.map((j) => `· ${j.label}`)].join('\n') : '';
-    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (bg ? ` · ⚙️ ${bgText}` : '');
+    const chip = bgChipOf(a);
+    refs.bgChip.hidden = !chip.count;
+    refs.bgChip.textContent = chip.text;
+    refs.bgChip.title = chip.title;
+    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (chip.count ? ` · ⚙️ ${chip.summary}` : '');
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -562,7 +562,7 @@ import { initRoomFilter } from './room-filter.js';
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && a.bgJobs?.length ? `⚙️ ${t('hero.bg', { count: a.bgJobs.length })}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
+      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && bgChipOf(a).count ? `⚙️ ${bgChipOf(a).summary}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
@@ -618,8 +618,7 @@ import { initRoomFilter } from './room-filter.js';
     let html = a.currentTask ? `<div class="section-label">${T('task.running', { text: tx(a.action?.text) || t('task.workingDefault') })}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((s) => `<li class="${s.done ? 'done' : ''}">${s.done ? '✅' : '▫️'} ${esc(s.subject || t('task.todoDefault'))}</li>`).join('')}</ul>` : ''}</div>` : '';
     if (!a.currentTask && a.subagents?.length) html += `<p class="hint">${T('task.summonsLeft', { count: a.subagents.length })}</p>`;
     // 턴이 끝난 뒤에도 도는 백그라운드 셸·Monitor: 쉬는 것처럼만 보이지 않게 목록과 안내를 보여 준다
-    const bgJobs = a.status === 'offline' ? [] : a.bgJobs || [];
-    if (bgJobs.length) html += `<div class="task bg-jobs"><div class="t-head"><strong>${T('task.bgTitle', { count: bgJobs.length })}</strong></div><ul class="bg-job-list">${bgJobs.map((j) => `<li><span class="bg-job-tool">${esc(j.tool)}</span> <span class="bg-job-label" title="${esc(j.label)}">${esc(j.label)}</span> <span class="bg-job-since" data-since="${Number(j.startedAt) || Date.now()}"></span></li>`).join('')}</ul><p class="hint">${T(a.currentTask ? 'task.bgHintWorking' : 'task.bgHint')}</p></div>`;
+    html += bgJobsSectionHTML(a);
     if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>${T('queue.paused')}</strong><button class="btn primary small" data-act="resumeQueue" data-online>${T('queue.resume')}</button></div><p class="hint">${T('queue.pausedHint', { reason: a.queuePaused.reason })}</p></div>`;
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
