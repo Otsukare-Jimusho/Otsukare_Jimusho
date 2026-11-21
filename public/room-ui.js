@@ -464,11 +464,11 @@ function renderHireRoomSelect() {
   $('#hire-room-label').textContent = t('room.field');
   const rooms = liveRooms(ctx.state.rooms);
   const max = roomAgentsMaxOf(ctx.state);
-  // 가득 찬 방은 고를 수 없으니 로비로 (서버도 room.err.full로 막는다)
-  const want = rooms.some((r) => r.id === ctx.hire.roomId) && !roomIsFull(ctx.hire.roomId, ctx.state.rooms, ctx.state.agents.values(), { max }) ? ctx.hire.roomId : LOBBY_ID;
+  // 가득 찬 방이어도 다른 방으로 몰래 바꾸지 않는다 (고용 버튼이 app.js에서 막고 안내한다). 다른 가득 찬 방은 고를 수 없다
+  const want = rooms.some((r) => r.id === ctx.hire.roomId) ? ctx.hire.roomId : LOBBY_ID;
   const html = rooms.map((r) => {
     const full = roomIsFull(r.id, ctx.state.rooms, ctx.state.agents.values(), { max });
-    return `<option value="${esc(r.id)}"${full ? ' disabled' : ''}>${esc(roomName(r))}${r.rules ? ' 📜' : ''}${full ? ` (${esc(t('map.roomFull', { max }))})` : ''}</option>`;
+    return `<option value="${esc(r.id)}"${full && r.id !== want ? ' disabled' : ''}>${esc(roomName(r))}${r.rules ? ' 📜' : ''}${full ? ` · ${esc(t('map.roomFull', { max }))}` : ''}</option>`;
   }).join('');
   if (sel.renderedHTML !== html) { sel.innerHTML = html; sel.renderedHTML = html; }
   sel.value = want;
