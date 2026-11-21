@@ -495,7 +495,8 @@ import { initRoomFilter } from './room-filter.js';
     refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
     refs.bar.parentElement.title = hpText;
-    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText });
+    const bg = a.bgJobs?.length || 0;
+    hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (bg ? ` · ⚙️ ${t('hero.bg', { count: bg })}` : '');
     hero.setAttribute('aria-label', hero.title);
     hero.setAttribute('aria-pressed', a.id === state.selected);
     refs.mBar.parentElement.hidden = true;
@@ -516,7 +517,12 @@ import { initRoomFilter } from './room-filter.js';
       refs.mPlate.textContent = `${monName} · ${t(a.status === 'waiting' ? 'mon.waiting' : 'mon.fighting')}`;
       action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${tx(a.waitingMessage) || t('mon.needsCheck')}` : tx(a.action?.text);
     } else {
-      action.textContent = a.status === 'booting' ? t('lane.booting') : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}` : '';
+      // 쉬는 중에도 백그라운드 작업이 돌고 있으면 알린다 (끝나면 알림 턴으로 다시 움직일 수 있다)
+      const idleParts = a.status === 'idle' ? [
+        a.queue.length && `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}`,
+        bg && `⚙️ ${t('lane.bg', { count: bg })}`,
+      ].filter(Boolean) : [];
+      action.textContent = a.status === 'booting' ? t('lane.booting') : idleParts.join(' · ');
     }
   }
 
@@ -547,7 +553,7 @@ import { initRoomFilter } from './room-filter.js';
   function renderSelection() {
     const a = state.agents.get(state.selected);
     $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault'))}</span>`
+      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && a.bgJobs?.length ? `⚙️ ${t('hero.bg', { count: a.bgJobs.length })}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
@@ -602,6 +608,9 @@ import { initRoomFilter } from './room-filter.js';
     const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
     let html = a.currentTask ? `<div class="section-label">${T('task.running', { text: tx(a.action?.text) || t('task.workingDefault') })}</div><div class="task running"><div class="t-head"><span>${esc(taskMeta)}</span><span data-since="${a.currentTask.startedAt}"></span></div><div class="task-text">${esc(a.currentTask.text)}</div>${subtasks.length ? `<ul class="subtask-list">${subtasks.map((s) => `<li class="${s.done ? 'done' : ''}">${s.done ? '✅' : '▫️'} ${esc(s.subject || t('task.todoDefault'))}</li>`).join('')}</ul>` : ''}</div>` : '';
     if (!a.currentTask && a.subagents?.length) html += `<p class="hint">${T('task.summonsLeft', { count: a.subagents.length })}</p>`;
+    // 턴이 끝난 뒤에도 도는 백그라운드 셸·Monitor: 쉬는 것처럼만 보이지 않게 목록과 안내를 보여 준다
+    const bgJobs = a.status === 'offline' ? [] : a.bgJobs || [];
+    if (bgJobs.length) html += `<div class="task bg-jobs"><div class="t-head"><strong>${T('task.bgTitle', { count: bgJobs.length })}</strong></div><ul class="bg-job-list">${bgJobs.map((j) => `<li><span class="bg-job-tool">${esc(j.tool)}</span> <span class="bg-job-label" title="${esc(j.label)}">${esc(j.label)}</span> <span class="bg-job-since" data-since="${Number(j.startedAt) || Date.now()}"></span></li>`).join('')}</ul><p class="hint">${T(a.currentTask ? 'task.bgHintWorking' : 'task.bgHint')}</p></div>`;
     if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>${T('queue.paused')}</strong><button class="btn primary small" data-act="resumeQueue" data-online>${T('queue.resume')}</button></div><p class="hint">${T('queue.pausedHint', { reason: a.queuePaused.reason })}</p></div>`;
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]'), html);
