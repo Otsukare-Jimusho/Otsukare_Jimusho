@@ -788,6 +788,7 @@ import { initRoomFilter } from './room-filter.js';
     openHire: (roomId) => openHire(null, { roomId }),
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
     getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
+    goRoom: (roomId) => roomFilter.select(roomId), // 방 카드 더블클릭 → 전장·로그를 그 방으로
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({

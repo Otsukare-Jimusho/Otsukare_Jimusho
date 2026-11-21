@@ -199,3 +199,43 @@ test("app.js: 'rooms' 방송을 받으면 방 필터를 갱신한다 (G2-F1 회�
   const body = src.slice(src.indexOf("case 'rooms':"), src.indexOf('break;', src.indexOf("case 'rooms':")));
   assert.match(body, /roomFilter\.refresh\(\)/);
 });
+
+test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·다시 그리기가 따라오고, 지워진 방은 무시한다', async () => {
+  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const { initRoomFilter } = await import('../public/room-filter.js');
+  const rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_old', name: '옛 방', order: 2, deletedAt: 1 }];
+  const ag = new Map([['a1', { id: 'a1', roomId: 'r_dev' }], ['a2', { id: 'a2' }]]);
+  let draws = 0;
+  const { el, select, cls } = fakeSlot();
+  const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange: () => draws++, storage });
+  f.refresh();
+  assert.equal(f.select('r_dev'), true);
+  assert.equal(f.value(), 'r_dev');
+  assert.equal(select.value, 'r_dev');
+  assert.equal(draws, 1);
+  assert.ok(cls.has('on'));
+  assert.equal(mem.get(STORAGE_KEY), '"r_dev"');
+  assert.equal(f.agentVisible(ag.get('a1')), true);
+  assert.equal(f.agentVisible(ag.get('a2')), false);
+
+  assert.equal(f.select('r_old'), false, '지운 방');
+  assert.equal(f.select('r_none'), false, '없는 방');
+  assert.equal(f.value(), 'r_dev');
+  assert.equal(draws, 1);
+
+  assert.equal(f.select(ALL), true);
+  assert.equal(select.value, ALL);
+  assert.ok(!cls.has('on'));
+});
+
+test('지도: 방 카드 더블클릭이 deps.goRoom(방 필터 select)으로 이어지고 카드 안 버튼은 제외한다', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const map = await readFile(new URL('../public/map.js', import.meta.url), 'utf8');
+  const h = map.slice(map.indexOf("addEventListener('dblclick'"), map.indexOf("menu.addEventListener('click'"));
+  assert.match(h, /closest\('button/);
+  assert.match(h, /closest\('\[data-room\]'\)/);
+  assert.match(h, /deps\.goRoom\(card\.dataset\.room\)/);
+  assert.match(h, /close\(\)/);
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /goRoom: \(roomId\) => roomFilter\.select\(roomId\)/);
+});
