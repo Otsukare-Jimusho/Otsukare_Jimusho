@@ -37,6 +37,16 @@ export function roomOfAgent(agent, rooms) {
   return room && !room.deletedAt ? room : (rooms || []).find((r) => r.id === LOBBY_ID) || LOBBY;
 }
 export const membersOf = (roomId, agents) => [...agents].filter((a) => (a.roomId || LOBBY_ID) === roomId);
+// 방 하나에 둘 수 있는 동료 수 (server/rooms.js ROOM_AGENTS_MAX, limits.roomAgents). 로비는 한도 없음
+export const ROOM_AGENTS_MAX = 8;
+export const roomAgentsMaxOf = (state) => Number(state?.limits?.roomAgents) || ROOM_AGENTS_MAX;
+// 그 방이 가득 찼는지 (소속은 roomOfAgent 기준 — 서버 roomFull과 같다). except: 옮기는 동료 자신은 세지 않는다
+export function roomIsFull(roomId, rooms, agents, { max = ROOM_AGENTS_MAX, except = null } = {}) {
+  if (roomId === LOBBY_ID) return false;
+  let n = 0;
+  for (const a of agents) if (a !== except && roomOfAgent(a, rooms).id === roomId) n++;
+  return n >= max;
+}
 
 // 규칙 입력 정리: 서버 validateRules와 같은 정규화 (줄바꿈 \n, 앞뒤 공백 제거)
 export const normalizeRules = (text) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
@@ -453,8 +463,13 @@ function renderHireRoomSelect() {
   if (!sel) return;
   $('#hire-room-label').textContent = t('room.field');
   const rooms = liveRooms(ctx.state.rooms);
-  const want = rooms.some((r) => r.id === ctx.hire.roomId) ? ctx.hire.roomId : LOBBY_ID;
-  const html = rooms.map((r) => `<option value="${esc(r.id)}">${esc(roomName(r))}${r.rules ? ' 📜' : ''}</option>`).join('');
+  const max = roomAgentsMaxOf(ctx.state);
+  // 가득 찬 방은 고를 수 없으니 로비로 (서버도 room.err.full로 막는다)
+  const want = rooms.some((r) => r.id === ctx.hire.roomId) && !roomIsFull(ctx.hire.roomId, ctx.state.rooms, ctx.state.agents.values(), { max }) ? ctx.hire.roomId : LOBBY_ID;
+  const html = rooms.map((r) => {
+    const full = roomIsFull(r.id, ctx.state.rooms, ctx.state.agents.values(), { max });
+    return `<option value="${esc(r.id)}"${full ? ' disabled' : ''}>${esc(roomName(r))}${r.rules ? ' 📜' : ''}${full ? ` (${esc(t('map.roomFull', { max }))})` : ''}</option>`;
+  }).join('');
   if (sel.renderedHTML !== html) { sel.innerHTML = html; sel.renderedHTML = html; }
   sel.value = want;
   ctx.hire.roomId = want;
