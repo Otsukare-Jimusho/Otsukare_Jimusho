@@ -20,7 +20,7 @@ import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
+import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, ROOM_AGENTS_MAX, roomFull, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 import { patchPtyKill } from './pty-safe-kill.js';
 
@@ -217,7 +217,7 @@ function snapshot() {
     type: 'snapshot',
     jobPresets: Object.keys(JOB_PRESETS),
     jobs: savedJobs,
-    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX, roomTemplates: ROOM_TEMPLATES_MAX, effectiveTotal: EFFECTIVE_TOTAL_MAX, bundles: BUNDLES_MAX, roomBundles: ROOM_BUNDLES_MAX, lockRules: LOCK_RULES_MAX, lockRule: LOCK_RULE_MAX },
+    limits: { jobName: JOB_NAME_MAX, jobPrompt: JOB_PROMPT_MAX, roomName: ROOM_NAME_MAX, roomRules: ROOM_RULES_MAX, roomTemplates: ROOM_TEMPLATES_MAX, effectiveTotal: EFFECTIVE_TOTAL_MAX, bundles: BUNDLES_MAX, roomBundles: ROOM_BUNDLES_MAX, roomAgents: ROOM_AGENTS_MAX, lockRules: LOCK_RULES_MAX, lockRule: LOCK_RULE_MAX },
     agents: [...agents.values()].map(publicAgent),
     rooms: rooms.list(),
     office: rooms.office(),
@@ -1127,6 +1127,7 @@ function handle(ws, msg) {
       const { name } = profile;
       const roomId = liveRoomId(msg.roomId);
       if (!roomId) return err(m('room.err.notFound'));
+      if (roomFull(roomId, agents.values(), rooms)) return err(m('room.err.full', { max: ROOM_AGENTS_MAX }));
       const cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
       let worktree; // { path, repo, branch, base } — 나중에 병합·정리할 때 쓴다
       try {
@@ -1258,6 +1259,7 @@ function handle(ws, msg) {
       const roomId = liveRoomId(msg.roomId);
       if (!roomId) return err(m('room.err.notFound'));
       if ((a.roomId ?? LOBBY_ID) === roomId) return;
+      if (roomFull(roomId, agents.values(), rooms, a)) return err(m('room.err.full', { max: ROOM_AGENTS_MAX }));
       const before = a.roomId;
       a.roomId = roomId;
       if (!saveAgents()) { a.roomId = before; return err(m('err.saveFailed')); }

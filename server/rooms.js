@@ -25,6 +25,7 @@ export const LOCK_RULES_MAX = 30; // 직접 쓰는 deny 규칙 수
 export const LOCK_RULE_MAX = 200; // 규칙 한 줄 길이
 export const BUNDLES_MAX = 30; // 규칙 묶음 수
 export const ROOM_BUNDLES_MAX = 5; // 방 하나에 붙이는 묶음 수
+export const ROOM_AGENTS_MAX = 8; // 방 하나에 둘 수 있는 동료 수 (로비는 한도 없음: 방을 지우면 소속 동료가 로비로 가므로)
 // 사무소 규칙 + 효과 방 규칙(방 규칙 + 붙은 묶음) 합친 길이 한도. additionalContext는 문자열당 1만 자이고
 // 넘으면 모델에 앞 2천 자만 가므로 머리말(en 최악 2,588자)·지시 블록(2,094자) 몫을 남긴다 (PM 확정 11-20, dev3 실측). 효과 방 규칙 단독 한도도 같다
 export const EFFECTIVE_TOTAL_MAX = 5000;
@@ -673,6 +674,14 @@ export function createRoomStore(file, { now = Date.now } = {}) {
 export function roomIdOf(agent, store) {
   const room = agent?.roomId ? store.get(agent.roomId) : null;
   return room && !room.deletedAt ? room.id : LOBBY_ID;
+}
+
+// 방에 동료를 더 둘 수 없으면 true (로비는 한도 없음). except: 옮기는 동료 자신은 세지 않는다
+export function roomFull(roomId, agents, store, except = null) {
+  if (roomId === LOBBY_ID) return false;
+  let n = 0;
+  for (const a of agents) if (a !== except && roomIdOf(a, store) === roomId) n++;
+  return n >= ROOM_AGENTS_MAX;
 }
 
 // 동료가 따라야 할 방 규칙: 로비·없는 방·삭제된 방·빈 규칙이면 null (기획서 2.2 effective)

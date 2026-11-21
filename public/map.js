@@ -287,6 +287,7 @@ export function createMap(deps) {
     const cards = list.map((r, index) => {
       const members = groups[r.id];
       const lobby = r.id === LOBBY_ID, name = roomName(r);
+      const full = !lobby && members.length >= roomUI.ROOM_AGENTS_MAX; // 가득 찬 방은 ＋ 고용을 막는다 (서버 room.err.full)
       const people = members.map((a) => {
         const st = deps.statusOf(a);
         const label = esc(t('map.portraitLabel', { name: a.name, status: st.label }));
@@ -306,7 +307,7 @@ export function createMap(deps) {
           <button type="button" class="btn small room-more" data-map-room-menu="${esc(r.id)}" aria-haspopup="menu" aria-label="${esc(t('map.roomMenu', { name }))}" title="${esc(t('map.roomMenu', { name }))}">⋯</button>
         </header>
         <div class="room-people">${people || `<p class="room-empty">${esc(t('map.emptyRoom'))}</p>`}</div>
-        <button type="button" class="btn small room-hire" data-map-hire="${esc(r.id)}"${online}>${esc(t('map.hireHere'))}</button>
+        <button type="button" class="btn small room-hire" data-map-hire="${esc(r.id)}"${full ? ` disabled title="${esc(t('room.err.full', { max: roomUI.ROOM_AGENTS_MAX }))}"` : online}>${esc(t('map.hireHere'))}</button>
       </section>`;
     }).join('');
     const intro = list.length === 1 ? `<p class="map-intro">${esc(t('map.lobbyOnly'))}${templatesHtml(esc, online)}</p>` : '';
@@ -398,8 +399,9 @@ export function createMap(deps) {
       const all = rooms();
       html = `<p class="map-menu-title">${esc(a.name)} · ${esc(t('map.moveTitle'))}</p>` + liveRooms(all).map((r) => {
         const here = roomIdOf(a, all) === r.id;
-        return `<button type="button" role="menuitem" class="map-menu-item move${here ? ' here' : ''}" data-map-move="${esc(r.id)}"${here ? ' disabled aria-current="true"' : ''}>`
-          + `<span class="move-name">${hasRules(r) ? '📜 ' : ''}${esc(roomName(r))}</span><small class="move-preview">${esc(movePreviewText(a, r, all))}</small></button>`;
+        const full = !here && roomUI.roomIsFull(r.id, all, deps.getAgents().values());
+        return `<button type="button" role="menuitem" class="map-menu-item move${here ? ' here' : ''}" data-map-move="${esc(r.id)}"${here ? ' disabled aria-current="true"' : full ? ' disabled' : ''}>`
+          + `<span class="move-name">${hasRules(r) ? '📜 ' : ''}${esc(roomName(r))}</span><small class="move-preview">${esc(full ? t('map.roomFull', { max: roomUI.ROOM_AGENTS_MAX }) : movePreviewText(a, r, all))}</small></button>`;
       }).join('')
         + `<hr class="map-menu-sep"><button type="button" role="menuitem" class="map-menu-item" data-map-prompt="${esc(a.id)}">${esc(t('map.viewPrompt'))}</button>`;
     }
