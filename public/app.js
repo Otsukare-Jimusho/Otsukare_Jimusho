@@ -782,7 +782,10 @@ import { initRoomFilter } from './room-filter.js';
     const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
     if (!waiting.length) return;
     const index = waiting.findIndex((a) => a.id === state.selected);
-    state.panel = 'order'; state.orderView = 'order'; select(waiting[(index + 1) % waiting.length].id);
+    const next = waiting[(index + 1) % waiting.length];
+    roomFilter.showAgent(next); // 전장·로그를 그 동료가 있는 방으로 (어느 방 동료인지 바로 보이게)
+    state.panel = 'order'; state.orderView = 'order'; select(next.id);
+    $(`#field-zone [data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#order-body').scrollTop = 0;
     $('#order-body [data-slot=permission] button')?.focus();
   };

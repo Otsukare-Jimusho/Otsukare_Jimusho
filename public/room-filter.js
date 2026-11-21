@@ -62,7 +62,7 @@ const safeStorage = () => { try { return globalThis.localStorage; } catch { retu
  * 화면 연결. app.js가 한 번 부른다.
  * @param {{ el: HTMLElement, getRooms: () => any[], getAgents: () => Map, onChange: () => void, storage?: Storage }} c
  *   el: 선택 칸을 넣을 자리(퀘스트 바). onChange: 전장·로그를 다시 그린다 (renderAll 안에서 부르지 않는다)
- * @returns {{ refresh(): void, select(roomId): boolean, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
+ * @returns {{ refresh(): void, select(roomId): boolean, showAgent(agent): boolean, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
  */
 export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage() }) {
   let sel = readFilter(storage);
@@ -110,6 +110,13 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
       const f = effectiveFilter(sel, getRooms());
       if (select.value !== f) select.value = f;
       return true;
+    },
+    // 동료가 있는 방으로 이동 (헤더 "확인 필요"로 동료를 고를 때). 이미 그 방을 보고 있으면 그대로 두고 false
+    showAgent(agent) {
+      if (!agent) return false;
+      const rooms = getRooms(), to = agentRoomId(agent, rooms);
+      if (effectiveFilter(to, rooms) === ALL || effectiveFilter(sel, rooms) === to) return false; // 로비뿐이면 고를 방이 없다
+      return this.select(to);
     },
     value: () => effectiveFilter(sel, getRooms()),
     agentVisible: (a) => agentVisible(a, sel, getRooms()),
