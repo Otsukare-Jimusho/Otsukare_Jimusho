@@ -52,7 +52,8 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
       throw new Error(`Message missing. Last: ${JSON.stringify(messages.slice(-3))}`);
     };
     ws.send(JSON.stringify({ type: 'hire', name: '검증 동료', cls: 'developer', cwd: join(dir, 'workspace') }));
-    const id = (await wait((m) => m.type === 'agent' && m.agent.name === '검증 동료')).agent.id;
+    // 고용하면 서버가 바로 출근시키고 다시 push한다 → 출근 push까지 받은 뒤 시작해야 hook()이 늦은 출근 push를 자기 응답으로 잡지 않는다
+    const id = (await wait((m) => m.type === 'agent' && m.agent.name === '검증 동료' && m.agent.status !== 'offline')).agent.id;
     // hook을 보낸 뒤 그 이벤트가 반영된 에이전트 상태를 돌려준다
     const hook = async (event) => {
       const from = messages.length;

@@ -239,10 +239,10 @@ function push(a) {
   pushAgent(a);
 }
 // 게시판 턴의 과업 로그 대체 (11.1 #5): 과업 받음·완료 줄 대신 "📜 '<방>' 게시판: 이벤트 n건 처리" 한 줄. count는 dev5 outbox(rt.inflight) 연결 때 넘긴다
-// 문구 키 qb.board.turnLog는 public/i18n-qb.js dev4 구역에 넣는다
+// 문구 키 qb.board.turnLog는 public/i18n-qb.js dev4 구역. 로비 방은 이름이 없으므로(null) 'room.lobby'로 (방 의뢰 로그와 같다, qa1)
 function logBoardTurn(b, count) {
   const roomId = b.roomId ?? null;
-  log(null, '📜', m('qb.board.turnLog', { room: rooms.get(roomId)?.name ?? '', count }), 'info', roomId ? { roomId } : {});
+  log(null, '📜', m('qb.board.turnLog', { room: rooms.get(roomId)?.name ?? m('room.lobby'), count }), 'info', roomId ? { roomId } : {});
 }
 // 화면 연출 신호. event는 hook 이름(또는 app.*), variant로 같은 이벤트 안의 연출을 나눈다 (packs/README.md)
 // 게시판은 연출 신호를 내지 않고 게시판 상태를 방송한다 (11.1 #6, push(a)의 게시판 분기)
