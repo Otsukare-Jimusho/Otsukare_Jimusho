@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   mountQuestView, renderQuests, focusQuest, openPost, onQuestAck, questsEnabled, questViewModel, questViewHTML,
-  participantDefaults, postCheck, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
+  participantDefaults, postCheck, renameMessage, MODEL_RE, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
@@ -306,6 +306,45 @@ test('문구: 쓰는 키가 ko·en 사전에 모두 있고 두 언어 키·치�
   // 코드의 고정 키
   const code = await readFile(resolve(root, 'public/quest-ui.js'), 'utf8');
   for (const [, k] of code.matchAll(/'(qb\.questUi\.[\w.]+)'/g)) assert.ok(k in QB.ko, `사전에 없는 키: ${k}`);
+});
+
+test('QA 반려 수정: 제목 바꾸기(renameQuest, 종결 제외), 모델 id 검사 11.15, failed 기본 펼침', () => {
+  assert.deepEqual(renameMessage(quest(), '  새 제목 '), { type: 'renameQuest', questId: 'q1', rev: 5, title: '새 제목' });
+  for (const status of ['posted', 'planning', 'in_progress', 'blocked', 'reviewing', 'failed']) {
+    const html = questViewHTML(questViewModel(stateOf([quest({ status, blockedReason: status === 'blocked' ? 'budget' : null })]), 'r1'), tKo);
+    assert.match(html, /data-q-act="renameStart"/, status);
+  }
+  for (const status of ['done', 'cancelled']) {
+    const html = questViewHTML(questViewModel(stateOf([quest({ status })]), 'r1', { ended: true }), tKo);
+    assert.ok(!html.includes('renameStart'), status);
+  }
+  const editing = questViewHTML(questViewModel(stateOf([quest()]), 'r1', { renaming: { q1: '<b>' } }), tKo);
+  assert.match(editing, /<input data-q-rename maxlength="80" value="&lt;b&gt;"/);
+  assert.match(editing, /data-q-act="renameSave"/);
+  for (const ok of ['opus', 'claude-opus-4-1', 'us.anthropic.claude:1', 'm[1m]', 'a'.repeat(100)]) assert.ok(MODEL_RE.test(ok), ok);
+  for (const bad of ['', 'a'.repeat(101), 'a b', 'a/b', 'a;b']) assert.ok(!MODEL_RE.test(bad), bad);
+  const m = questViewModel(stateOf([quest({ status: 'failed' })]), 'r1');
+  assert.equal(m.cards[0].expanded, true);
+  assert.match(questViewHTML(m, tKo), />다시 시도</);
+});
+
+test('PM 결정: D-U2 게시판 확인 대기(trust 밖)는 `터미널 보기`, D-U4 슬롯 쥔 posted는 대기에 안 셈, 결과의 종결 표시', () => {
+  const st = (kind) => stateOf([], { boards: [board({ status: 'waiting', waitingKind: kind })] });
+  const perm = questViewHTML(questViewModel(st('permission'), 'r1'), tKo, { has: { terminal: true } });
+  assert.match(perm, /class="btn small primary" data-q-act="boardTerminal">터미널 보기/);
+  assert.ok(!perm.includes('trustYes'));
+  const trust = questViewHTML(questViewModel(st('trust'), 'r1'), tKo, { has: { terminal: true } });
+  assert.match(trust, /trustYes/);
+  assert.ok(!/primary" data-q-act="boardTerminal"/.test(trust));
+  const waiting = [...Array.from({ length: 9 }, (_, i) => quest({ id: `w${i}`, status: 'posted' })), quest({ id: 'h', status: 'posted', holdsSlot: true })];
+  assert.equal(postCheck({ text: 'x', members: [], quests: waiting, roomId: 'r1' }).ok, true);
+  const q = quest({ status: 'reviewing', result: { markdown: 'm', files: [] }, subs: [
+    { id: 'a', planKey: 'a', round: 1, agentId: 'ann', status: 'reported', summary: 'ok', files: [] },
+    { id: 'b', planKey: 'b', round: 1, agentId: 'bo', status: 'failed', files: [] },
+    { id: 'c', planKey: 'c', round: 1, agentId: 'cy', status: 'cancelled', cancelReason: 'removed', files: [] }] });
+  const html = questViewHTML(questViewModel(stateOf([q]), 'r1'), tKo);
+  assert.match(html, /하위 보고 \(3\)/);
+  assert.equal((html.match(/qv-closed">종결</g) || []).length, 2);
 });
 
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {

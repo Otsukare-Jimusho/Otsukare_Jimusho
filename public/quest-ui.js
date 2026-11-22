@@ -54,7 +54,7 @@ export const WAIT_MAX = 10;  // 대기(posted) 최대
 export const LOBBY = 'lobby';
 export const ENDED = ['done', 'failed', 'cancelled'];
 export const MODEL_CHOICES = ['opus', 'sonnet', 'haiku', 'default'];
-export const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,63}$/;
+export const MODEL_RE = /^[A-Za-z0-9._:\-\[\]]{1,100}$/; // 11.15 입력 검사
 const STORE = { planFirst: 'jimusho.quest.planFirst', picks: 'jimusho.quest.picks', draft: 'jimusho.quest.draft', pending: 'jimusho.quest.pending' };
 
 // 코드가 `접두사.${값}`으로 이어 붙여 쓰는 키 (tests/i18n.test.js "쓰지 않는 키" 검사가 이 목록의 글자를 본다)
@@ -179,7 +179,7 @@ export function memberTag(a) {
 }
 
 export function waitingCount(quests, roomId) {
-  return quests.filter((q) => q.roomId === roomId && q.status === 'posted').length;
+  return quests.filter((q) => q.roomId === roomId && q.status === 'posted' && !q.holdsSlot).length; // D-U4
 }
 
 export function postCheck({ title = '', text = '', members = [], checked = new Set(), quests = [], roomId, connected = true }) {
@@ -359,6 +359,9 @@ export function actionMessages(q, act, { text = '', roomId } = {}) {
   }
 }
 
+// 제목 바꾸기 (renameQuest, 종결 제외 언제든). 빈 제목이면 게시판 담당의 제안에 맡긴다
+export const renameMessage = (q, title) => ({ type: 'renameQuest', questId: q.id, rev: q.rev, title: String(title ?? '').trim() });
+
 // 말하기 입력이 가능한가 (D-Z11: done·cancelled 거부, failed 받음)
 export const noteAllowed = (q) => q.status !== 'done' && q.status !== 'cancelled';
 
@@ -448,9 +451,11 @@ export function questViewModel(state, roomId, ui = {}) {
       boardDown: q.status === 'posted' && board?.status === 'down',
       result: q.status === 'reviewing' || q.status === 'done' ? resultView(q, agents) : null,
       timeline: (q.timeline || []).slice(-TIMELINE_MAX),
-      expanded: ui.expanded?.get?.(q.id) ?? (GROUP_OF[q.status] !== 'ended'),
+      expanded: ui.expanded?.get?.(q.id) ?? (GROUP_OF[q.status] !== 'ended' || q.status === 'failed'), // failed는 다시 시도·취소가 있어 펼친다
       timelineOpen: !!ui.timeline?.has(q.id),
       editing: ui.editing?.[q.id] ?? null,
+      renaming: ui.renaming?.[q.id] ?? null,
+      renamable: q.status !== 'done' && q.status !== 'cancelled',
       error: ui.errors?.[q.id] || null,
       ended: ENDED.includes(q.status),
     };
@@ -486,7 +491,7 @@ function resultView(q, agents) {
   return {
     markdown: r.markdown || '',
     files: (r.files || []).map((f) => (typeof f === 'string' ? { path: f, subId: null } : f)),
-    subs: (q.subs || []).filter((s) => s.status === 'reported' || s.status === 'done' || s.summary).map((s) => subView(s, agents)),
+    subs: (q.subs || []).filter((s) => ['reported', 'done', 'failed', 'cancelled'].includes(s.status) || s.summary).filter((s) => s.round == null || s.round === q.round || s.summary).map((s) => subView(s, agents)),
   };
 }
 
@@ -521,6 +526,7 @@ export function questViewHTML(model, t, opts = {}) {
       h.push(` <button class="btn small" data-q-act="modelDefault">${T('qb.questUi.model.toDefault')}</button>`);
     }
   }
+  if (bl.key === 'waiting' && bl.kind !== 'trust' && has.terminal) h.push(` <button class="btn small primary" data-q-act="boardTerminal">${T('qb.questUi.menu.terminal')}</button>`); // D-U2
   if (bl.key === 'waiting' && bl.kind === 'trust') h.push(` <button class="btn small primary" data-q-act="trustYes">${T('qb.questUi.board.trustYes')}</button> <button class="btn small" data-q-act="trustNo">${T('qb.questUi.board.trustNo')}</button>`);
   if (b?.dirsPending || b?.readScopeLimited) h.push(` <span class="qv-note">${T(b.dirsPending ? 'qb.questUi.board.dirsPending' : 'qb.questUi.board.readScopeLimited')}</span>`);
   h.push(` <button class="btn small qv-gear" data-q-act="menuBoard" aria-haspopup="true" aria-expanded="${model.menu === 'board'}">⚙</button></div>`);
@@ -586,7 +592,9 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
   const budTip = T('qb.questUi.budget.tip', { au: bud.tip.assignUsed, am: bud.tip.assignMax, tu: bud.tip.turnsUsed, tm: bud.tip.turnsMax });
   h.push(`<article class="qv-card st-${esc(card.status)}${card.ended ? ' ended' : ''}" data-quest="${esc(card.id)}">`);
   h.push(`<div class="qv-card-head"><button class="qv-fold linklike" data-q-act="fold" aria-expanded="${card.expanded}">${card.status === 'blocked' ? '❗' : card.expanded ? '▾' : '▸'}</button>`
-    + `<strong class="qv-card-title${card.untitled ? ' untitled' : ''}">${esc(card.title) || T('qb.questUi.untitled')}</strong>`
+    + (card.renaming != null
+      ? `<span class="qv-rename"><input data-q-rename maxlength="${TITLE_MAX}" value="${esc(card.renaming)}" placeholder="${T('qb.questUi.post.titlePlaceholder')}" aria-label="${T('qb.questUi.rename')}"> <button class="btn small primary" data-q-act="renameSave">${T('qb.questUi.save')}</button> <button class="btn small" data-q-act="renameCancel">${T('qb.questUi.close')}</button></span>`
+      : `<strong class="qv-card-title${card.untitled ? ' untitled' : ''}">${esc(card.title) || T('qb.questUi.untitled')}</strong>${card.renamable ? ` <button class="linklike qv-rename-btn" data-q-act="renameStart" title="${T('qb.questUi.rename')}" aria-label="${T('qb.questUi.rename')}">✎</button>` : ''}`)
     + `<span class="qv-meta">${statusText} · ${T('qb.questUi.round', { n: card.round })} · ${T('qb.questUi.subs', { count: card.subCount })}${budTxt ? ` · <span class="qv-budget${bud.low ? ' low' : ''}" title="${budTip}&#10;${T('qb.questUi.budget.tipNote')}">${budTxt}</span>` : ''}</span>`
     + `${card.ended ? '' : ` <button class="btn small" data-q-act="menuParticipants" aria-haspopup="true" aria-expanded="${model.menu === `p:${card.id}`}">${T('qb.questUi.participants', { count: card.participants.length })}</button>`}</div>`);
   if (model.menu === `p:${card.id}`) {
@@ -671,7 +679,7 @@ function resultHTML(card, T, md) {
   if (r.subs.length) {
     h.push(`<details class="qv-reports"><summary>${T('qb.questUi.result.reports', { count: r.subs.length })}</summary>`);
     for (const s of r.subs) {
-      h.push(`<div class="qv-report" data-sub="${esc(s.id)}"><strong>${esc(s.name)}</strong> <span class="qv-sub st-${esc(s.status)}">${T(K(`sub.${s.status}`))}</span>`
+      h.push(`<div class="qv-report" data-sub="${esc(s.id)}"><strong>${esc(s.name)}</strong> <span class="qv-sub st-${esc(s.status)}">${T(K(`sub.${s.status}`))}</span>${s.status === 'failed' || s.status === 'cancelled' ? ` <small class="qv-closed">${T('qb.questUi.result.closed')}</small>` : ''}`
         + `${s.summary ? ` <button class="btn small" data-q-act="copySummary" data-sub="${esc(s.id)}">${T('qb.questUi.result.copy')}</button><p class="qv-summary">${esc(s.summary)}</p>` : ''}`
         + `${s.files.length ? `<ul>${s.files.map((f) => `<li><a href="${esc(artifactHref(card.id, s.id, f))}" download>${esc(f)}</a></li>`).join('')}</ul>` : ''}`
         + `${s.cwd || s.branch ? `<small>${esc(s.cwd)}${s.branch ? ` · ${esc(s.branch)}` : ''}</small>` : ''}</div>`);
@@ -699,7 +707,7 @@ export function mountQuestView(root, deps = {}) {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   const view = {
     root, deps, state: deps.state,
-    ui: { expanded: new Map(), timeline: new Set(), ended: false, notes: {}, editing: {}, errors: {}, menu: null, posts: {} },
+    ui: { expanded: new Map(), timeline: new Set(), ended: false, notes: {}, editing: {}, renaming: {}, errors: {}, menu: null, posts: {} },
     storage, lastRoom: null,
     render() { renderQuests(view.state); },
     composing: false, pendingRender: false,
@@ -711,9 +719,15 @@ export function mountQuestView(root, deps = {}) {
   const onClick = (e) => { try { handleClick(view, e); } catch (err) { showError(view, err); } };
   const onInput = (e) => { try { handleInput(view, e); } catch (err) { showError(view, err); } };
   // 한글 입력(IME) 조합 중에는 다시 그리지 않는다 — 조합이 끝나면 미룬 그리기를 한다
+  // 제목 칸에서 Enter = 저장, Esc = 닫기 (IME 조합 중 Enter는 무시)
+  const onKey = (e) => {
+    const el = e.target;
+    if (!('qRename' in (el.dataset || {})) || e.isComposing) return;
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); el.closest('[data-quest]')?.querySelector(`[data-q-act="${e.key === 'Enter' ? 'renameSave' : 'renameCancel'}"]`)?.click(); }
+  };
   const onCompStart = () => { view.composing = true; };
   const onCompEnd = () => { view.composing = false; if (view.pendingRender) { view.pendingRender = false; renderQuests(); } };
-  const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['compositionstart', onCompStart], ['compositionend', onCompEnd]];
+  const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['keydown', onKey], ['compositionstart', onCompStart], ['compositionend', onCompEnd]];
   for (const [ev, fn] of listeners) root.addEventListener?.(ev, fn);
   mounted = view;
   return view;
@@ -737,7 +751,7 @@ function uiFor(view, roomId) {
   return {
     t: view.deps.t, tx: view.deps.tx, now: (view.deps.now || Date.now)(),
     expanded: view.ui.expanded,
-    timeline: view.ui.timeline, ended: view.ui.ended, notes: view.ui.notes, editing: view.ui.editing, errors: view.ui.errors, menu: view.ui.menu,
+    timeline: view.ui.timeline, ended: view.ui.ended, notes: view.ui.notes, editing: view.ui.editing, renaming: view.ui.renaming, errors: view.ui.errors, menu: view.ui.menu,
     post: p, memory: readJSON(view.storage, STORE.picks, {})[roomId],
   };
 }
@@ -778,7 +792,7 @@ function showError(view, err) {
 function focusKey(el) {
   if (!el?.dataset) return null;
   const card = el.closest?.('[data-quest]')?.dataset.quest || '';
-  for (const a of ['qField', 'qNote', 'qEdit', 'qPick', 'qAssign', 'qMember']) if (a in el.dataset) return { card, a, v: el.dataset[a] };
+  for (const a of ['qField', 'qNote', 'qEdit', 'qRename', 'qPick', 'qAssign', 'qMember']) if (a in el.dataset) return { card, a, v: el.dataset[a] };
   return null;
 }
 function saveFocus(root) {
@@ -846,6 +860,9 @@ function handleInput(view, e) {
     const id = el.closest('[data-quest]')?.dataset.quest;
     view.ui.notes[id] = el.value;
     return syncButtons(view, roomId, id);
+  } else if ('qRename' in ds) {
+    view.ui.renaming[el.closest('[data-quest]')?.dataset.quest] = el.value;
+    return;
   } else if ('qEdit' in ds) {
     const id = el.closest('[data-quest]')?.dataset.quest;
     view.ui.editing[id] = el.value;
@@ -914,6 +931,16 @@ function handleClick(view, e) {
       break;
     }
     case 'editCancel': if (q) delete view.ui.editing[q.id]; break;
+    case 'renameStart': if (q) view.ui.renaming[q.id] = q.title || ''; break;
+    case 'renameCancel': if (q) delete view.ui.renaming[q.id]; break;
+    case 'renameSave': {
+      if (!q) break;
+      const title = String(view.ui.renaming[q.id] ?? '').trim();
+      if ([...title].length > TITLE_MAX) break;
+      if (title !== (q.title || '')) send(view, [renameMessage(q, title)]);
+      delete view.ui.renaming[q.id];
+      break;
+    }
     case 'note': {
       if (!q) return;
       const msgs = actionMessages(q, { id: 'note', requestId: `qn_${rid8()}` }, { text: view.ui.notes[q.id] });
@@ -925,6 +952,10 @@ function handleClick(view, e) {
       const id = btn.dataset.actId;
       if (id === 'edit') { view.ui.editing[q.id] = q.text || ''; break; }
       if (id === 'hire') { view.deps.openHire?.(q.roomId, { job: btn.dataset.job || null, questId: q.id }); return; }
+      if (id === 'resumeAll') {
+        const n = personalQueued(view, q, btn);
+        if (n && !(view.deps.confirm || globalThis.confirm)?.(T(view, 'qb.questUi.resumeConfirm', { count: n }))) return;
+      }
       if (id === 'cancel') { const ok = (view.deps.confirm || globalThis.confirm)?.(T(view, 'qb.questUi.cancelConfirm')); if (!ok) return; }
       const a = cardActions(q, { members: membersIn(view, q.roomId), hasText: true }).find((x) => x.id === id && (!btn.dataset.agent || x.agentId === btn.dataset.agent));
       if (!a) return;
@@ -935,6 +966,18 @@ function handleClick(view, e) {
     default: return;
   }
   renderQuests();
+}
+
+// `모두 재개` 대상 동료 큐에 남은 개인 의뢰 수(퀘스트 하위 의뢰를 뺀 것, A-18)
+function personalQueued(view, q, btn) {
+  const act = cardActions(q, { members: membersIn(view, q.roomId), hasText: true }).find((x) => x.id === 'resumeAll');
+  let n = 0;
+  for (const id of act?.agentIds || []) {
+    const a = view.state?.agents?.get?.(id) ?? agentsOf(view.state).find((x) => x.id === id);
+    const questItems = (view.state?.quests || []).reduce((c, qq) => c + (qq.subs || []).filter((s) => s.agentId === id && s.status === 'queued').length, 0);
+    n += Math.max(0, (a?.queue?.length || 0) - questItems);
+  }
+  return n;
 }
 
 function doPost(view, roomId) {
