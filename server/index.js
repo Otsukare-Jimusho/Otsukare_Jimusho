@@ -1238,7 +1238,7 @@ function cwdMissing(value) {
 // 화면이 보낸 rev: 정수면 그 값, 없으면 undefined(직전 규칙)
 const revOf = (v) => (v == null || v === '' ? undefined : Number(v));
 
-// 의뢰 한 건을 큐에 넣고 저장한다 (order·orderRoom 공통). 같은 requestId면 처음 받은 큐 항목을 돌려준다
+// 의뢰 한 건을 큐에 넣고 저장한다 (개인 의뢰 order·퀘스트 하위 의뢰 enqueue 공통). 같은 requestId면 처음 받은 큐 항목을 돌려준다
 //  → { ok, queueId, duplicate? } | { error }  — 로그·출근·flush는 부르는 쪽(startOrder)
 function enqueueOrder(a, text, requestId, extra = null) {
   a.orderReceipts ||= [];
@@ -2031,29 +2031,6 @@ function handle(ws, msg) {
       if (r.duplicate) return;
       log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: clip(text, 40) }));
       startOrder(a);
-      break;
-    }
-    // 방 단위 의뢰 (업무 계획 6.1·6.2): 받는 사람마다 requestId+':'+id로 멱등. 로그는 방 한 줄, 응답은 보낸 창에만
-    case 'orderRoom': {
-      const roomId = String(msg.roomId || '');
-      const room = rooms.get(roomId);
-      if (!room || room.deletedAt) return err(m('room.err.notFound'));
-      const text = String(msg.text || '').trim();
-      const requestId = String(msg.requestId || '').slice(0, 100);
-      if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
-      // 소속은 roomIdOf로 판단한다: 지운 방·없는 방에 남은 동료는 로비 소속 (화면·주입과 같은 기준)
-      const targets = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId && (!msg.onlineOnly || x.status !== 'offline'));
-      const ids = [], fresh = [];
-      for (const x of targets) {
-        const r = enqueueOrder(x, text, requestId + ':' + x.id);
-        if (r.error) continue; // 저장 실패한 사람은 빠진다 (그 사람 큐는 되돌려졌다)
-        ids.push(x.id);
-        if (!r.duplicate) fresh.push(x);
-      }
-      if (targets.length && !ids.length) return err(m('err.saveFailed'));
-      ws.send(JSON.stringify({ type: 'roomOrderAccepted', roomId, requestId, ids }));
-      if (fresh.length) log(null, '📮', m('log.roomOrder', { room: room.name ?? m('room.lobby'), count: fresh.length, text: clip(text, 40) }), 'info', { roomId });
-      for (const x of fresh) startOrder(x);
       break;
     }
     case 'confirmTask': {
