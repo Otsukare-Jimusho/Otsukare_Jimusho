@@ -74,6 +74,7 @@ export const QB = {
     'qb.board.turnLog': "'{room}' 게시판: 이벤트 {count}건 처리",
     'qb.board.ptyName': '{room} 게시판',
     'qb.board.trustFolder': '퀘스트 게시판 담당이 이 폴더의 파일을 읽기만 하려고 해요. 신뢰할까요? ({cwd})',
+    'qb.board.featureOff': '이 서버에서는 퀘스트 기능이 꺼져 있어요',
     'qb.board.trustAddDir': '퀘스트 게시판 담당이 동료 폴더를 읽기 전용으로 추가하려고 해요. 허용할까요?',
     'qb.board.trustManual': "'{room}' 게시판의 폴더 신뢰 선택지를 읽지 못했어요. 터미널에서 직접 골라 주세요",
 
@@ -431,6 +432,7 @@ export const QB = {
     'qb.board.turnLog': "'{room}' board: handled {count} events",
     'qb.board.ptyName': '{room} board',
     'qb.board.trustFolder': 'The quest board wants to read files in this folder (read-only). Trust it? ({cwd})',
+    'qb.board.featureOff': 'Quests are turned off on this server',
     'qb.board.trustAddDir': "The quest board wants to add a teammate's folder (read-only). Allow it?",
     'qb.board.trustManual': "Couldn't read the folder trust options for the '{room}' board. Please choose in the terminal",
 

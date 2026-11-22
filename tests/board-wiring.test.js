@@ -228,14 +228,14 @@ test('P2 켜짐: postQuest → 보낸 창에 questAck, quest 방송, 게시판 o
   } finally { await h.close(); }
 });
 
-test('P2 꺼짐: 퀘스트 명령은 무시된다 (questAck 없음)', { timeout: 30000 }, async () => {
+test('P2 꺼짐: 퀘스트 명령은 questAck ok:false(qb.board.featureOff)로 거부, quest 방송 없음 (AC3-13)', { timeout: 30000 }, async () => {
   const h = await startServer({});
   try {
     await h.snapshot();
-    h.send({ type: 'postQuest', roomId: 'lobby', text: 'x', planFirst: true, participants: [], requestId: 'p1' });
-    const f = h.send({ type: 'boardAttach', roomId: 'lobby' });
-    await h.wait((x) => x.type === 'ptyReplay', f);
-    assert.equal(h.messages.filter((x) => x.type === 'questAck' || x.type === 'quest').length, 0);
+    const f = h.send({ type: 'postQuest', roomId: 'lobby', text: 'x', planFirst: true, participants: [], requestId: 'p1' });
+    const ack = await h.wait((x) => x.type === 'questAck' && x.requestId === 'p1', f);
+    assert.deepEqual([ack.ok, ack.error.k], [false, 'qb.board.featureOff']);
+    assert.equal(h.messages.filter((x) => x.type === 'quest').length, 0);
   } finally { await h.close(); }
 });
 

@@ -102,6 +102,7 @@ const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 let boardsMod = null;
 let questStore = null;
 let boardApi = null;
+let serverListening = false; // listen 콜백 뒤 true — 그 전에는 게시판을 출근시키지 않는다(11.8 ③)
 const boardById = (id) => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
 const isBoard = (a) => !!a && boardById(a.id) === a;
 // 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
@@ -320,6 +321,7 @@ function onStatus(a, st) {
 // fresh: 기록이 있어도 이어 가지 않고 새 대화(새 세션 ID)로 출근한다 (1.5 "새 대화로 출근", 퇴근 중일 때만 — 확인은 부르는 쪽)
 function summon(a, { fresh = false } = {}) {
   if (runtime.get(a.id)?.pty) return;
+  delete a.offlineReason; // 퇴근 원인(crash·idle, dev6 memberOffline 문구)은 다시 출근하면 지운다
   if (!existsSync(a.cwd)) {
     log(a.id, '⚠️', m('log.noCwd', { name: a.name, cwd: a.cwd }), 'error');
     return;
@@ -1264,7 +1266,13 @@ function syncBoards() {
   if (!boardsMod) return;
   const live = new Set([LOBBY_ID]);
   for (const r of rooms.list()) if (r.id !== LOBBY_ID && !r.deletedAt) live.add(r.id);
-  for (const roomId of live) boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
+  const had = new Set(boardsMod.list().map((b) => b.roomId));
+  for (const roomId of live) {
+    const b = boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
+    // 새로 생긴(만든·복원한) 방의 게시판은 바로 출근시킨다. 서버 시작 때는 listen 뒤 startAll이 한다(11.8 ③)
+    // 사용자가 세워 둔 게시판(stoppedByUser)·onDemand는 그대로 둔다(onDemand는 outbox에 이벤트가 생기면 boards가 깨운다)
+    if (serverListening && b && !had.has(roomId) && !b.stoppedByUser && boardSettingsNow().mode !== 'onDemand') boardsMod.control(roomId, 'start');
+  }
   for (const b of boardsMod.list()) if (!live.has(b.roomId)) boardsMod.remove(b.roomId);
   refreshBoardsPending();
 }
@@ -1371,13 +1379,13 @@ function summonForQuest(a) {
   const rt = runtime.get(a.id);
   if (!rt) return; // 폴더 없음 등 — summon이 로그를 남겼다
   rt.questOnly = true;
-  delete a.offlineReason;
   push(a);
 }
 
 // 퀘스트 WS 명령 (11.13 표, 도메인 처리 = dev2). 보낸 창에만 questAck, 방송은 effects의 broadcastQuest
 function handleQuestCommand(ws, msg) {
-  if (!questStore) return;
+  // 기능이 꺼진 서버: 보낸 창이 기다리지 않게 거부로 답한다(AC3-13)
+  if (!questStore) return ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: false, error: m('qb.board.featureOff') }));
   const r = questStore.command(msg.type, msg);
   ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: !!r?.ok,
     ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
@@ -1536,9 +1544,14 @@ function handleBoard(ws, msg, err) {
       return;
     }
     case 'boardTrust': {
-      if (!roomId || boardsMod.publicBoard(roomId)?.waitingKind !== 'trust') return;
-      if (msg.accept && rt) return acceptBoardTrust(boardsMod.get(roomId), rt, () => boardsMod.onTrust(roomId, true));
-      boardsMod.onTrust(roomId, false); // 거부: boards가 down(trust) + kill
+      if (!roomId || !boardsMod.get(roomId)) return;
+      // 승인은 터미널에 답을 쓰므로 신뢰 창이 떠 있을 때만. 거부는 언제든 down(trust) + kill (dev5 onTrust 계약, AC17)
+      if (msg.accept) {
+        if (rt && boardsMod.publicBoard(roomId)?.waitingKind === 'trust') acceptBoardTrust(boardsMod.get(roomId), rt, () => boardsMod.onTrust(roomId, true));
+        return;
+      }
+      if (rt) trustAnsweredBoard(rt);
+      boardsMod.onTrust(roomId, false);
       return;
     }
     case 'boardControl': {
@@ -2229,6 +2242,7 @@ setupBoards(purgedRooms);
 server.listen(PORT, HOST, () => {
   console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
   // ③ 게시판 첫 hook과 MCP hello가 서버에 닿아야 하므로 listen 뒤에 차례 출근
+  serverListening = true;
   try { boardsMod?.startAll(); } catch (e) { console.error(e); }
 });
 
