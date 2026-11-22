@@ -143,7 +143,10 @@ test('AC12-1·AC19-01 assignCheck: 비참여·다른 방 동료 거부, 담당 �
 test('assignCheck: 퀘스트 상태', () => {
   for (const st of ['done', 'cancelled', 'failed', 'reviewing', 'posted']) assert.equal(code(assignCheck(quest({ status: st }), 'k1', null, { bodyRev: 0 })), 'questClosed', st);
   assert.equal(assignCheck(quest({ status: 'planning' }), 'k1', null, { bodyRev: 0 }).ok, true);
-  assert.equal(assignCheck(quest({ status: 'blocked', blockedReason: 'repeatedFailure' }), 'k1', null, { bodyRev: 0 }).ok, true);
+  const rf = quest({ status: 'blocked', blockedReason: 'repeatedFailure', blockedInfo: { subId: 's1', planKey: 'k1', count: 2 }, subs: [sub('s1', 'k1', 'failed'), sub('s2', 'k1', 'failed')] });
+  assert.equal(code(assignCheck(rf, 'k1', null, { bodyRev: 0 })), 'needsDecision', 'AC9 repeatedFailure 항목은 사람 결정 전 배정 거부');
+  const other = quest({ status: 'blocked', blockedReason: 'repeatedFailure', blockedInfo: { planKey: 'k2' } });
+  assert.equal(assignCheck(other, 'k1', null, { bodyRev: 0 }).ok, true, '다른 항목은 배정 가능');
 });
 
 test('AC18-09 assignCheck: 배정 예산이 다 되면(또는 blocked(budget)) 거부', () => {

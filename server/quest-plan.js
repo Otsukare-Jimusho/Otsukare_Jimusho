@@ -40,7 +40,8 @@
 //             → 담당(참여 동료) → 의존(지금 차수에서 전부 reported, 또는 skipSub로 뺀 항목 = sub.skipped, D-Z5) → 배정 예산
 //   예산 판정은 used ≥ 상한이면 거부(D-Z4)
 //   error.code: 'questClosed' | 'noSuchItem' | 'notApproved' | 'bodyRevMismatch' | 'noAssignee' | 'assigneeMismatch'
-//               | 'notParticipant' | 'depsNotReported' | 'depAbandoned' | 'itemAbandoned' | 'budgetAssign'
+//               | 'notParticipant' | 'depsNotReported' | 'depAbandoned' | 'itemAbandoned' | 'needsDecision' | 'budgetAssign'
+//   blocked(repeatedFailure)이면 blockedInfo.planKey 항목은 needsDecision(사람의 retrySub·skipSub 전까지). 다른 항목은 통과
 //   상태: done·cancelled·failed·reviewing·posted → questClosed, blocked(planApproval) → notApproved, blocked(budget) → budgetAssign.
 //         planning·in_progress·그 밖의 blocked는 통과(나머지 검사로 판정)
 //
@@ -63,7 +64,7 @@ export const DEFAULT_BUDGET = Object.freeze({ assignMin: 20, planMax: 3, turnMin
 export const TURNS_PER_ITEM = 3;
 export const LIVE_SUB = Object.freeze(['queued', 'working', 'waiting', 'reported']);
 export const PLAN_ERRORS = Object.freeze(['planNotArray', 'planEmpty', 'planTooLarge', 'planBadItem', 'planBadKey', 'planDupKey', 'planUnknownDep', 'planCycle', 'planBadAssignee']);
-export const ASSIGN_ERRORS = Object.freeze(['questClosed', 'noSuchItem', 'notApproved', 'bodyRevMismatch', 'noAssignee', 'assigneeMismatch', 'notParticipant', 'depsNotReported', 'depAbandoned', 'itemAbandoned', 'budgetAssign']);
+export const ASSIGN_ERRORS = Object.freeze(['questClosed', 'noSuchItem', 'notApproved', 'bodyRevMismatch', 'noAssignee', 'assigneeMismatch', 'notParticipant', 'depsNotReported', 'depAbandoned', 'itemAbandoned', 'needsDecision', 'budgetAssign']);
 export const TERMINAL_SUB = Object.freeze(['reported', 'done', 'failed', 'cancelled']);
 
 const KEY_RE = /^[A-Za-z0-9_-]+$/;
@@ -247,6 +248,8 @@ export function assignCheck(quest, planKey, agentId, { bodyRev, cfg } = {}) {
   if (quest.status === 'blocked' && quest.blockedReason === 'budget') return err('budgetAssign', { detail: budgetLeft(quest.budget, cfg) });
   const item = itemsOf(quest).find((it) => it.key === planKey);
   if (!item) return err('noSuchItem', { key: planKey });
+  // 사람이 다시 맡기기/빼고 진행을 정할 때까지 그 항목은 배정하지 않는다(차단 무력화 방지)
+  if (quest.status === 'blocked' && quest.blockedReason === 'repeatedFailure' && quest.blockedInfo?.planKey === planKey) return err('needsDecision', { key: planKey });
   if (quest.planFirst && !quest.plan?.approved) return err('notApproved', { key: planKey });
   if (bodyRev !== (quest.bodyRev ?? 0)) return err('bodyRevMismatch', { detail: { expected: quest.bodyRev ?? 0, got: bodyRev ?? null } });
   if (abandonedKeys(quest).includes(planKey)) return err('itemAbandoned', { key: planKey });

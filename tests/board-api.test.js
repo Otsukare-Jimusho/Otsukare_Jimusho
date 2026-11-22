@@ -99,6 +99,14 @@ test('AC12-6b 다른 방 게시판 비밀값으로 이 방 퀘스트는 조회·
   assert.deepEqual(call('quest_list', {}, 'sec_l').body.result.quests, []);
 });
 
+test('A-16 inflight가 30분 안전장치로 expired여도 그 턴의 변경 호출은 받는다', () => {
+  const store = { get: () => baseQuest(), createSub: () => ({ ok: true, subId: 's9', quest: baseQuest({ rev: 2 }) }) };
+  const a = createBoardApi({ store, boards: { authenticate: () => 'r_a', inflight: () => ({ batchId: 'b', expired: true }), noteCall() {} }, rosterOf: () => [] });
+  const r = a.handle({ secret: 's', tool: 'assign', args: { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1 } });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.result.subId, 's9');
+});
+
 test('REV-03 변경 도구 rev 불일치 거부', () => {
   const { call, calls } = setup({ quests: [baseQuest({ status: 'planning' })] });
   assert.equal(err(call('quest_plan', { questId: 'q1', rev: 0, items: [item('k1')] })), 'staleRev');
@@ -284,6 +292,10 @@ test('quest_update: note·title·failed', () => {
   assert.equal(err(call('quest_update', { questId: 'q1', rev: 1, title: 'x'.repeat(81) })), 'badArgs');
   assert.equal(call('quest_update', { questId: 'q1', rev: 1, status: 'failed', error: ' 불가 ', title: ' 새 제목 ' }).body.ok, true);
   assert.deepEqual(calls.find((c) => c[0] === 'boardUpdate')[2], { status: 'failed', error: '불가', title: '새 제목' });
+  for (const status of ['posted', 'reviewing']) {
+    const x = setup({ quests: [baseQuest({ status })] });
+    assert.equal(err(x.call('quest_update', { questId: 'q1', rev: 1, status: 'failed' })), 'badStatus', `failed from ${status} (5.2)`);
+  }
   const closed = setup({ quests: [baseQuest({ status: 'done' })] });
   assert.equal(err(closed.call('quest_update', { questId: 'q1', rev: 1, note: 'x' })), 'questClosed');
 });

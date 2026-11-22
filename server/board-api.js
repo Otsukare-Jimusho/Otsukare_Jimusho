@@ -53,7 +53,7 @@
 //     → store.cancelSub(questId, queuedSubId|null, { rev, abandon: true, planKey })  (queued sub를 빼고 항목 abandoned, 뒤 항목 depFailed — dev2)
 //   quest_update({ questId, rev, status?, reason?, question?, result?, suggestJobs?, suggestParticipants?, note?, title?, error? })
 //     → { rev, budgetLeft }
-//     status ∈ 'reviewing' | 'blocked' | 'failed'. done·cancelled 등 그 밖은 'badStatus'(AC12-2)
+//     status ∈ 'reviewing' | 'blocked' | 'failed'. done·cancelled 등 그 밖은 'badStatus'(AC12-2). failed는 planning·in_progress·blocked에서만(5.2)
 //     blocked의 reason ∈ 'question' | 'noAdventurer'. noAdventurer는 info.byBoard=true로 건다(D-Z3)
 //     reviewing은 지금 차수에 살아 있는 sub(queued·working·waiting)가 0일 때만('subsAlive', D-Z6)
 //     result.files(경로 문자열)는 이 퀘스트 하위 보고 파일 중에서만('badResultFile'). store에는 [{ subId, path }]로 넘긴다
@@ -81,6 +81,7 @@ const PLAN_STATES_BLOCKED = ['question', 'planApproval', 'noAdventurer']; // D-Z
 const BOARD_STATUSES = ['reviewing', 'blocked', 'failed']; // AC12-2: done·cancelled 불가
 const BOARD_REASONS = ['question', 'noAdventurer'];
 const ENDED = ['done', 'cancelled'];
+const FAILABLE = ['planning', 'in_progress', 'blocked'];
 const RECENT_ENDED = 5;
 
 // 게시판 LLM이 읽는 짧은 영문 (사람 화면 문구가 아니다)
@@ -118,6 +119,7 @@ const MESSAGES = {
   depAbandoned: 'a dependency was abandoned in this round',
   itemAbandoned: 'this plan item was abandoned in this round',
   budgetAssign: 'assignment budget of this round is used up',
+  needsDecision: 'this item failed repeatedly; waiting for the user to retry or skip it',
 };
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -209,7 +211,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     const item = q.plan.items.find((it) => it.key === args.planKey);
     const text = args.text?.trim() || item.text || item.title;
     const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
-    return fromStore(r, q.id, { subId: r?.subId ?? r?.sub?.id ?? null, existing: false });
+    return fromStore(r, q.id, { subId: r?.subId ?? r?.sub?.id ?? null, existing: r?.existing === true });
   }
 
   function cancelSub(roomId, q, args) {
@@ -259,6 +261,8 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
       if (bad.length) return fail('badResultFile', { detail: bad });
       patch.result = { markdown: r.markdown ?? '', files: [...new Set(r.files ?? [])].map((path) => ({ subId: owner.get(path), path })) };
     } else if (args.result !== undefined) return fail('badArgs', { detail: 'result' });
+    // 5.2: failed는 planning·in_progress·blocked에서만
+    if (patch.status === 'failed' && !FAILABLE.includes(q.status)) return fail('badStatus', { detail: q.status });
     if (patch.status === 'failed' && args.error !== undefined) {
       if (!isStr(args.error)) return fail('badArgs', { detail: 'error' });
       patch.error = args.error.trim().slice(0, NOTE_MAX);
