@@ -46,7 +46,9 @@ test('고용 창: 퀘스트 카드의 `고용하기 (직업)`은 직업을 미�
 });
 
 test('상단 숫자·결과 검토 모달은 alerts.js 하나로 센다 (기능이 꺼지면 퀘스트·게시판을 넣지 않는다)', () => {
-  assert.match(app, /import \{ countAlerts, cycleTargets, nextTarget \} from '\.\/alerts\.js';/);
+  const imp = app.match(/import \{([^}]*)\} from '\.\/alerts\.js';/);
+  assert.ok(imp, 'alerts.js import');
+  for (const name of ['countAlerts', 'cycleTargets', 'nextTarget']) assert.match(imp[1], new RegExp(`\\b${name}\\b`));
   assert.match(app, /quests: on \? state\.quests : \[\], boards: on \? state\.boards : \[\]/);
   const stats = app.match(/function renderStats\(\) \{[\s\S]*?\n  \}/)[0];
   assert.match(stats, /countAlerts\(alertInput\(\)\)/);

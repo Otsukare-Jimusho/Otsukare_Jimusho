@@ -22,7 +22,7 @@
 .bs-notice { margin: 0; padding: 6px 8px; border-radius: 6px; background: #f0c05022; border: 1px solid #f0c05077; }
 .bs-group { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid #ffffff22; border-radius: 6px; }
 .bs-group > legend, .bs-group > summary { font-weight: 600; }
-.bs-group small, .bs-field small { color: var(--sign-muted, #aaa); font-size: 11px; }
+.bs-group small, .bs-field small, .bs-cost { color: var(--sign-muted, #aaa); font-size: 11px; }
 .bs-field { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 2px 8px; }
 .bs-field small { grid-column: 1 / -1; }
 .bs-field input, .bs-group > input { min-width: 0; font: inherit; }
@@ -31,3 +31,7 @@
 .bs-status { margin: 0; min-height: 1.2em; font-size: 12px; }
 .bs-actions { justify-content: flex-end; gap: 6px; }
 @media (max-width: 420px) { .bs-field { grid-template-columns: 1fr; } }
+
+/* 방 만들기 안내(A-17) · 방 지우기 확인의 활성 퀘스트 수(E13) */
+.map-ask-board { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.map-ask-board.warn { color: #ffb4a8; }

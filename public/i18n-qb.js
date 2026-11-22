@@ -298,7 +298,7 @@ export const QB = {
     // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기)
     // 지도 (6.1·6.8): 방 메뉴 · 방 카드 배지 · 사무소 카드 게시판 설정
     'qb.shell.mapPost': '📜 퀘스트 게시판에 의뢰', 'qb.shell.mapPostOffline': '연결이 끊겨 있어요', 'qb.shell.mapPostFull': '대기가 꽉 찼어요 ({max}건)',
-    'qb.shell.badgeBlocked': '결정이 필요한 퀘스트 {count}건', 'qb.shell.badgeReview': '검토를 기다리는 퀘스트 {count}건',
+    'qb.shell.badgeBlocked': '확인이 필요한 퀘스트 {count}건', 'qb.shell.badgeReview': '검토를 기다리는 퀘스트 {count}건',
     'qb.shell.badgeBoard': '게시판 담당이 확인을 기다리거나 멈췄어요', 'qb.shell.badgeBoardStopped': '게시판 담당을 정지해 두었어요',
     'qb.shell.officeBoards': '⚙ 게시판 설정', 'qb.shell.officeBoardsLabel': '모든 게시판 설정 열기 (모델·상주 방식·예산)',
     // 게시판 설정 창 (6.8·11.20, public/board-settings-ui.js)
@@ -306,9 +306,10 @@ export const QB = {
     'qb.shell.bsEnvOff': '환경 변수(JIMUSHO_BOARDS=0)로 게시판 기능이 꺼져 있어요. 지금 값은 볼 수만 있어요.',
     'qb.shell.bsOldServer': '이 서버는 게시판 설정을 지원하지 않아요. 서버를 업데이트한 뒤 다시 열어 주세요.',
     'qb.shell.bsOffline': '연결이 끊겨 있어요. 다시 연결되면 바꿀 수 있어요.', 'qb.shell.bsLoading': '설정을 불러오는 중…',
-    'qb.shell.bsModel': '기본 모델', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default(Claude Code 기본값) 또는 모델 id. 바꾸면 게시판 담당이 새 대화로 다시 시작해요.',
-    'qb.shell.bsMode': '상주 방식', 'qb.shell.bsModeAlways': '항상 출근', 'qb.shell.bsModeOnDemand': '일이 있을 때만 출근',
-    'qb.shell.bsModeHint': '다음에 게시판 담당이 쉴 때부터 적용돼요.',
+    'qb.shell.bsModel': '기본 모델', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default(Claude Code 기본값 따름) 또는 모델 id. 바꾸면 게시판 담당이 새 대화로 다시 시작해요.',
+    'qb.shell.bsModelDefault': 'Claude Code 기본값 따름', 'qb.shell.bsCost': '게시판 담당은 퀘스트마다 계획·확인·정리를 맡아요. 상위 모델일수록 분배가 정확하지만 사용량을 더 씁니다. 게시판 담당의 턴은 동료보다 적어요. 방마다 바꿀 수 있어요.',
+    'qb.shell.bsMode': '상주 방식', 'qb.shell.bsModeAlways': '항상 출근', 'qb.shell.bsModeOnDemand': '필요할 때만',
+    'qb.shell.bsModeHint': '게시판 담당을 쉬게 두려면 `필요할 때만`을 고르세요. 다음에 게시판 담당이 쉴 때부터 적용돼요.',
     'qb.shell.bsBudget': '차수 예산 기본값', 'qb.shell.bsAssignMin': '배정 최소', 'qb.shell.bsRatio': '배정 = 항목 수 ×', 'qb.shell.bsPlanMax': '계획 횟수',
     'qb.shell.bsTurnMin': '게시판 턴 최소', 'qb.shell.bsStep': '`계속` 1회에 더할 양', 'qb.shell.bsStepHint': '기본 예산 대비 배수 (0.5 = 50%)',
     'qb.shell.bsBudgetHint': '차수마다 배정은 max(배정 최소, 항목 수 × 배수), 턴은 max(턴 최소, 항목 수 × 3)이에요. 사람 행동으로 생긴 턴은 세지 않아요.',
@@ -317,6 +318,9 @@ export const QB = {
     'qb.shell.bsDefaults': '기본값으로', 'qb.shell.bsSave': '저장', 'qb.shell.bsClose': '닫기',
     'qb.shell.bsSaving': '저장하는 중…', 'qb.shell.bsSaved': '저장했어요.', 'qb.shell.bsFailed': '저장하지 못했어요.', 'qb.shell.bsNoChange': '바뀐 것이 없어요.',
     'qb.shell.bsNoReply': '서버가 응답하지 않아요. 잠시 뒤 다시 저장해 주세요.', 'qb.shell.bsChangedElsewhere': '다른 창에서 설정이 바뀌었어요. 저장하면 지금 칸의 값으로 덮어써요.',
+    // 방 만들기 안내(A-17) · 방 지우기 확인(E13)
+    'qb.shell.newRoomBoardAlways': '이 방의 게시판 담당이 상주해요 · 모델 {model}', 'qb.shell.newRoomBoardOnDemand': '이 방의 게시판 담당은 필요할 때만 출근해요 · 모델 {model}',
+    'qb.shell.newRoomBoardSettings': '설정', 'qb.shell.deleteActiveQuests': '진행 중인 퀘스트 {count}건은 취소돼요. 동료가 이미 하고 있는 작업은 멈추지 않고, 보고·파일은 남아요.',
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
@@ -610,7 +614,7 @@ export const QB = {
     // Board keeper terminal (quest view ⚙ View terminal)
     // Map (6.1·6.8): room menu · room card badges · board settings on the office card
     'qb.shell.mapPost': '📜 Post to the quest board', 'qb.shell.mapPostOffline': 'Not connected', 'qb.shell.mapPostFull': 'The queue is full ({max})',
-    'qb.shell.badgeBlocked': '{count, plural, one {1 quest needs} other {{count} quests need}} a decision', 'qb.shell.badgeReview': '{count, plural, one {1 quest is} other {{count} quests are}} waiting for review',
+    'qb.shell.badgeBlocked': '{count, plural, one {1 quest needs} other {{count} quests need}} your attention', 'qb.shell.badgeReview': '{count, plural, one {1 quest is} other {{count} quests are}} waiting for review',
     'qb.shell.badgeBoard': 'The board keeper is waiting for you or has stopped', 'qb.shell.badgeBoardStopped': 'You stopped the board keeper',
     'qb.shell.officeBoards': '⚙ Board settings', 'qb.shell.officeBoardsLabel': 'Open settings for all boards (model, residency, budget)',
     // Board settings window (6.8·11.20, public/board-settings-ui.js)
@@ -618,9 +622,10 @@ export const QB = {
     'qb.shell.bsEnvOff': 'The board feature is turned off by an environment variable (JIMUSHO_BOARDS=0). You can only view the current values.',
     'qb.shell.bsOldServer': 'This server does not support board settings. Update the server and open this again.',
     'qb.shell.bsOffline': 'Not connected. You can change settings once reconnected.', 'qb.shell.bsLoading': 'Loading settings…',
-    'qb.shell.bsModel': 'Default model', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default (Claude Code default) or a model id. Changing it restarts board keepers in a new conversation.',
-    'qb.shell.bsMode': 'Residency', 'qb.shell.bsModeAlways': 'Always on duty', 'qb.shell.bsModeOnDemand': 'Only when there is work',
-    'qb.shell.bsModeHint': 'Applies from the next time a board keeper is idle.',
+    'qb.shell.bsModel': 'Default model', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default (follow the Claude Code default) or a model id. Changing it restarts board keepers in a new conversation.',
+    'qb.shell.bsModelDefault': 'Follow the Claude Code default', 'qb.shell.bsCost': 'The board keeper plans, checks, and wraps up every quest. Stronger models split work more accurately but use more of your usage. Board keepers take fewer turns than teammates. You can change this per room.',
+    'qb.shell.bsMode': 'Residency', 'qb.shell.bsModeAlways': 'Always on duty', 'qb.shell.bsModeOnDemand': 'Only when needed',
+    'qb.shell.bsModeHint': 'To let board keepers rest, choose “Only when needed”. Applies from the next time a board keeper is idle.',
     'qb.shell.bsBudget': 'Default budget per round', 'qb.shell.bsAssignMin': 'Minimum assignments', 'qb.shell.bsRatio': 'Assignments = items ×', 'qb.shell.bsPlanMax': 'Plan attempts',
     'qb.shell.bsTurnMin': 'Minimum board turns', 'qb.shell.bsStep': 'Added per `Continue`', 'qb.shell.bsStepHint': 'Multiple of the base budget (0.5 = 50%)',
     'qb.shell.bsBudgetHint': 'Each round allows max(minimum assignments, items × multiple) assignments and max(minimum turns, items × 3) turns. Turns caused by your own actions are not counted.',
@@ -629,6 +634,9 @@ export const QB = {
     'qb.shell.bsDefaults': 'Reset to defaults', 'qb.shell.bsSave': 'Save', 'qb.shell.bsClose': 'Close',
     'qb.shell.bsSaving': 'Saving…', 'qb.shell.bsSaved': 'Saved.', 'qb.shell.bsFailed': 'Could not save.', 'qb.shell.bsNoChange': 'Nothing changed.',
     'qb.shell.bsNoReply': 'The server is not responding. Try saving again in a moment.', 'qb.shell.bsChangedElsewhere': 'Settings were changed in another window. Saving will overwrite them with the values here.',
+    // New room notice (A-17) · delete room confirmation (E13)
+    'qb.shell.newRoomBoardAlways': "This room's board keeper stays on duty · model {model}", 'qb.shell.newRoomBoardOnDemand': "This room's board keeper comes in only when needed · model {model}",
+    'qb.shell.newRoomBoardSettings': 'Settings', 'qb.shell.deleteActiveQuests': '{count, plural, one {1 active quest} other {{count} active quests}} will be cancelled. Work teammates have already started keeps going, and reports and files stay.',
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };

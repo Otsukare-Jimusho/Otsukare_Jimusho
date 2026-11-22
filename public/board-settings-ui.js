@@ -96,8 +96,8 @@ export function settingsHTML(view, tr = t, ui = {}) {
     + (!view.loaded && !view.reason ? `<p class="hint">${T('qb.shell.bsLoading')}</p>` : '')
     + `<fieldset class="bs-group"><legend>${T('qb.shell.bsModel')}</legend>`
     + `<input name="model" list="bs-models" value="${esc(v.model)}" autocomplete="off" spellcheck="false"${dis}${ui.field === 'model' ? ' aria-invalid="true"' : ''}>`
-    + `<datalist id="bs-models">${[...MODEL_ALIASES, 'default'].map((m) => `<option value="${m}">`).join('')}</datalist>`
-    + `<small>${T('qb.shell.bsModelHint')}</small></fieldset>`
+    + `<datalist id="bs-models">${MODEL_ALIASES.map((m) => `<option value="${m}">`).join('')}<option value="default" label="${T('qb.shell.bsModelDefault')}"></datalist>`
+    + `<small>${T('qb.shell.bsModelHint')}</small><small class="bs-cost">${T('qb.shell.bsCost')}</small></fieldset>`
     + `<fieldset class="bs-group"><legend>${T('qb.shell.bsMode')}</legend>`
     + MODES.map((m) => `<label class="bs-radio"><input type="radio" name="mode" value="${m}"${v.mode === m ? ' checked' : ''}${dis}> ${T(MODE_KEYS[m])}</label>`).join('')
     + `<small>${T('qb.shell.bsModeHint')}</small></fieldset>`

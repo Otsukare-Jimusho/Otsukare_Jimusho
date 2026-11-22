@@ -41,6 +41,10 @@ export function groupAgents(agents, rooms = []) {
   return groups;
 }
 
+// 방 소속 동료(roster): 서버 rosterOf·roomIdOf와 같은 기준 — 지운 방·없는 방·roomId 없음은 로비 (기획서 11.14 R2-2-10)
+//  퀘스트 참여 동료 목록 등 "이 방 동료"가 필요한 화면은 이것을 쓴다
+export const roomRoster = (roomId, agents = [], rooms = []) => groupAgents(agents, rooms)[roomId] || [];
+
 // 방에서 지금 작업 중인(status 'working') 동료 수
 export const workingCount = (members = []) => members.filter((a) => a.status === 'working').length;
 
@@ -263,6 +267,7 @@ export function moveToastText(batch, agents, rooms = []) {
 //           enabled: 퀘스트 기능 켬 → 방 메뉴 `📜 퀘스트 게시판에 의뢰`·방 카드 배지. 꺼지면 둘 다 숨김
 //           settings: 사무소 카드에 `⚙ 게시판 설정` 진입을 보일지(새 서버면 꺼져 있어도 true — 창이 읽기 전용 안내)
 //           byRoom: alerts.js countAlerts().byRoom
+//           board: { mode, model } 게시판 설정 요약(방 만들기 안내 A-17) · activeQuests(roomId) → 활성 퀘스트 수(방 삭제 확인 E13)
 //         postQuest(roomId)? — 지도를 닫은 뒤 부른다(방 필터 → 📜 보기 → 입력칸), openBoardSettings()? }
 export function createMap(deps) {
   const $ = (s) => document.querySelector(s);
@@ -476,6 +481,7 @@ export function createMap(deps) {
       : retry ? t('map.cwdRetryText', { name: spec.msg.name, path: spec.msg.defaultCwd })
         : spec.kind === 'create' ? t('map.nameHint') : '';
     $('#map-ask-text').hidden = !$('#map-ask-text').textContent;
+    renderAskBoard(spec, r);
     $('#map-ask-field').hidden = confirmOnly;
     input.value = spec.kind === 'rename' ? roomName(r) : '';
     input.required = !confirmOnly;
@@ -493,6 +499,30 @@ export function createMap(deps) {
     ask.showModal();
     (del ? $('#map-ask-cancel') : retry ? ok : input).focus();
     if (!confirmOnly) input.select();
+  }
+  // 퀘스트 게시판 안내 한 줄 (index.html은 dev7 소유라 자리를 여기서 만든다)
+  //  만들기(A-17): "이 방의 게시판 담당이 상주해요 · 모델 opus · [설정]" / 지우기(E13): 활성 퀘스트 n건은 취소된다
+  function renderAskBoard(spec, r) {
+    let el = $('#map-ask-board');
+    if (!el) {
+      el = document.createElement('p');
+      el.id = 'map-ask-board'; el.className = 'hint map-ask-board';
+      $('#map-ask-text').after(el);
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-map-ask-board-settings]')) deps.openBoardSettings?.(); });
+    }
+    const q = questMap();
+    let html = '';
+    if (q?.enabled && spec.kind === 'create') {
+      const b = q.board || {};
+      html = esc(t(b.mode === 'onDemand' ? 'qb.shell.newRoomBoardOnDemand' : 'qb.shell.newRoomBoardAlways', { model: b.model || 'opus' }))
+        + (deps.openBoardSettings ? ` <button type="button" class="btn small" data-map-ask-board-settings>${esc(t('qb.shell.newRoomBoardSettings'))}</button>` : '');
+    } else if (q?.enabled && spec.kind === 'delete' && r) {
+      const n = Number(q.activeQuests?.(r.id)) || 0;
+      if (n) html = esc(t('qb.shell.deleteActiveQuests', { count: n }));
+    }
+    el.innerHTML = html;
+    el.hidden = !html;
+    el.classList.toggle('warn', spec.kind === 'delete');
   }
   // 템플릿에서 만든 방은 requestId를 붙여 보낸다. 서버 오류가 같은 requestId로 오면 그 오류가 이 만들기의 것이다
   const sendCreate = (msg) => {

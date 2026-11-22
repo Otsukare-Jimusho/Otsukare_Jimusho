@@ -58,3 +58,11 @@ test('settingsHTML: 항목 4가지, 이스케이프, 오류 칸 표시', () => {
   assert.match(html, /name="turnMin"[^>]*aria-invalid="true"/);
   assert.match(html, /value="onDemand" checked/);
 });
+
+test('6.6·A-17 안내: 비용 문장, default는 "Claude Code 기본값 따름", 상주 방식 아래 "필요할 때만" 안내', () => {
+  const html = settingsHTML(settingsView(on), t);
+  assert.ok(html.includes(t('qb.shell.bsCost')));
+  assert.match(html, new RegExp(`<option value="default" label="${t('qb.shell.bsModelDefault')}">`));
+  assert.match(t('qb.shell.bsModeHint', {}, 'ko'), /필요할 때만/);
+  assert.equal(t('qb.shell.bsModeOnDemand', {}, 'ko'), '필요할 때만');
+});

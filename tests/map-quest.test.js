@@ -44,3 +44,15 @@ test('사무소 카드 `⚙ 게시판 설정`: 사무소 규칙 버튼 밖 형�
 test('지도 getQuestMap은 예외가 나도 지도 전체를 멈추지 않는다', () => {
   assert.match(map, /const questMap = \(\) => \{ try \{ return deps\.getQuestMap\?\.\(\) \|\| null; \} catch \{ return null; \} \};/);
 });
+
+test('방 만들기 안내(A-17)·방 지우기 확인의 활성 퀘스트 수(E13): 기능이 꺼지면 없다', () => {
+  const f = fn(map, 'renderAskBoard');
+  assert.match(f, /if \(q\?\.enabled && spec\.kind === 'create'\)/);
+  assert.match(f, /b\.mode === 'onDemand' \? 'qb\.shell\.newRoomBoardOnDemand' : 'qb\.shell\.newRoomBoardAlways', \{ model: b\.model \|\| 'opus' \}/);
+  assert.match(f, /data-map-ask-board-settings/);
+  assert.match(f, /else if \(q\?\.enabled && spec\.kind === 'delete' && r\)/);
+  assert.match(f, /if \(n\) html = esc\(t\('qb\.shell\.deleteActiveQuests', \{ count: n \}\)\)/, '활성 퀘스트가 없으면 줄도 없다');
+  assert.match(f, /el\.hidden = !html;/);
+  assert.match(map, /renderAskBoard\(spec, r\);/);
+  assert.match(app, /activeQuests: \(roomId\) => state\.quests\.filter\(\(q\) => q\.roomId === roomId && ACTIVE_QUEST\.has\(q\.status\)\)\.length/);
+});

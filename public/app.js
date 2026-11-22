@@ -9,7 +9,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 // 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
 import * as questUi from './quest-ui.js';
 import { openBoardSettings, refreshBoardSettings, onBoardSettingsAck } from './board-settings-ui.js';
-import { countAlerts, cycleTargets, nextTarget } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
+import { countAlerts, cycleTargets, nextTarget, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
 const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
@@ -909,6 +909,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       enabled: questsEnabled(state),
       settings: !!state.features && typeof state.features.boards === 'boolean', // 새 서버면 꺼져 있어도 창(읽기 전용 안내)을 연다
       byRoom: countAlerts(alertInput()).byRoom,
+      board: { mode: state.boardSettings?.mode, model: state.boardSettings?.model },
+      activeQuests: (roomId) => state.quests.filter((q) => q.roomId === roomId && ACTIVE_QUEST.has(q.status)).length,
       post: (roomId) => {
         if (!state.connected) return { off: true, reasonKey: 'qb.shell.mapPostOffline' };
         const max = questUi.WAIT_MAX ?? 10;
