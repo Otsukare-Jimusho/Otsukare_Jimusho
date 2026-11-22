@@ -1,7 +1,7 @@
 // AC8 noAdventurer · AC9 실패 횟수 · AC9a memberPaused · AC18 예산·depFailed (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, pauseByFailure } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, pauseByFailure, peer } from './helpers/quest-flow.js';
 
 async function inProgress(h, { members = ['Ann', 'Bo'], items } = {}) {
   const r = await room(h, '블로그팀', members);
@@ -65,8 +65,12 @@ test('AC9a-01·02 남은 sub 전부 일시정지 큐 → memberPaused, 재개하
     await pauseByFailure(h, ann);
     ok(await assign(r.board, r.questId, 'k1'));
     await questAfter(h, r.questId, statusIs('blocked', 'memberPaused'));
-    h.send({ type: 'resumeQueue', id: ann });
-    await questAfter(h, r.questId, (q) => q.status !== 'blocked');
+    const seen = (await h.fakeInput(ann)).length;
+    const fromResume = h.send({ type: 'resumeQueue', id: ann });
+    // 재개하면 큐 맨 앞 개인 의뢰를 붙여 넣는다 → 가짜 claude 대신 그 과업을 시작한다(안 하면 시작 시간 초과로 다시 멈춘다)
+    await h.waitInput(ann, (_b, t) => t.includes('뒤에 남는 개인 의뢰'), { from: seen });
+    await peer(h, ann).prompt('뒤에 남는 개인 의뢰');
+    await questAfter(h, r.questId, (q) => q.status !== 'blocked', fromResume); // 재개 뒤의 방송만 본다(앞선 in_progress 방송에 속지 않게)
   } finally { await h.close(); }
 });
 
@@ -84,36 +88,32 @@ test('AC18-03·05·07 planFirst=false 20항목 계획 → 배정 상한 30, 응�
   } finally { await h.close(); }
 });
 
-test('AC18-08·09·10·11 배정 예산: 30/30은 막지 않고 넘는 시도에서 blocked(budget), 계속 누를 때마다 기본의 50%씩 (D-Z25)', { ...T, skip: SKIP }, async () => {
+test('AC18-08·09·10·11 배정 예산: 상한에 닿아도 막지 않고 넘는 시도에서 blocked(budget), 계속 누르면 기본의 50%씩 (D-Z25)', { ...T, skip: SKIP }, async () => {
   const h = await questServer();
   try {
-    const r = await inProgress(h, { members: ['Ann'], items: (ids) => Array.from({ length: 20 }, (_, i) => ({ key: `k${i}`, title: `${i}`, text: `${i}`, assignee: ids[0], deps: [] })) });
-    // 상한 30까지 채운다: 20항목 assign + 10번 재배정
-    for (let i = 0; i < 20; i++) ok(await assign(r.board, r.questId, `k${i}`));
+    // 상한을 작게: assignMin 1·ratio 1 → 2항목이면 배정 상한 2 (계속 1번 → ⌈2×1.5⌉ = 3)
+    const from0 = h.send({ type: 'setBoardSettings', patch: { budget: { assignMin: 1, ratio: 1 } }, requestId: 'bs-1' });
+    await h.wait((m) => m.type === 'boardSettings' || m.type === 'boardSettingsAck', from0);
+    const r = await inProgress(h, { items: (ids) => [
+      { key: 'k0', title: '0', text: '0', assignee: ids[0], deps: [] },
+      { key: 'k1', title: '1', text: '1', assignee: ids[1], deps: [] }] });
+    const s0 = ok(await assign(r.board, r.questId, 'k0'));
+    ok(await assign(r.board, r.questId, 'k1'));
     let q = quest(h, r.questId);
-    assert.equal(q.budget.used.assign, 20);
-    // 남은 10회는 실패-재배정으로 소진한다(실패 횟수는 제외 목록 rate_limit으로 막아 repeatedFailure를 피함)
-    for (let i = 0; i < 10; i++) {
-      const sub = quest(h, r.questId).subs.find((s) => s.planKey === `k${i}` && ['queued', 'working'].includes(s.status));
-      await runSub(h, r.ids[0], null, { subId: sub.id, fail: 'rate_limit' });
-      await questAfter(h, r.questId, (x) => x.subs.find((y) => y.id === sub.id)?.status === 'failed'); // 실패가 반영된 뒤 재배정(아니면 existing)
-      h.send({ type: 'resumeQueue', id: r.ids[0] });
-      await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)).quest; return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
-    }
-    // D-Z25: 상한에 딱 닿아도 막지 않는다 → 넘는 시도에서 거부 + blocked(budget)
-    q = quest(h, r.questId);
-    assert.deepEqual([q.budget.used.assign, q.budget.limits.assign], [30, 30]);
-    assert.notEqual(q.status, 'blocked');
+    assert.deepEqual([q.budget.used.assign, q.budget.limits.assign], [2, 2]);
+    assert.notEqual(q.status, 'blocked', '상한에 딱 닿는 순간에는 막지 않는다');
     assert.equal(q.budgetLeft.assign, 0);
-    const k = quest(h, r.questId).subs.find((s) => s.planKey === 'k10' && s.status === 'queued');
-    await runSub(h, r.ids[0], null, { subId: k.id, fail: 'rate_limit' });
-    h.send({ type: 'resumeQueue', id: r.ids[0] });
-    assert.ok(rejected(await assign(r.board, r.questId, 'k10')), '31번째 배정 시도는 거부');
+    // k0를 일시 오류로 끝내고(실패 횟수 제외) 다시 맡기려 한다 → 3번째 배정 시도 = 상한을 넘음
+    await runSub(h, r.ids[0], null, { subId: s0.subId, fail: 'rate_limit' });
+    await questAfter(h, r.questId, (x) => x.subs.find((y) => y.id === s0.subId)?.status === 'failed');
+    assert.ok(rejected(await assign(r.board, r.questId, 'k0', '다시', { agentId: r.ids[1] })), '넘는 시도는 거부');
     q = await questAfter(h, r.questId, statusIs('blocked', 'budget'));
-    assert.equal((await cmd(h, 'continueBudget', { questId: r.questId })).ok, true);
-    q = await questAfter(h, r.questId, (x) => x.status !== 'blocked');
-    assert.equal(q.budget.limits.assign, 45);
-    assert.equal(q.budget.limits.turns, 90);
+    assert.equal(q.blockedInfo?.kind, 'assign');
+    const cont = await cmd(h, 'continueBudget', { questId: r.questId });
+    assert.equal(cont.ok, true);
+    q = await questAfter(h, r.questId, (x) => x.status !== 'blocked', cont.from);
+    assert.equal(q.budget.limits.assign, 3);
+    assert.equal(ok(await assign(r.board, r.questId, 'k0', '다시', { agentId: r.ids[1] })).existing, false, '계속 뒤에는 받는다');
   } finally { await h.close(); }
 });
 

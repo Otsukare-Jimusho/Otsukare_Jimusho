@@ -59,13 +59,18 @@ test('AC5-06·07 review → reported + sub.completed, 다시 열렸다 닫히면
     assert.match(head, new RegExp(`^\\[퀘스트 ${r.questId} · ${s1.subId} · n_[0-9a-f]{8} · '블로그팀' 게시판\\]`), 'AC4-02 머리말(11.6)');
     await runSub(h, r.ids[0], head);
     const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
-    const rev1 = q1.subs.find((s) => s.id === s1.subId).taskRev ?? 0;
+    // taskRev는 공개 모양(publicQuest)에 없다 → 저장 파일(quests.json, 종결 전이는 즉시 저장)로 본다
+    const storedSub = async () => (await h.readData('quests.json'))?.quests?.flatMap((q) => q.subs).find((s) => s.id === s1.subId);
+    const rev1 = (await storedSub())?.taskRev ?? 0;
+    assert.equal(rev1, 1);
     // 다시 열기 = 쉬는 중에 백그라운드 완료 알림이 와서 그 출근의 마지막 과업을 다시 연다(reopenLastTask). 새 사람 입력은 새 과업이다
     const p = peer(h, r.ids[0]);
     await p.prompt('<task-notification><task-id>bg_1</task-id><status>completed</status><summary>백그라운드 끝</summary></task-notification>', { wrap: false });
     await p.stop();
-    const q2 = await questAfter(h, r.questId, (q) => (q.subs.find((s) => s.id === s1.subId)?.taskRev ?? 0) === rev1 + 1);
-    assert.equal(q2.subs.find((s) => s.id === s1.subId).status, 'reported');
+    const end = Date.now() + 10000;
+    while (((await storedSub())?.taskRev ?? 0) !== rev1 + 1 && Date.now() < end) await new Promise((res) => setTimeout(res, 50));
+    assert.equal((await storedSub())?.taskRev, rev1 + 1, '다시 열렸다 닫히면 taskRev+1 (sub.updated)');
+    assert.equal(quest(h, r.questId).subs.find((s) => s.id === s1.subId).status, 'reported');
   } finally { await h.close(); }
 });
 
