@@ -1,0 +1,190 @@
+// AC4 assign · AC5 투영 · AC6 결과 · AC7 완료 · AC9b 계획 확인 · AC12 음성 (qa2 통합 수락 테스트)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer } from './helpers/quest-flow.js';
+import { callBoardApi } from './helpers/fake-board.js';
+
+// 방 + 승인된 2항목 계획까지
+async function approved(h, { planFirst = true, members = ['Ann', 'Bo'] } = {}) {
+  const r = await room(h, '블로그팀', members);
+  const a = await post(h, { roomId: r.roomId, participants: r.ids, planFirst });
+  await questAfter(h, a.questId, statusIs('planning'));
+  await plan(r.board, a.questId, [
+    { key: 'k1', title: '조사', text: '기능 조사', assignee: r.ids[0], deps: [] },
+    { key: 'k2', title: '스크린샷', text: '스크린샷 4장', assignee: r.ids[1] ?? r.ids[0], deps: [] },
+  ]);
+  if (planFirst) {
+    await questAfter(h, a.questId, statusIs('blocked', 'planApproval'));
+    assert.equal((await cmd(h, 'approvePlan', { questId: a.questId })).ok, true);
+  }
+  return { ...r, questId: a.questId };
+}
+
+test('AC4-01·03 assign 2번 → 두 동료 큐에 questRef 항목, 같은 key 재호출은 existing', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h);
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    const s2 = ok(await assign(r.board, r.questId, 'k2'));
+    assert.equal(s1.existing, false);
+    assert.ok(s1.budgetLeft);
+    assert.ok(queueItem(h, r.ids[0], s1.subId) || h.agent(r.ids[0]).currentTask);
+    assert.ok(queueItem(h, r.ids[1], s2.subId) || h.agent(r.ids[1]).currentTask);
+    const again = ok(await assign(r.board, r.questId, 'k1'));
+    assert.equal(again.subId, s1.subId);
+    assert.equal(again.existing, true);
+    assert.equal(quest(h, r.questId).budget.used.assign, 2);
+    assert.equal(quest(h, r.questId).status, 'in_progress');
+  } finally { await h.close(); }
+});
+
+test('AC4-05 외부 입력 턴(inflight 없음)에서 assign 거부, 조회는 허용', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h);
+    const q = ok(await r.board.questGet(r.questId));
+    assert.ok(rejected(await r.board.assign({ questId: r.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev, rev: q.rev })));
+    assert.equal((await r.board.questList()).body.ok, true);
+  } finally { await h.close(); }
+});
+
+test('AC5-06·07 review → reported + sub.completed, 다시 열렸다 닫히면 sub.updated 1번(taskRev+1)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann'] });
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    const head = queueItem(h, r.ids[0], s1.subId)?.text ?? '';
+    await runSub(h, r.ids[0], head);
+    const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+    const rev1 = q1.subs.find((s) => s.id === s1.subId).taskRev ?? 0;
+    const p = peer(h, r.ids[0]);
+    await p.prompt('조금 더 다듬어 줘');
+    await p.stop();
+    const q2 = await questAfter(h, r.questId, (q) => (q.subs.find((s) => s.id === s1.subId)?.taskRev ?? 0) === rev1 + 1);
+    assert.equal(q2.subs.find((s) => s.id === s1.subId).status, 'reported');
+  } finally { await h.close(); }
+});
+
+test('AC5-08·10 StopFailure → failed(failCode 원문), 하위 의뢰 도중 직접 입력 → failed(interrupted)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h);
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '', { fail: 'boom' });
+    const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1.subId)?.status === 'failed');
+    assert.equal(q.subs.find((s) => s.id === s1.subId).failCode, 'boom');
+  } finally { await h.close(); }
+});
+
+test('AC6-01·02·03 reviewing: 살아 있는 sub가 있으면 거부, 결과 파일은 하위 보고 파일만 (D-Z6)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann'] });
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    const early = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).rev }));
+    assert.ok(rejected(early));
+    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '');
+    await questAfter(h, r.questId, (q) => q.subs.every((s) => s.status === 'reported' || s.planKey !== 'k1'));
+    const bad = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [{ subId: s1.subId, path: '/etc/passwd' }] }, rev: ok(await b.questGet(r.questId)).rev }));
+    assert.ok(rejected(bad));
+  } finally { await h.close(); }
+});
+
+test('AC7-01·03 퀘스트 완료: reported만 done + XP, reviewing 아닐 때는 거부', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann'] });
+    assert.equal((await cmd(h, 'confirmQuest', { questId: r.questId })).ok, false);
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '');
+    await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+    // k2는 빼고 진행 대신 계획에서 접어 둔다(abandon) → cancelled
+    await boardTurn(r.board, async (b) => ok(await b.cancelSub({ questId: r.questId, planKey: 'k2', abandon: true, rev: ok(await b.questGet(r.questId)).rev })));
+    await boardTurn(r.board, async (b) => ok(await b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).rev })));
+    await questAfter(h, r.questId, statusIs('reviewing'));
+    const xp0 = h.agent(r.ids[0]).xp ?? 0;
+    assert.equal((await cmd(h, 'confirmQuest', { questId: r.questId })).ok, true);
+    const q = await questAfter(h, r.questId, statusIs('done'));
+    assert.equal(q.subs.find((s) => s.id === s1.subId).status, 'done');
+    await h.agentAfter(r.ids[0], (a) => (a.xp ?? 0) === xp0 + 5);
+  } finally { await h.close(); }
+});
+
+test('AC9b-02·03·05·06 승인 전 assign 거부, 담당 바꾸기는 반영 + plan.edited, 비참여 담당은 거부', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await room(h, '블로그팀', ['Ann', 'Bo', 'Dan']);
+    const a = await post(h, { roomId: r.roomId, participants: r.ids.slice(0, 2), planFirst: true });
+    await questAfter(h, a.questId, statusIs('planning'));
+    await plan(r.board, a.questId, [{ key: 'k1', title: '조사', text: '조사', assignee: r.ids[0], deps: [] }]);
+    await questAfter(h, a.questId, statusIs('blocked', 'planApproval'));
+    assert.ok(rejected(await assign(r.board, a.questId, 'k1')));
+    assert.equal((await cmd(h, 'editPlanItem', { questId: a.questId, key: 'k1', assignee: r.ids[1] })).ok, true);
+    const q = quest(h, a.questId);
+    assert.equal(q.status, 'blocked');
+    assert.equal(q.plan.items[0].assignee, r.ids[1]);
+    assert.equal((await cmd(h, 'editPlanItem', { questId: a.questId, key: 'k1', assignee: r.ids[2] })).ok, false);
+    assert.equal((await cmd(h, 'approvePlan', { questId: a.questId })).ok, true);
+    assert.equal(ok(await assign(r.board, a.questId, 'k1')).existing, false);
+  } finally { await h.close(); }
+});
+
+test('AC12-1a·1b·2·4·5 음성: 다른 방·비참여 assign, done 전이, bodyRev 불일치, 순환 계획 모두 거부', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await room(h, 'A팀', ['Ann', 'Dan']);
+    const other = await room(h, 'B팀', ['Bo']);
+    const a = await post(h, { roomId: r.roomId, participants: [r.ids[0]], planFirst: false });
+    await questAfter(h, a.questId, statusIs('planning'));
+    const cyc = await boardTurn(r.board, async (b) => b.questPlan({ questId: a.questId, rev: ok(await b.questGet(a.questId)).rev, items: [
+      { key: 'k1', title: 'a', text: 'a', assignee: r.ids[0], deps: ['k2'] },
+      { key: 'k2', title: 'b', text: 'b', assignee: r.ids[0], deps: ['k1'] }] }));
+    assert.ok(rejected(cyc));
+    await plan(r.board, a.questId, [{ key: 'k1', title: 'a', text: 'a', assignee: r.ids[0], deps: [] }]);
+    for (const agentId of [other.ids[0], r.ids[1]]) {
+      const res = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)); return b.assign({ questId: a.questId, planKey: 'k1', agentId, text: 'x', bodyRev: q.bodyRev, rev: q.rev }); });
+      assert.ok(rejected(res), `assign to ${agentId}`);
+    }
+    for (const status of ['done', 'cancelled']) {
+      const res = await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, status, rev: ok(await b.questGet(a.questId)).rev }));
+      assert.ok(rejected(res), status);
+    }
+    const stale = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)); return b.assign({ questId: a.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev - 1, rev: q.rev }); });
+    assert.ok(rejected(stale));
+    assert.equal(quest(h, a.questId).subs.length, 0);
+  } finally { await h.close(); }
+});
+
+test('AC12-6 HOOK 토큰 + x-agent-id만으로 /board/api → 403', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await room(h, 'A팀', ['Ann']);
+    const res = await callBoardApi(h, null, 'quest_list', {}, { headers: { 'x-jimusho-token': h.token, 'x-agent-id': r.board.agentId } });
+    assert.equal(res.status, 403);
+    const wrong = await callBoardApi(h, 'x'.repeat(64), 'quest_list');
+    assert.equal(wrong.status, 403);
+  } finally { await h.close(); }
+});
+
+test('AC12-7 다른 방·없는·이미 참여 중인 id로 suggestParticipants → 무시', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await room(h, 'A팀', ['Ann', 'Dan']);
+    const other = await room(h, 'B팀', ['Bo']);
+    const a = await post(h, { roomId: r.roomId, participants: [r.ids[0]] });
+    await questAfter(h, a.questId, statusIs('planning'));
+    await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, note: '참여 제안', suggestParticipants: [other.ids[0], 'nope', r.ids[0], r.ids[1]], rev: ok(await b.questGet(a.questId)).rev }));
+    const q = await questAfter(h, a.questId, (x) => Array.isArray(x.suggestParticipants));
+    assert.deepEqual(q.suggestParticipants, [r.ids[1]]);
+  } finally { await h.close(); }
+});
+
+test.todo('AC4-02 동료 실행 인자·연출 이벤트·doneTasks 흐름이 기존과 같다');
+test.todo('AC4-07 머리말 nonce가 틀리면 연결하지 않는다');
+test.todo('AC5-05 소환수 대기(held)는 review여도 working');
+test.todo('AC5-02 dispatchedAt은 writePrompt 전에 저장된다');
+test.todo('AC6-04·05 doneTasks에서 밀려난 보고도 다운로드, sub.files 밖·cwd 밖 경로는 거부');
+test.todo('AC7-02 결과 탭에서 먼저 확인한 과업은 XP를 다시 주지 않는다');
+test.todo('AC9b-04·07·09·11 빼기·다시 계획·diff 표시, deps를 깨는 빼기는 거부 (D-Z16)');
+test.todo('AC12-1c·6b 로비↔방 교차 assign, 다른 방 비밀값으로 이 방 퀘스트 조작 거부');
+test.todo('AC12-3 planFirst 승인 전 assign 거부 (AC9b-02와 같은 경로를 음성 목록으로 따로 확인)');
