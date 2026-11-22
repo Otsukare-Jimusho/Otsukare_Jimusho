@@ -22,15 +22,35 @@ test('AC3-04·05·16 방당 진행 3 + 대기 10, 14번째는 거부 / AC3-04b �
   const h = await questServer();
   try {
     const A = await room(h, 'A팀', ['Ann']);
+    // 진행 슬롯 3을 채운다: 게시 → planning → 계획 저장(planFirst=false) → in_progress
+    for (let i = 0; i < 3; i++) {
+      const a = await post(h, { roomId: A.roomId, participants: A.ids, planFirst: false, text: `진행 ${i}` });
+      await questAfter(h, a.questId, statusIs('planning'));
+      await plan(A.board, a.questId, [{ key: 'k1', title: '일', text: '일', assignee: A.ids[0], deps: [] }]);
+      await questAfter(h, a.questId, statusIs('in_progress'));
+    }
     const acks = [];
-    for (let i = 0; i < 13; i++) acks.push(await post(h, { roomId: A.roomId, participants: A.ids, text: `퀘스트 ${i}` }));
+    for (let i = 0; i < 10; i++) acks.push(await post(h, { roomId: A.roomId, participants: A.ids, text: `대기 ${i}` }));
     assert.ok(acks.every((a) => a.ok));
-    const waiting = acks.map((a) => quest(h, a.questId)).filter((q) => q.status === 'posted');
-    assert.equal(waiting.length, 12, '계획 자리는 1건 → planning 1 + posted 12 (진행 슬롯은 아직 1)');
+    const waiting = acks.map((a) => quest(h, a.questId));
+    assert.ok(waiting.every((q) => q.status === 'posted'), '슬롯 3이 차서 모두 posted');
+    assert.deepEqual(waiting.map((q) => q.queuePos), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const over = await post(h, { roomId: A.roomId, participants: A.ids, text: '14번째' });
     assert.equal(over.ok, false);
     const B = await room(h, 'B팀', ['Bo']);
     assert.equal((await post(h, { roomId: B.roomId, participants: B.ids })).ok, true);
+  } finally { await h.close(); }
+});
+
+test('AC3-05b 계획 대기도 posted로 센다: planning 1 + posted 10이면 12번째는 거부 (5.1 posted, dev2 리뷰)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const A = await room(h, 'A팀', ['Ann']);
+    const acks = [];
+    for (let i = 0; i < 11; i++) acks.push(await post(h, { roomId: A.roomId, participants: A.ids, text: `퀘스트 ${i}` }));
+    assert.ok(acks.every((a) => a.ok));
+    assert.equal(acks.map((a) => quest(h, a.questId)).filter((q) => q.status === 'posted').length, 10);
+    assert.equal((await post(h, { roomId: A.roomId, participants: A.ids, text: '12번째' })).ok, false);
   } finally { await h.close(); }
 });
 
