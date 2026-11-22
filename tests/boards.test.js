@@ -757,6 +757,33 @@ test('qa1 R2: 서버 시작 직후 첫 출근에도 issueSecret 전에 revokeSec
   } finally { ctx.cleanup(); }
 });
 
+test('D-C5: issueSecret이 실패하면 비밀값 없이 띄우지 않고 크래시 백오프(세션 기록은 그대로)', async () => {
+  const ctx = setup();
+  try {
+    let fail = true;
+    const issue = ctx.deps.issueSecret;
+    ctx.deps.issueSecret = (roomId) => { if (fail) throw new Error('disk full'); return issue(roomId); };
+    const b = ctx.boards.ensure('r1', {});
+    const sid = b.sessionId;
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 0, '비밀값 없이 spawn 안 함');
+    assert.equal(b.sessionId, sid, '세션 기록을 건드리지 않음');
+    assert.equal(ctx.boards.get('r1').status, 'offline');
+    assert.ok(ctx.boards.scheduler.has('board:r1'), '백오프 대기');
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.secretFail'));
+    fail = false;
+    ctx.clock.advance(5_100);
+    assert.equal(ctx.calls.spawn.length, 1);
+    assert.equal(ctx.boards.authenticate(ctx.calls.spawn.length && 's1-r1'), 'r1');
+    // 빈 비밀값도 실패로 본다
+    ctx.deps.issueSecret = () => ({ secret: '', file: null });
+    ctx.boards.onExit('r1', { code: 1 });
+    ctx.clock.advance(30_100);
+    assert.equal(ctx.calls.spawn.length, 1);
+  } finally { ctx.cleanup(); }
+});
+
 test('qa1 N1: turnsToday는 끝난 묶음 턴만 한 번씩 센다(만료 뒤 StopFailure·aborted 제외)', async () => {
   const ctx = setup();
   try {

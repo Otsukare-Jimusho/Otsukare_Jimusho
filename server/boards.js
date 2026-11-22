@@ -427,6 +427,18 @@ export function createBoards(deps = {}) {
     if (b.stoppedByUser && !force) { if (b.status !== 'down') down(b, 'user'); return false; }
     if (b.status === 'down' && !force) return false;
     scheduler.remove(b.id);
+    // 비밀값부터 만든다(D-C5). 실패하면 세션 기록을 건드리지 않고 '시작 안 됨'(failure) + 크래시 백오프 — 비밀값 없이 띄우지 않는다
+    revoke(b);
+    // revoke()는 이번 실행에서 발급한 것만 안다. 이전 실행이 남긴 secret-* 파일도 지우도록 조건 없이 한 번 더 부른다
+    try { deps.revokeSecret?.(b.roomId); } catch { /* 지울 것이 없다 */ }
+    let secret = null;
+    try { secret = deps.issueSecret ? deps.issueSecret(b.roomId) : { secret: hex(32), file: null }; }
+    catch (e) { log(b, '⚠️', 'qb.boards.secretFail', { error: String(e?.message || e) }); secret = null; }
+    if (!secret?.secret) {
+      if (secret) log(b, '⚠️', 'qb.boards.secretFail', { error: 'empty secret' });
+      crashed(b);
+      return false;
+    }
     const cur = launchTarget(b);
     const resume = b.hasHistory && sameRecord(b) && !b.rt.forceNew;
     if (!resume) {
@@ -438,14 +450,8 @@ export function createBoards(deps = {}) {
     }
     b.rt.forceNew = false;
     b.modelPending = false;
-    revoke(b);
-    // revoke()는 이번 실행에서 발급한 것만 안다. 이전 실행이 남긴 secret-* 파일도 지우도록 조건 없이 한 번 더 부른다
-    try { deps.revokeSecret?.(b.roomId); } catch { /* 지울 것이 없다 */ }
-    let secret;
-    try { secret = deps.issueSecret ? deps.issueSecret(b.roomId) : { secret: hex(32), file: null }; }
-    catch (e) { secret = null; log(b, '⚠️', 'qb.boards.secretFail', { error: String(e?.message || e) }); }
-    b.rt.secret = secret?.secret || null;
-    b.rt.secretFile = secret?.file || null;
+    b.rt.secret = secret.secret;
+    b.rt.secretFile = secret.file || null;
     b.rt.dismissed = false;
     b.rt.afterExit = null;
     b.rt.compacting = false;
