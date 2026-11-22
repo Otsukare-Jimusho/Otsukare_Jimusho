@@ -18,19 +18,44 @@
 // ───────────────────────────────────────────────────────────────────────────────
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { writeFileAtomic } from './safe-write.js';
 
 export const MCP_SERVER_NAME = 'jimusho-board';
 export const BOARD_MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'board-mcp.js');
+const SECRET_RE = /^secret-[0-9a-f]{16,}$/;
 
-// W0: 빈 구현 (W1에서 채운다)
-export function issueSecret(_dir) {
-  throw new Error('board-secret: not implemented (W1)');
+export function issueSecret(dir) {
+  revokeSecret(dir);
+  mkdirSync(dir, { recursive: true });
+  const secret = randomBytes(32).toString('hex');
+  const file = path.join(dir, `secret-${randomBytes(12).toString('hex')}`);
+  writeFileSync(file, secret, { mode: 0o600, flag: 'wx' }); // 이미 있으면 실패(덮어쓰지 않는다)
+  return { secret, file };
 }
-export function revokeSecret(_dir) {}
-export function consumeSecretFile(_file) {}
+
+export function revokeSecret(dir) {
+  let names = [];
+  try { names = readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    if (!SECRET_RE.test(n)) continue;
+    try { unlinkSync(path.join(dir, n)); } catch { /* 이미 없다 */ }
+  }
+}
+
+export function consumeSecretFile(file) {
+  if (!file) return;
+  try { unlinkSync(file); } catch { /* 이미 없다 */ }
+}
+
 export function mcpConfig({ secretFile, port, script = BOARD_MCP_SCRIPT, execPath = process.execPath } = {}) {
   return { mcpServers: { [MCP_SERVER_NAME]: { command: execPath, args: [script, '--secret-file', String(secretFile), '--port', String(port)] } } };
 }
-export function writeMcpConfig(_dir, _cfg) {
-  throw new Error('board-secret: not implemented (W1)');
+
+export function writeMcpConfig(dir, cfg) {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'mcp.json');
+  writeFileAtomic(file, JSON.stringify(cfg, null, 2));
+  return file;
 }
