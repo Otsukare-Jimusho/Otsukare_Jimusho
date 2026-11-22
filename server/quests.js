@@ -189,9 +189,20 @@ export const ATTEMPT_EXEMPT = ['rate_limit', 'overloaded', 'server_error', 'inte
 export const QUEST_COMMANDS = ['postQuest', 'addQuestNote', 'answerQuest', 'requestReplan', 'reopenQuest', 'approvePlan', 'editPlanItem',
   'setQuestParticipants', 'continueBudget', 'retrySub', 'skipSub', 'nudgeBoard', 'editQuest', 'renameQuest', 'cancelQuest', 'confirmQuest', 'retryQuest'];
 
+// 오류 메시지 키 (public/i18n-qb.js dev2 구역). error = m(ERR.xxx, p)
+export const ERR = Object.freeze({
+  notFound: 'qb.quests.err.notFound', staleRev: 'qb.quests.err.staleRev', badState: 'qb.quests.err.badState',
+  roomGone: 'qb.quests.err.roomGone', invalid: 'qb.quests.err.invalid', textRequired: 'qb.quests.err.textRequired',
+  textTooLong: 'qb.quests.err.textTooLong', titleTooLong: 'qb.quests.err.titleTooLong', full: 'qb.quests.err.full',
+  participantsEmpty: 'qb.quests.err.participantsEmpty', participantsForeign: 'qb.quests.err.participantsForeign',
+  participantsTooMany: 'qb.quests.err.participantsTooMany', notParticipant: 'qb.quests.err.notParticipant',
+  planInvalid: 'qb.quests.err.planInvalid', notApproved: 'qb.quests.err.notApproved', bodyRev: 'qb.quests.err.bodyRev',
+  budget: 'qb.quests.err.budget', started: 'qb.quests.err.started', notImplemented: 'qb.quests.err.notImplemented',
+});
+
 // W0 뼈대: 모양만 있고 아무것도 하지 않는다(W1에서 채운다)
 const empty = () => ({ events: [], effects: [] });
-const notImplemented = () => ({ ok: false, error: m('qb.quests.err.notImplemented'), ...empty() });
+const notImplemented = () => ({ ok: false, error: m(ERR.notImplemented), ...empty() });
 
 export function createQuestStore(deps = {}) {
   void deps;

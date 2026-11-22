@@ -11,6 +11,25 @@ export const QB = {
     // ── dev1 ── 게시판 실행 인자 · MCP · 프롬프트 · 붙여 넣기 정리 (server/board-prompt.js 등)
 
     // ── dev2 ── 퀘스트 저장소 · 상태 기계 · WS 명령 오류 (server/quests.js)
+    'qb.quests.err.notFound': '퀘스트를 찾을 수 없어요',
+    'qb.quests.err.staleRev': '다른 곳에서 먼저 바뀌었어요. 화면을 새로 보고 다시 해 주세요',
+    'qb.quests.err.badState': '지금 상태에서는 할 수 없어요',
+    'qb.quests.err.roomGone': '방이 없어졌어요',
+    'qb.quests.err.invalid': '요청 형식이 올바르지 않아요',
+    'qb.quests.err.textRequired': '내용을 적어 주세요',
+    'qb.quests.err.textTooLong': '내용이 너무 길어요 (최대 {max}자)',
+    'qb.quests.err.titleTooLong': '제목이 너무 길어요 (최대 {max}자)',
+    'qb.quests.err.full': '퀘스트가 가득 찼어요 (진행 {running} + 대기 {waiting})',
+    'qb.quests.err.participantsEmpty': '참여 동료를 한 명 이상 골라 주세요',
+    'qb.quests.err.participantsForeign': '이 방 소속이 아닌 동료가 있어요',
+    'qb.quests.err.participantsTooMany': '참여 동료는 최대 {max}명이에요',
+    'qb.quests.err.notParticipant': '참여 동료가 아니에요',
+    'qb.quests.err.planInvalid': '계획을 바꿀 수 없어요: {reason}',
+    'qb.quests.err.notApproved': '계획이 아직 승인되지 않았어요',
+    'qb.quests.err.bodyRev': '퀘스트 본문이 바뀌었어요',
+    'qb.quests.err.budget': '이번 차수 예산을 다 썼어요',
+    'qb.quests.err.started': '이미 시작한 하위 의뢰예요',
+    'qb.quests.err.notImplemented': '아직 준비 중인 기능이에요',
 
     // ── dev3 ── 계획 검증 · 게시판 도구 API (server/quest-plan.js, server/board-api.js)
 
@@ -28,6 +47,25 @@ export const QB = {
     // ── dev1 ── board launch args · MCP · prompt · paste sanitizing (server/board-prompt.js etc.)
 
     // ── dev2 ── quest store · state machine · WS command errors (server/quests.js)
+    'qb.quests.err.notFound': 'Quest not found',
+    'qb.quests.err.staleRev': 'It was changed elsewhere first. Refresh and try again',
+    'qb.quests.err.badState': "Can't do that in the current state",
+    'qb.quests.err.roomGone': 'The room no longer exists',
+    'qb.quests.err.invalid': 'Invalid request',
+    'qb.quests.err.textRequired': 'Please write something',
+    'qb.quests.err.textTooLong': 'Too long (max {max} characters)',
+    'qb.quests.err.titleTooLong': 'Title is too long (max {max} characters)',
+    'qb.quests.err.full': 'Too many quests ({running} running + {waiting} waiting)',
+    'qb.quests.err.participantsEmpty': 'Pick at least one participant',
+    'qb.quests.err.participantsForeign': 'Some agents are not in this room',
+    'qb.quests.err.participantsTooMany': 'Up to {max} participants',
+    'qb.quests.err.notParticipant': 'Not a participant',
+    'qb.quests.err.planInvalid': "Can't change the plan: {reason}",
+    'qb.quests.err.notApproved': 'The plan is not approved yet',
+    'qb.quests.err.bodyRev': 'The quest text has changed',
+    'qb.quests.err.budget': "This round's budget is used up",
+    'qb.quests.err.started': 'That sub-task has already started',
+    'qb.quests.err.notImplemented': 'Not available yet',
 
     // ── dev3 ── plan validation · board tool API (server/quest-plan.js, server/board-api.js)
 
