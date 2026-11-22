@@ -60,8 +60,9 @@ test('AC5-06·07 review → reported + sub.completed, 다시 열렸다 닫히면
     await runSub(h, r.ids[0], head);
     const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
     const rev1 = q1.subs.find((s) => s.id === s1.subId).taskRev ?? 0;
+    // 다시 열기 = 쉬는 중에 백그라운드 완료 알림이 와서 그 출근의 마지막 과업을 다시 연다(reopenLastTask). 새 사람 입력은 새 과업이다
     const p = peer(h, r.ids[0]);
-    await p.prompt('조금 더 다듬어 줘');
+    await p.prompt('<task-notification><task-id>bg_1</task-id><status>completed</status><summary>백그라운드 끝</summary></task-notification>', { wrap: false });
     await p.stop();
     const q2 = await questAfter(h, r.questId, (q) => (q.subs.find((s) => s.id === s1.subId)?.taskRev ?? 0) === rev1 + 1);
     assert.equal(q2.subs.find((s) => s.id === s1.subId).status, 'reported');
@@ -78,8 +79,10 @@ test('AC4-07b 머리말이 <pasted_content>로 감싸져 와도(claude 2.1.330, 
     }));
     const p = peer(h, r.ids[0]);
     await p.prompt(await subPrompt(h, r.ids[0], s1.subId), { wrap: true });
-    const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'working');
-    assert.ok(q1.subs.find((s) => s.id === s1.subId).taskId, '감싼 모양에서도 머리말로 과업이 연결된다');
+    // 붙여 넣은 직후에도 working(dispatchedAt)으로 보이므로, 연결(taskId)을 기다린다
+    const q1 = await questAfter(h, r.questId, (q) => !!q.subs.find((s) => s.id === s1.subId)?.taskId, 0, 10000)
+      .catch(() => assert.fail('감싼 모양에서도 머리말로 과업이 연결된다(taskId)'));
+    assert.equal(q1.subs.find((s) => s.id === s1.subId).status, 'working');
     await p.stop();
     await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
   } finally { await h.close(); }

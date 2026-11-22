@@ -96,6 +96,7 @@ test('AC18-08·09·10·11 배정 예산: 30/30은 막지 않고 넘는 시도에
     for (let i = 0; i < 10; i++) {
       const sub = quest(h, r.questId).subs.find((s) => s.planKey === `k${i}` && ['queued', 'working'].includes(s.status));
       await runSub(h, r.ids[0], null, { subId: sub.id, fail: 'rate_limit' });
+      await questAfter(h, r.questId, (x) => x.subs.find((y) => y.id === sub.id)?.status === 'failed'); // 실패가 반영된 뒤 재배정(아니면 existing)
       h.send({ type: 'resumeQueue', id: r.ids[0] });
       await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)).quest; return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
     }

@@ -180,8 +180,11 @@ export async function makeBusy(h, agentId, text = '바쁜 개인 과업') {
   return h.agentAfter(agentId, (a) => a.status === 'working' && !!a.currentTask);
 }
 // 대기열을 실제 경로로 일시정지시킨다: 개인 과업을 StopFailure로 끝낸다(사용자가 직접 멈추는 WS 명령은 없다)
+//  pauseQueue는 큐가 비어 있으면 멈추지 않는다 → 실패 전에 개인 의뢰 하나를 더 큐에 넣어 둔다
 export async function pauseByFailure(h, agentId) {
   await makeBusy(h, agentId, '실패할 개인 과업');
+  h.send({ type: 'order', id: agentId, text: '뒤에 남는 개인 의뢰', requestId: rid('behind') });
+  await h.agentAfter(agentId, (a) => (a.queue ?? []).length >= 1);
   await peer(h, agentId).stopFailure('tool_error');
   return h.agentAfter(agentId, (a) => !!a.queuePaused);
 }
