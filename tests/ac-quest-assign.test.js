@@ -129,10 +129,7 @@ test('AC6-01·02·03 reviewing: 살아 있는 sub가 있으면 거부, 결과 �
   } finally { await h.close(); }
 });
 
-// 9.3 시연에서 찾은 AC7 결함(doneTasks result가 review로 남음, dev4 배정)이 고쳐질 때까지 todo로 돈다(실패해도 전체를 깨지 않음).
-// dev4 수정이 병합되면 이 줄을 지운다
-const AC7_DONE_TASKS_TODO = 'dev4: 퀘스트 완료 뒤 doneTasks result done 처리 대기 (9.3 시연)';
-test('AC7-01·03 퀘스트 완료: reported만 done + XP + doneTasks result done + 결과 검토 0, reviewing 아닐 때는 거부', { ...T, skip: SKIP, todo: AC7_DONE_TASKS_TODO }, async () => {
+test('AC7-01·03 퀘스트 완료: reported만 done + XP + doneTasks result done + 결과 검토 0, reviewing 아닐 때는 거부', { ...T, skip: SKIP }, async () => {
   const h = await questServer();
   try {
     const r = await approved(h, { members: ['Ann'] });
