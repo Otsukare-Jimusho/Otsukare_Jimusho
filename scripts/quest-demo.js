@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
+import { BOARD_DENY_MCP } from '../server/summon-args.js';
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -382,7 +383,7 @@ export async function runDemo(opts) {
       if (!line) { await md('- [사람 확인] 게시판 실행 인자를 ps에서 찾지 못함 — 게시판 터미널에서 확인'); return; }
       const f = boardLaunchFacts(line);
       const ok = (c) => (c ? '✔' : '✖');
-      await md(`- 게시판 실행 인자: --tools ${f.tools} ${ok(f.tools === 'Read,Grep,Glob')} · --strict-mcp-config ${ok(f.strict)} · --allowedTools ${f.allowedTools} ${ok(f.allowedTools === 'mcp__jimusho-board')} · --permission-mode ${f.permissionMode} ${ok(f.permissionMode === 'dontAsk')} · deny ${JSON.stringify(f.deny)} ${ok(Array.isArray(f.deny) && f.deny.includes('mcp__easel'))} · --model ${f.model ?? '(없음)'} · --add-dir ${f.addDirs.length}개 · ${f.resume ? 'resume' : '새 대화'}`);
+      await md(`- 게시판 실행 인자: --tools ${f.tools} ${ok(f.tools === 'Read,Grep,Glob')} · --strict-mcp-config ${ok(f.strict)} · --allowedTools ${f.allowedTools} ${ok(f.allowedTools === 'mcp__jimusho-board')} · --permission-mode ${f.permissionMode} ${ok(f.permissionMode === 'dontAsk')} · deny ${JSON.stringify(f.deny)} ${ok(Array.isArray(f.deny) && BOARD_DENY_MCP.every((x) => f.deny.includes(x)))} · --model ${f.model ?? '(없음)'} · --add-dir ${f.addDirs.length}개 · ${f.resume ? 'resume' : '새 대화'}`);
       await md('- [사람 확인] 게시판 터미널에서 `/mcp`를 열어 MCP 서버가 jimusho-board 하나만 연결돼 있는지 본다');
     }
     // 시나리오 끝 한 줄: 게시판 상태 + 예산

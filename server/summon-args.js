@@ -79,7 +79,9 @@ export function summonArgs(a, { settings, t, locks = [] }) {
 //     사용자 홈·드라이브 루트·깊이 1 이하 폴더 제외, 중복 제거, 최대 20.
 export const BOARD_TOOLS = 'Read,Grep,Glob';
 export const BOARD_MCP_ALLOW = 'mcp__jimusho-board';
-export const BOARD_DENY_MCP = ['mcp__easel'];
+// 빌트인 플러그인 MCP(사용자가 설치하지 않아도 뜬다). P0: easel은 연결되면 hook·dontAsk 없이 실행됨. computer-use는 9.3 /mcp에
+// 미연결(◯)로 보였고, 데스크톱 앱 등에서 연결되면 같은 위험이라 미리 막는다(PM D-P1b). claude를 올리면 /mcp로 다시 확인한다
+export const BOARD_DENY_MCP = ['mcp__computer-use', 'mcp__easel'];
 
 export function boardSummonArgs(board, { settings, locks = [], mcpConfigPath, addDirs = [], model, prompt = '', name = '' } = {}) {
   const dirs = (Array.isArray(addDirs) ? addDirs : []).filter((d) => typeof d === 'string' && d).slice(0, BOARD_MAX_ADD_DIRS);

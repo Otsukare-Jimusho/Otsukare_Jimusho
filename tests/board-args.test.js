@@ -29,15 +29,15 @@ test('AC13b: 허용 목록·strict MCP·dontAsk·프롬프트·이름·새 세�
 });
 
 test('AC13b·PM 결정: 게시판 deny = 방 잠금 + mcp__easel(빌트인 플러그인 MCP), 합산·중복 제거·정렬', () => {
-  assert.ok(BOARD_DENY_MCP.includes('mcp__easel'));
+  assert.deepEqual(BOARD_DENY_MCP, ['mcp__computer-use', 'mcp__easel']);
   const args = boardSummonArgs(board, { ...base, locks: ['Read(./.env)', 'mcp__easel', ' Bash ', 'Bash'] });
   const s = JSON.parse(valueOf(args, '--settings'));
-  assert.deepEqual(s.permissions.deny, ['Bash', 'Read(./.env)', 'mcp__easel']);
+  assert.deepEqual(s.permissions.deny, ['Bash', 'Read(./.env)', 'mcp__computer-use', 'mcp__easel']);
   assert.deepEqual(s.hooks, settings.hooks);
   assert.deepEqual(s.statusLine, settings.statusLine);
   // settings에 이미 deny가 있으면 지우지 않고 합친다
   const s2 = JSON.parse(valueOf(boardSummonArgs(board, { ...base, settings: { ...settings, permissions: { deny: ['WebFetch'] } } }), '--settings'));
-  assert.deepEqual(s2.permissions.deny, ['WebFetch', 'mcp__easel']);
+  assert.deepEqual(s2.permissions.deny, ['WebFetch', 'mcp__computer-use', 'mcp__easel']);
 });
 
 test('AC13d: --model은 값이 있고 default가 아닐 때만', () => {
