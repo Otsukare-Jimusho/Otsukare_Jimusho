@@ -134,9 +134,11 @@ test('AC12-1·AC19-01 assignCheck: 비참여·다른 방 동료 거부, 담당 �
   const q = quest({ plan: { items: [it('k1'), it('k2', { assignee: 'a' })] } });
   assert.equal(code(assignCheck(q, 'k1', 'z', { bodyRev: 0 })), 'notParticipant');
   assert.equal(code(assignCheck(q, 'k1', null, { bodyRev: 0 })), 'noAssignee');
-  assert.equal(code(assignCheck(q, 'k2', 'b', { bodyRev: 0 })), 'assigneeMismatch');
+  assert.deepEqual(assignCheck(q, 'k2', 'b', { bodyRev: 0 }), { ok: true, agentId: 'b' }, 'D-Z22 다른 참여 동료에게 재배정');
+  assert.equal(assignCheck(quest({ planFirst: true }), 'k1', 'b', { bodyRev: 0 }).error.code, 'notApproved', 'D-Z22 승인 전 거부는 유지');
   assert.deepEqual(assignCheck(q, 'k1', 'b', { bodyRev: 0 }), { ok: true, agentId: 'b' }, '담당 null 항목은 agentId로 정한다');
-  assert.equal(code(assignCheck(quest({ participants: ['b'] }), 'k1', null, { bodyRev: 0 })), 'notParticipant', '계획 뒤 참여에서 빠진 담당');
+  assert.equal(code(assignCheck(quest({ participants: ['b'] }), 'k1', null, { bodyRev: 0 })), 'notParticipant', '계획 뒤 참여에서 빠진 담당을 그대로 쓰면 거부');
+  assert.deepEqual(assignCheck(quest({ participants: ['b'] }), 'k1', 'b', { bodyRev: 0 }), { ok: true, agentId: 'b' }, 'D-Z22 다른 참여 동료에게 assign → ok');
   assert.equal(code(assignCheck(q, 'nope', null, { bodyRev: 0 })), 'noSuchItem');
 });
 
@@ -176,8 +178,14 @@ test('AC18-20b 일반 failed·removed·moved·fired는 재배정 대기: depFail
     assert.deepEqual(depFailedKeys(q), [], `${status}/${cancelReason}`);
     assert.equal(code(assignCheck(q, 'k2', null, { bodyRev: 0 })), 'depsNotReported');
   }
-  const again = quest({ subs: [sub('s1', 'k1', 'failed'), sub('s2', 'k1', 'reported', { agentId: 'b' })] });
-  assert.equal(assignCheck(again, 'k2', null, { bodyRev: 0 }).ok, true, '재배정이 reported가 되면 이어진다');
+  // 실제 경로: k1 failed → 다른 동료 b에게 assign(D-Z22) → 그 sub가 reported → k2 assign 가능
+  const failed = quest({ subs: [sub('s1', 'k1', 'failed')] });
+  assert.deepEqual(assignCheck(failed, 'k1', 'b', { bodyRev: 0 }), { ok: true, agentId: 'b' }, 'failed 뒤 재배정');
+  const re = quest({ subs: [sub('s1', 'k1', 'failed'), sub('s2', 'k1', 'queued', { agentId: 'b' })] });
+  assert.equal(assignCheck(re, 'k1', 'a', { bodyRev: 0 }).existingSubId, 's2', '재배정 sub가 살아 있으면 멱등');
+  assert.equal(code(assignCheck(re, 'k2', null, { bodyRev: 0 })), 'depsNotReported');
+  re.subs[1].status = 'reported';
+  assert.equal(assignCheck(re, 'k2', null, { bodyRev: 0 }).ok, true, '재배정이 reported가 되면 이어진다');
 });
 
 test('AC18-20 abandon된 항목에 의존하는 뒤 항목(연쇄)은 depFailed 대상 (D-Z19)', () => {

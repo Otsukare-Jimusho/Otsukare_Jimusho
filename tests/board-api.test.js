@@ -356,3 +356,18 @@ test('TOOL_SCHEMAS: 도구 7개 이름이 READ·WRITE와 같고 필수 인자가
   assert.deepEqual(TOOL_SCHEMAS.assign.inputSchema.required, ['questId', 'planKey', 'bodyRev', 'rev']);
   for (const t of WRITE_TOOLS) assert.ok(TOOL_SCHEMAS[t].inputSchema.required.includes('rev'), t);
 });
+
+test('D-Z22 assign: failed 항목을 다른 참여 동료에게 재배정하면 createSub에 새 agentId', () => {
+  const q = baseQuest({ subs: [{ id: 's0', planKey: 'k1', round: 1, status: 'failed', agentId: 'a' }] });
+  const { call, calls } = setup({ quests: [q] });
+  const r = call('assign', { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1, agentId: 'b' });
+  assert.equal(r.body.ok, true);
+  assert.equal(calls.find((c) => c[0] === 'createSub')[2].agentId, 'b');
+});
+
+test('D-Z23 assign: blocked(repeatedFailure) 항목은 needsDecision, 다른 항목은 허용', () => {
+  const q = baseQuest({ status: 'blocked', blockedReason: 'repeatedFailure', blockedInfo: { subId: 's0', planKey: 'k1', count: 2 }, plan: { items: [item('k1', { assignee: 'a' }), item('k3', { assignee: 'b' })] } });
+  const { call } = setup({ quests: [q] });
+  assert.equal(err(call('assign', { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1 })), 'needsDecision');
+  assert.equal(call('assign', { questId: 'q1', planKey: 'k3', bodyRev: 0, rev: 1 }).body.ok, true);
+});

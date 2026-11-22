@@ -113,7 +113,6 @@ const MESSAGES = {
   notApproved: 'plan is waiting for user approval',
   bodyRevMismatch: 'quest text changed; call quest_get and use the new bodyRev',
   noAssignee: 'plan item has no assignee',
-  assigneeMismatch: 'agentId differs from the plan item assignee; change it with quest_plan',
   notParticipant: 'agent is not a participant of this quest',
   depsNotReported: 'dependencies are not reported yet in this round',
   depAbandoned: 'a dependency was abandoned in this round',
@@ -347,7 +346,7 @@ export const TOOL_SCHEMAS = Object.freeze({
   },
   assign: {
     description: 'Dispatch a plan item to its assignee. Idempotent per (quest, round, planKey): returns existing:true if already assigned.',
-    inputSchema: { type: 'object', properties: { questId: S.str, planKey: S.str, text: S.str, bodyRev: S.int, rev: S.int, agentId: { type: 'string', description: 'only for items whose assignee is null' } }, required: ['questId', 'planKey', 'bodyRev', 'rev'] },
+    inputSchema: { type: 'object', properties: { questId: S.str, planKey: S.str, text: S.str, bodyRev: S.int, rev: S.int, agentId: { type: 'string', description: 'participant to assign; defaults to the item assignee. A different participant reassigns the item (no live sub of this round)' } }, required: ['questId', 'planKey', 'bodyRev', 'rev'] },
   },
   cancel_sub: {
     description: 'Cancel an unstarted sub (subId), or abandon a plan item for this round (planKey + abandon:true; dependents fail).',

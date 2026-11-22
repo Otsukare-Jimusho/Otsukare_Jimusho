@@ -35,11 +35,12 @@
 //
 // assignCheck(quest, planKey, agentId, { bodyRev, cfg? }) → { ok: true, agentId, existingSubId? } | { ok: false, error }
 //   quest: dev2 Quest { status, blockedReason, round, planFirst, participants, bodyRev, plan:{ items, approved }, subs:[{id, planKey, round, status}], budget }
-//   agentId: null/undefined면 항목 assignee를 쓴다. 항목 assignee가 있는데 다르면 거부(담당 변경은 quest_plan으로)
+//   agentId: null/undefined면 항목 assignee를 쓴다. 다르면 재배정(D-Z22): 참여 동료이고 지금 차수에 살아 있는 sub가 없으면 받는다.
+//            반환 agentId가 항목 assignee와 다르면 store.createSub가 항목 assignee를 갱신한다(dev2)
 //   판정 순서: 멱등(지금 차수 같은 planKey에 살아 있는 sub → existingSubId, 다른 검사 없이 ok) → 상태 → 항목 → 승인(planFirst) → bodyRev
 //             → 담당(참여 동료) → 의존(지금 차수에서 전부 reported, 또는 skipSub로 뺀 항목 = sub.skipped, D-Z5) → 배정 예산
 //   예산 판정은 used ≥ 상한이면 거부(D-Z4)
-//   error.code: 'questClosed' | 'noSuchItem' | 'notApproved' | 'bodyRevMismatch' | 'noAssignee' | 'assigneeMismatch'
+//   error.code: 'questClosed' | 'noSuchItem' | 'notApproved' | 'bodyRevMismatch' | 'noAssignee'
 //               | 'notParticipant' | 'depsNotReported' | 'depAbandoned' | 'itemAbandoned' | 'needsDecision' | 'budgetAssign'
 //   blocked(repeatedFailure)이면 blockedInfo.planKey 항목은 needsDecision(사람의 retrySub·skipSub 전까지). 다른 항목은 통과
 //   상태: done·cancelled·failed·reviewing·posted → questClosed, blocked(planApproval) → notApproved, blocked(budget) → budgetAssign.
@@ -64,7 +65,7 @@ export const DEFAULT_BUDGET = Object.freeze({ assignMin: 20, planMax: 3, turnMin
 export const TURNS_PER_ITEM = 3;
 export const LIVE_SUB = Object.freeze(['queued', 'working', 'waiting', 'reported']);
 export const PLAN_ERRORS = Object.freeze(['planNotArray', 'planEmpty', 'planTooLarge', 'planBadItem', 'planBadKey', 'planDupKey', 'planUnknownDep', 'planCycle', 'planBadAssignee']);
-export const ASSIGN_ERRORS = Object.freeze(['questClosed', 'noSuchItem', 'notApproved', 'bodyRevMismatch', 'noAssignee', 'assigneeMismatch', 'notParticipant', 'depsNotReported', 'depAbandoned', 'itemAbandoned', 'needsDecision', 'budgetAssign']);
+export const ASSIGN_ERRORS = Object.freeze(['questClosed', 'noSuchItem', 'notApproved', 'bodyRevMismatch', 'noAssignee', 'notParticipant', 'depsNotReported', 'depAbandoned', 'itemAbandoned', 'needsDecision', 'budgetAssign']);
 export const TERMINAL_SUB = Object.freeze(['reported', 'done', 'failed', 'cancelled']);
 
 const KEY_RE = /^[A-Za-z0-9_-]+$/;
@@ -254,7 +255,6 @@ export function assignCheck(quest, planKey, agentId, { bodyRev, cfg } = {}) {
   if (bodyRev !== (quest.bodyRev ?? 0)) return err('bodyRevMismatch', { detail: { expected: quest.bodyRev ?? 0, got: bodyRev ?? null } });
   if (abandonedKeys(quest).includes(planKey)) return err('itemAbandoned', { key: planKey });
   if (agentId != null && !isStr(agentId)) return err('notParticipant', { key: planKey });
-  if (item.assignee && agentId != null && agentId !== item.assignee) return err('assigneeMismatch', { key: planKey, detail: item.assignee });
   const who = agentId ?? item.assignee ?? null;
   if (!who) return err('noAssignee', { key: planKey });
   if (!(quest.participants ?? []).includes(who)) return err('notParticipant', { key: planKey, detail: who });
