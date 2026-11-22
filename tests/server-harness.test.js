@@ -149,3 +149,15 @@ test('fakeInput/waitInput: 의뢰 붙여 넣기 바이트(\\x1b[200~…\\x1b[201
     assert.ok((await h.fakeInput(a.run.pid)).equals(await h.fakeInput(a.id)), 'pid로도 같은 바이트');
   } finally { await h.close(); }
 });
+
+// D-P5: 실제 claude 2.1.330처럼 4줄·1000자 이상 붙여 넣기는 pasted_content로 감싼다
+import { claudePrompt } from './helpers/fake-board.js';
+
+test('claudePrompt: 3줄·999자는 그대로, 4줄 또는 1000자 이상은 pasted_content로 감싼다. wrap true/false로 강제', () => {
+  assert.equal(claudePrompt('a\nb\nc'), 'a\nb\nc');
+  assert.equal(claudePrompt('x'.repeat(999)), 'x'.repeat(999));
+  assert.equal(claudePrompt('[퀘스트 q_1]\nb\nc\nd', { id: 'ab12' }), '\n\n<pasted_content id="ab12">\n[퀘스트 q_1]\nb\nc\nd\n</pasted_content id="ab12">\n');
+  assert.match(claudePrompt('y'.repeat(1000)), /^\n\n<pasted_content id="[0-9a-f]{4}">\ny{1000}\n<\/pasted_content id="[0-9a-f]{4}">\n$/);
+  assert.match(claudePrompt('짧음', { wrap: true }), /<pasted_content/);
+  assert.equal(claudePrompt('a\nb\nc\nd', { wrap: false }), 'a\nb\nc\nd');
+});

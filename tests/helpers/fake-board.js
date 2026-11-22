@@ -23,7 +23,9 @@
 //       call(tool, args) → {status, body}, hello(),
 //       roster(), questList(), questGet(questId), questPlan(args), assign(args), cancelSub(args), questUpdate(args),
 //       hook(event) → h.postHook 결과, sessionStart(), promptSubmit(prompt), stop(), stopFailure(error), sessionEnd(reason) }
-//  peer(h, agentId) → { prompt(text), tool(name, input), stop(), stopFailure(error), raw(event) }
+//  peer(h, agentId) → { prompt(text, {wrap}), tool(name, input), stop(), stopFailure(error), raw(event) }
+//  claudePrompt(text, { wrap='auto'|true|false, id }) → 실제 claude가 hook에 싣는 prompt 모양(D-P5: 4줄·1000자 이상이면 pasted_content로 감쌈)
+//     board.promptSubmit(text, opts)·peer().prompt(text, opts)가 이것을 거친다(기본 'auto')
 //
 // 아직 정해지지 않은 것(서버 연결 전 가정 — 바뀌면 여기만 고친다)
 //  - hello 도구 이름 'hello'(dev1 board-mcp ↔ dev3 board-api). 인증 호출 수에 넣지 않는 출근 인사
@@ -32,6 +34,19 @@
 import { readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { sleep } from './server-harness.js';
+
+// 실제 claude 2.1.330의 UserPromptSubmit prompt 모양 (PM D-P5, dev1 실측): 붙여 넣은 글이 4줄 이상이거나 1000자 이상이면
+//  "\n\n<pasted_content id=\"<id>\">\n<원문>\n</pasted_content id=\"<id>\">\n"로 감싸서 hook에 온다.
+//  wrap: 'auto'(기본, 실제 규칙) | true(항상 감쌈) | false(원문 그대로). id는 4자리 소문자 hex로 흉내 낸다(실측 id 모양이 정해지면 맞춘다)
+export const PASTE_WRAP_LINES = 4;
+export const PASTE_WRAP_CHARS = 1000;
+export function claudePrompt(text, { wrap = 'auto', id } = {}) {
+  const s = String(text ?? '');
+  const need = wrap === true || (wrap === 'auto' && (s.split('\n').length >= PASTE_WRAP_LINES || s.length >= PASTE_WRAP_CHARS));
+  if (!need) return s;
+  const pid = id ?? Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  return `\n\n<pasted_content id="${pid}">\n${s}\n</pasted_content id="${pid}">\n`;
+}
 
 export const BOARD_TOOLS = Object.freeze(['roster', 'quest_list', 'quest_get', 'quest_plan', 'assign', 'cancel_sub', 'quest_update']);
 export const boardAgentId = (roomId) => `board:${roomId}`;
@@ -107,7 +122,7 @@ export async function connectBoard(h, roomId, { run = null, skip = 0, timeoutMs 
     cancelSub: (args) => call('cancel_sub', args),
     questUpdate: (args) => call('quest_update', args),
     sessionStart: () => hook({ hook_event_name: 'SessionStart', session_id: sid, source: 'startup' }),
-    promptSubmit: (prompt) => hook({ hook_event_name: 'UserPromptSubmit', session_id: sid, prompt }),
+    promptSubmit: (prompt, opts) => hook({ hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: claudePrompt(prompt, opts) }),
     stop: () => hook({ hook_event_name: 'Stop', session_id: sid }),
     stopFailure: (error) => hook({ hook_event_name: 'StopFailure', session_id: sid, error }),
     sessionEnd: (reason = 'other') => hook({ hook_event_name: 'SessionEnd', session_id: sid, reason }),
@@ -125,7 +140,7 @@ export function peer(h, agentId) {
   const raw = async (event) => h.postHook(agentId, { session_id: await sidOf(), ...event });
   return {
     raw,
-    prompt: (prompt) => raw({ hook_event_name: 'UserPromptSubmit', prompt }),
+    prompt: (prompt, opts) => raw({ hook_event_name: 'UserPromptSubmit', prompt: claudePrompt(prompt, opts) }),
     tool: (tool_name, tool_input = {}) => raw({ hook_event_name: 'PreToolUse', tool_name, tool_input }),
     stop: () => raw({ hook_event_name: 'Stop' }),
     stopFailure: (error) => raw({ hook_event_name: 'StopFailure', error }),
