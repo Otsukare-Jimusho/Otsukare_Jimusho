@@ -116,6 +116,7 @@ export const QB = {
     'qb.boardSettings.badNumber': '숫자가 허용 범위를 벗어났어요',
 
     // ── dev6 ── 하위 의뢰 투영 · 감시 · 복구 (server/quest-observe.js, server/quest-runtime.js)
+    'qb.observe.orphanDropped': '{name}의 대기열에서 없어진 퀘스트 항목 {n}건을 뺐어요',
 
     // ── dev7 ── 퀘스트 보기 화면 (public/quest-ui.js)
     'qb.questUi.tab': '퀘스트',
@@ -474,6 +475,7 @@ export const QB = {
     'qb.boardSettings.badNumber': 'The number is out of the allowed range',
 
     // ── dev6 ── sub-order projection · watchdog · recovery (server/quest-observe.js, server/quest-runtime.js)
+    'qb.observe.orphanDropped': 'Removed {n} item(s) for missing quests from {name}\'s queue',
 
     // ── dev7 ── quest view (public/quest-ui.js)
     'qb.questUi.tab': 'Quests',

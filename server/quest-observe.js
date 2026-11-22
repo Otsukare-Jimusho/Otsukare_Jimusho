@@ -88,6 +88,8 @@
 //       그 밖(dispatchedAt만 있거나 흔적 없음) → failed(lost)(attempt 제외, AC11c)
 //     그다음 queued sub가 남은 참여 동료 중 summonAllowed인 동료마다 effects { t:'summon', agentId, questId, questOnly:true } (동료당 1번)
 //     blocked 판정은 하지 않는다(이 시점엔 모두 퇴근 상태라 memberOffline으로 잘못 간다). 출근 예약 뒤 observe가 한다.
+//     D-S2: 저장소에 없는 sub를 가리키는 큐 항목(고아 questRef)은 effects { t:'dequeue', agentId, questId, subId } + 동료마다
+//       { t:'log', icon:'📜', msg: m('qb.observe.orphanDropped', { name, n }), extra:{ agentId } }. 고아 동료는 출근 대상이 아니다.
 //     ctx = { roomIds?: string[] } — 없으면 store.publicList()의 id로 퀘스트를 찾는다
 //
 // ───────── 읽는 동료(Agent) 필드 — dev4가 맞춰 준다 ─────────
@@ -103,6 +105,7 @@
 // 이벤트는 { type, origin, roomId, questId, subId?, taskRev?, data? }. id·at·tries는 boards.enqueue(dev5)가 붙인다.
 
 import { summonAllowed } from './quest-runtime.js';
+import { m } from '../public/i18n.js';
 
 export const QUEST_HEADER_RE = /^\[퀘스트 (q_[A-Za-z0-9_-]+) · (s_[A-Za-z0-9_-]+) · (n_[0-9a-f]{8}) · '([^\n]*)' 게시판\]/;
 // D-P5: claude 2.1.330은 4줄 이상·약 1000자 이상 붙여 넣기를 UserPromptSubmit prompt에서
@@ -543,6 +546,18 @@ export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
         terminal(acc, store, q, s, { status: 'failed', failCode: 'lost', attempt: false }, null); // AC11(c)
       }
     }
+  }
+  // D-S2: 고아 questRef — 저장소에 없는 sub(로드 때 버린 퀘스트)를 가리키는 큐 항목은 큐에서 뺀다(동료마다 로그 한 줄)
+  for (const a of byId.values()) {
+    const orphans = (a?.queue || []).filter((it) => it?.questRef?.subId && !store.findSub(it.questRef.subId));
+    if (!orphans.length) continue;
+    const seen = new Set();
+    for (const it of orphans) {
+      if (seen.has(it.questRef.subId)) continue;
+      seen.add(it.questRef.subId);
+      acc.effects.push({ t: 'dequeue', agentId: a.id, questId: it.questRef.questId ?? null, subId: it.questRef.subId });
+    }
+    acc.effects.push({ t: 'log', icon: '📜', msg: m('qb.observe.orphanDropped', { name: a.name ?? a.id, n: seen.size }), extra: { agentId: a.id } });
   }
   // 출근 대상: queued sub가 남은 참여 동료 (11.9 끝, 11.19 조건)
   const summoned = new Set();

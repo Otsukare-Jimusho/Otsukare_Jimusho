@@ -206,6 +206,28 @@ test('reconcileOnStart: agents를 배열([...agents.values()])·객체로 넘겨
   assert.equal(results[0][1], 'a', '큐에 있는 a를 출근시킨다(배열이어도 queued로 본다)');
 });
 
+test('D-S2 reconcileOnStart: 저장소에 없는 sub를 가리키는 고아 questRef 큐 항목 → dequeue + 동료마다 로그 1줄, 출근 대상 아님', () => {
+  const a = makeAgent('a', { status: 'offline', queue: [
+    { id: 'o1', questRef: { questId: 'q_gone', subId: 's_gone1' } }, { id: 'p', text: '개인' },
+    { id: 'o2', questRef: { questId: 'q_gone', subId: 's_gone2' } }, { id: 'o3', questRef: { questId: 'q_gone', subId: 's_gone2' } },
+  ] });
+  const b = makeAgent('b', { status: 'offline', queue: [{ id: 'ok', questRef: { questId: 'q_1', subId: 's_live' } }] });
+  const world = makeWorld([a, b]);
+  const q = makeQuest({ participants: ['a', 'b'], subs: [makeSub({ id: 's_live', agentId: 'b' })] });
+  const store = makeStore([q], world);
+  const r = reconcileOnStart(store, world.agents, []);
+  assert.deepEqual(r.effects.filter((f) => f.t === 'dequeue'), [
+    { t: 'dequeue', agentId: 'a', questId: 'q_gone', subId: 's_gone1' },
+    { t: 'dequeue', agentId: 'a', questId: 'q_gone', subId: 's_gone2' },
+  ], '같은 subId는 한 번');
+  const logs = r.effects.filter((f) => f.t === 'log');
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0].msg, { k: 'qb.observe.orphanDropped', p: { name: 'A', n: 2 } });
+  assert.deepEqual(logs[0].extra, { agentId: 'a' });
+  assert.deepEqual(r.effects.filter((f) => f.t === 'summon').map((f) => f.agentId), ['b'], '살아 있는 sub의 동료만 출근');
+  assert.equal(q.subs[0].status, 'queued');
+});
+
 test('reconcileOnStart: ctx.roomIds로 퀘스트를 찾을 수 있고, 종결 퀘스트는 건너뛴다 / doneTasks의 questRef로도 찾는다', () => {
   const a = makeAgent('a', { status: 'offline' });
   const world = makeWorld([a]);
