@@ -4,12 +4,22 @@
 //   sanitizePaste(text, { quest = false } = {}) → string
 //     - 지운다: \x1b(ESC), C0 제어 문자(\t·\n 제외), \x7f(DEL), C1(\x80-\x9f)
 //     - 바꾼다: \r\n → \n, 남은 \r → \n
-//     - quest: true(퀘스트 경로)면 각 줄 맨 앞(앞 공백 뒤)의 '/'·'!'를 무력화한다(앞에 공백 하나를 붙인다 — W1 확정)
+//     - quest: true(퀘스트 경로)면 각 줄 맨 앞(앞 공백·탭 뒤)의 '/'·'!' 앞에 '\'를 넣는다: "/help" → "\/help", "  !ls" → "  \!ls"
+//       (P0 실측 claude 2.1.330, bracketed paste: 입력 맨 앞의 "/x"·" /x"는 명령, "!x"는 셸 모드로 실제 실행된다
+//        — Bash 도구가 없는 게시판에서도. "\/x"·"\!x"는 글자 그대로 전달된다. 둘째 줄부터의 /·!는 명령이 아니지만 같이 막는다)
 //     - 문자열이 아니면 String()으로 바꾼다(null·undefined → ''). 예외를 던지지 않는다.
-//     - 지울 것이 없는 입력은 바이트 동일(AC13c).
+//     - 지울 것이 없는 입력은 바이트 동일(AC13c). 순서: 줄바꿈 정리 → 제어 문자 제거 → (quest) 줄 머리 무력화
 // ───────────────────────────────────────────────────────────────────────────────
 
-// W0: 아무것도 하지 않는 구현 (지금 writePrompt와 바이트 동일)
-export function sanitizePaste(text, _opts = {}) {
-  return text == null ? '' : String(text);
+// \t(09)·\n(0a)를 뺀 C0, ESC(1b, C0에 포함), DEL(7f), C1(80-9f)
+const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+const LINE_HEAD_RE = /^([ \t]*)([/!])/gm;
+
+export function sanitizePaste(text, opts) {
+  const quest = !!(opts && opts.quest);
+  let s = text == null ? '' : String(text);
+  if (s.includes('\r')) s = s.replace(/\r\n?/g, '\n');
+  s = s.replace(CONTROL_RE, '');
+  if (quest) s = s.replace(LINE_HEAD_RE, '$1\\$2');
+  return s;
 }
