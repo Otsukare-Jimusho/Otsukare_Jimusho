@@ -101,3 +101,39 @@ test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. �
     await boardAfter(h, 'r_a', (b) => b.model === 'opus', from);
   } finally { await h.close(); }
 });
+
+// D-B5(9.3 실측): 잠금·소속 폴더가 바뀌면 쉬는 게시판은 곧바로 같은 대화(--resume)로 다시 출근해 새 인자를 쓴다. 일하는 중이면 그 턴이 끝난 뒤
+const DB5_SKIP = { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'D-B5(dev5 onLaunchChanged·dev4 refreshBoardsPending) 병합 뒤 켠다' };
+
+test('D-B5 쉬는 게시판: 방 잠금을 바꾸면 곧바로 --resume <같은 sid>로 다시 출근하고 새 deny를 쓴다', DB5_SKIP, async () => {
+  const h = await startServer({ boards: true, data: { 'rooms.json': roomsJson(room('r_a', 'A팀')) }, env: GAP });
+  try {
+    const board = await bootBoard(h, 'r_a');
+    await board.promptSubmit('[외부]'); await board.stop(); // hasHistory → 다음 출근은 resume
+    h.send({ type: 'updateRoom', roomId: 'r_a', locks: { presets: ['noWeb'], rules: [] } });
+    const next = await waitBoardRun(h, 'r_a', { skip: 1 });
+    assert.equal(arg(next.argv, '--resume'), board.sid, '같은 대화');
+    const deny = settingsOf(next).permissions?.deny ?? [];
+    for (const r of ['WebFetch', 'WebSearch']) assert.ok(deny.includes(r), `새 잠금 ${r}`);
+    await bootBoard(h, 'r_a', { skip: 1 });
+    assert.equal(boardState(h, 'r_a').locksPending, false);
+  } finally { await h.close(); }
+});
+
+test('D-B5 일하는 게시판: 소속 동료가 늘면 dirsPending, 그 턴이 끝난 뒤 --add-dir을 붙여 다시 출근', DB5_SKIP, async () => {
+  const h = await startServer({ boards: true, data: { 'rooms.json': roomsJson(room('r_a', 'A팀')) }, env: GAP });
+  try {
+    const board = await bootBoard(h, 'r_a');
+    await board.promptSubmit('[외부]'); // 일하는 중
+    const cwd = join(h.dir, 'workspace', 'm', 'proj');
+    await mkdir(cwd, { recursive: true });
+    const from = h.messages.length;
+    await h.hire({ name: '새동료', roomId: 'r_a', cwd, offline: true });
+    await boardAfter(h, 'r_a', (b) => b.dirsPending === true, from);
+    assert.equal((await boardRuns(h, 'r_a')).length, 1, '일하는 동안은 다시 출근하지 않는다');
+    await board.stop();
+    const next = await waitBoardRun(h, 'r_a', { skip: 1 });
+    assert.deepEqual(all(next.argv, '--add-dir'), [cwd]);
+    assert.equal(arg(next.argv, '--resume'), board.sid, '같은 대화');
+  } finally { await h.close(); }
+});
