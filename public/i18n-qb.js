@@ -338,9 +338,9 @@ export const QB = {
     'qb.shell.bsModel': '기본 모델', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default(Claude Code 기본값 따름) 또는 모델 id. 바꾸면 게시판 담당이 새 대화로 다시 시작해요.',
     'qb.shell.bsModelDefault': 'Claude Code 기본값 따름', 'qb.shell.bsCost': '게시판 담당은 퀘스트마다 계획·확인·정리를 맡아요. 상위 모델일수록 분배가 정확하지만 사용량을 더 씁니다. 게시판 담당의 턴은 동료보다 적어요. 방마다 바꿀 수 있어요.',
     'qb.shell.bsMode': '상주 방식', 'qb.shell.bsModeAlways': '항상 출근', 'qb.shell.bsModeOnDemand': '필요할 때만',
-    'qb.shell.bsModeHint': '게시판 담당을 쉬게 두려면 `필요할 때만`을 고르세요. 다음에 게시판 담당이 쉴 때부터 적용돼요.',
+    'qb.shell.bsModeHint': '게시판 담당을 쉬게 두려면 ‘필요할 때만’을 고르세요. 다음에 게시판 담당이 쉴 때부터 적용돼요.',
     'qb.shell.bsBudget': '차수 예산 기본값', 'qb.shell.bsAssignMin': '배정 최소', 'qb.shell.bsRatio': '배정 = 항목 수 ×', 'qb.shell.bsPlanMax': '계획 횟수',
-    'qb.shell.bsTurnMin': '게시판 턴 최소', 'qb.shell.bsStep': '`계속` 1회에 더할 양', 'qb.shell.bsStepHint': '기본 예산 대비 배수 (0.5 = 50%)',
+    'qb.shell.bsTurnMin': '게시판 턴 최소', 'qb.shell.bsStep': '‘계속’ 1회에 더할 양', 'qb.shell.bsStepHint': '기본 예산 대비 배수 (0.5 = 50%)',
     'qb.shell.bsBudgetHint': '차수마다 배정은 max(배정 최소, 항목 수 × 배수), 턴은 max(턴 최소, 항목 수 × 3)이에요. 사람 행동으로 생긴 턴은 세지 않아요.',
     'qb.shell.bsAdvanced': '고급', 'qb.shell.bsMaxResident': '상주 권장 기준(게시판 수)', 'qb.shell.bsUnlimited': '무제한',
     'qb.shell.bsMaxResidentHint': '넘으면 한 번 안내하고 일부 절전을 권해요. 자동으로 바꾸지는 않아요.',
@@ -350,6 +350,9 @@ export const QB = {
     // 방 만들기 안내(A-17) · 방 지우기 확인(E13)
     'qb.shell.newRoomBoardAlways': '이 방의 게시판 담당이 상주해요 · 모델 {model}', 'qb.shell.newRoomBoardOnDemand': '이 방의 게시판 담당은 필요할 때만 출근해요 · 모델 {model}',
     'qb.shell.newRoomBoardSettings': '설정', 'qb.shell.deleteActiveQuests': '진행 중인 퀘스트 {count}건은 취소돼요. 동료가 이미 하고 있는 작업은 멈추지 않고, 보고·파일은 남아요.',
+    // 상주 권장 기준 초과 안내 (6.7, D-B2)
+    'qb.shell.residentOver': '게시판 담당 {count}명이 상주 중이에요(권장 {max}명). 쉬게 두려면 ‘필요할 때만’으로 바꿀 수 있어요.',
+    'qb.shell.residentSwitch': '필요할 때만으로 바꾸기', 'qb.shell.residentSwitched': '게시판 담당이 필요할 때만 출근하도록 바꿨어요. 다음에 쉴 때부터 적용돼요.',
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
@@ -685,7 +688,7 @@ export const QB = {
     'qb.shell.bsMode': 'Residency', 'qb.shell.bsModeAlways': 'Always on duty', 'qb.shell.bsModeOnDemand': 'Only when needed',
     'qb.shell.bsModeHint': 'To let board keepers rest, choose “Only when needed”. Applies from the next time a board keeper is idle.',
     'qb.shell.bsBudget': 'Default budget per round', 'qb.shell.bsAssignMin': 'Minimum assignments', 'qb.shell.bsRatio': 'Assignments = items ×', 'qb.shell.bsPlanMax': 'Plan attempts',
-    'qb.shell.bsTurnMin': 'Minimum board turns', 'qb.shell.bsStep': 'Added per `Continue`', 'qb.shell.bsStepHint': 'Multiple of the base budget (0.5 = 50%)',
+    'qb.shell.bsTurnMin': 'Minimum board turns', 'qb.shell.bsStep': 'Added per “Continue”', 'qb.shell.bsStepHint': 'Multiple of the base budget (0.5 = 50%)',
     'qb.shell.bsBudgetHint': 'Each round allows max(minimum assignments, items × multiple) assignments and max(minimum turns, items × 3) turns. Turns caused by your own actions are not counted.',
     'qb.shell.bsAdvanced': 'Advanced', 'qb.shell.bsMaxResident': 'Recommended resident boards', 'qb.shell.bsUnlimited': 'Unlimited',
     'qb.shell.bsMaxResidentHint': 'When exceeded, you get one notice suggesting some boards sleep. Nothing changes automatically.',
@@ -695,6 +698,9 @@ export const QB = {
     // New room notice (A-17) · delete room confirmation (E13)
     'qb.shell.newRoomBoardAlways': "This room's board keeper stays on duty · model {model}", 'qb.shell.newRoomBoardOnDemand': "This room's board keeper comes in only when needed · model {model}",
     'qb.shell.newRoomBoardSettings': 'Settings', 'qb.shell.deleteActiveQuests': '{count, plural, one {1 active quest} other {{count} active quests}} will be cancelled. Work teammates have already started keeps going, and reports and files stay.',
+    // Resident limit notice (6.7, D-B2)
+    'qb.shell.residentOver': '{count} board keepers are on duty (recommended: {max}). To let them rest, you can switch to “Only when needed”.',
+    'qb.shell.residentSwitch': 'Switch to Only when needed', 'qb.shell.residentSwitched': 'Board keepers will now come in only when needed. This applies from their next idle moment.',
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };

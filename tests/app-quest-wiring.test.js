@@ -81,3 +81,13 @@ test('게시판 터미널: id board:<roomId>, 입력·크기·붙기는 board* �
   assert.match(app, /openBoardTerminal,/, 'quest-ui deps로 넘긴다');
   assert.match(app, /'boardAttach', 'boardPtyInput', 'boardResize'\]\.includes\(msg\.type\)/, '끊겼을 때 토스트 없이 무시');
 });
+
+test('6.7·D-B2 상주 권장 기준 초과: boardNotice residentOver → 안내 토스트 + [필요할 때만으로 바꾸기] = setBoardSettings{mode:onDemand}', () => {
+  assert.match(app, /case 'boardNotice': onBoardNotice\(m\); break;/);
+  const f = app.match(/function onBoardNotice\(m\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(f, /m\?\.kind !== 'residentOver' \|\| !questsEnabled\(state\)\) return;/, '기능이 꺼져 있으면 아무것도 안 한다');
+  assert.match(f, /state\.boardSettings\?\.mode !== 'onDemand'/, '이미 onDemand면 버튼 없이 안내만');
+  assert.match(f, /type: 'setBoardSettings', patch: \{ mode: 'onDemand' \}, requestId/);
+  assert.doesNotMatch(f, /send\([^)]*\)\s*;\s*\n\s*\}\s*;?\s*$/m, '누르기 전에는 보내지 않는다(Q2: 자동으로 바꾸지 않음)');
+  assert.match(app, /case 'boardSettingsAck': if \(!onResidentAck\(m\)\) onBoardSettingsAck\(m\);/, '이 토스트의 저장 결과는 설정 창 결과와 섞지 않는다');
+});

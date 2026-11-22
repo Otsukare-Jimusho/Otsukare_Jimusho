@@ -141,3 +141,17 @@ test('템플릿 잠금 (3단계): 정리·미리보기 이름·createRoom에 loc
   assert.deepEqual(lockNames(null), []);
   for (const x of builtinRoomTemplates()) assert.equal(x.locks, undefined, '내장 템플릿에는 잠금이 없다');
 });
+
+test('방 소속: map.js roomRoster와 room-ui.js roomOfAgent(dev7 퀘스트 보기·방 필터가 씀)는 같은 답을 낸다', async () => {
+  const { roomOfAgent } = await import('../public/room-ui.js');
+  const { liveRooms } = await import('../public/map.js');
+  const ids = ['lobby', 'r1', 'r2', 'gone', 'nope', undefined, null, ''];
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648); // 고정 시드
+  for (let i = 0; i < 500; i++) {
+    const rooms = ['lobby', 'r1', 'r2', 'gone'].filter(() => rnd() < 0.7).map((id) => ({ id, name: id, order: Math.floor(rnd() * 4), ...(rnd() < 0.25 ? { deletedAt: 1 } : {}) }));
+    const agents = Array.from({ length: 6 }, (_, k) => ({ id: `a${k}`, roomId: ids[Math.floor(rnd() * ids.length)] }));
+    for (const rid of [...liveRooms(rooms).map((r) => r.id), 'gone', 'nope']) {
+      assert.deepEqual(roomRoster(rid, agents, rooms).map((a) => a.id), agents.filter((a) => roomOfAgent(a, rooms).id === rid).map((a) => a.id), JSON.stringify({ rid, rooms, agents }));
+    }
+  }
+});

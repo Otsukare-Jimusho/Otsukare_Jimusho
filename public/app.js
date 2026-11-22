@@ -167,7 +167,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       case 'questRemoved': state.quests = state.quests.filter((q) => q.id !== m.id); onQuestState(); break;
       case 'board': if (m.board?.roomId) { upsertById(state.boards, m.board, 'roomId'); onQuestState(); } break;
       case 'boardSettings': state.boardSettings = m.settings ?? null; onQuestState(); refreshBoardSettings(state); break;
-      case 'boardSettingsAck': onBoardSettingsAck(m); break; // 설정 창 저장 결과 (보낸 창에만)
+      case 'boardSettingsAck': if (!onResidentAck(m)) onBoardSettingsAck(m); break; // 설정 창 저장 결과 (보낸 창에만)
+      case 'boardNotice': onBoardNotice(m); break; // 6.7 상주 권장 기준 초과 안내 (D-B2, 서버 프로세스당 1번)
       case 'questAck': try { questUi.onQuestAck?.(m); } catch (e) { console.error('onQuestAck', e); } break;
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
@@ -771,10 +772,39 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   function toast(msg) {
     const t = $('#toast');
-    t.textContent = msg;
+    t.textContent = msg; t.classList.remove('notice');
     t.classList.remove('hidden');
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => t.classList.add('hidden'), 4000);
+  }
+
+  // 안내 토스트 + 버튼 하나 (오류 토스트와 색이 다르다). 버튼을 누르거나 시간이 지나면 닫힌다
+  function noticeToast(text, label, onAct, ms = 15000) {
+    const el = $('#toast');
+    el.innerHTML = `<span>${esc(text)}</span>${label ? ` <button type="button" class="btn small primary" data-toast-act>${esc(label)}</button>` : ''}`;
+    el.classList.add('notice'); el.classList.remove('hidden');
+    el.querySelector('[data-toast-act]')?.addEventListener('click', () => { el.classList.add('hidden'); onAct?.(); }, { once: true });
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+  // 6.7·D-B2: 상주 게시판이 권장 기준(boards.maxResident)을 넘으면 한 번 안내하고 `필요할 때만`(전역 onDemand)을 권한다.
+  //  사용자가 고르기 전에는 바꾸지 않는다(Q2). 이미 onDemand거나 기능이 꺼져 있으면 버튼 없이 안내만
+  let residentReq = null;
+  function onBoardNotice(m) {
+    if (m?.kind !== 'residentOver' || !questsEnabled(state)) return;
+    const text = t('qb.shell.residentOver', { count: Number(m.count) || 0, max: Number(m.max) || 0 });
+    const canSwitch = state.boardSettings?.mode !== 'onDemand';
+    noticeToast(text, canSwitch ? t('qb.shell.residentSwitch') : null, () => {
+      const requestId = `bs_res_${Date.now().toString(36)}`;
+      if (send({ type: 'setBoardSettings', patch: { mode: 'onDemand' }, requestId })) residentReq = requestId;
+    });
+  }
+  function onResidentAck(m) {
+    if (!residentReq || m.requestId !== residentReq) return false;
+    residentReq = null;
+    if (m.ok) noticeToast(t('qb.shell.residentSwitched'), null, null, 5000);
+    else toast(t('qb.shell.bsFailed'));
+    return true;
   }
 
   // ───────── 상호작용 ─────────

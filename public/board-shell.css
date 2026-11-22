@@ -35,3 +35,6 @@
 /* 방 만들기 안내(A-17) · 방 지우기 확인의 활성 퀘스트 수(E13) */
 .map-ask-board { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .map-ask-board.warn { color: #ffb4a8; }
+
+/* 안내 토스트(오류 토스트와 구분) + 버튼 — 상주 권장 기준 초과(6.7·D-B2) */
+.toast.notice { background: #1e3a5f; border-color: #6bb6ff; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
