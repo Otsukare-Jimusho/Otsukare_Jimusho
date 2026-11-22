@@ -31,7 +31,9 @@
 //        실패 뒤 store.failCounts가 한도면 store.block(repeatedFailure)
 //        D-Z19: 실패·취소로 뒤 항목을 depFailed로 만들지 않는다
 //     ② 그 동료와 관련된 활성 퀘스트(큐·현재 과업의 questRef, 같은 방 참여 퀘스트)마다 syncBlocked
-//     ③ 파생 상태가 바뀐 퀘스트는 effects broadcastQuest
+//     ③ 파생 상태가 바뀐 퀘스트는 effects broadcastQuest(createObserver 인스턴스가 지난 값을 기억. 기록 없는 observe는 매번 낸다)
+// createObserver() → { observe(agent, store, ctx), forget(subId), size() }   index.js는 이것을 하나 만들어 쓴다
+//     D-C1: dev4는 그 사건의 effects(summon → scheduler.add 등)를 다 실행한 뒤 observe를 부른다(memberOffline 깜빡임 방지)
 //     ctx = {
 //       finished?: { taskId, result: 'review'|'failed'|'interrupted'|'replaced', error?, summary?, files?, held?, questRef? },
 //                  // 방금 finishTask한 과업. questRef가 없으면 agent.currentTask?.questRef를 본다
@@ -277,12 +279,11 @@ export function makeStoreHooks({ agent, scheduled, failCounts, roomMembers } = {
 }
 
 // ───────── 종결 전이 (11.6) ─────────
-const lastDerived = new Map(); // subId → 마지막으로 방송한 파생 상태 (화면 갱신용, 저장하지 않음)
-
-function terminal(acc, store, quest, sub, patch, ctx) {
+// memo: subId → 마지막으로 방송한 파생 상태(화면 갱신 중복 방지, 저장하지 않음). createObserver 인스턴스마다 하나, 없으면 null
+function terminal(acc, store, quest, sub, patch, memo) {
   const cancelled = quest.status === 'cancelled';
   const r = store.subTerminal(sub.id, patch) || {};
-  lastDerived.delete(sub.id);
+  memo?.delete(sub.id);
   if (cancelled) {
     // R2-3-09·AC10d: 보고·파일만 저장. outbox에는 넣지 않는다
     absorb(acc, { events: [], effects: r.effects });
@@ -302,10 +303,9 @@ function terminal(acc, store, quest, sub, patch, ctx) {
     }
   }
   ensureBroadcast(acc, quest.id);
-  void ctx;
 }
 
-function finishSub(acc, store, f, agent, ctx) {
+function finishSub(acc, store, f, agent, memo) {
   const ref = f.questRef || agent?.currentTask?.questRef;
   const found = ref?.subId ? store.findSub(ref.subId) : null;
   if (!found) return null;
@@ -315,30 +315,30 @@ function finishSub(acc, store, f, agent, ctx) {
   if (f.result === 'review') {
     if (f.held) return quest; // 소환수 대기: working 유지
     if (sub.status === 'reported') {
-      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: (sub.taskRev || 1) + 1, updated: true }, ctx);
+      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: (sub.taskRev || 1) + 1, updated: true }, memo);
     } else if (sub.status === 'queued' || (sub.status === 'cancelled' && quest.status === 'cancelled')) {
-      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: sub.taskRev || 1 }, ctx);
+      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: sub.taskRev || 1 }, memo);
     }
     return quest;
   }
   if (sub.status !== 'queued' && !(sub.status === 'cancelled' && quest.status === 'cancelled')) return quest; // 이미 종결(다시 연 보고의 실패 등)
   const failCode = f.result === 'failed' ? String(f.error || 'unknown') : 'interrupted';
-  terminal(acc, store, quest, sub, { status: 'failed', failCode, attempt: !NO_ATTEMPT_CODES.has(failCode), ...keep }, ctx);
+  terminal(acc, store, quest, sub, { status: 'failed', failCode, attempt: !NO_ATTEMPT_CODES.has(failCode), ...keep }, memo);
   return quest;
 }
 
-export function observe(agent, store, ctx = {}) {
+function observeWith(memo, agent, store, ctx = {}) {
   const acc = EMPTY();
   if (!agent || !store) return acc;
   const touched = new Set();
   if (ctx.finished) {
-    const q = finishSub(acc, store, ctx.finished, agent, ctx);
+    const q = finishSub(acc, store, ctx.finished, agent, memo);
     if (q) touched.add(q.id);
   }
   if (ctx.notStarted?.subId) {
     const found = store.findSub(ctx.notStarted.subId);
     if (found && found.sub.status === 'queued') {
-      terminal(acc, store, found.quest, found.sub, { status: 'failed', failCode: 'notStarted', attempt: false }, ctx);
+      terminal(acc, store, found.quest, found.sub, { status: 'failed', failCode: 'notStarted', attempt: false }, memo);
       touched.add(found.quest.id);
     }
   }
@@ -358,11 +358,26 @@ export function observe(agent, store, ctx = {}) {
     for (const s of q.subs || []) {
       if (s.agentId !== agent.id) continue;
       const d = deriveSubStatus(s, agent);
-      if (d == null) { lastDerived.delete(s.id); continue; }
-      if (lastDerived.get(s.id) !== d) { lastDerived.set(s.id, d); ensureBroadcast(acc, q.id); }
+      if (d == null) { memo?.delete(s.id); continue; }
+      if (!memo) { ensureBroadcast(acc, q.id); continue; }
+      if (memo.get(s.id) !== d) { memo.set(s.id, d); ensureBroadcast(acc, q.id); }
     }
   }
   return acc;
+}
+
+// index.js는 이것을 하나 만들어 쓴다(파생 상태 방송 중복 방지 기록을 인스턴스에 둔다)
+export function createObserver() {
+  const memo = new Map();
+  return {
+    observe: (agent, store, ctx) => observeWith(memo, agent, store, ctx),
+    forget: (subId) => memo.delete(subId), // 퀘스트를 지울 때(선택)
+    size: () => memo.size,
+  };
+}
+// 기록 없는 형태: 살아 있는 sub가 있으면 부를 때마다 broadcastQuest를 낸다(테스트·일회성용)
+export function observe(agent, store, ctx = {}) {
+  return observeWith(null, agent, store, ctx);
 }
 
 // ───────── 감시 (5.2 타이머) ─────────
@@ -496,9 +511,9 @@ export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
       if (a?.queue?.some((it) => it.questRef?.subId === s.id)) continue; // 대기 중 → queued 그대로
       const rec = done.find((d) => (s.taskId && d.id === s.taskId) || d.questRef?.subId === s.id);
       if (rec) {
-        finishSub(acc, store, { taskId: rec.id, result: rec.result, error: rec.failCode ?? rec.error, summary: rec.summary, files: rec.files, questRef: { questId: q.id, subId: s.id } }, null, ctx);
+        finishSub(acc, store, { taskId: rec.id, result: rec.result, error: rec.failCode ?? rec.error, summary: rec.summary, files: rec.files, questRef: { questId: q.id, subId: s.id } }, null, null);
       } else {
-        terminal(acc, store, q, s, { status: 'failed', failCode: 'lost', attempt: false }, ctx); // AC11(c)
+        terminal(acc, store, q, s, { status: 'failed', failCode: 'lost', attempt: false }, null); // AC11(c)
       }
     }
   }

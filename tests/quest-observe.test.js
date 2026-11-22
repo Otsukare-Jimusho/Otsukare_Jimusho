@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   QUEST_HEADER_RE, formatQuestHeader, parseQuestHeader, matchPending, linkFromPrompt, countFailures, failLimitReached,
-  deriveSubStatus, deriveBlocked, syncBlocked, observe, makeStoreHooks, NO_ATTEMPT_CODES,
+  deriveSubStatus, deriveBlocked, syncBlocked, observe, createObserver, makeStoreHooks, NO_ATTEMPT_CODES,
 } from '../server/quest-observe.js';
 import { makeAgent, makeWorld, makeSub, makeQuest, makeStore } from './quest-dev6-fakes.js';
 
@@ -503,15 +503,23 @@ test('makeStoreHooks: deriveSub는 동료를 찾아 파생, deriveBlocked는 사
   assert.deepEqual(h.deriveBlocked(makeQuest({ participants: [], subs: [] })), { reason: 'noAdventurer', info: { suggestJobs: [], nonParticipants: [] } });
 });
 
-test('observe: 파생 상태가 바뀔 때만 broadcastQuest (같은 상태로 hook이 여러 번 와도 한 번)', () => {
+test('createObserver: 파생 상태가 바뀔 때만 broadcastQuest (같은 상태로 hook이 여러 번 와도 한 번), 인스턴스마다 따로', () => {
+  const obs = createObserver();
   const a = makeAgent('a', { queue: [] });
   const world = makeWorld([a]);
   const s = makeSub({ id: 's_bc', dispatchedAt: 1, taskId: 't1' });
   const store = makeStore([makeQuest({ subs: [s] })], world);
   a.status = 'working'; a.currentTask = running(s);
-  const b1 = observe(a, store, ctxOf(world)).effects.filter((f) => f.t === 'broadcastQuest').length;
-  const b2 = observe(a, store, ctxOf(world)).effects.filter((f) => f.t === 'broadcastQuest').length;
+  const n = (r) => r.effects.filter((f) => f.t === 'broadcastQuest').length;
+  const b1 = n(obs.observe(a, store, ctxOf(world)));
+  const b2 = n(obs.observe(a, store, ctxOf(world)));
   a.status = 'waiting';
-  const b3 = observe(a, store, ctxOf(world)).effects.filter((f) => f.t === 'broadcastQuest').length;
+  const b3 = n(obs.observe(a, store, ctxOf(world)));
   assert.deepEqual([b1, b2, b3], [1, 0, 1]);
+  assert.equal(obs.size(), 1);
+  assert.equal(n(createObserver().observe(a, store, ctxOf(world))), 1, '다른 인스턴스는 기록을 나누지 않는다');
+  assert.equal(n(observe(a, store, ctxOf(world))), 1, '기록 없는 observe는 매번 낸다');
+  a.status = 'idle'; a.currentTask = null;
+  obs.observe(a, store, { ...ctxOf(world), finished: { taskId: 't1', result: 'review', questRef: { questId: 'q_1', subId: 's_bc' } } });
+  assert.equal(obs.size(), 0, '종결되면 기록을 지운다');
 });
