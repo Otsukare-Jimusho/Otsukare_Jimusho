@@ -54,6 +54,32 @@ test('AC16 계획 시간 초과 → blocked(question, planTimeout), 한 번만 /
   assert.equal(q.status, 'planning', '시간 초과 질문 카드는 닫히고 blockedFrom으로');
 });
 
+test('D-C7b 게시판 down·offline 동안은 계획 시간 초과를 세지 않고, 다시 준비되면 그때부터 센다', () => {
+  for (const notReady of ['down', 'offline']) {
+    const { q, boards, now, wd } = setup({ quest: { status: 'planning', planningAt: 1_000_000, subs: [] }, board: { status: notReady } });
+    wd.tick(); now.add(5000); wd.tick();
+    assert.equal(q.status, 'planning', notReady + ' 동안은 시간 초과 없음');
+    boards.state.status = 'booting'; // 다시 출근(준비됨으로 본다) — 이 시각부터 센다
+    wd.tick(); now.add(999); wd.tick();
+    assert.equal(q.status, 'planning', '다시 준비된 지 PLAN_MS 전');
+    now.add(1); wd.tick();
+    assert.equal(q.blockedReason, 'question', notReady);
+  }
+  // 준비된 동안 일부 센 뒤 down → 다시 준비: 처음부터 다시 센다
+  const { q, boards, now, wd } = setup({ quest: { status: 'planning', planningAt: 1_000_000, subs: [] } });
+  wd.tick(); now.add(800); wd.tick();
+  boards.state.status = 'down'; now.add(100); wd.tick();
+  boards.state.status = 'idle'; wd.tick(); now.add(800); wd.tick();
+  assert.equal(q.status, 'planning', 'down 전에 센 800ms는 이어 붙이지 않는다');
+  now.add(200); wd.tick();
+  assert.equal(q.blockedReason, 'question');
+  // 게시판이 없는 방(publicBoard 상태 없음)도 세지 않는다
+  const none = setup({ quest: { status: 'planning', planningAt: 1_000_000, subs: [] } });
+  none.boards.publicBoard = () => null;
+  none.wd.tick(); none.now.add(5000); none.wd.tick();
+  assert.equal(none.q.status, 'planning');
+});
+
 test('planArrived: 게시판이 직접 물은 question(시간 초과 아님)은 건드리지 않는다', () => {
   const { q, store, wd } = setup({ quest: { status: 'planning', subs: [] } });
   store.block(q.id, 'question', { question: '어느 폴더?' });

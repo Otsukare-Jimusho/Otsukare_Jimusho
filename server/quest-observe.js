@@ -73,7 +73,8 @@
 //     store: dev2 저장소, boards: dev5 createBoards 결과(list·publicBoard·inflight), agent(id) → Agent,
 //     emit({ events, effects }) → index.js가 실행. env: JIMUSHO_QUEST_PLAN_MS(10분)·JIMUSHO_QUEST_STALL_MS(5분)·JIMUSHO_BOARD_WAIT_MS(10분).
 //     간격은 min(세 값)/4 (50ms~5초). tick()은 테스트에서 직접 부른다.
-//     - 계획 시간 초과: planning이 planningAt부터 PLAN_MS → block(question, { question:null, planTimeout:true }) (E8)
+//     - 계획 시간 초과: planning이 max(planningAt, 게시판이 준비된 시각)부터 PLAN_MS → block(question, { question:null, planTimeout:true }) (E8)
+//       D-C7b: 게시판이 down·offline인 동안은 세지 않는다. 다시 준비되면(그 밖 상태) 그 시각부터 센다(replan·reopen 등으로 down 중 planning이 돼도 question으로 가지 않게)
 //     - 정체(5.2·E8b): 게시판이 idle(down·sleeping·waiting·transient·working이면 멈추고 초기화)이고, outbox·inflight가 비었고,
 //       in_progress 퀘스트(blocked는 세지 않음, D-Z8) 중 움직이는 sub가 없는 것이 있으면 STALL_MS 뒤 nudge 1회(system),
 //       그 뒤 STALL_MS 더 → 그 퀘스트들 block(boardStalled). 움직이는 = 파생 working·waiting, 출근 중 동료 큐의 queued.
@@ -123,6 +124,7 @@ export const FAIL_ATTEMPT_MAX = 2;
 export const FAIL_TOTAL_MAX = 3;
 export const DERIVED_REASONS = ['noAdventurer', 'memberPaused', 'memberOffline'];
 
+const BOARD_NOT_READY = new Set(['down', 'offline', undefined, null]); // D-C7b: 계획 시간 초과를 세지 않는 게시판 상태
 const TERMINAL_SUB = new Set(['reported', 'failed', 'cancelled', 'done']);
 const MOVING = new Set(['working', 'waiting']);
 const EMPTY = () => ({ events: [], effects: [] });
@@ -416,7 +418,8 @@ export function createWatchdog(deps = {}) {
 
   const stateOf = (roomId) => {
     let s = rooms.get(roomId);
-    if (!s) rooms.set(roomId, (s = { stallSince: null, nudgedAt: null, waitSince: null }));
+    // readySince: 처음 보았을 때 이미 준비돼 있으면 -Infinity(planningAt부터 센다). 준비 안 됨 → null → 준비됨을 본 시각
+    if (!s) rooms.set(roomId, (s = { stallSince: null, nudgedAt: null, waitSince: null, readySince: -Infinity }));
     return s;
   };
   const roomIds = () => (boards?.list?.() || []).map((b) => b?.roomId ?? b?.id).filter(Boolean);
@@ -439,11 +442,15 @@ export function createWatchdog(deps = {}) {
       const pb = boards.publicBoard?.(roomId) || {};
       const quests = store.activeByRoom?.(roomId) || [];
 
-      // 계획 시간 초과 (E8, AC16)
+      // 계획 시간 초과 (E8, AC16). D-C7b: 게시판이 준비되지 않은(down·offline) 동안은 세지 않고, 다시 준비되면 그때부터 센다
+      const ready = !BOARD_NOT_READY.has(pb.status);
+      if (!ready) st.readySince = null;
+      else st.readySince ??= t;
       for (const q of quests) {
-        if (q.status !== 'planning' || !q.planningAt) continue;
+        if (!ready || q.status !== 'planning' || !q.planningAt) continue;
         const k = q.id + ':' + q.planningAt;
-        if (planTimedOut.has(k) || t - q.planningAt < PLAN_MS) continue;
+        const since = Math.max(q.planningAt, st.readySince);
+        if (planTimedOut.has(k) || t - since < PLAN_MS) continue;
         planTimedOut.add(k);
         absorb(acc, store.block(q.id, 'question', { question: null, planTimeout: true }));
       }
