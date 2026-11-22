@@ -81,3 +81,48 @@ test('killStray: 임시 폴더(jimusho-*)가 명령줄에 든 프로세스만 �
     await rm(other, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+// 하네스 env (qa1 퀘스트 W0, 기획서 11.16): 게시판 기본 꺼짐, 시간 env, 물려받은 JIMUSHO_* 버림
+import { serverEnv, inheritedEnv, HARNESS_ENV, TIME_ENV } from './helpers/server-harness.js';
+
+test('serverEnv: 기본 JIMUSHO_BOARDS=0, 셸의 JIMUSHO_*(실제 서버 값)는 버린다', () => {
+  const base = { PATH: '/bin', JIMUSHO_AGENT_ID: 'real', JIMUSHO_PORT: '4777', JIMUSHO_TOKEN: 't', JIMUSHO_BOARDS: '1' };
+  const env = serverEnv({}, base);
+  assert.equal(env.JIMUSHO_BOARDS, '0');
+  assert.equal(env.PATH, '/bin');
+  for (const k of ['JIMUSHO_AGENT_ID', 'JIMUSHO_PORT', 'JIMUSHO_TOKEN']) assert.ok(!(k in env), k);
+  assert.deepEqual(inheritedEnv(base), { PATH: '/bin' });
+  assert.equal(HARNESS_ENV.JIMUSHO_BOARDS, '0');
+});
+
+test('serverEnv: boards·times로 켜고 줄이며, env가 가장 우선한다. 모르는 times 키는 throw', () => {
+  const env = serverEnv({ boards: true, times: { planMs: 200, stallMs: 300, boardWaitMs: 400, backoffMs: 50 } }, {});
+  assert.equal(env.JIMUSHO_BOARDS, '1');
+  assert.equal(env[TIME_ENV.planMs], '200');
+  assert.equal(env.JIMUSHO_QUEST_STALL_MS, '300');
+  assert.equal(env.JIMUSHO_BOARD_WAIT_MS, '400');
+  assert.equal(env.JIMUSHO_BOARD_BACKOFF_MS, '50');
+  assert.equal(serverEnv({ boards: true, env: { JIMUSHO_BOARDS: '0' } }, {}).JIMUSHO_BOARDS, '0');
+  assert.throws(() => serverEnv({ times: { planMS: 1 } }, {}), /planMS/);
+});
+
+// 가짜 게시판 (fake-board.js): 출근 기록 → mcp.json → 비밀값 파일
+import { isBoardRun, runRoomId, readBoardSecret, boardAgentId } from './helpers/fake-board.js';
+
+test('fake-board: --mcp-config의 --secret-file에서 비밀값을 읽고 방 id를 찾는다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qa1-fakeboard-'));
+  try {
+    const room = join(dir, 'data', 'boards', 'r_dev');
+    await (await import('node:fs/promises')).mkdir(room, { recursive: true });
+    await writeFile(join(room, 'secret-abc'), 'S3CRET\n');
+    await writeFile(join(room, 'mcp.json'), JSON.stringify({ mcpServers: { 'jimusho-board': { command: process.execPath, args: ['board-mcp.js', '--secret-file', join(room, 'secret-abc')] } } }));
+    const run = { argv: ['--settings', '{}', '--mcp-config', join(room, 'mcp.json'), '--strict-mcp-config'], env: {} };
+    assert.equal(isBoardRun(run), true);
+    assert.equal(isBoardRun({ argv: ['--settings', '{}'] }), false);
+    assert.equal(runRoomId(run), 'r_dev');
+    assert.equal(runRoomId({ ...run, env: { JIMUSHO_AGENT_ID: boardAgentId('lobby') } }), 'lobby');
+    assert.equal(await readBoardSecret(run), 'S3CRET');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

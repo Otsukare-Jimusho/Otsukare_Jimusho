@@ -6,8 +6,8 @@
 //  - hook은 두 경로로 보낼 수 있다
 //      postHook(): /hook에 바로 POST → 상태 코드·헤더(x-jimusho-nonce)·본문 검사
 //      runEmit():  실제 hooks/emit.js를 가짜 claude가 받은 환경으로 실행 → Claude Code가 받을 stdout 검사
-import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir, realpath } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -18,6 +18,30 @@ import WebSocket from 'ws';
 
 const project = resolve(import.meta.dirname, '..', '..');
 const win = process.platform === 'win32';
+
+// 하네스 기본 env (기획서 11.16): 개발 중 게시판 기능은 꺼 둔다. 퀘스트 테스트만 startServer({ boards: true })로 켠다
+export const HARNESS_ENV = Object.freeze({ JIMUSHO_BOARDS: '0' });
+// 시간 env 이름 (기획서 11.10 끝). startServer({ times: { planMs: 200, … } })로 줄인다
+export const TIME_ENV = Object.freeze({
+  planMs: 'JIMUSHO_QUEST_PLAN_MS', // 계획 시간 초과 (기본 10분)
+  stallMs: 'JIMUSHO_QUEST_STALL_MS', // 정체 (기본 5분)
+  boardWaitMs: 'JIMUSHO_BOARD_WAIT_MS', // 게시판 확인 대기 (기본 10분)
+  backoffMs: 'JIMUSHO_BOARD_BACKOFF_MS', // 게시판 크래시 백오프 (기본 5초/30초/2분)
+});
+// 테스트가 실제 서버(포트 4777)에 닿지 않게: 셸에서 물려받은 JIMUSHO_*(AGENT_ID·PORT·TOKEN·LANG·BOARDS …)는 버린다.
+// 하네스가 필요한 값은 아래 serverEnv()가 다시 넣는다
+export function inheritedEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('JIMUSHO_')));
+}
+// 서버 자식 env: 물려받은 env(JIMUSHO_* 제외) → 하네스 기본값 → boards/times → 호출자 env(가장 우선)
+export function serverEnv({ boards = false, times = {}, env = {} } = {}, base = process.env) {
+  const timeEnv = {};
+  for (const [k, v] of Object.entries(times)) {
+    if (!(k in TIME_ENV)) throw new Error(`startServer: 모르는 times 키 ${k} (${Object.keys(TIME_ENV).join(', ')})`);
+    if (v != null) timeEnv[TIME_ENV[k]] = String(v);
+  }
+  return { ...inheritedEnv(base), ...HARNESS_ENV, ...(boards ? { JIMUSHO_BOARDS: '1' } : {}), ...timeEnv, ...env };
+}
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Windows에서 테스트가 몰릴 때 프로세스 띄우기가 잠깐 EPERM·EBUSY로 실패한다(제품 문제 아님, PM 11-20).
@@ -76,7 +100,7 @@ export function stripNoise(stderr) {
 //  서버만 끄면 출근 중이던 가짜 claude가 고아로 남아 쌓인다(오늘 반복 실행에서 53개). 명령줄에 그 테스트의 임시 폴더
 //  (<tmpdir>/jimusho-*)가 들어간 프로세스만 대상이다. 이 테스트 프로세스와 찾는 PowerShell 자신(명령줄에 폴더가 들어 있다)은 빼고, 실패해도 테스트를 막지 않는다 → 끈 개수
 export async function killStray(dir) {
-  if (!win || typeof dir !== 'string' || !isAbsolute(dir) || resolve(dirname(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith('jimusho-')) return 0;
+  if (!win || typeof dir !== 'string' || !isAbsolute(dir) || !TMP_ROOTS.has(resolve(dirname(dir))) || !basename(dir).startsWith('jimusho-')) return 0;
   const needle = dir.replaceAll("'", "''");
   const script = `$n='${needle}'; $c=0; $ps = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($n) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne $PID }; foreach ($p in $ps) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $c++ } catch {} }; $c`;
   try {
@@ -91,8 +115,10 @@ export async function killStray(dir) {
 }
 
 // 하네스가 만든 임시 폴더(<tmpdir>/jimusho-int-*)만 지운다. 빈 값·상대 경로·그 밖의 경로는 아무것도 하지 않는다
+// macOS: tmpdir()는 /var/…(링크)이고 하네스 폴더는 실제 경로 /private/var/…다 → 둘 다 임시 폴더로 본다
+const TMP_ROOTS = new Set([resolve(tmpdir()), (() => { try { return realpathSync(tmpdir()); } catch { return resolve(tmpdir()); } })()]);
 const isHarnessDir = (dir) => typeof dir === 'string' && isAbsolute(dir)
-  && resolve(dirname(dir)) === resolve(tmpdir()) && basename(dir).startsWith('jimusho-int-');
+  && TMP_ROOTS.has(resolve(dirname(dir))) && basename(dir).startsWith('jimusho-int-');
 export async function removeDir(dir) {
   if (!isHarnessDir(dir)) throw new Error(`removeDir: 하네스 임시 폴더가 아님: ${JSON.stringify(dir)}`);
   await unlink(join(dir, 'node_modules')).catch(() => rmdir(join(dir, 'node_modules')).catch(() => {}));
@@ -112,8 +138,11 @@ export async function freePort() {
 
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
 // reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
-export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeoutMs = 15000, reuseDir = null } = {}) {
-  const dir = reuseDir || await mkdtemp(join(tmpdir(), 'jimusho-int-'));
+// boards: true면 JIMUSHO_BOARDS=1 (퀘스트·게시판 테스트만). times: TIME_ENV 키로 시간 env를 줄인다. env가 가장 우선한다
+export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, startTimeoutMs = 15000, reuseDir = null } = {}) {
+  const baseEnv = serverEnv({ boards, times, env });
+  // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
+  const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
   if (!reuseDir) {
     await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
     await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
@@ -140,7 +169,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
     const port = await freePort();
     const server = await spawnRetry(process.execPath, ['server/index.js'], {
       cwd: dir,
-      env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
+      env: { ...baseEnv, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const io = { stdout: '', stderr: '' };
@@ -257,7 +286,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
 
   // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
   async function runEmit(run, event) {
-    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const exited = once(child, 'exit');
     let out = '', err = '';
     child.stdout.on('data', (d) => out += d);
@@ -289,7 +318,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
     if (!keepDir) await removeDir(dir);
   }
 
-  const h = { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, readData, close, get stderr() { return io.stderr; },
+  const h = { dir, port, base, token, ws, fakeLog, env: baseEnv, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, readData, close, get stderr() { return io.stderr; },
     // 서버가 남긴 진짜 오류만: node 자체 경고(ExperimentalWarning 등)와
     // Windows node-pty가 pty를 끌 때 내는 알려진 소음(conpty_console_list_agent "AttachConsole failed" 스택)은 뺀다
     get errors() { return stripNoise(io.stderr); } };
