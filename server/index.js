@@ -33,8 +33,8 @@ import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
-import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt } from './quest-observe.js';
-import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange } from './quest-runtime.js';
+import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt, createWatchdog, reconcileOnStart } from './quest-observe.js';
+import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange, questOnlyIdleDue, questIdleMs } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
@@ -102,6 +102,8 @@ const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 let boardsMod = null;
 let questStore = null;
 let boardApi = null;
+let watchdog = null;
+let startupSummons = []; // 11.9 재시작 대조가 돌려준 출근 effects — listen 뒤에 실행한다
 let serverListening = false; // listen 콜백 뒤 true — 그 전에는 게시판을 출근시키지 않는다(11.8 ③)
 const boardById = (id) => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
 const isBoard = (a) => !!a && boardById(a.id) === a;
@@ -391,6 +393,7 @@ function summon(a, { fresh = false } = {}) {
     clearTimeout(rt.startTimer);
     runtime.delete(a.id);
     try { rt.afterExit?.(); } catch (e) { console.error(e); }
+    const hadQuestTask = !!a.currentTask?.questRef;
     if (a.currentTask) finishTask(a, 'interrupted');
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
     a.bgJobs = []; clearTimeout(rt.bgTimer); // 프로세스가 끝나면 백그라운드 작업도 함께 끝난다
@@ -403,6 +406,7 @@ function summon(a, { fresh = false } = {}) {
     cue(a, 'app.offline', rt.dismissed || exitCode === 0 ? 'dismissed' : 'crashed');
     if (rt.dismissed || exitCode === 0) log(a.id, '🌙', m('log.left', { name: a.name }));
     else log(a.id, '💥', m('log.crashed', { name: a.name, code: exitCode }), 'error');
+    if (questStore && !rt.dismissed) questExit(a, exitCode, hadQuestTask);
     observeLater(a);
   });
 
@@ -992,6 +996,7 @@ function onHook(a, ev) {
       if (rt) rt.cancelSub = null;
       // 턴이 끝났다 → Esc 뒤 정리 타이머는 필요 없다. 남겨 두면 이어서 시작한 다음 의뢰를 1.2초 뒤 '중단'으로 잘못 정리한다
       if (rt) { clearTimeout(rt.settleTimer); rt.settleTimer = null; }
+      boardsMod?.resetBackoff(a.id); // 정상 턴 → 동료 크래시 백오프 연속 카운터 초기화(D-Z17)
       // 포그라운드로 띄운 소환수가 아직 남아 있으면 SubagentStop을 놓친 것이다 → 정리 (남겨 두면 다음 과업들이 붙잡힌다)
       if (a.subagents?.some((s) => s.bg === false)) a.subagents = a.subagents.filter((s) => s.bg !== false);
       // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다
@@ -1429,6 +1434,39 @@ function membershipChanged(ids, before, cause, roomId) {
     agent: (id) => agents.get(id) ?? null, scheduled: (id) => !!boardsMod?.scheduler.has(id), roomMembers: roomMembersOf, cause, roomId,
   }));
 }
+// 동료 PTY 종료 뒤 퀘스트 규칙 (11.1 #15, E25): 앱이 시키지 않은 종료만 온다(rt.dismissed 아님)
+//  - 코드 0(터미널 /exit 등) → 직접 퇴근(dismissedByUser)으로 기록 → 퀘스트가 다시 깨우지 않는다(memberOffline)
+//  - 크래시 + 하위 의뢰가 남음 → 게시판과 같은 백오프로 다시 출근(questOnly). 차례 출근 큐를 거치므로 대기 중에도 scheduled(D-Z17).
+//    재시도가 다 끝나면 offlineReason 'crash'
+function questExit(a, exitCode, hadQuestTask) {
+  if (exitCode === 0) {
+    if (!a.dismissedByUser) { a.dismissedByUser = true; persist(a); push(a); }
+    return;
+  }
+  const questWork = hadQuestTask || (a.queue || []).some((it) => !!it.questRef);
+  if (!questWork || !boardsMod) return;
+  boardsMod.backoff(a.id, {
+    run: () => summonForQuest(a),
+    onGiveUp: () => { if (!agents.has(a.id)) return; a.offlineReason = 'crash'; push(a); observeLater(a); },
+  });
+}
+// A-12: questOnly 세션이 퀘스트 항목 없이 쉬면 앱이 퇴근시킨다(직접 퇴근으로 기록하지 않는다, offlineReason 'idle')
+let questIdleTimer = null;
+function startQuestIdleTimer() {
+  const idleMs = questIdleMs(process.env);
+  questIdleTimer = setInterval(() => {
+    const now = Date.now();
+    for (const a of agents.values()) {
+      const rt = runtime.get(a.id);
+      if (!rt || !questOnlyIdleDue(a, rt, now, idleMs)) continue;
+      a.offlineReason = 'idle';
+      rt.dismissed = true;
+      rt.pty.kill();
+    }
+  }, Math.max(50, Math.min(5000, Math.floor(idleMs / 4))));
+  questIdleTimer.unref?.();
+}
+
 // 퀘스트가 시킨 출근 (11.19): 그 세션은 퀘스트 항목만 꺼낸다(questOnly). 차례가 왔을 때 다시 확인한다
 function summonForQuest(a) {
   if (!agents.has(a.id) || runtime.get(a.id)) return;
@@ -1567,6 +1605,8 @@ function boardApiRequest(req, res, body) {
   catch (e) { console.error(e); return res.writeHead(500).end(); }
   res.writeHead(out.status || 200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(out.body ?? {}));
   try { runQuest(out); } catch (e) { console.error(e); }
+  // D-C2: 시간 초과 뒤 늦게 온 계획 — 저장에 성공했으면 watchdog이 planTimeout 막힘을 푼다(이미 풀렸으면 아무것도 안 함)
+  if (msg.tool === 'quest_plan' && out.body?.ok && watchdog) { try { runQuest(watchdog.planArrived(msg.args?.questId)); } catch (e) { console.error(e); } }
 }
 
 // 게시판 WS 명령 (11.13, contracts 4절 터미널 경로). 기능이 꺼져 있으면 boardAttach만 빈 화면으로 답하고 나머지는 무시
@@ -1702,6 +1742,11 @@ function setupBoards(purgedRoomIds) {
   });
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
   for (const roomId of purgedRoomIds || []) { boardsMod.purge(roomId); questStore.purgeRoom(roomId); }
+  // 11.8 ② 재시작 대조(11.9): 남은 하위 의뢰를 큐·doneTasks와 맞춘다. 출근 effects는 listen 뒤에 실행한다
+  const rec = reconcileOnStart(questStore, [...agents.values()], doneTasks, {});
+  for (const ev of rec?.events || []) if (ev?.roomId) boardsMod.enqueue(ev.roomId, ev);
+  for (const fx of rec?.effects || []) { if (fx?.t === 'summon') startupSummons.push(fx); else { try { runEffect(fx); } catch (e) { console.error(e); } } }
+  watchdog = createWatchdog({ store: questStore, boards: boardsMod, agent: (id) => agents.get(id), emit: (r) => runQuest(r), env: process.env });
   // 7일 지난 종결 퀘스트는 아카이브로 (1시간마다, load 때 1번은 저장소가 한다) → 화면에서 뺀다
   setInterval(() => { for (const id of questStore.archive()) broadcast({ type: 'questRemoved', id }); }, 60 * 60 * 1000).unref();
   syncBoards();
@@ -2317,10 +2362,19 @@ server.listen(PORT, HOST, () => {
   // ③ 게시판 첫 hook과 MCP hello가 서버에 닿아야 하므로 listen 뒤에 차례 출근
   serverListening = true;
   try { boardsMod?.startAll(); } catch (e) { console.error(e); }
+  if (questStore) {
+    // 11.9: 대조가 고른 출근(참여 동료, questOnly)을 차례 출근 큐로 → 그다음 모든 동료 관찰(blocked 판정은 출근 예약 뒤)
+    runQuest({ events: [], effects: startupSummons });
+    startupSummons = [];
+    for (const a of agents.values()) observeLater(a);
+    watchdog?.start();
+    startQuestIdleTimer();
+  }
 });
 
 function shutdown() {
   try { boardsMod?.flushNow(); } catch {}
+  try { watchdog?.stop(); } catch {}
   try { questStore?.close(); } catch {}
   for (const rt of runtime.values()) rt.pty.kill();
   process.exit(0);
