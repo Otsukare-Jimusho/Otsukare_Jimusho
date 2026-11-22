@@ -132,8 +132,10 @@ function loadAgents() {
 
 // 저장 실패(폴더 삭제·디스크 오류 등)가 hook 처리를 끊으면 상태가 '작업 중'에 갇히므로, 여기서 예외를 삼킨다
 function saveAgents() {
-  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt }) =>
-    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt }));
+  const keep = [...agents.values()].map(({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt, dismissedByUser }) =>
+    ({ id, name, job, hero, role, cwd, worktree, sessionId, hasHistory, xp, createdAt, queue, queuePaused: queue.length ? queuePaused || null : null, orderReceipts, rewardedTasks, roomId, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt,
+      // 사용자가 퇴근시킨 동료는 퀘스트가 자동으로 출근시키지 않는다 (11.19). 기존 파일과 바이트가 같도록 true일 때만 키를 쓴다
+      ...(dismissedByUser ? { dismissedByUser: true } : {}) }));
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileAtomic(DATA_FILE, JSON.stringify(keep, null, 2));
@@ -203,7 +205,21 @@ function publicAgent(a) {
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
     officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
-    ...lockFields(a) };
+    ...lockFields(a), ...questFields(a) };
+}
+// 퀘스트 공개 필드 (11.13): questOnly = 이번 출근은 퀘스트 하위 의뢰만 꺼낸다(런타임), dismissedByUser = 사용자가 퇴근시킴(저장)
+// heldPersonal(보류 개인 의뢰 수)은 dev6 heldPersonal 연결 때 넣는다
+function questFields(a) {
+  return { questOnly: !!runtime.get(a.id)?.questOnly, dismissedByUser: !!a.dismissedByUser };
+}
+// 사용자가 직접 출근·의뢰·재개를 시켰다 → questOnly와 dismissedByUser를 푼다 (11.1 #14). handle의 case 안에서 부른다
+// (summon()은 PTY가 있으면 바로 리턴하므로 그 안에 두지 않는다). 돌려주는 값: dismissedByUser가 바뀌었으면 true → 부르는 쪽이 저장
+function clearUserHold(a) {
+  const rt = runtime.get(a.id);
+  if (rt) rt.questOnly = false;
+  if (!a.dismissedByUser) return false;
+  delete a.dismissedByUser;
+  return true;
 }
 // 방 잠금(3단계): locks = 지금 방의 deny 규칙, locksPending = 출근 중인데 이번 출근 실행 인자(rt.launchLocks)의 잠금과 다름 → 다음 출근부터 확실히 걸림
 function lockFields(a) {
@@ -219,11 +235,18 @@ function broadcast(msg) {
 }
 const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
 function push(a) {
-  if (isBoard(a)) return;
+  if (isBoard(a)) return; // {type:'board', board} 방송 자리 — dev5 publicBoard 연결 때 채운다
   pushAgent(a);
 }
+// 게시판 턴의 과업 로그 대체 (11.1 #5): 과업 받음·완료 줄 대신 "📜 '<방>' 게시판: 이벤트 n건 처리" 한 줄. count는 dev5 outbox(rt.inflight) 연결 때 넘긴다
+// 문구 키 qb.board.turnLog는 public/i18n-qb.js dev4 구역에 넣는다
+function logBoardTurn(b, count) {
+  const roomId = b.roomId ?? null;
+  log(null, '📜', m('qb.board.turnLog', { room: rooms.get(roomId)?.name ?? '', count }), 'info', roomId ? { roomId } : {});
+}
 // 화면 연출 신호. event는 hook 이름(또는 app.*), variant로 같은 이벤트 안의 연출을 나눈다 (packs/README.md)
-const cue = (a, event, variant = null, ctx = {}) => broadcast({ type: 'cue', id: a.id, event, variant, ctx });
+// 게시판은 연출 신호를 내지 않고 게시판 상태를 방송한다 (11.1 #6, push(a)의 게시판 분기)
+const cue = (a, event, variant = null, ctx = {}) => (isBoard(a) ? push(a) : broadcast({ type: 'cue', id: a.id, event, variant, ctx }));
 
 // text: 메시지 객체 m(키, 값) — 화면이 현재 언어로 번역한다 (public/i18n.js)
 // extra.roomId: 방에 대한 로그(방 규칙·방 의뢰)면 그 방 id — 화면의 방 필터가 쓴다
@@ -452,6 +475,8 @@ function finishTask(a, result) {
   if (!t) return;
   const rt0 = runtime.get(a.id);
   if (rt0) { clearTimeout(rt0.summonTimer); rt0.summonTimer = null; }
+  // 게시판 턴은 과업이 아니다: 결과 검토·tasks.json·doneTasks 방송에 넣지 않는다 (11.1 #4)
+  if (isBoard(a)) { a.currentTask = null; return; }
   const { held, ...rest } = t;
   const done = { ...rest, cwd: a.cwd, agentId: a.id, endedAt: Date.now(), result };
   // 다시 연 과업(reopenLastTask)이면 같은 id 항목을 최신 결과로 바꾼다 → 결과 검토에는 한 건만
@@ -593,7 +618,7 @@ function clearWaiting(a) {
 // 대기열에 남은 과업이 있을 때만 일시정지한다 (빈 대기열에 걸린 정지 표시가 다음 의뢰를 막지 않게)
 // reason: 메시지 객체 (저장되므로 화면이 그때그때 번역한다)
 function pauseQueue(a, reason) {
-  if (!a.queue.length) return;
+  if (isBoard(a) || !a.queue.length) return; // 게시판은 큐가 없다 — outbox가 재시도한다 (11.1 #8, 11.4)
   a.queuePaused = { reason, at: Date.now() };
   persist(a);
   log(a.id, '⏸️', m('log.queuePaused', { name: a.name, count: a.queue.length, reason }), 'warn');
@@ -697,7 +722,7 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; persist(a); }
-      if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
+      if (human && !isBoard(a)) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
       break;
     }
     case 'PreToolUse': {
@@ -930,7 +955,8 @@ function onHook(a, ev) {
       a.compacting = false;
       if (a.currentTask) {
         a.currentTask.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : '';
-        log(a.id, '📦', m('log.runDone', { name: a.name }), 'success');
+        if (isBoard(a)) logBoardTurn(a, rt?.inflight?.count ?? 0);
+        else log(a.id, '📦', m('log.runDone', { name: a.name }), 'success');
         finishTask(a, 'review');
         persist(a);
       }
@@ -1168,6 +1194,9 @@ function startOrder(a) {
   flushQueue(a);
 }
 
+// 고용 직후 퀘스트 참여자 자동 추가 (11.19) — W1: 아무것도 하지 않는다. dev2 store.onHired 연결 때 채운다
+function onHired(agent, roomId, questId) {}
+
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
   // message: 메시지 객체 (화면이 번역한다)
@@ -1194,6 +1223,8 @@ function handle(ws, msg) {
       const { name } = profile;
       const roomId = liveRoomId(msg.roomId);
       if (!roomId) return err(m('room.err.notFound'));
+      // 퀘스트 카드의 '고용하기'(11.13): 고용한 동료를 그 퀘스트 참여자로 자동 추가한다 — dev2 onHired 연결 때 쓴다
+      const questId = typeof msg.questId === 'string' && msg.questId ? msg.questId.slice(0, 100) : null;
       if (roomFull(roomId, agents.values(), rooms)) return err(m('room.err.full', { max: ROOM_AGENTS_MAX }));
       const cwd = resolve(String(msg.cwd || '').trim() || DEFAULT_CWD);
       let worktree; // { path, repo, branch, base } — 나중에 병합·정리할 때 쓴다
@@ -1213,6 +1244,7 @@ function handle(ws, msg) {
       push(agent);
       ws.send(JSON.stringify({ type: 'hired', id: agent.id })); // 고용한 창에서만 새 에이전트를 바로 선택한다
       log(agent.id, '🎉', m('log.hired', { name, cls: jobLabel(profile.job) }), 'success');
+      onHired(agent, roomId, questId);
       if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
       summon(agent);
       break;
@@ -1342,17 +1374,24 @@ function handle(ws, msg) {
       break;
     }
     case 'summon':
-      if (a) summon(a);
+      if (!a) break;
+      if (clearUserHold(a)) { persist(a); push(a); }
+      summon(a);
       break;
     case 'newConversation':
       // 지금까지의 대화를 잇지 않고 새 대화로 출근한다 (지시를 처음부터 새로 받는다). 출근 중이면 퇴근부터
       if (!a) return;
       if (runtime.get(a.id)) return err(m('agent.err.freshOnline', { name: a.name }));
+      if (clearUserHold(a)) { persist(a); push(a); }
       summon(a, { fresh: true });
       break;
     case 'dismiss': {
-      const rt = runtime.get(a?.id);
+      if (!a) break;
+      // 사용자가 퇴근시킨 동료는 퀘스트가 다시 출근시키지 않는다 (11.19). 사용자가 출근·의뢰·재개하면 풀린다
+      if (!a.dismissedByUser) { a.dismissedByUser = true; persist(a); }
+      const rt = runtime.get(a.id);
       if (rt) { rt.dismissed = true; rt.pty.kill(); }
+      else push(a);
       break;
     }
     case 'fire':
@@ -1391,8 +1430,9 @@ function handle(ws, msg) {
       if (!a?.worktree) return err(m('err.noWorktree'));
       const target = String(msg.target || '').trim();
       if (!target) return err(m('mergeFail.targetMissing', { branch: a.worktree.branch, target }));
+      const wasDismissed = clearUserHold(a);
       a.queue.push({ id: randomUUID(), text: t('merge.resolvePrompt', { target, branch: a.worktree.branch }) });
-      if (!persist(a)) { a.queue.pop(); return err(m('err.saveFailed')); }
+      if (!persist(a)) { a.queue.pop(); if (wasDismissed) a.dismissedByUser = true; return err(m('err.saveFailed')); }
       log(a.id, '📮', m('log.resolveOrdered', { name: a.name, target }));
       if (!runtime.get(a.id)) summon(a);
       push(a);
@@ -1406,6 +1446,7 @@ function handle(ws, msg) {
       if (!text || text.length > 20000 || !requestId) return err(m('err.orderInvalid'));
       const r = enqueueOrder(a, text, requestId);
       if (r.error) return err(r.error);
+      if (clearUserHold(a)) { persist(a); push(a); }
       ws.send(JSON.stringify({ type: 'orderAccepted', id: a.id, requestId, queueId: r.queueId }));
       if (r.duplicate) return;
       log(a.id, '📮', m(a.status === 'idle' ? 'log.ordered' : 'log.orderedQueued', { name: a.name, text: clip(text, 40) }));
@@ -1470,6 +1511,7 @@ function handle(ws, msg) {
     case 'resumeQueue':
       if (!a?.queuePaused) return;
       a.queuePaused = null;
+      clearUserHold(a);
       persist(a);
       log(a.id, '▶️', m('log.queueResumed', { name: a.name }));
       if (!runtime.get(a.id)) summon(a);
