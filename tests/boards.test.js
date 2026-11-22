@@ -128,6 +128,72 @@ test('boards: id 변환과 공개 모양(11.13 board 객체)', async () => {
   } finally { ctx.cleanup(); }
 });
 
+test('dev1 재현: 서버 시작 뒤 만든 방의 게시판은 바로 출근하고, 쉬는 중 모델 변경은 새 대화로 다시 출근(AC13d)', async () => {
+  const ctx = setup();
+  try {
+    ctx.boards.ensure('lobby', {});
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    ctx.boards.onHook('lobby', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.boards.ensure('r9', { name: '새 방' }); // createRoom → syncBoards
+    ctx.clock.advance(50);
+    assert.deepEqual(ctx.calls.spawn.map((x) => x.roomId), ['lobby', 'r9'], '새 방 게시판 출근');
+    ctx.boards.onHook('r9', { hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(ctx.boards.publicBoard('r9').status, 'idle');
+    ctx.boards.setModel('r9', 'haiku');
+    await tick();
+    ctx.clock.advance(50);
+    const last = ctx.calls.spawn.at(-1);
+    assert.deepEqual([ctx.calls.spawn.length, last.roomId, last.model, last.resume], [3, 'r9', 'haiku', false]);
+    assert.equal(ctx.boards.get('r9').recordedPrompt.model, 'haiku');
+  } finally { ctx.cleanup(); }
+});
+
+test('출근 중(booting, SessionStart 전)에 모델을 바꾸면 바로 새 대화로 다시 출근', async () => {
+  const ctx = setup();
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    assert.equal(ctx.boards.get('r1').status, 'booting');
+    ctx.boards.setModel('r1', 'haiku');
+    await tick();
+    ctx.clock.advance(50);
+    assert.deepEqual(ctx.calls.spawn.map((x) => x.model), ['opus', 'haiku']);
+    assert.equal(ctx.calls.spawn[1].resume, false);
+  } finally { ctx.cleanup(); }
+});
+
+test('startAll 전에 ensure한 게시판은 출근하지 않는다(서버 시작 중, listen 전)', async () => {
+  const ctx = setup();
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.setModel('r1', 'sonnet');
+    ctx.clock.advance(1000);
+    assert.equal(ctx.calls.spawn.length, 0);
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn[0].model, 'sonnet');
+  } finally { ctx.cleanup(); }
+});
+
+test('떠 있지 않은(출근 예정 없음) 게시판의 모델을 바꾸면 출근시킨다', async () => {
+  const ctx = setup({ spawnThrows: false });
+  try {
+    await boot(ctx);
+    ctx.boards.control('r1', 'stop');
+    await tick();
+    ctx.boards.control('r1', 'start');
+    ctx.boards.scheduler.remove('board:r1'); // 출근 예정이 사라진 상태를 흉내
+    ctx.boards.get('r1').status = 'offline';
+    const n = ctx.calls.spawn.length;
+    ctx.boards.setModel('r1', 'haiku');
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, n + 1);
+    assert.equal(ctx.calls.spawn.at(-1).model, 'haiku');
+  } finally { ctx.cleanup(); }
+});
+
 test('AC1: startAll은 차례로 출근시키고(간격) SessionStart 뒤 idle', async () => {
   const ctx = setup({ env: { JIMUSHO_SUMMON_GAP_MS: '700' } });
   try {

@@ -38,7 +38,9 @@
 //     JIMUSHO_BOARD_SLEEP_MS(10분, onDemand 절전), JIMUSHO_BOARD_CRASH_WINDOW_MS(10분)
 //
 // ─ 게시판 목록
-//   ensure(roomId, room) → board        방이 생기거나 서버가 시작될 때. 이미 있으면 room 정보만 갱신. 출근은 하지 않는다.
+//   ensure(roomId, room) → board        방이 생기거나 서버가 시작될 때. 이미 있으면 room 정보만 갱신.
+//                                       startAll 전(서버 시작 중)에는 출근시키지 않는다. startAll 뒤에 새로 생긴 게시판(방 생성·복원)은
+//                                       바로 차례 출근에 넣는다(onDemand면 sleeping, 정지 기록이 있으면 down(user)).
 //   remove(roomId)                      방 삭제: 퇴근(aborted) + 비밀값 무효 + Map에서 뺀다. boards.json 기록은 남긴다(복원용)
 //   purge(roomId)                       영구 삭제: boards.json 기록과 boards/<roomId>/ 까지 지운다
 //   get(roomId) → board | undefined     board = { id, roomId, room, sessionId, hasHistory, model, stoppedByUser,
@@ -282,6 +284,7 @@ export function createBoards(deps = {}) {
   let saved = { version: 1, boards: {} }; // boards.json 내용(지워진 방의 기록 포함)
   let saveTimer = null;
   let residentNoticed = false;
+  let started = false; // startAll을 불렀는지(서버 listen 뒤)
   function checkResident() {
     if (residentNoticed) return;
     const s = settings();
@@ -520,11 +523,13 @@ export function createBoards(deps = {}) {
     if (!b.rt.running) {
       // 떠 있지 않다: 다음 출근이 기록과 비교해 새 대화로 시작한다. 모델 정지는 바로 다시 출근
       if (b.status === 'down' && b.downReason === 'model') renew(b);
+      else if (started && b.status === 'offline' && !scheduler.has(b.id)) { push(b); queueSummon(b); }
       else push(b);
       return;
     }
     if (sameRecord(b)) { b.modelPending = false; push(b); return; }
-    const quiet = b.status === 'idle' && !b.rt.inflight && !b.rt.expired && pending(b).length === 0 && !b.rt.compacting;
+    // 출근 중(booting)도 진행 중인 턴이 없으므로 바로 다시 띄운다(폴더 신뢰 대기 waiting은 기다린다)
+    const quiet = (b.status === 'idle' || b.status === 'booting') && !b.rt.inflight && !b.rt.expired && pending(b).length === 0 && !b.rt.compacting;
     if (quiet) renew(b);
     else { b.modelPending = true; push(b); }
   }
@@ -1003,6 +1008,7 @@ export function createBoards(deps = {}) {
     map.set(roomId, b);
     persist();
     push(b);
+    if (started) bootOne(b);
     return b;
   }
   function remove(roomId) {
@@ -1027,14 +1033,16 @@ export function createBoards(deps = {}) {
     if (dataDir) { try { rmSync(join(dataDir, 'boards', roomId), { recursive: true, force: true }); } catch { /* 없음 */ } }
   }
 
+  // 출근 시작 규칙 하나: 정지 기록 → down(user), onDemand + 보낼 것 없음 → sleeping, 그 밖 → 차례 출근
+  function bootOne(b) {
+    if (b.stoppedByUser) { if (b.status !== 'down') down(b, 'user'); else push(b); return; }
+    if (b.status === 'down' || b.rt.running) return;
+    if (settings().mode === 'onDemand' && !pending(b).length) { setStatus(b, 'sleeping'); push(b); return; }
+    queueSummon(b);
+  }
   function startAll() {
-    const s = settings();
-    for (const b of map.values()) {
-      if (b.stoppedByUser) { if (b.status !== 'down') down(b, 'user'); else push(b); continue; }
-      if (b.status === 'down') continue;
-      if (s.mode === 'onDemand' && !pending(b).length) { setStatus(b, 'sleeping'); push(b); continue; }
-      queueSummon(b);
-    }
+    started = true;
+    for (const b of map.values()) bootOne(b);
     checkResident();
   }
 
