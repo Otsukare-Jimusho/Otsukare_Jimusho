@@ -31,6 +31,7 @@ import { readBoardSettings, ensureBoardModelKey, featureEnabled, validatePatch, 
 import { boardSummonArgs, boardAddDirs } from './summon-args.js';
 import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig, writeMcpConfig } from './board-secret.js';
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
+import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore } from './quests.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
@@ -95,6 +96,7 @@ const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 // 게시판 목록은 dev5 boards.js가 가진다(boardsMod, 아래 '게시판 연결'에서 만든다). 기능이 꺼져 있으면 null
 let boardsMod = null;
 let questStore = null;
+let boardApi = null;
 const boardById = (id) => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
 const isBoard = (a) => !!a && boardById(a.id) === a;
 // 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
@@ -1234,6 +1236,26 @@ function syncBoards() {
   for (const b of boardsMod.list()) if (!live.has(b.roomId)) boardsMod.remove(b.roomId);
 }
 
+// 방 소속 동료 (dev3 roster 도구용, roomIdOf 기준)
+function rosterOf(roomId) {
+  return [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).map((x) => ({
+    id: x.id, name: x.name, job: tx(jobLabel(x.job)), status: x.status, queue: x.queue, queuePaused: x.queuePaused,
+    hp: x.context?.used == null ? null : 100 - x.context.used, cwd: x.cwd, branch: x.worktree?.branch ?? null,
+  }));
+}
+
+// dev2·dev3 도메인 함수가 돌려준 { events, effects }를 실제로 옮긴다. events → 그 방 게시판 outbox
+// effects 실행기(contracts 1.2)는 P2에서 넣는다 — 지금은 log만 처리한다
+function applyDomain(out) {
+  if (!out) return;
+  for (const ev of out.events || []) {
+    if (ev?.roomId && boardsMod) boardsMod.enqueue(ev.roomId, ev);
+  }
+  for (const fx of out.effects || []) {
+    if (fx?.t === 'log') log(null, fx.icon || '📜', fx.msg, 'info', fx.extra || {});
+  }
+}
+
 function spawnBoard(b, launch) {
   const roomId = b.roomId;
   const dir = boardDir(roomId);
@@ -1311,6 +1333,18 @@ function boardStatus(b, st) {
   const used = typeof st?.used_percentage === 'number' && Number.isFinite(st.used_percentage) ? Math.min(100, Math.max(0, Math.round(st.used_percentage))) : null;
   if (used == null) return;
   boardsMod.onContext(b.roomId, { hp: 100 - used });
+}
+
+// POST /board/api (dev3 board-api, dev1 board-mcp가 부른다). 인증은 비밀값 헤더 하나뿐(11.3)
+function boardApiRequest(req, res, body) {
+  let msg;
+  try { msg = JSON.parse(body); } catch { msg = null; }
+  if (!msg || typeof msg.tool !== 'string' || !msg.tool) return res.writeHead(400, { 'content-type': 'application/json' }).end('{"ok":false,"error":{"code":"badArgs"}}');
+  let out;
+  try { out = boardApi.handle({ secret: String(req.headers[BOARD_SECRET_HEADER] || ''), tool: msg.tool, args: msg.args ?? {} }); }
+  catch (e) { console.error(e); return res.writeHead(500).end(); }
+  res.writeHead(out.status || 200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(out.body ?? {}));
+  try { applyDomain(out); } catch (e) { console.error(e); }
 }
 
 // 게시판 WS 명령 (11.13, contracts 4절 터미널 경로). 기능이 꺼져 있으면 boardAttach만 빈 화면으로 답하고 나머지는 무시
@@ -1407,6 +1441,7 @@ function setupBoards(purgedRoomIds) {
     broadcast: (board) => broadcast({ type: 'board', board }),
     env: process.env,
   });
+  boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
   for (const roomId of purgedRoomIds || []) boardsMod.purge(roomId);
   syncBoards();
 }
@@ -1908,6 +1943,14 @@ const server = http.createServer((req, res) => {
       if (isBoard(a)) { try { boardStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); } return; }
       try { onStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); }
     });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === BOARD_API_PATH) {
+    if (!boardApi) return res.writeHead(404).end();
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
+    req.on('end', () => boardApiRequest(req, res, body));
     return;
   }
 

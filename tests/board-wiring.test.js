@@ -87,11 +87,12 @@ test('writePrompt: 개인 의뢰의 ESC·C0·C1·DEL은 지우고 \\r은 \\n으�
 });
 
 // ── P1 게시판 세션 연결 (11.1·11.3·11.8·11.13·11.20)
-test('P1 꺼짐(기본): snapshot에 boards 없음, boardAttach는 빈 화면, 게시판 명령은 무시', { timeout: 30000 }, async () => {
+test('P1 꺼짐(기본): snapshot에 boards 없음, /board/api 404, boardAttach는 빈 화면, 게시판 명령은 무시', { timeout: 30000 }, async () => {
   const h = await startServer({});
   try {
     const snap = await h.snapshot();
     assert.equal('boards' in snap, false);
+    assert.equal((await fetch(`${h.base}/board/api`, { method: 'POST', body: '{"tool":"hello"}' })).status, 404);
     const from = h.send({ type: 'boardAttach', roomId: 'lobby' });
     const r = await h.wait((x) => x.type === 'ptyReplay' && x.id === 'board:lobby', from);
     assert.equal(r.data, '');
@@ -152,6 +153,19 @@ test('P1 켜짐: board: hook은 게시판으로만 간다 — 동료 상태·cue
     await h.wait((x) => x.type === 'board' && x.board.roomId === 'lobby', from);
     const after = h.messages.slice(from);
     assert.equal(after.filter((x) => x.type === 'agent' || x.type === 'cue' || x.type === 'doneTasks').length, 0);
+  } finally { await h.close(); }
+});
+
+test('P1 켜짐: /board/api — 비밀값이 틀리면 403, 본문이 깨지면 400 (11.3)', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const post = (body, secret = 'wrong') => fetch(`${h.base}/board/api`, { method: 'POST', headers: { 'x-jimusho-board-secret': secret, 'content-type': 'application/json' }, body });
+    assert.equal((await post('{nope')).status, 400);
+    assert.equal((await post(JSON.stringify({ tool: 'quest_list', args: {} }))).status, 403);
+    // HOOK 토큰·x-agent-id로는 통과하지 못한다 (AC12-6)
+    const r = await fetch(`${h.base}/board/api`, { method: 'POST', headers: { 'x-jimusho-token': h.token, 'x-agent-id': 'board:lobby' }, body: JSON.stringify({ tool: 'quest_list', args: {} }) });
+    assert.equal(r.status, 403);
   } finally { await h.close(); }
 });
 
