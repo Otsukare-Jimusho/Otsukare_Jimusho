@@ -133,11 +133,10 @@ async function heldColleague() {
 }
 
 // newConversation은 출근 중이면 거부된다(agent.err.freshOnline) → questOnly 세션(늘 출근 중)에는 해당하지 않는다
-// summon: 출근 중 questOnly 세션에서 보류는 풀지만 방송·flushQueue를 하지 않는다(qa2 발견, dev4) → 고칠 때까지 todo
-const SUMMON_RELEASE_TODO = 'dev4: 출근 중 questOnly 세션에 summon(= 카드 [보류 풀기]) → push·flushQueue 없음';
+// summon: 출근 중 questOnly 세션의 [보류 풀기]도 push·flushQueue로 풀린다(qa2 발견 → dev4 a3d4c09)
 for (const [action, msg, todo] of [
   ['order', (id) => ({ type: 'order', id, text: '새 개인 의뢰 Q', requestId: 'q-1' })],
-  ['summon', (id) => ({ type: 'summon', id }), SUMMON_RELEASE_TODO], // 카드의 [보류 풀기]도 summon을 보낸다(A-12)
+  ['summon', (id) => ({ type: 'summon', id })], // 카드의 [보류 풀기]도 summon을 보낸다(A-12)
 ]) {
   test(`AC19-10·11 questOnly 동료에게 사용자 ${action} → 보류가 풀려(questOnly false·heldPersonal 0) 큐 순서대로 개인 의뢰 P가 시작된다 (11.19)`, { ...T, skip: SKIP, ...(todo ? { todo } : {}) }, async () => {
     const { h, cy } = await heldColleague();
