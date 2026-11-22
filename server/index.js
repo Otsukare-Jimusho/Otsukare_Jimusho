@@ -14,7 +14,7 @@ import { JOB_PRESETS, normalizeJob, jobLabel, jobMonster, isHeroId, resolveHero,
 import { pickFolder } from './pick-folder.js';
 import { summonArgs, locksPendingOf } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
-import { screenText, isTrustPrompt, trustCursor } from './trust.js';
+import { screenText, isTrustPrompt, trustPromptKind, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
@@ -1272,17 +1272,25 @@ function spawnBoard(b, launch) {
   });
   const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
-  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, trustSeen: false, byApp: false, board: true };
+  // trustFrom: 이미 답한 신뢰 화면 뒤부터만 본다(시작 폴더 → --add-dir 화면이 연달아 뜰 수 있다, dev1 D-P3·P4)
+  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, trustKind: null, trustFrom: 0, byApp: false, board: true };
   runtime.set(b.id, rt);
   boardsMod.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
   p.onData((d) => {
     rt.buffer += d;
-    if (rt.buffer.length > MAX_BUFFER) rt.buffer = rt.buffer.slice(-MAX_BUFFER);
+    if (rt.buffer.length > MAX_BUFFER) {
+      const cut = rt.buffer.length - MAX_BUFFER;
+      rt.buffer = rt.buffer.slice(cut);
+      rt.trustFrom = Math.max(0, rt.trustFrom - cut);
+    }
     broadcast({ type: 'pty', id: b.id, data: d });
     // 폴더 신뢰 창 (A-13): 동료와 같은 감지. 답은 boardTrust(승인)·boards.onTrust
-    if (!rt.trustSeen && isTrustPrompt(screenText(rt.buffer))) {
-      rt.trustSeen = true;
-      boardsMod?.onWaiting(roomId, 'trust', m('qb.board.trustFolder', { cwd }));
+    if (!rt.trustKind) {
+      const kind = trustPromptKind(screenText(rt.buffer.slice(rt.trustFrom)));
+      if (kind) {
+        rt.trustKind = kind;
+        boardsMod?.onWaiting(roomId, 'trust', kind === 'addDir' ? m('qb.board.trustAddDir') : m('qb.board.trustFolder', { cwd }));
+      }
     }
   });
   p.onExit(({ exitCode }) => {
@@ -1299,12 +1307,14 @@ function killBoard(b) {
   rt.pty.kill();
 }
 
+// 신뢰 화면 하나에 답했다 → 지금까지의 출력은 다시 보지 않는다(다음 화면이 뜨면 새로 감지)
+function trustAnsweredBoard(rt) { rt.trustKind = null; rt.trustFrom = rt.buffer.length; }
 // 폴더 신뢰 승인: 동료 acceptTrust와 같은 방식으로 커서를 'Yes'에 맞춘 뒤 Enter. 못 읽으면 터미널에서 직접 고르게 둔다
 function acceptBoardTrust(b, rt, done) {
   const step = (tries) => {
     if (runtime.get(b.id) !== rt) return;
     const cursor = trustCursor(screenText(rt.buffer));
-    if (cursor === 'yes') { rt.pty.write('\r'); done(true); return; }
+    if (cursor === 'yes') { rt.pty.write('\r'); trustAnsweredBoard(rt); done(true); return; }
     if (tries >= 3 || cursor == null) { log(null, '⚠️', m('qb.board.trustManual', { room: boardRoomName(b.roomId) }), 'warn', { roomId: b.roomId }); return; }
     rt.pty.write('\x1b[B');
     setTimeout(() => step(tries + 1), 300);
@@ -1365,8 +1375,8 @@ function handleBoard(ws, msg, err) {
       rt.pty.write(data);
       // 신뢰 창은 터미널에서 직접 고를 수도 있다 (Enter 직전의 커서로 판단)
       if (boardsMod.publicBoard(roomId)?.waitingKind === 'trust') {
-        if (data === '\r') boardsMod.onTrust(roomId, trustCursor(screenText(rt.buffer)) === 'yes');
-        else if (data === '\x1b') boardsMod.onTrust(roomId, false);
+        if (data === '\r') { const yes = trustCursor(screenText(rt.buffer)) === 'yes'; trustAnsweredBoard(rt); boardsMod.onTrust(roomId, yes); }
+        else if (data === '\x1b') { trustAnsweredBoard(rt); boardsMod.onTrust(roomId, false); }
         return;
       }
       boardsMod.onInput(roomId); // 사람이 직접 친 것 → 다음 턴은 외부 입력(E21)
