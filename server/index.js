@@ -1576,7 +1576,12 @@ function refreshBoardsPending() {
     const locks = locksOf({ roomId: b.roomId }, rooms);
     const { dirs } = boardDirsOf(b.roomId, locks);
     const same = (x, y) => JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
-    boardsMod.onRoomChanged(b.roomId, { locksPending: !sameLocks(rt.launchLocks, locks), dirsPending: !same(rt.launchDirs || [], dirs) });
+    const locksPending = !sameLocks(rt.launchLocks, locks), dirsPending = !same(rt.launchDirs || [], dirs);
+    boardsMod.onRoomChanged(b.roomId, { locksPending, dirsPending });
+    // D-B5: 실행 인자가 새로 달라졌으면 boards에 알린다 → 쉬는 중이면 같은 대화로 다시 출근(dev5 onLaunchChanged)
+    const pending = locksPending || dirsPending;
+    if (pending && !rt.launchPendingNotified) boardsMod.onLaunchChanged?.(b.roomId);
+    rt.launchPendingNotified = pending;
   }
 }
 

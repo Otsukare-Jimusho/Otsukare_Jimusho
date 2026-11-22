@@ -621,3 +621,25 @@ test('맡은 동료가 해고돼도 퀘스트 완료는 그 과업을 done으로
     assert.equal((await h.readData('tasks.json')).find((t) => t.id === taskId).result, 'done');
   } finally { await h.close(); }
 });
+
+// D-B5 (9.3 결함): 게시판이 뜬 뒤 그 방에 동료를 고용하면 --add-dir이 바뀐다 → 쉬는 중이면 같은 대화로 다시 출근해 그 폴더를 넘긴다
+const hasLaunchChanged = await (async () => { try { const { createBoards } = await import('../server/boards.js'); return typeof createBoards({}).onLaunchChanged === 'function'; } catch { return false; } })();
+test('D-B5: 방 생성 → 게시판 출근(--add-dir 없음) → 동료 고용 → 게시판이 그 동료 폴더를 --add-dir로 다시 출근', { timeout: 60000, skip: !hasLaunchChanged && 'dev5 boards.onLaunchChanged 병합 전' }, async () => {
+  const { mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { bootBoard, waitBoardRun } = await import('./helpers/fake-board.js');
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const f = h.send({ type: 'createRoom', name: '폴더재출근' });
+    const roomId = (await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '폴더재출근'), f)).rooms.find((r) => r.name === '폴더재출근').id;
+    const board = await bootBoard(h, roomId);
+    assert.equal(board.run.argv.includes('--add-dir'), false);
+    const cwd = join(h.dir, 'workspace', 'proj', 'app'); mkdirSync(cwd, { recursive: true });
+    await h.hire({ name: '폴더동료', roomId, cwd });
+    const again = await waitBoardRun(h, roomId, { skip: 1, timeoutMs: 15000 });
+    const i = again.argv.indexOf('--add-dir');
+    assert.ok(i >= 0 && again.argv[i + 1] === cwd, `--add-dir ${cwd}: ${JSON.stringify(again.argv)}`);
+    // 같은 대화(--resume)로 이을지는 boards가 기록(hasHistory)으로 정한다 — 이 게시판은 아직 턴이 없어 새 대화일 수 있다
+  } finally { await h.close(); }
+});
