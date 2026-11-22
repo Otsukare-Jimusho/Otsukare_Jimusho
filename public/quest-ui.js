@@ -45,6 +45,8 @@
 // questViewHTML(model, t, opts?) → string
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { roomOfAgent } from './room-ui.js';
+
 export const TITLE_MAX = 80;
 export const BODY_MAX = 20000;
 export const TIMELINE_MAX = 100;
@@ -143,7 +145,8 @@ export const numOf = (i) => NUMS[i] || `(${i + 1})`;
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const agentsOf = (state) => (state?.agents instanceof Map ? [...state.agents.values()] : Array.isArray(state?.agents) ? state.agents : []);
-const roomOf = (a) => a?.roomId || LOBBY;
+// 동료의 실제 방: 없거나·없는 방·삭제된 방이면 로비 (room-ui.js roomOfAgent = server/rooms.js roomIdOf와 같은 규칙)
+const roomOf = (a, rooms) => roomOfAgent(a, rooms).id;
 const nameOf = (agents, id) => agents.find((a) => a.id === id)?.name || id || '';
 
 export function questsEnabled(state) {
@@ -480,7 +483,7 @@ export function questViewModel(state, roomId, ui = {}) {
   const rid = roomId || LOBBY;
   const rooms = Array.isArray(state.rooms) ? state.rooms : [];
   const room = rooms.find((r) => r.id === rid) || (rid === LOBBY ? { id: LOBBY, name: null } : null);
-  const members = agents.filter((a) => roomOf(a) === rid);
+  const members = agents.filter((a) => roomOf(a, rooms) === rid);
   const board = (state.boards || []).find((b) => b.roomId === rid) || null;
   const quests = (state.quests || []).filter((q) => q.roomId === rid).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const defaults = participantDefaults(members, ui.memory);
@@ -900,7 +903,7 @@ function restoreFocus(root, f) {
   try { if (f.s != null) el.setSelectionRange(f.s, f.e); } catch { /* 체크박스 등 */ }
 }
 
-function membersIn(view, roomId) { return agentsOf(view.state).filter((a) => roomOf(a) === roomId); }
+function membersIn(view, roomId) { return agentsOf(view.state).filter((a) => roomOf(a, view.state?.rooms) === roomId); }
 function questById(view, id) { return (view.state?.quests || []).find((q) => q.id === id); }
 const send = (view, msgs) => { let ok = true; for (const m of msgs) ok = view.deps.send?.(m) !== false && ok; return ok; };
 

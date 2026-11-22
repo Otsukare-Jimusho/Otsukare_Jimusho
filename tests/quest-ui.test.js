@@ -431,6 +431,15 @@ test('계획 줄: 접은 항목(abandoned)·앞 항목 중단(depFailed) 표시,
   assert.ok(!html.includes('⏳'));
 });
 
+test('방 소속: 없는 방·삭제된 방에 남은 동료는 로비 동료로 본다 (roomOfAgent = 서버 roomIdOf, qa3)', () => {
+  const agents = new Map([['ann', agent('ann')], ['gone', agent('gone', { roomId: 'r9' })], ['old', agent('old', { roomId: 'rx' })], ['lob', agent('lob', { roomId: undefined })]]);
+  const rooms = [{ id: 'r1', name: '블로그팀' }, { id: 'rx', name: '옛 방', deletedAt: 1 }];
+  const st = stateOf([], { agents, rooms });
+  assert.deepEqual(questViewModel(st, 'lobby').post.members.map((m) => m.id), ['gone', 'old', 'lob']);
+  assert.deepEqual(questViewModel(st, 'r1').post.members.map((m) => m.id), ['ann']);
+  assert.deepEqual(questViewModel(st, 'rx').post.members, []);
+});
+
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {
   const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
   assert.match(html, /<button[^>]*id="order-view-quest"[^>]*\bhidden\b/);
