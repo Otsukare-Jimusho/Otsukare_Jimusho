@@ -244,6 +244,31 @@ test('outbox: 300ms 디바운스로 묶어 한 프롬프트, Stop+인증 호출�
   } finally { ctx.cleanup(); }
 });
 
+test('D-B3: settleBoardTurn마다 board.lastTurn {reason, calls, at, zeroCallStop}과 turnEnd 로그', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    assert.equal(ctx.boards.publicBoard('r1').lastTurn, null);
+    const turnLogs = () => ctx.calls.logs.filter((l) => l.k === 'qb.boards.turnEnd').map((l) => [l.p.reason, l.p.calls, l.p.events]);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }, { type: 'nudge', questId: 'q1' }]);
+    stopOk(ctx, 'r1');
+    let lt = ctx.boards.publicBoard('r1').lastTurn;
+    assert.deepEqual([lt.reason, lt.calls, lt.zeroCallStop, lt.at], ['stop', 1, false, ctx.clock.now()]);
+    send(ctx, 'r1', [{ type: 'quest.note', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' }); // 인증 0건
+    lt = ctx.boards.publicBoard('r1').lastTurn;
+    assert.deepEqual([lt.reason, lt.calls, lt.zeroCallStop], ['failure', 0, true]);
+    ctx.clock.advance(10_000);
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'rate_limit' });
+    assert.equal(ctx.boards.publicBoard('r1').lastTurn.reason, 'transient');
+    ctx.clock.advance(31_000);
+    ctx.boards.onHook('r1', { hook_event_name: 'PostToolUseFailure', is_interrupt: true });
+    assert.equal(ctx.boards.publicBoard('r1').lastTurn.reason, 'aborted');
+    assert.deepEqual(turnLogs(), [['stop', 1, 2], ['failure', 0, 1], ['transient', 0, 1], ['aborted', 0, 1]]);
+  } finally { ctx.cleanup(); }
+});
+
 test('AC17: 인증 호출 0건 Stop = failure(tries+1), 3번이면 이벤트를 버리고 boardStalled', async () => {
   const ctx = setup();
   try {

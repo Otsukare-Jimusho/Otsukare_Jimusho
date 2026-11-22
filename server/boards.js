@@ -55,7 +55,9 @@
 //       model: string (해석된 값, 'default' 포함), modelSource: 'room'|'global'(6.8 "이 방만 ○○"/"전역값 따름"),
 //       prevModel: string|null (down(model)일 때만: 마지막으로 정상 턴을 끝낸 모델. 지금 모델과 같거나 모르면 null
 //         → 화면의 `이전 모델로`는 boardSetModel{roomId, model: prevModel}), modelPending: boolean, dirsPending: boolean,
-//       readScopeLimited: boolean, turnsToday: number, hp: number|null }
+//       readScopeLimited: boolean, turnsToday: number, hp: number|null,
+//       lastTurn: null | { reason: 'stop'|'failure'|'transient'|'model'|'aborted'|'expired', calls, at, zeroCallStop } (D-B3)
+//         zeroCallStop = Stop이었지만 인증 호출 0건이라 failure로 바꾼 턴(11.18-7 오탐률 측정). 저장하지 않는다 }
 //   publicList() → PublicBoard[]        snapshot.boards
 //   startAll()                          서버 시작(listen 콜백 안): 차례 출근. stoppedByUser는 건너뛰고 down(user).
 //                                       mode='onDemand'면 outbox가 빈 게시판은 sleeping으로 둔다.
@@ -409,6 +411,7 @@ export function createBoards(deps = {}) {
       readScopeLimited: !!b.readScopeLimited,
       turnsToday: turnsToday(b),
       hp: typeof b.hp === 'number' ? b.hp : null,
+      lastTurn: b.lastTurn ? { ...b.lastTurn } : null,
     };
   }
   const push = (b) => { try { broadcastFn(publicOf(b)); } catch { /* 방송 실패는 무시 */ } };
@@ -691,10 +694,15 @@ export function createBoards(deps = {}) {
     if (!inf) return;
     clearTimers(b, 'inflightTimer');
     b.rt.inflight = null;
+    let zeroCallStop = false;
     if (reason === 'stop' && inf.calls < 1) {
       log(b, '⚠️', 'qb.boards.noCalls', { batchId: inf.batchId });
       reason = 'failure';
+      zeroCallStop = true;
     }
+    // 시연·측정용 턴 결과(D-B3, 11.18-7 인증 0건 오탐률): 화면 board.lastTurn + 턴마다 로그 한 줄
+    b.lastTurn = { reason, calls: inf.calls, at: now(), zeroCallStop };
+    log(b, '🧾', 'qb.boards.turnEnd', { reason, calls: inf.calls, batchId: inf.batchId, events: inf.count ?? inf.eventIds.length });
     if (reason !== 'aborted' && reason !== 'expired' && !inf.counted) { inf.counted = true; bumpTurns(b); }
     if (reason === 'stop') {
       const used = b.recordedPrompt?.model;
@@ -1016,6 +1024,7 @@ export function createBoards(deps = {}) {
       readScopeLimited: false,
       hp: null,
       turns: null,
+      lastTurn: null,
       rt: { running: false, inflight: null, expired: null, needsDigest: false, compacting: false, external: false,
         maintenance: null, dismissed: false, afterExit: null, forceNew: false, secret: null, secretFile: null, transientStep: 0 },
     };
