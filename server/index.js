@@ -1652,14 +1652,15 @@ function handleBoard(ws, msg, err) {
       return;
     }
     case 'boardTrust': {
-      if (!roomId || !boardsMod.get(roomId)) return;
-      // 승인은 터미널에 답을 쓰므로 신뢰 창이 떠 있을 때만. 거부는 언제든 down(trust) + kill (dev5 onTrust 계약, AC17)
+      // D-U8: 지금 신뢰 확인을 기다릴 때만(waiting·trust). 늦게 도착한 거절 클릭이 일하는 게시판을 세우지 않게 나머지는 무시
+      const pb = roomId ? boardsMod.publicBoard(roomId) : null;
+      if (!pb || pb.status !== 'waiting' || pb.waitingKind !== 'trust') return;
       if (msg.accept) {
-        if (rt && boardsMod.publicBoard(roomId)?.waitingKind === 'trust') acceptBoardTrust(boardsMod.get(roomId), rt, () => boardsMod.onTrust(roomId, true));
+        if (rt) acceptBoardTrust(boardsMod.get(roomId), rt, () => boardsMod.onTrust(roomId, true));
         return;
       }
       if (rt) trustAnsweredBoard(rt);
-      boardsMod.onTrust(roomId, false);
+      boardsMod.onTrust(roomId, false); // 거부: boards가 down(trust) + kill
       return;
     }
     case 'boardControl': {

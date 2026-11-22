@@ -371,3 +371,19 @@ test('P3: 재시작하면 큐에 있는 하위 의뢰는 그대로이고 그 동
     await h.agentAfter(r.ids[0], (x) => x.status !== 'offline' && x.questOnly === true);
   } finally { await h.close(); if (dir) await removeDir(dir); }
 });
+
+test('D-U8: 신뢰 확인을 기다리지 않는 게시판에 boardTrust 거절이 와도 무시한다', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const { waitBoardRun } = await import('./helpers/fake-board.js');
+    await waitBoardRun(h, 'lobby');
+    await h.postHook('board:lobby', { hook_event_name: 'SessionStart', source: 'startup' });
+    const from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: false });
+    const f2 = h.send({ type: 'boardAttach', roomId: 'lobby' });
+    await h.wait((x) => x.type === 'ptyReplay', f2);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(h.messages.slice(from).some((x) => x.type === 'board' && x.board.status === 'down'), false);
+  } finally { await h.close(); }
+});
