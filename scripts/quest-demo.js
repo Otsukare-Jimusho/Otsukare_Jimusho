@@ -12,19 +12,23 @@
 // 사용법
 //   node scripts/quest-demo.js                       시나리오 1~6 전부(4는 관찰 안내만)
 //   node scripts/quest-demo.js --scenario 2          하나만 (쉼표로 여러 개: --scenario 1,5)
-//   옵션: --model sonnet|opus|haiku|default (게시판 모델, 기본 sonnet)  --port 4810  --lang ko|en
+//   옵션: --model opus|sonnet|haiku|default (게시판 모델, 기본 opus = 제품 기본 Q11)  --port 4810  --lang ko|en
 //         --dir <폴더>(기본: OS 임시 폴더에 새로 만듦)  --keep(끝나도 서버·폴더를 남김 — 브라우저로 http://127.0.0.1:<port> 확인)
-//         --timeout-min 15(시나리오당 상한)  --no-auto-approve(동료의 권한·신뢰 확인을 자동 승인하지 않음 — 화면에서 직접)
-//         --claude-bin <경로>(기본 claude)
+//         --timeout-min 15(시나리오당 상한)  --no-auto-approve(확인 창을 하나도 자동 승인하지 않음 — 화면에서 직접)
+//         --claude-bin <경로>(기본 claude)  --yes(사용자 전역 hook이 있어도 진행)
 //   결과: <dir>/demo-log.md (사람용), <dir>/demo-log.jsonl (모든 WS 메시지 요약)
 //
 // 주의
 //   - 포트 4777(지금 사무소 서버)은 쓰지 않는다. --port 4777은 거부한다.
-//   - 동료는 기본 권한 모드로 일한다. 파일 쓰기 확인 창은 --no-auto-approve가 없으면 이 스크립트가 승인하고 로그에 남긴다.
+//   - 자동 승인은 좁게 한다(qa3): 연습 폴더(practice) 신뢰, 게시판 폴더(<dir>/data/boards) 신뢰,
+//     연습 폴더 안 파일의 Write·Edit·MultiEdit·NotebookEdit, 셸 기호 없는 `git status|log|diff|fetch|pull|add|commit …`만.
+//     그 밖의 확인 창은 [사람 확인]으로 로그에 남기고 기다린다(브라우저 --keep 화면이나 터미널에서 직접 답한다).
+//   - 사용자 전역 ~/.claude/settings.json의 hooks(예: Slack 알림)는 동료·게시판 세션에서도 턴마다 돈다(p0-report D-P2).
+//     있으면 목록을 로그에 적고 --yes 없이는 시작하지 않는다.
 //   - 시나리오 4(사용 한도 대기)는 일부러 만들 수 없어 관찰 항목으로만 안내한다.
 import { mkdtemp, mkdir, cp, symlink, writeFile, appendFile, realpath } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
@@ -35,12 +39,13 @@ const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // ── 인자
 export function parseDemoArgs(argv) {
-  const o = { scenarios: [1, 2, 3, 4, 5, 6], model: 'sonnet', port: 4810, lang: 'ko', dir: null, keep: false, timeoutMin: 15, autoApprove: true, claudeBin: 'claude' };
+  const o = { scenarios: [1, 2, 3, 4, 5, 6], model: 'opus', yes: false, port: 4810, lang: 'ko', dir: null, keep: false, timeoutMin: 15, autoApprove: true, claudeBin: 'claude' };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => { const x = argv[++i]; if (x == null) throw new Error(`${k}: 값이 필요합니다`); return x; };
     if (k === '--scenario') o.scenarios = v().split(',').map((s) => Number(s.trim())).filter((n) => SCENARIOS[n]);
     else if (k === '--model') o.model = v();
+    else if (k === '--yes') o.yes = true;
     else if (k === '--port') o.port = Number(v());
     else if (k === '--lang') o.lang = v() === 'en' ? 'en' : 'ko';
     else if (k === '--dir') o.dir = resolve(v());
@@ -77,6 +82,7 @@ const T = {
     s3answer: '파랑',
     s5: '연습 폴더에 hello.txt를 만들어 "hello" 한 줄을 적고, 다른 사람이 그 아래에 "world" 한 줄을 붙여 줘.',
     s6: '모두 git pull 해 줘.',
+    personal: ['1+1은? 숫자 하나로만 답해 줘.', '2+2는? 숫자 하나로만 답해 줘.'],
   },
   en: {
     s1: 'Make a small intro page in the practice folder. First the researcher writes 3 lines in notes.md on what the name "Otsukare Jimusho" means, then the developer reads notes.md and makes index.html (a title and those 3 lines), and finally the writer writes 2 sentences introducing the page in README.md.',
@@ -86,6 +92,7 @@ const T = {
     s3answer: 'blue',
     s5: 'Create hello.txt in the practice folder with one line "hello", and have someone else add one line "world" below it.',
     s6: 'Everyone, git pull please.',
+    personal: ['What is 1+1? Answer with one number.', 'What is 2+2? Answer with one number.'],
   },
 };
 export const SCENARIOS = {
@@ -93,7 +100,7 @@ export const SCENARIOS = {
   2: { title: '계획 확인 → 담당 바꾸기 → 승인 → 진행', text: 's2', planFirst: true, participants: 'all', editAssignee: true },
   3: { title: '게시판에 말하기(보충) 전달 · 질문에 답하면 이어짐', text: 's3', planFirst: false, participants: 'all', note: 's3note', answer: 's3answer' },
   4: { title: '사용 한도 대기(관찰만)', observeOnly: true },
-  5: { title: '참여 2명만 · 퇴근해 있던 참여 동료 출근', text: 's5', planFirst: false, participants: ['developer', 'writer'], dismissFirst: 'writer' },
+  5: { title: '참여 2명만 · 퇴근해 있던 참여 동료 출근 · 개인 의뢰 보류', text: 's5', planFirst: false, participants: ['developer', 'writer'], dismissFirst: 'writer', personalFirst: true },
   6: { title: '"모두 git pull" → 참여 동료마다 같은 항목', text: 's6', planFirst: false, participants: 'all', sameItemEach: true },
 };
 
@@ -103,10 +110,67 @@ const TEAM = [
   { job: 'developer', name: { ko: '개발자 소라', en: 'Sora' } },
   { job: 'writer', name: { ko: '라이터 유키', en: 'Yuki' } },
 ];
-const msgText = (v) => (v == null ? '' : typeof v === 'string' ? v : v.key ? `${v.key} ${JSON.stringify(v.params ?? v.vars ?? {})}` : JSON.stringify(v));
+const msgText = (v) => (v == null ? '' : typeof v === 'string' ? v : v.k ? `${v.k} ${JSON.stringify(v.p ?? {})}` : JSON.stringify(v));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString().slice(11, 19);
+
+// ── 자동 승인 범위 (순수 함수 — 단위 테스트가 있다, qa3 반려 1)
+const inside = (p, root) => typeof p === 'string' && !p.includes('…') && !/(^|[\\/])\.\.([\\/]|$)/.test(p) && (resolve(p) === root || resolve(p).startsWith(root + '/'));
+const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+const GIT_OK = /^git (status|log|diff|fetch|pull|add|commit)( [^;&|`$<>()\\\n]*)?$/;
+// waiting: { kind: 'trust'|'permission', message: {k, p} }, roots: { practice, boards } → { ok, why }
+export function approvalDecision({ kind, message }, { practice, boards }) {
+  const p = message?.p ?? {};
+  if (kind === 'trust') {
+    const cwd = typeof p.cwd === 'string' ? p.cwd : '';
+    if (inside(cwd, practice) || inside(cwd, boards)) return { ok: true, why: `trust ${cwd}` };
+    return { ok: false, why: `trust 밖 폴더 ${cwd || '?'}` };
+  }
+  if (kind === 'permission' && message?.k === 'wait.allowRun') {
+    const detail = String(p.detail ?? '');
+    const i = detail.indexOf(': ');
+    const tool = i < 0 ? detail : detail.slice(0, i);
+    const target = i < 0 ? '' : detail.slice(i + 2).trim();
+    if (EDIT_TOOLS.has(tool) && inside(target, practice)) return { ok: true, why: `${tool} ${target}` };
+    if (tool === 'Bash' && GIT_OK.test(target)) return { ok: true, why: `Bash ${target}` };
+    return { ok: false, why: detail || '?' };
+  }
+  return { ok: false, why: `${kind} ${msgText(message)}` };
+}
+
+// 사용자 전역 hooks (qa3 반려 2): ~/.claude/settings.json(또는 CLAUDE_CONFIG_DIR)의 hooks 이벤트 이름과 개수
+export function userHooks(settingsJson) {
+  const h = settingsJson && typeof settingsJson === 'object' ? settingsJson.hooks : null;
+  if (!h || typeof h !== 'object') return [];
+  return Object.entries(h).map(([ev, list]) => ({ event: ev, count: (Array.isArray(list) ? list : []).reduce((n, g) => n + (Array.isArray(g?.hooks) ? g.hooks.length : 1), 0) })).filter((x) => x.count > 0);
+}
+
+// 게시판 실행 인자(ps의 args 한 줄) → 관찰값 (DEMO-07)
+export function boardLaunchFacts(args) {
+  const s = String(args ?? '');
+  const val = (flag) => { const m = new RegExp(`(?:^| )${flag} (\\S+)`).exec(s); return m ? m[1] : null; };
+  let deny = null;
+  const m = /--settings (\{.*?\}) --tools /.exec(s);
+  if (m) { try { deny = JSON.parse(m[1]).permissions?.deny ?? []; } catch { deny = null; } }
+  const addDirs = [...s.matchAll(/--add-dir (\S+)/g)].map((x) => x[1]);
+  return { tools: val('--tools'), strict: / --strict-mcp-config( |$)/.test(s), allowedTools: val('--allowedTools'), permissionMode: val('--permission-mode'), model: val('--model'), deny, addDirs, resume: / --resume /.test(s) };
+}
+
+// 게시판 턴 결과 수 (DEMO-08): 서버 로그 항목 → 셀 수 있는 것만. aborted·일반 failure(크래시 등)는 서버가 로그를 남기지 않아 못 센다
+export function boardTurnCounts(entries) {
+  const c = { stop: 0, noCalls: 0, transient: 0, expired: 0, dropped: 0, down: 0 };
+  for (const e of entries ?? []) {
+    const k = e?.msg?.k;
+    if (k === 'qb.board.turnLog') c.stop++;
+    else if (k === 'qb.boards.noCalls') c.noCalls++;
+    else if (k === 'qb.boards.transient') c.transient++;
+    else if (k === 'qb.boards.inflightExpired') c.expired++;
+    else if (k === 'qb.boards.dropped') c.dropped++;
+    else if (typeof k === 'string' && k.startsWith('qb.boards.down')) c.down++;
+  }
+  return c;
+}
 
 // ── 자동 확인 (순수 함수 — 단위 테스트가 있다)
 // 의존 순서: 각 항목의 sub가 reported가 된 시각이 그 항목 deps의 reported 시각보다 늦어야 한다
@@ -140,6 +204,13 @@ export async function runDemo(opts) {
   if (dir.startsWith(project + '/') || dir === project) throw new Error('--dir는 저장소 밖이어야 합니다');
   const logMd = join(dir, 'demo-log.md');
   const logJl = join(dir, 'demo-log.jsonl');
+  // 사용자 전역 hooks (D-P2): 동료·게시판 세션에서도 턴마다 돈다
+  const settingsPath = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
+  let hooks = [];
+  try { hooks = userHooks(JSON.parse(readFileSync(settingsPath, 'utf8'))); } catch { /* 없음·읽기 실패 */ }
+  if (hooks.length && !opts.yes) {
+    throw new Error(`사용자 전역 hook(예: 알림)이 게시판·동료 턴마다 실행됩니다: ${hooks.map((h) => `${h.event}×${h.count}`).join(', ')} (${settingsPath}). 계속하려면 --yes`);
+  }
   await mkdir(dir, { recursive: true });
   const md = async (line) => { console.log(line); await appendFile(logMd, line + '\n'); };
   const jl = (o) => appendFile(logJl, JSON.stringify({ at: Date.now(), ...o }) + '\n').catch(() => {});
@@ -151,7 +222,7 @@ export async function runDemo(opts) {
   await mkdir(join(dir, 'data'), { recursive: true });
 
   // 2) 연습 폴더: practice(작업) + practice-origin.git(원격). git pull 시나리오가 실제로 받을 커밋을 하나 남긴다
-  const practice = join(dir, 'practice');
+  const practice = join(dir, 'practice'); // roots.practice와 같다
   const origin = join(dir, 'practice-origin.git');
   const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: demoEnv(process.env, { GIT_AUTHOR_NAME: 'demo', GIT_AUTHOR_EMAIL: 'demo@example.invalid', GIT_COMMITTER_NAME: 'demo', GIT_COMMITTER_EMAIL: 'demo@example.invalid' }) }).toString();
   if (!existsSync(practice)) {
@@ -163,7 +234,7 @@ export async function runDemo(opts) {
     git(practice, 'remote', 'add', 'origin', origin); git(practice, 'push', '-q', '-u', 'origin', 'main');
   }
 
-  await writeFile(logMd, `# 퀘스트 게시판 시연 로그\n\n- 시작 ${new Date().toISOString()} · 포트 ${opts.port} · 게시판 모델 ${opts.model} · 언어 ${opts.lang}\n- 폴더 ${dir}\n- 시나리오 ${opts.scenarios.join(', ')}\n\n`);
+  await writeFile(logMd, `# 퀘스트 게시판 시연 로그\n\n- 시작 ${new Date().toISOString()} · 포트 ${opts.port} · 게시판 모델 ${opts.model} · 언어 ${opts.lang}\n- 폴더 ${dir}\n- 시나리오 ${opts.scenarios.join(', ')}\n- 사용자 전역 hook: ${hooks.length ? hooks.map((h) => `${h.event}×${h.count}`).join(', ') + ' (턴마다 실행됨, --yes로 진행)' : '없음'}\n- 자동 승인: ${opts.autoApprove ? '연습 폴더 신뢰·게시판 폴더 신뢰·연습 폴더 안 Write/Edit·git 명령만' : '끔'}\n\n`);
 
   // 3) 서버
   const env = demoEnv(process.env, { PORT: String(opts.port), JIMUSHO_BOARDS: '1', JIMUSHO_LANG: opts.lang, CLAUDE_BIN: opts.claudeBin, JIMUSHO_HOOK_TOKEN: randomBytes(16).toString('hex') });
@@ -183,7 +254,7 @@ export async function runDemo(opts) {
 
     // 4) WS 상태 추적
     ws = new WebSocket(`ws://127.0.0.1:${opts.port}`);
-    const S = { boardSettings: null, agents: new Map(), boards: new Map(), quests: new Map(), rooms: [], features: null, acks: new Map(), seenTimeline: new Map() };
+    const S = { logs: [], boardSettings: null, agents: new Map(), boards: new Map(), quests: new Map(), rooms: [], features: null, acks: new Map(), seenTimeline: new Map() };
     const listeners = new Set();
     ws.on('message', (raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
@@ -199,6 +270,7 @@ export async function runDemo(opts) {
       else if (m.type === 'quest') S.quests.set(m.quest.id, m.quest);
       else if (m.type === 'rooms') S.rooms = m.rooms;
       else if (m.type === 'boardSettings') S.boardSettings = m.settings;
+      else if (m.type === 'log' && m.entry) S.logs.push(m.entry);
       else if (m.type === 'questAck') S.acks.set(m.requestId, m);
       else if (m.type === 'error') md(`  - ${now()} ⚠ 서버 오류: ${msgText(m.message)}`);
       jl({ type: m.type, ...(m.type === 'quest' ? { id: m.quest.id, status: m.quest.status, blockedReason: m.quest.blockedReason, rev: m.quest.rev } : m.type === 'board' ? { board: m.board } : m.type === 'agent' ? { id: m.agent.id, status: m.agent.status, waitingKind: m.agent.waitingKind } : m.type === 'log' ? { entry: m.entry } : m.type === 'questAck' ? m : {}) });
@@ -214,25 +286,29 @@ export async function runDemo(opts) {
     await until(() => S.features, 15000, 'snapshot');
     if (!S.features?.boards) throw new Error('snapshot.features.boards가 꺼져 있습니다(JIMUSHO_BOARDS=1인데도) — 게시판 연결(dev4 P1)이 들어간 빌드인지 확인');
 
-    // 자동 승인: 동료 신뢰·권한 확인, 게시판 신뢰 확인 (로그에 남긴다)
-    const approved = new Set();
+    // 자동 승인(좁게, PM 결정 b): approvalDecision이 허락한 것만. 나머지는 [사람 확인]으로 남기고 기다린다
+    const roots = { practice: join(dir, 'practice'), boards: join(dir, 'data', 'boards') };
+    const seenWait = new Set();
     const autoTimer = setInterval(() => {
-      if (!opts.autoApprove) return;
       for (const a of S.agents.values()) {
-        if (a.status !== 'waiting' || !['trust', 'permission'].includes(a.waitingKind)) continue;
+        if (a.status !== 'waiting' || !a.waitingKind) continue;
         const key = `${a.id}|${a.waitingKind}|${msgText(a.waitingMessage)}`;
-        if (approved.has(key)) continue;
-        approved.add(key);
-        send({ type: 'approve', id: a.id });
-        md(`  - ${now()} 🔓 자동 승인: ${a.name} ${a.waitingKind} — ${msgText(a.waitingMessage).slice(0, 160)}`);
+        if (seenWait.has(key)) continue;
+        seenWait.add(key);
+        const d = approvalDecision({ kind: a.waitingKind, message: a.waitingMessage }, roots);
+        if (opts.autoApprove && d.ok) {
+          send({ type: 'approve', id: a.id });
+          md(`  - ${now()} 🔓 자동 승인: ${a.name} ${a.waitingKind} — ${d.why.slice(0, 160)}`);
+        } else md(`  - ${now()} ✋ [사람 확인] ${a.name} ${a.waitingKind} — ${d.why.slice(0, 160)} (화면·터미널에서 직접 답해 주세요)`);
       }
       for (const b of S.boards.values()) {
         if (b.waitingKind !== 'trust') continue;
         const key = `board|${b.roomId}|${msgText(b.waitingMessage)}`;
-        if (approved.has(key)) continue;
-        approved.add(key);
+        if (seenWait.has(key)) continue;
+        seenWait.add(key);
+        if (!opts.autoApprove) { md(`  - ${now()} ✋ [사람 확인] 게시판 신뢰 확인 — ${msgText(b.waitingMessage).slice(0, 160)}`); continue; }
         send({ type: 'boardTrust', roomId: b.roomId, accept: true });
-        md(`  - ${now()} 🔓 자동 승인: 게시판 신뢰 확인`);
+        md(`  - ${now()} 🔓 자동 승인: 게시판 신뢰 확인 — ${msgText(b.waitingMessage).slice(0, 160)}`);
       }
     }, 500);
 
@@ -260,7 +336,29 @@ export async function runDemo(opts) {
       send({ type: 'boardControl', roomId: room.id, action: 'start' });
     }
     await until(boardUp, 180000, '게시판 출근');
-    await md(`- 동료 3명·게시판 출근 완료 (게시판 모델 ${S.boards.get(room.id)?.model})\n`);
+    await md(`- 동료 3명·게시판 출근 완료 (게시판 모델 ${S.boards.get(room.id)?.model})`);
+    await logBoardLaunch();
+    await md('');
+
+    // DEMO-07: 지금 떠 있는 이 방 게시판 claude의 실행 인자(ps)
+    async function logBoardLaunch() {
+      let line = '';
+      try {
+        const out = execFileSync('ps', ['-A', '-ww', '-o', 'args='], { encoding: 'utf8' });
+        line = out.split('\n').find((l) => l.includes('--mcp-config') && l.includes(join(dir, 'data', 'boards', room.id))) || '';
+      } catch { /* ps 없음(Windows) */ }
+      if (!line) { await md('- [사람 확인] 게시판 실행 인자를 ps에서 찾지 못함 — 게시판 터미널에서 확인'); return; }
+      const f = boardLaunchFacts(line);
+      const ok = (c) => (c ? '✔' : '✖');
+      await md(`- 게시판 실행 인자: --tools ${f.tools} ${ok(f.tools === 'Read,Grep,Glob')} · --strict-mcp-config ${ok(f.strict)} · --allowedTools ${f.allowedTools} ${ok(f.allowedTools === 'mcp__jimusho-board')} · --permission-mode ${f.permissionMode} ${ok(f.permissionMode === 'dontAsk')} · deny ${JSON.stringify(f.deny)} ${ok(Array.isArray(f.deny) && f.deny.includes('mcp__easel'))} · --model ${f.model ?? '(없음)'} · --add-dir ${f.addDirs.length}개 · ${f.resume ? 'resume' : '새 대화'}`);
+      await md('- [사람 확인] 게시판 터미널에서 `/mcp`를 열어 MCP 서버가 jimusho-board 하나만 연결돼 있는지 본다');
+    }
+    // 시나리오 끝 한 줄: 게시판 상태 + 예산
+    async function logBoardLine(qid) {
+      const b = S.boards.get(room.id) ?? {};
+      const q = qid ? S.quests.get(qid) : null;
+      await md(`- 게시판: status ${b.status}${b.downReason ? `(${b.downReason})` : ''} · model ${b.model} · 오늘 턴 ${b.turnsToday ?? '?'} · HP ${b.hp ?? '?'} · transientUntil ${b.transientUntil ? new Date(b.transientUntil).toISOString().slice(11, 19) : '-'}${q ? ` · budgetLeft ${JSON.stringify(q.budgetLeft ?? null)}` : ''}`);
+    }
 
     // 6) 시나리오
     const results = [];
@@ -272,12 +370,16 @@ export async function runDemo(opts) {
         results.push({ n, title: sc.title, auto: 'observe', notes: ['관찰 항목'] });
         continue;
       }
+      const logFrom = S.logs.length;
       try {
         results.push({ n, title: sc.title, ...(await runScenario(n, sc)) });
       } catch (e) {
         await md(`- ❌ 중단: ${e.message}`);
         results.push({ n, title: sc.title, auto: 'error', notes: [e.message] });
       }
+      const c = boardTurnCounts(S.logs.slice(logFrom).filter((e) => !e.agentId));
+      await md(`- 게시판 턴 결과(DEMO-08): 정상 stop ${c.stop} · 도구 0건 failure ${c.noCalls} · transient ${c.transient} · 30분 안전장치 ${c.expired} · 버린 이벤트 ${c.dropped} · 정지 ${c.down} — aborted·크래시 failure는 서버 로그가 없어 [사람 확인]`);
+      await logBoardLine(results.at(-1)?.questId);
       await md('');
     }
     clearInterval(autoTimer);
@@ -291,6 +393,13 @@ export async function runDemo(opts) {
     async function runScenario(n, sc) {
       const notes = [];
       const participants = sc.participants === 'all' ? Object.values(team) : sc.participants.map((j) => team[j]);
+      let heldMax = 0;
+      if (sc.personalFirst) {
+        const id = team[sc.dismissFirst];
+        T[opts.lang].personal.forEach((text, i) => send({ type: 'order', id, text, requestId: `demo-${n}-personal-${i}-${randomBytes(2).toString('hex')}` }));
+        await sleep(1500); // 첫 건은 시작, 둘째 건은 대기열 → 퇴근시키면 둘째 건이 남는다
+        await md(`- ${now()} ${S.agents.get(id).name}에게 개인 의뢰 2건(대기열 ${S.agents.get(id).queue?.length ?? '?'}건)`);
+      }
       if (sc.dismissFirst) {
         const id = team[sc.dismissFirst];
         send({ type: 'dismiss', id });
@@ -356,6 +465,7 @@ export async function runDemo(opts) {
             answered = true;
             if (!noted && sc.note) { send({ type: 'addQuestNote', questId: qid, text: T[opts.lang][sc.note], requestId: `${requestId}-note` }); noted = true; await md(`- ${now()} 게시판에 말하기: "${T[opts.lang][sc.note]}"`); }
           }
+          if (sc.personalFirst) heldMax = Math.max(heldMax, Number(S.agents.get(team[sc.dismissFirst])?.heldPersonal) || 0);
           if (sc.dismissFirst && !wokeChecked && S.agents.get(team[sc.dismissFirst])?.status !== 'offline') {
             wokeChecked = true;
             await md(`- ${now()} ${S.agents.get(team[sc.dismissFirst]).name} 출근함(${S.agents.get(team[sc.dismissFirst]).status})`);
@@ -372,7 +482,7 @@ export async function runDemo(opts) {
       const q = Q();
       if (!q || q.status !== 'reviewing') {
         notes.push(`끝 상태 ${q?.status ?? '없음'}${q?.blockedReason ? `(${q.blockedReason})` : ''}`);
-        return { auto: 'FAIL', notes };
+        return { auto: 'FAIL', notes, questId: qid };
       }
       await md(`- ${now()} 결과: ${String(q.result?.markdown ?? '').replace(/\s+/g, ' ').slice(0, 400)}`);
       await md(`- 결과 파일: ${JSON.stringify(q.result?.files ?? [])}`);
@@ -399,6 +509,7 @@ export async function runDemo(opts) {
         const only = checkOnlyParticipants(q.subs, participants);
         push('참여 동료에게만', only.ok, only.extra.join(','));
         push('퇴근했던 참여 동료 출근', wokeChecked);
+        push('개인 의뢰 보류 표시(heldPersonal ≥ 1)', heldMax >= 1, `최대 ${heldMax}`);
       }
       if (n === 6) {
         const same = checkSameItemEach(q.plan, participants);
@@ -409,7 +520,7 @@ export async function runDemo(opts) {
       await until(() => Q()?.status === 'done', 30000, '확인 → done').catch((e) => notes.push(e.message));
       await md(`- ${now()} 확인 → ${Q()?.status}`);
       for (const x of notes) await md(`- [자동 확인] ${x}`);
-      return { auto: checks.every(Boolean) ? 'PASS' : 'CHECK', notes };
+      return { auto: checks.every(Boolean) ? 'PASS' : 'CHECK', notes, questId: qid };
     }
   } finally {
     if (!opts.keep) await stop();

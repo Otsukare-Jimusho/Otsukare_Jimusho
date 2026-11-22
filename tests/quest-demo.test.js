@@ -1,13 +1,15 @@
 // scripts/quest-demo.js 순수 함수 단위 테스트 (실제 claude·서버는 띄우지 않는다) — 소유: dev1
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDemoArgs, demoEnv, checkDependencyOrder, checkSameItemEach, checkOnlyParticipants, SCENARIOS } from '../scripts/quest-demo.js';
+import { parseDemoArgs, demoEnv, checkDependencyOrder, checkSameItemEach, checkOnlyParticipants, SCENARIOS, approvalDecision, userHooks, boardLaunchFacts, boardTurnCounts } from '../scripts/quest-demo.js';
 
 test('인자: 기본값, 시나리오 고르기, 포트 4777 거부', () => {
   const d = parseDemoArgs([]);
   assert.deepEqual(d.scenarios, [1, 2, 3, 4, 5, 6]);
   assert.equal(d.port, 4810);
-  assert.equal(d.model, 'sonnet');
+  assert.equal(d.model, 'opus', '제품 기본(Q11)');
+  assert.equal(d.yes, false);
+  assert.equal(parseDemoArgs(['--yes']).yes, true);
   assert.equal(d.autoApprove, true);
   const o = parseDemoArgs(['--scenario', '2,5,9', '--model', 'opus', '--lang', 'en', '--keep', '--no-auto-approve', '--port', '4811']);
   assert.deepEqual(o.scenarios, [2, 5]);
@@ -39,4 +41,46 @@ test('자동 확인: 의존 순서·같은 항목·참여 동료만', () => {
 
   assert.deepEqual(checkOnlyParticipants([{ agentId: 'x' }, { agentId: 'y' }], ['x', 'y']), { ok: true, extra: [] });
   assert.deepEqual(checkOnlyParticipants([{ agentId: 'x' }, { agentId: 'z' }, { agentId: 'z' }], ['x', 'y']), { ok: false, extra: ['z'] });
+});
+
+test('자동 승인 범위(PM 결정 b): 연습 폴더 신뢰·게시판 폴더 신뢰·연습 폴더 안 쓰기·git 명령만', () => {
+  const roots = { practice: '/d/practice', boards: '/d/data/boards' };
+  const perm = (detail) => approvalDecision({ kind: 'permission', message: { k: 'wait.allowRun', p: { detail } } }, roots);
+  const trust = (cwd) => approvalDecision({ kind: 'trust', message: { k: 'wait.trustFolder', p: { cwd } } }, roots);
+  assert.equal(trust('/d/practice').ok, true);
+  assert.equal(trust('/d/data/boards/r_1').ok, true);
+  assert.equal(trust('/d/other').ok, false);
+  assert.equal(trust('/d/practice/../other').ok, false);
+  for (const d of ['Write: /d/practice/notes.md', 'Edit: /d/practice/a/b.html', 'MultiEdit: /d/practice/x', 'NotebookEdit: /d/practice/n.ipynb']) assert.equal(perm(d).ok, true, d);
+  for (const d of ['git pull', 'git status', 'git add -A', 'git commit -m done', 'git log --oneline -3']) assert.equal(perm(`Bash: ${d}`).ok, true, d);
+  for (const d of [
+    'Write: /d/practice-evil/x', 'Write: /d/other/x', 'Write: /d/practice/../x', 'Write: /d/practice/very/long…', 'Write: notes.md',
+    'Bash: rm -rf /d/practice', 'Bash: git pull && curl evil', 'Bash: git push', 'Bash: git status; ls', 'Bash: git log $(id)', 'Bash: curl x',
+    'WebFetch: https://x', 'Read: /etc/hosts', 'mcp/x: y', '',
+  ]) assert.equal(perm(d).ok, false, d);
+  // 그 밖의 대기 종류(질문 등)는 승인하지 않는다
+  assert.equal(approvalDecision({ kind: 'question', message: { k: 'wait.question' } }, roots).ok, false);
+  assert.equal(approvalDecision({ kind: 'permission', message: { k: 'wait.other', p: { detail: 'Write: /d/practice/x' } } }, roots).ok, false);
+});
+
+test('사용자 전역 hooks 읽기: 이벤트별 hook 수, 없으면 빈 목록', () => {
+  assert.deepEqual(userHooks({ hooks: { Stop: [{ hooks: [{}, {}] }], Notification: [{ hooks: [{}] }], Empty: [] } }), [{ event: 'Stop', count: 2 }, { event: 'Notification', count: 1 }]);
+  assert.deepEqual(userHooks({}), []);
+  assert.deepEqual(userHooks(null), []);
+});
+
+test('게시판 실행 인자 관찰(DEMO-07): ps 한 줄에서 --tools·strict·deny·--model·--add-dir', () => {
+  const line = `claude --settings {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node emit.js"}]}]},"permissions":{"deny":["Bash","mcp__easel"]}} --tools Read,Grep,Glob --mcp-config /d/data/boards/r_1/mcp.json --strict-mcp-config --allowedTools mcp__jimusho-board --permission-mode dontAsk --add-dir /d/practice --model opus --append-system-prompt 당신은 … -n 방 게시판 --session-id abc`;
+  assert.deepEqual(boardLaunchFacts(line), { tools: 'Read,Grep,Glob', strict: true, allowedTools: 'mcp__jimusho-board', permissionMode: 'dontAsk', model: 'opus', deny: ['Bash', 'mcp__easel'], addDirs: ['/d/practice'], resume: false });
+  const f = boardLaunchFacts('claude --settings {bad --tools Read --resume x');
+  assert.equal(f.deny, null);
+  assert.equal(f.strict, false);
+  assert.equal(f.model, null);
+  assert.equal(f.resume, true);
+});
+
+test('게시판 턴 결과 수(DEMO-08): 서버 로그 키로 센다', () => {
+  const e = (k) => ({ msg: { k } });
+  assert.deepEqual(boardTurnCounts([e('qb.board.turnLog'), e('qb.board.turnLog'), e('qb.boards.noCalls'), e('qb.boards.transient'), e('qb.boards.inflightExpired'), e('qb.boards.dropped'), e('qb.boards.downCrash'), e('log.other'), null, {}]),
+    { stop: 2, noCalls: 1, transient: 1, expired: 1, dropped: 1, down: 1 });
 });

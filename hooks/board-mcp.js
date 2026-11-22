@@ -90,7 +90,7 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
   async function hello() {
     helloTries++;
     const r = await call('hello', {});
-    helloOk = r.body?.ok === true;
+    helloOk = helloOk || r.body?.ok === true; // 늦게 끝난 실패가 앞선 성공을 덮지 않게(qa1)
     log(helloOk ? 'hello ok' : `hello failed: ${r.lost ? AUTH_LOST : r.error || errorText(r.body?.error)}`);
     return r;
   }
