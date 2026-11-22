@@ -387,3 +387,72 @@ test('D-U8: 신뢰 확인을 기다리지 않는 게시판에 boardTrust 거절�
     assert.equal(h.messages.slice(from).some((x) => x.type === 'board' && x.board.status === 'down'), false);
   } finally { await h.close(); }
 });
+
+// P4 AC11 (b)(c): SIGTERM 뒤 재시작 — 실행 중이던 sub는 failed(lost)·실패 횟수 0, 큐의 sub는 그대로 + 그 동료는 questOnly 출근(개인 의뢰 보류)
+test('AC11: SIGTERM 뒤 재시작 복구 — 실행 중 lost(시도 0), 큐에 남은 sub는 questOnly 출근 + 개인 의뢰 보류', { timeout: 180000 }, async () => {
+  const { questServer, room, post, questAfter, statusIs, plan, assign, ok, peer, subPrompt } = await import('./helpers/quest-flow.js');
+  const { removeDir } = await import('./helpers/server-harness.js');
+  let h = await questServer();
+  let dir;
+  try {
+    const r = await room(h, '복구팀', ['Ann', 'Bo']);
+    const [ann, bo] = r.ids;
+    const a = await post(h, { roomId: r.roomId, participants: r.ids, planFirst: false });
+    await questAfter(h, a.questId, statusIs('planning'));
+    await plan(r.board, a.questId, [
+      { key: 'k1', title: '일1', text: '일1', assignee: ann, deps: [] },
+      { key: 'k2', title: '일2', text: '일2', assignee: bo, deps: [] },
+    ]);
+    // Bo는 개인 일 중 + 개인 의뢰 하나가 더 대기 → k2는 그 뒤에 큐
+    await peer(h, bo).prompt('Bo의 개인 일');
+    await h.agentAfter(bo, (x) => x.status === 'working');
+    const f = h.send({ type: 'order', id: bo, text: 'Bo의 다음 개인 일', requestId: 'bo-2' });
+    await h.wait((x) => x.type === 'orderAccepted' && x.requestId === 'bo-2', f);
+    const s1 = ok(await assign(r.board, a.questId, 'k1'));
+    const s2 = ok(await assign(r.board, a.questId, 'k2'));
+    // Ann은 k1을 받아 실행 중
+    await peer(h, ann).prompt(await subPrompt(h, ann, s1.subId));
+    await questAfter(h, a.questId, (q) => !!q.subs.find((s) => s.id === s1.subId)?.taskId);
+    await h.agentAfter(bo, (x) => (x.queue || []).some((it) => it.questRef?.subId === s2.subId));
+    dir = h.dir;
+    await h.close({ keepDir: true }); // SIGTERM
+    h = await startServer({ boards: true, reuseDir: dir });
+    const snap = await h.snapshot();
+    const q = snap.quests.find((x) => x.id === a.questId);
+    const sub1 = q.subs.find((s) => s.id === s1.subId);
+    assert.equal(sub1.status, 'failed');
+    assert.equal(sub1.failCode, 'lost');
+    const saved = (await h.readData('quests.json'));
+    const sq = (saved.quests || saved).find?.((x) => x.id === a.questId) ?? null;
+    if (sq?.failures?.k1) assert.equal(sq.failures.k1.attempts, 0, 'lost는 시도로 세지 않는다');
+    assert.ok(q.subs.find((s) => s.id === s2.subId).status !== 'failed', '큐에 남은 sub는 그대로');
+    const boNow = await h.agentAfter(bo, (x) => x.status !== 'offline' && x.questOnly === true);
+    assert.equal(boNow.heldPersonal, 1, 'Bo의 개인 의뢰는 보류');
+  } finally { await h.close(); if (dir) await removeDir(dir); }
+});
+
+// P4 AC11 (a2): 게시판 묶음 턴 도중 SIGTERM → 재시작 뒤 같은 이벤트가 다시 전달된다(outbox는 확정 전까지 저장돼 있다)
+test('AC11: 게시판 묶음 턴 도중 SIGTERM → 재시작 뒤 같은 대화(--resume)로 출근해 그 이벤트를 다시 받는다', { timeout: 180000 }, async () => {
+  const { bootBoard, waitBatch } = await import('./helpers/fake-board.js');
+  const { removeDir } = await import('./helpers/server-harness.js');
+  let h = await startServer({ boards: true });
+  let dir;
+  try {
+    await h.snapshot();
+    const board = await bootBoard(h, 'lobby');
+    const from0 = (await h.fakeInput(board.run)).length;
+    const f = h.send({ type: 'postQuest', roomId: 'lobby', text: '재전달 확인용 퀘스트', planFirst: true, participants: [], requestId: 'sig-1' });
+    const ack = await h.wait((x) => x.type === 'questAck' && x.requestId === 'sig-1', f);
+    const batch1 = await waitBatch(h, board, { from: from0 });
+    assert.ok(batch1.includes(ack.questId), '첫 묶음에 그 퀘스트');
+    await board.promptSubmit('[batch]'); // 턴 시작, Stop 없이 SIGTERM
+    dir = h.dir;
+    await h.close({ keepDir: true });
+    h = await startServer({ boards: true, reuseDir: dir });
+    await h.snapshot();
+    const board2 = await bootBoard(h, 'lobby', { skip: 1 }); // 첫 출근 기록은 같은 로그 파일에 남아 있다
+    assert.ok(board2.run.argv.includes('--resume'), '같은 대화로 이어 간다');
+    const batch2 = await waitBatch(h, board2, { from: 0 });
+    assert.ok(batch2.includes(ack.questId), '확정되지 않은 이벤트를 다시 받는다');
+  } finally { await h.close(); if (dir) await removeDir(dir); }
+});
