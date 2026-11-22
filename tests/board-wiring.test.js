@@ -538,3 +538,18 @@ test('9.3 회귀: 승인 Enter가 먹지 않아 같은 확인 화면(커서 No)�
     await boardAfter(h, 'lobby', (b) => b.status === 'booting' && !b.waitingKind, from);
   } finally { await h.close(); }
 });
+
+test('D-U11: 하위 의뢰 머리말 줄은 과업 이름·실시간 로그에 나오지 않는다(본문 첫 줄부터)', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id } = await h.hire({ name: '머리말' });
+    const from = h.messages.length;
+    await h.postHook(id, { hook_event_name: 'UserPromptSubmit', prompt: "[퀘스트 q_ab12 · s_cd34 · n_0123abcd · '블로그팀' 게시판]\n소개 글 초안 써 줘\n둘째 줄" });
+    const a = await h.agentAfter(id, (x) => !!x.currentTask, from);
+    assert.equal(a.currentTask.text, '소개 글 초안 써 줘\n둘째 줄');
+    const lg = await h.wait((x) => x.type === 'log' && x.entry.text?.k === 'qb.board.subReceived', from);
+    assert.equal(lg.entry.icon, '📜');
+    assert.equal(lg.entry.text.p.prompt, '소개 글 초안 써 줘');
+    assert.doesNotMatch(JSON.stringify(h.messages.slice(from)), /n_0123abcd/, 'nonce는 화면으로 나가지 않는다');
+  } finally { await h.close(); }
+});

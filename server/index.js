@@ -33,7 +33,9 @@ import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
-import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt, createWatchdog, reconcileOnStart } from './quest-observe.js';
+import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt, createWatchdog, reconcileOnStart, QUEST_HEADER_RE } from './quest-observe.js';
+// 하위 의뢰 글의 머리말 줄(`[퀘스트 q_… · s_… · n_… · '방' 게시판]`)을 뺀 본문 — 과업 이름·로그용(6.4, D-U11). 머리말이 없으면 그대로
+const questBody = (text) => (QUEST_HEADER_RE.test(text) ? text.replace(QUEST_HEADER_RE, '').replace(/^\r?\n/, '') : text);
 import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange, questOnlyIdleDue, questIdleMs } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
@@ -221,7 +223,7 @@ function publicAgent(a) {
   // offered·launchPrompt·launchParts·injectedRecord·promptInjectedRecord·officeInjectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5·5장)
   const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt, ...rest } = a;
   // 하위 의뢰 항목은 어느 퀘스트·sub인지 보인다(화면 보류 표시·qa). 머리말 nonce는 위조 방지용이라 내보내지 않는다
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text, ...(q.questRef && { questRef: { questId: q.questRef.questId, subId: q.questRef.subId } }) })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.questRef ? questBody(q.text) : q.text, ...(q.questRef && { questRef: { questId: q.questRef.questId, subId: q.questRef.subId } }) })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
     officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
@@ -496,7 +498,7 @@ function flushQueue(a) {
     // 시작되지 않은 의뢰가 '작업 중'으로 남아 대기열을 막지 않게 대기로 돌린다
     a.status = 'idle'; a.action = null; a.monster = null;
     const slash = next.text.startsWith('/');
-    log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
+    log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(questBody(next.text), 40) }), 'warn');
     // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
     // 하위 의뢰는 failed(notStarted)로 게시판에 돌려보내고(E4, AC5-11) 대기열은 멈추지 않는다
     if (next.questRef) { rt.pendingQuestRef = null; if (rt.cancelSub && !rt.cancelSub.taskId) rt.cancelSub = null; observeLater(a, { notStarted: { subId: next.questRef.subId } }); }
@@ -758,7 +760,7 @@ function onHook(a, ev) {
       const prompt = stripPasteWrapper(ev.prompt);
       const human = !isSystemPrompt(prompt);
       clearSpawns(rt); // 새 턴: 앞 턴에서 소환되지 않은 호출 기록은 버린다 (Stop 없이 끝난 턴 대비)
-      const text = peerTaskText(prompt) ?? prompt;
+      const text = questBody(peerTaskText(prompt) ?? prompt);
       if (human) {
         // 소환수를 기다리며 붙잡아 둔 과업은 메인 턴이 이미 끝났으므로 지금까지의 결과로 검토에 올린다(교체가 아님)
         if (a.currentTask) finishTask(a, a.currentTask.held ? 'review' : 'replaced');
@@ -782,7 +784,13 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; persist(a); }
-      if (human && !isBoard(a)) log(a.id, '📮', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
+      if (human && !isBoard(a)) {
+        // 하위 의뢰면 머리말(nonce 포함)을 보이지 않고 퀘스트 이름으로 (D-U11)
+        const hdr = QUEST_HEADER_RE.exec(prompt);
+        const quest = hdr ? questStore?.get(hdr[1]) : null;
+        if (hdr) log(a.id, '📜', m('qb.board.subReceived', { name: a.name, quest: quest?.title || clip(questBody(quest?.text ?? ''), 30), prompt: clip(text.split('\n')[0], 50) }), 'info', quest ? { roomId: quest.roomId } : {});
+        else log(a.id, '📮', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
+      }
       break;
     }
     case 'PreToolUse': {
