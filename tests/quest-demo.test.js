@@ -80,7 +80,7 @@ test('게시판 실행 인자 관찰(DEMO-07): ps 한 줄에서 --tools·strict�
 });
 
 test('게시판 턴 결과 수(DEMO-08): 서버 로그 키로 센다', () => {
-  const e = (k) => ({ msg: { k } });
+  const e = (k) => ({ icon: '📜', text: { k } }); // index.js log 항목 모양
   assert.deepEqual(boardTurnCounts([e('qb.board.turnLog'), e('qb.board.turnLog'), e('qb.boards.noCalls'), e('qb.boards.transient'), e('qb.boards.inflightExpired'), e('qb.boards.dropped'), e('qb.boards.downCrash'), e('log.other'), null, {}]),
     { stop: 2, noCalls: 1, transient: 1, expired: 1, dropped: 1, down: 1 });
 });

@@ -188,7 +188,7 @@ export function boardLaunchFacts(args) {
 export function boardTurnCounts(entries) {
   const c = { stop: 0, noCalls: 0, transient: 0, expired: 0, dropped: 0, down: 0 };
   for (const e of entries ?? []) {
-    const k = e?.msg?.k;
+    const k = e?.text?.k ?? e?.msg?.k; // 서버 로그 항목은 { icon, text: {k, p} } (index.js log)
     if (k === 'qb.board.turnLog') c.stop++;
     else if (k === 'qb.boards.noCalls') c.noCalls++;
     else if (k === 'qb.boards.transient') c.transient++;
