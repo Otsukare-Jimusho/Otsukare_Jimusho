@@ -33,7 +33,7 @@ import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
-import { makeStoreHooks, stripPasteWrapper } from './quest-observe.js';
+import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt } from './quest-observe.js';
 import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
@@ -403,6 +403,7 @@ function summon(a, { fresh = false } = {}) {
     cue(a, 'app.offline', rt.dismissed || exitCode === 0 ? 'dismissed' : 'crashed');
     if (rt.dismissed || exitCode === 0) log(a.id, '🌙', m('log.left', { name: a.name }));
     else log(a.id, '💥', m('log.crashed', { name: a.name, code: exitCode }), 'error');
+    observeLater(a);
   });
 
   armBootTimer(a, rt);
@@ -491,15 +492,22 @@ function flushQueue(a) {
     const slash = next.text.startsWith('/');
     log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
     // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
-    if (!slash) pauseQueue(a, m('pause.notStarted'));
+    // 하위 의뢰는 failed(notStarted)로 게시판에 돌려보내고(E4, AC5-11) 대기열은 멈추지 않는다
+    if (next.questRef) { rt.pendingQuestRef = null; observeLater(a, { notStarted: { subId: next.questRef.subId } }); }
+    else if (!slash) pauseQueue(a, m('pause.notStarted'));
     push(a);
     flushQueue(a);
   }, START_TIMEOUT_MS);
 }
 
-function finishTask(a, result) {
+function finishTask(a, result, { error = null } = {}) {
   const t = a.currentTask;
   if (!t) return;
+  // 하위 의뢰 종결 투영(11.6): 이 hook 처리가 다 끝난 뒤(microtask) dev6 observe에 넘긴다.
+  // endInterrupted의 취소 일치처럼 같은 처리 안에서 먼저 subTerminal(cancelled)을 하면 observe는 그 sub를 건드리지 않는다(dev6 지적 1)
+  if (!isBoard(a) && (t.questRef || runtime.get(a.id)?.pendingQuestRef)) {
+    observeLater(a, { finished: { taskId: t.id, result, error, summary: t.summary, files: t.files, held: !!t.held, questRef: t.questRef ?? null } });
+  }
   const rt0 = runtime.get(a.id);
   if (rt0) { clearTimeout(rt0.summonTimer); rt0.summonTimer = null; }
   // 게시판 턴은 과업이 아니다: 결과 검토·tasks.json·doneTasks 방송에 넣지 않는다 (11.1 #4)
@@ -747,6 +755,7 @@ function onHook(a, ev) {
         // 소환수를 기다리며 붙잡아 둔 과업은 메인 턴이 이미 끝났으므로 지금까지의 결과로 검토에 올린다(교체가 아님)
         if (a.currentTask) finishTask(a, a.currentTask.held ? 'review' : 'replaced');
         a.currentTask = { id: randomUUID(), text, startedAt: Date.now(), tools: 0, files: [], summary: '', subtasks: [] };
+        linkQuestTask(a, rt, ev.prompt);
         a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       } else {
         // 완료 알림이 왔다 = 그 서브에이전트는 끝났다 (SubagentStop을 놓쳤어도 소환수 목록에서 뺀다)
@@ -981,6 +990,8 @@ function onHook(a, ev) {
       clearSpawns(rt);
       // 11.7: Esc가 늦어 정상 Stop으로 끝났다 → 취소 플래그만 지운다(그 sub는 11.6 '취소된 퀘스트' 규칙, P3 observe)
       if (rt) rt.cancelSub = null;
+      // 턴이 끝났다 → Esc 뒤 정리 타이머는 필요 없다. 남겨 두면 이어서 시작한 다음 의뢰를 1.2초 뒤 '중단'으로 잘못 정리한다
+      if (rt) { clearTimeout(rt.settleTimer); rt.settleTimer = null; }
       // 포그라운드로 띄운 소환수가 아직 남아 있으면 SubagentStop을 놓친 것이다 → 정리 (남겨 두면 다음 과업들이 붙잡힌다)
       if (a.subagents?.some((s) => s.bg === false)) a.subagents = a.subagents.filter((s) => s.bg !== false);
       // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다
@@ -1023,7 +1034,7 @@ function onHook(a, ev) {
         // 실패 이유는 따로 두고 화면이 '…때문에 실행이 중단됐어요' 문장으로 번역한다. summary에는 오류 상세와 마지막 응답만 담는다
         a.currentTask.failReason = reason;
         a.currentTask.summary = [ev.error_details && short(ev.error_details, 500), typeof ev.last_assistant_message === 'string' && ev.last_assistant_message.slice(0, 2000)].filter(Boolean).join('\n');
-        finishTask(a, 'failed');
+        finishTask(a, 'failed', { error: ev.error ?? null });
       }
       log(a.id, '💥', m('log.runFailed', { name: a.name, reason }), 'error');
       pauseQueue(a, reason); // 같은 오류로 다음 과업까지 실패하지 않도록 사람이 확인한 뒤 재개한다
@@ -1296,7 +1307,53 @@ function runQuest(r) {
   for (const fx of r.effects || []) {
     try { runEffect(fx); } catch (e) { console.error(t('console.hookError'), e); }
   }
+  // D-C1: 그 사건의 effects(summon → scheduler.add 등)를 다 실행한 **뒤에** 관련 동료를 관찰한다
+  for (const fx of r.effects || []) if (fx?.agentId && agents.has(fx.agentId)) observeLater(agents.get(fx.agentId));
   return r;
+}
+
+// ── 하위 의뢰 투영 (dev6 createObserver, 11.6·11.19). 같은 틱의 여러 사건은 동료당 한 번으로 모아 microtask에서 부른다
+const observer = createObserver();
+const observePending = new Map(); // agentId → ctx(finished·notStarted)
+function observeLater(a, extra = null) {
+  if (!questStore || !a || isBoard(a)) return;
+  const had = observePending.has(a.id);
+  const ctx = observePending.get(a.id) || {};
+  if (extra?.finished) ctx.finished = extra.finished;
+  if (extra?.notStarted) ctx.notStarted = extra.notStarted;
+  observePending.set(a.id, ctx);
+  if (!had) queueMicrotask(() => flushObserve(a.id));
+}
+function flushObserve(id) {
+  const ctx = observePending.get(id);
+  observePending.delete(id);
+  const a = agents.get(id);
+  if (!a || !questStore) return;
+  // 하나의 관찰에 finished와 notStarted가 같이 오면 따로 넘긴다
+  const base = { agent: (x) => agents.get(x), scheduled: (x) => !!boardsMod?.scheduler.has(x), roomOf: (x) => roomIdOf(x, rooms), lobbyId: LOBBY_ID };
+  if (ctx?.notStarted && ctx?.finished) runObserved(observer.observe(a, questStore, { ...base, notStarted: ctx.notStarted }));
+  runObserved(observer.observe(a, questStore, { ...base, ...(ctx?.finished ? { finished: ctx.finished } : ctx?.notStarted ? { notStarted: ctx.notStarted } : {}) }));
+}
+// 관찰 결과도 같은 실행기로 옮기되, 그 effects로 다시 관찰을 부르지 않는다(되먹임 방지)
+function runObserved(r) {
+  if (!r) return;
+  for (const ev of r.events || []) if (ev?.roomId && boardsMod) boardsMod.enqueue(ev.roomId, ev);
+  for (const fx of r.effects || []) { try { runEffect(fx); } catch (e) { console.error(t('console.hookError'), e); } }
+}
+
+// UserPromptSubmit에서 하위 의뢰 머리말 연결(11.6). flushQueue가 꺼낸 questRef와 머리말(subId·nonce)이 맞을 때만.
+// 맞지 않는데 하위 의뢰를 보낸 직후였다면 = 사람이 터미널에 직접 입력해 가로챘다(E16) → 그 sub는 failed(interrupted)
+function linkQuestTask(a, rt, rawPrompt) {
+  const pending = rt?.pendingQuestRef ?? null;
+  if (rt) rt.pendingQuestRef = null;
+  if (!pending || !questStore) return;
+  const r = linkFromPrompt(rawPrompt, pending, questStore, { taskId: a.currentTask.id, cwd: a.currentCwd ?? a.cwd, branch: a.worktree?.branch ?? null });
+  if (r) {
+    a.currentTask.questRef = { questId: pending.questId, subId: pending.subId };
+    runQuest(r);
+    return;
+  }
+  observeLater(a, { finished: { taskId: null, result: 'interrupted', error: null, summary: '', files: [], held: false, questRef: { questId: pending.questId, subId: pending.subId } } });
 }
 function runEffect(fx) {
   const a = fx?.agentId ? agents.get(fx.agentId) : null;
@@ -2123,6 +2180,7 @@ const server = http.createServer((req, res) => {
         }
       }
       try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); push(a); }
+      observeLater(a);
       if (lateSpawnId) dropSpawn(runtime.get(a.id), lateSpawnId);
     });
     return;

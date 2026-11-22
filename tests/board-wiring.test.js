@@ -319,3 +319,25 @@ test('P2: /quest-artifacts — 없는 퀘스트·sub·경로는 404 (꺼짐에�
     } finally { await h.close(); }
   }
 });
+
+test('Esc 뒤 Stop이 먼저 오면 정리 타이머를 끈다 — 이어서 시작한 다음 의뢰가 중단으로 정리되지 않는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id } = await h.hire({ name: '이어서' });
+    const sid = h.agent(id).sessionId;
+    const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
+    await hook({ hook_event_name: 'SessionStart', source: 'startup' });
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '첫 일' });
+    let from = h.send({ type: 'order', id, text: '다음 일', requestId: 'n1' });
+    await h.wait((x) => x.type === 'orderAccepted' && x.requestId === 'n1', from);
+    h.send({ type: 'interrupt', id }); // Esc → 1.2초 정리 타이머
+    await hook({ hook_event_name: 'Stop' }); // 그 전에 턴이 끝났다 → 다음 일이 바로 들어간다
+    from = h.messages.length;
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '다음 일' });
+    await h.agentAfter(id, (x) => x.currentTask?.text === '다음 일', from);
+    await new Promise((r) => setTimeout(r, 1600));
+    const a = h.agent(id);
+    assert.equal(a.currentTask?.text, '다음 일', '정리 타이머가 다음 의뢰를 끊지 않는다');
+    assert.equal(h.messages.slice(from).some((x) => x.type === 'log' && x.entry.text?.k === 'log.stopped'), false);
+  } finally { await h.close(); }
+});
