@@ -738,7 +738,7 @@ function onHook(a, ev) {
     case 'UserPromptSubmit': {
       // 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다: 지금 과업을 유지하고 새 과업·로그를 만들지 않는다
       // 다른 세션(PM 등)이 보낸 메시지는 새로 맡긴 일이므로 사람 의뢰와 같이 새 과업이 된다 (과업 이름은 태그를 벗긴 본문)
-      // D-P5: 긴 붙여 넣기(4줄·약 1000자 이상)는 claude가 <pasted_content …>로 감싸 보낸다 → 한 겹 벗긴 본문으로 판단한다
+      // D-P5·D-P5b: 긴 붙여 넣기(줄바꿈 3개 이상 또는 801자 이상)는 claude가 <pasted_content …>로 감싸 보낸다 → 한 겹 벗긴 본문으로 판단한다
       const prompt = stripPasteWrapper(ev.prompt);
       const human = !isSystemPrompt(prompt);
       clearSpawns(rt); // 새 턴: 앞 턴에서 소환되지 않은 호출 기록은 버린다 (Stop 없이 끝난 턴 대비)
@@ -1595,6 +1595,15 @@ function saveBoardSettings(ws, patch, requestId) {
   broadcast({ type: 'boardSettings', settings: next });
 }
 
+// D-C7: 게시판이 down·offline에서 벗어나면(출근 시작) 그 방에서 기다리던 퀘스트를 올린다(store.promote)
+const boardWasReady = new Map(); // roomId → boolean
+function boardReadyChanged(pb) {
+  const ready = pb.status !== 'down' && pb.status !== 'offline';
+  const was = boardWasReady.get(pb.roomId) ?? false;
+  boardWasReady.set(pb.roomId, ready);
+  if (ready && !was && questStore) setImmediate(() => runQuest(questStore.promote(pb.roomId)));
+}
+
 // 서버 시작 때 한 번 (11.8 ①의 정리 결과를 받는다)
 function setupBoards(purgedRoomIds) {
   if (!BOARDS_ENABLED) return;
@@ -1607,6 +1616,8 @@ function setupBoards(purgedRoomIds) {
     roomExists: (roomId) => roomId === LOBBY_ID || (!!rooms.get(roomId) && !rooms.get(roomId).deletedAt),
     roomName: boardRoomName,
     roomMembers: roomMembersOf,
+    // D-C7: 게시판이 일을 받을 수 있는가(down·offline이 아니다). dev2 promote가 본다 — 게시판이 서 있으면 게시는 posted로 기다린다(AC3-09)
+    boardReady: (roomId) => { const pb = boardsMod?.publicBoard(roomId); return !!pb && pb.status !== 'down' && pb.status !== 'offline'; },
     agent: (id) => { const x = agents.get(id); return x ? { id: x.id, name: x.name, job: tx(jobLabel(x.job)), status: x.status, queuePaused: x.queuePaused, dismissedByUser: !!x.dismissedByUser } : null; },
   };
   const hooks = makeStoreHooks({
@@ -1625,7 +1636,7 @@ function setupBoards(purgedRoomIds) {
     issueSecret: (roomId) => issueSecretIn(boardDir(roomId)), revokeSecret: (roomId) => revokeSecretIn(boardDir(roomId)),
     batchPrompt, t, promptRev: () => BOARD_PROMPT_REV, lang: getLang,
     log: (icon, msg, extra) => log(null, icon, msg, 'info', extra || {}),
-    broadcast: (board) => broadcast({ type: 'board', board }),
+    broadcast: (board) => { broadcast({ type: 'board', board }); boardReadyChanged(board); },
     env: process.env,
   });
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
