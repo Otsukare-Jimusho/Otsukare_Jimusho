@@ -68,3 +68,20 @@ test('고용 직후 퇴근 → dismissedByUser, 새 대화 출근으로 해제',
     await h.agentAfter(a.id, (x) => x.dismissedByUser === false, from);
   } finally { await h.close(); }
 });
+
+// 11.5 / AC13c: 개인 의뢰도 PTY에 들어가기 전에 ESC·제어 문자가 지워진다. 개인 의뢰는 슬래시 명령이 그대로 간다(quest 아님)
+test('writePrompt: 개인 의뢰의 ESC·C0·C1·DEL은 지우고 \\r은 \\n으로, 줄 머리 /는 그대로 (AC13c)', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id, run } = await h.hire({ name: '붙여넣기' });
+    await h.postHook(id, { hook_event_name: 'SessionStart', source: 'startup', session_id: h.agent(id).sessionId });
+    const before = (await h.fakeInput(run)).length;
+    const text = 'A\x1b[31mB\x07C\x7fD\x9bE\r\nF\rG\n/help';
+    const from = h.send({ type: 'order', id, text, requestId: 'sp1' });
+    await h.wait((x) => x.type === 'orderAccepted' && x.requestId === 'sp1', from);
+    const buf = await h.waitInput(run, (b, s) => s.includes('\x1b[201~'), { from: before });
+    const s = buf.toString('utf8');
+    const pasted = s.slice(s.indexOf('\x1b[200~') + 6, s.indexOf('\x1b[201~'));
+    assert.equal(pasted, 'A[31mBCDE\nF\nG\n/help');
+  } finally { await h.close(); }
+});

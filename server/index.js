@@ -24,6 +24,7 @@ import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOB
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 import { patchPtyKill } from './pty-safe-kill.js';
 import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js';
+import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
 // 확인한 node-pty 버전·구조가 아니면 감싸지 않고 경고만 — 의존성 업데이트 때 조용히 깨지지 않게
@@ -427,13 +428,12 @@ function trustAnswered(a, rt, trusted) {
   push(a);
 }
 
-// 붙여 넣기 정리 (11.5, AC13c): PTY에 넣는 모든 글이 여기를 거친다. W0은 그대로 돌려준다 — dev1 server/sanitize-paste.js가 들어오면 바꾼다
-const sanitizePaste = (text) => text;
-
-function writePrompt(a, text) {
+// 붙여 넣기 정리 (11.5, AC13c): PTY에 넣는 모든 글이 dev1 sanitizePaste를 거친다(ESC·제어 문자 제거, \r → \n).
+// quest: 퀘스트 경로(게시판 묶음·questRef 하위 의뢰)면 줄 머리 /·!도 무력화한다. 개인 의뢰는 기본(슬래시 명령이 그대로 간다)
+function writePrompt(a, text, { quest = false } = {}) {
   const rt = runtime.get(a.id);
   if (!rt) return false;
-  text = sanitizePaste(text);
+  text = sanitizePaste(text, { quest });
   // bracketed paste로 넣어야 여러 줄 지시가 중간에 제출되지 않는다
   rt.pty.write(`\x1b[200~${text}\x1b[201~`);
   setTimeout(() => rt.pty.write('\r'), 150);
@@ -452,7 +452,7 @@ function flushQueue(a) {
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
   persist(a);
-  writePrompt(a, next.text);
+  writePrompt(a, next.text, { quest: !!next.questRef });
   push(a);
   clearTimeout(rt.startTimer);
   rt.startTimer = setTimeout(() => {
