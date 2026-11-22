@@ -139,19 +139,27 @@ test('C-9: onDemand — 처음엔 sleeping, 게시하면 출근해 전달, 퀘�
   } finally { await h.close(); }
 });
 
-test('R-1: 상주 수가 maxResident를 넘으면 안내 로그 1번, 자동으로 줄이지 않음 (boardNotice 방송은 dev4 연결 뒤)', T, async () => {
+test('R-1·R-2: 상주 수가 maxResident를 넘으면 boardNotice 1번(+로그), 자동으로 줄이지 않고, 방이 더 늘어도 다시 안내하지 않음', T, async () => {
   const h = await fast({ data: { 'settings.json': JSON.stringify({ boards: { model: 'opus', mode: 'always', maxResident: 1 } }) } });
-  try {
+  const makeRoom = async (name) => {
     const from = h.messages.length;
-    h.send({ type: 'createRoom', name: '상주방' });
-    const rm = await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.name === '상주방'), from);
-    const roomId = rm.rooms.find((r) => r.name === '상주방').id;
-    await bootBoard(h, roomId); // 새 방 게시판도 스스로 출근한다(c665f92)
-    assert.equal(boardState(h, 'lobby') ? true : false, true);
-    await h.wait((m) => m.type === 'log' && m.entry?.text?.k === 'qb.boards.residentOver', 0);
-    const n = h.messages.filter((m) => m.type === 'log' && m.entry?.text?.k === 'qb.boards.residentOver').length;
-    assert.equal(n, 1);
-    const notice = h.messages.find((m) => m.type === 'boardNotice');
-    if (notice) assert.deepEqual([notice.kind, notice.count, notice.max], ['residentOver', 2, 1]);
+    h.send({ type: 'createRoom', name });
+    const rm = await h.wait((m) => m.type === 'rooms' && m.rooms.some((r) => r.name === name), from);
+    return rm.rooms.find((r) => r.name === name).id;
+  };
+  try {
+    await bootBoard(h, 'lobby');
+    const r1 = await makeRoom('상주방');
+    await bootBoard(h, r1); // 새 방 게시판도 스스로 출근한다(c665f92)
+    const notice = await h.wait((m) => m.type === 'boardNotice', 0);
+    assert.deepEqual({ kind: notice.kind, count: notice.count, max: notice.max }, { kind: 'residentOver', count: 2, max: 1 });
+    // 자동으로 줄이지 않는다(Q2): 두 게시판 모두 쉬는 중으로 떠 있다
+    for (const id of ['lobby', r1]) assert.equal(boardState(h, id)?.status, 'idle', id);
+    // R-2: 방이 하나 더 늘어도 다시 안내하지 않는다(서버 프로세스당 1번, D-B2)
+    const r2 = await makeRoom('상주방2');
+    await bootBoard(h, r2);
+    await sleep(300);
+    assert.equal(h.messages.filter((m) => m.type === 'boardNotice').length, 1);
+    assert.equal(h.messages.filter((m) => m.type === 'log' && m.entry?.text?.k === 'qb.boards.residentOver').length, 1);
   } finally { await h.close(); }
 });
