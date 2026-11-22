@@ -100,3 +100,21 @@ test('2.1.330 원문: --add-dir 확인 화면 → addDir, 동료용 isTrustPromp
   assert.equal(isTrustPrompt(text), false);
   assert.equal(trustCursor(text), 'no');
 });
+
+test('2.1.330 원문: 폴더 신뢰 → --add-dir 화면이 이어서 뜰 때, 새 화면의 커서가 그려지기 전에는 null (앞 화면 "❯ Yes"를 읽지 않는다)', () => {
+  const raw = fixture('trust-folder-then-adddir-2.1.330.txt');
+  const full = screenText(raw);
+  assert.equal(trustPromptKind(full), 'addDir');
+  assert.equal(trustCursor(full), 'no');
+  // addDir 머리줄 뒤 첫 ❯ 직전까지만 받은 순간 (시연에서 Enter를 너무 일찍 보낸 때)
+  const head = raw.indexOf('Adding');
+  const cut = raw.indexOf('❯', head);
+  assert.ok(head > 0 && cut > head);
+  const early = screenText(raw.slice(0, cut));
+  assert.equal(trustPromptKind(early), 'addDir');
+  assert.ok(early.slice(0, early.search(/Adding\s+a\s+new\s+directory/)).includes('❯'), '앞 화면 커서가 버퍼에 남아 있다');
+  assert.equal(trustCursor(early), null);
+  // 머리줄이 없는 글은 예전처럼 마지막 ❯
+  assert.equal(trustCursor('x\n❯ Yes'), 'yes');
+  assert.equal(trustCursor(null), null);
+});

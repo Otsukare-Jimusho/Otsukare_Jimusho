@@ -51,9 +51,14 @@ export function isTrustPrompt(text) {
   return trustPromptKind(text) === 'folder';
 }
 
-// 커서가 가리키는 선택지: 'yes' | 'no' | null (모름). 화면은 다시 그릴 때마다 출력 끝에 붙으므로 마지막 ❯를 본다
+// 커서가 가리키는 선택지: 'yes' | 'no' | null (모름). 화면은 다시 그릴 때마다 출력 끝에 붙으므로 마지막 ❯를 본다.
+// 단 마지막 확인 화면(머리줄 Accessing workspace / Adding a new directory) 뒤의 ❯만 본다 — 폴더 신뢰 직후 --add-dir 화면이
+// 이어서 뜨면 버퍼에 남은 앞 화면의 "❯ Yes"를 새 화면 커서로 잘못 읽는다(시연 실측). 새 화면에 ❯가 아직 없으면 null
 export function trustCursor(text) {
+  text = String(text ?? '');
+  const head = Math.max(...KINDS.map((k) => lastIndex(k.head, text)));
   const at = text.lastIndexOf('❯');
+  if (head >= 0 && at < head) return null;
   if (at < 0) return null;
   const option = text.slice(at + 1, at + 80).replace(/^[\s\d.)]+/, '');
   if (/^Yes\b/i.test(option)) return 'yes';
