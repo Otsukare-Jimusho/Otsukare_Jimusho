@@ -354,6 +354,12 @@ export const QB = {
     // 상주 권장 기준 초과 안내 (6.7, D-B2)
     'qb.shell.residentOver': '게시판 담당 {count}명이 상주 중이에요(권장 {max}명). 쉬게 두려면 ‘필요할 때만’으로 바꿀 수 있어요.',
     'qb.shell.residentSwitch': '필요할 때만으로 바꾸기', 'qb.shell.residentSwitched': '게시판 담당이 필요할 때만 출근하도록 바꿨어요. 다음에 쉴 때부터 적용돼요.',
+    // 동료 카드: 퀘스트로만 출근 (11.19)
+    'qb.shell.questOnly': '📜 퀘스트로 출근', 'qb.shell.questOnlyHeld': '📜 퀘스트로 출근 · 개인 의뢰 {count}건 보류',
+    'qb.shell.releaseHold': '보류 풀기', 'qb.shell.releaseHoldHint': '보류한 개인 의뢰도 이어서 진행해요',
+    // 길드 쪽 게시판 오브젝트 (6.1)
+    'qb.shell.npcLabel': '{room} 게시판 담당 · {state} — 누르면 퀘스트 보기', 'qb.shell.npcThinking': '생각 중…', 'qb.shell.npcBooting': '출근 중…',
+    'qb.shell.npcSleeping': '쉬는 중', 'qb.shell.npcIdle': '대기', 'qb.shell.npcNeedsYou': '확인 필요', 'qb.shell.npcStopped': '정지',
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
@@ -703,6 +709,12 @@ export const QB = {
     // Resident limit notice (6.7, D-B2)
     'qb.shell.residentOver': '{count} board keepers are on duty (recommended: {max}). To let them rest, you can switch to “Only when needed”.',
     'qb.shell.residentSwitch': 'Switch to Only when needed', 'qb.shell.residentSwitched': 'Board keepers will now come in only when needed. This applies from their next idle moment.',
+    // Teammate card: on duty for quests only (11.19)
+    'qb.shell.questOnly': '📜 On duty for quests', 'qb.shell.questOnlyHeld': '📜 On duty for quests · {count, plural, one {1 order} other {{count} orders}} on hold',
+    'qb.shell.releaseHold': 'Release hold', 'qb.shell.releaseHoldHint': 'Held personal orders will continue too',
+    // Board object by the guild (6.1)
+    'qb.shell.npcLabel': '{room} board keeper · {state} — open the quest view', 'qb.shell.npcThinking': 'Thinking…', 'qb.shell.npcBooting': 'Clocking in…',
+    'qb.shell.npcSleeping': 'Resting', 'qb.shell.npcIdle': 'Idle', 'qb.shell.npcNeedsYou': 'Needs you', 'qb.shell.npcStopped': 'Stopped',
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };

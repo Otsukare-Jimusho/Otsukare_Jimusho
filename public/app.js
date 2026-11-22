@@ -9,7 +9,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 // 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
 import * as questUi from './quest-ui.js';
 import { openBoardSettings, refreshBoardSettings, onBoardSettingsAck } from './board-settings-ui.js';
-import { countAlerts, cycleTargets, nextTarget, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
+import { countAlerts, cycleTargets, nextTarget, boardCounts, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
 const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
@@ -94,7 +94,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   // 퀘스트·게시판 방송 뒤: 퀘스트 보기를 다시 그린다 (상단 숫자·배지는 다음 커밋에서 alerts.js로)
   function onQuestState() {
-    renderStats(); renderQuestBoard(); applyView(); map.render(); // 지도 방 카드 배지·📜 메뉴
+    roomFilter.refresh(); renderStats(); renderGuild(); renderQuestBoard(); applyView(); map.render(); // 지도 방 카드 배지·📜 메뉴
     if ($('#reviews-dialog').open) renderReviews();
   }
 
@@ -323,6 +323,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   function handlePartyClick(e) {
     const edit = e.target.closest('[data-edit-agent]');
     if (edit) { if (state.agents.has(edit.dataset.editAgent)) openHire(edit.dataset.editAgent); return true; }
+    const hold = e.target.closest('[data-release-hold]'); // 보류 풀기: 사람이 출근시킨 것으로 → questOnly 해제 (서버 11.1 #14)
+    if (hold) { if (state.agents.has(hold.dataset.releaseHold)) send({ type: 'summon', id: hold.dataset.releaseHold }); return true; }
     const tool = e.target.closest('[data-party]');
     if (tool) {
       const act = tool.dataset.party;
@@ -374,9 +376,18 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
+        ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
       </div>`;
     }).join('') + (party.mode ? '' : hireCardHTML());
+  }
+  // 퀘스트로만 출근한 동료(11.19 questOnly): '📜 퀘스트로 출근 · 개인 의뢰 n건 보류' + [보류 풀기] = 기존 summon (11.13)
+  //  heldPersonal이 아직 없는 서버면 건수 없이. 기능이 꺼져 있거나 고르는 중이면 그리지 않는다
+  function questOnlyHTML(a) {
+    if (!a.questOnly || !questsEnabled(state) || party.mode) return '';
+    const n = Number(a.heldPersonal) || 0;
+    const text = n ? t('qb.shell.questOnlyHeld', { count: n }) : t('qb.shell.questOnly');
+    return `<div class="sub quest-only">${esc(text)} <button type="button" class="btn small" data-release-hold="${esc(a.id)}" data-online title="${esc(t('qb.shell.releaseHoldHint'))}">${esc(t('qb.shell.releaseHold'))}</button></div>`;
   }
   // 방 필터가 걸려 있으면 그 방에 고용한다는 것을 카드에 적는다
   function hireCardHTML() {
@@ -604,13 +615,42 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   function renderGuild() {
     const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
-    $('#recept-bubble').classList.toggle('hidden', waiting.length === 0);
+    // 길드 ❗: 승인 대기 동료(기존) + 게시판 담당 확인 대기·정지(사용자 정지 제외, 6.1 표)
+    const boardAlert = questsEnabled(state) && state.boards.some((b) => boardCounts(b).alert);
+    $('#recept-bubble').classList.toggle('hidden', waiting.length === 0 && !boardAlert);
+    renderBoardNpc();
     $('#guild-msg').textContent = waiting.length
       ? t('guild.waiting', { names: waiting.map((a) => a.name).join(', '), count: waiting.length })
       : !state.agents.size ? t('guild.welcome')
       : [...state.agents.values()].some((a) => a.status === 'working') ? t('guild.working')
       : [...state.agents.values()].every((a) => a.status === 'offline') ? t('guild.allOff')
       : t('guild.idle');
+  }
+
+  // 게시판 오브젝트 (6.1): 길드 쪽(recept-bubble과 같은 층)의 게시판 담당 — 모습은 NPC 접수원, 이름은 '게시판 담당'.
+  //  지금 방 필터의 게시판을 보인다(전체 = 로비). 누르면 그 방의 📜 퀘스트 보기로. 기능이 꺼지면 숨긴다
+  //  index.html(dev7 소유)에 자리를 두지 않고 여기서 만든다
+  const BOARD_NPC_STATE = { working: ['thinking', 'qb.shell.npcThinking'], booting: ['thinking', 'qb.shell.npcBooting'], sleeping: ['sleep', 'qb.shell.npcSleeping'] };
+  function renderBoardNpc() {
+    let el = $('#board-npc');
+    if (!el) {
+      el = document.createElement('button');
+      el.type = 'button'; el.id = 'board-npc'; el.className = 'board-npc hidden';
+      $('#recept-bubble').after(el);
+      el.addEventListener('click', () => { const r = el.dataset.roomId; if (r) goQuest(r); });
+    }
+    const f = roomFilter.value();
+    const roomId = !f || f === 'all' ? LOBBY_ID : f;
+    const b = questsEnabled(state) ? state.boards.find((x) => x.roomId === roomId) : null;
+    el.classList.toggle('hidden', !b);
+    if (!b) { el.dataset.roomId = ''; return; }
+    const c = boardCounts(b);
+    const [kind, key] = c.alert ? ['alert', 'qb.shell.npcNeedsYou'] : c.stopped ? ['stopped', 'qb.shell.npcStopped'] : BOARD_NPC_STATE[b.status] || ['idle', 'qb.shell.npcIdle'];
+    const label = t('qb.shell.npcLabel', { room: roomLabel(roomId), state: t(key) });
+    const bubble = kind === 'alert' ? '❗' : kind === 'stopped' ? '🔴' : kind === 'sleep' ? '💤' : kind === 'thinking' ? t(key) : '';
+    setHTML(el, `<span class="board-npc-sign" aria-hidden="true">📜</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`);
+    el.dataset.roomId = roomId; el.dataset.kind = kind;
+    el.setAttribute('aria-label', label); el.title = label;
   }
 
   function renderSelection() {
@@ -954,7 +994,13 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderParty(); renderField(); renderLogs(); renderQuestBoard(); applyView(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름 · 퀘스트 보기도 그 방 게시판으로
+    onChange: () => { renderParty(); renderField(); renderLogs(); renderGuild(); renderQuestBoard(); applyView(); },
+    // 방 이름 뒤 퀘스트 표시 (6.1 표 '메인(방 필터)' 열): 📜❗ 결정 필요·카드 ❗ / 📜▤ 검토 대기 / 📜🔴 게시판 확인 대기·정지
+    getMarks: () => {
+      if (!questsEnabled(state)) return {};
+      return Object.fromEntries(Object.entries(countAlerts(alertInput()).byRoom).map(([id, b]) => [id,
+        [b.questBlocked + b.questWarn && '📜❗', b.questReview && '📜▤', (b.boardAlert || b.boardStopped) && '📜🔴'].filter(Boolean).join(' ')]));
+    }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름 · 퀘스트 보기도 그 방 게시판으로
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();

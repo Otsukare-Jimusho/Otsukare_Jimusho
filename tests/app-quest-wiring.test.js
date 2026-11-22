@@ -91,3 +91,21 @@ test('6.7·D-B2 상주 권장 기준 초과: boardNotice residentOver → 안내
   assert.doesNotMatch(f, /send\([^)]*\)\s*;\s*\n\s*\}\s*;?\s*$/m, '누르기 전에는 보내지 않는다(Q2: 자동으로 바꾸지 않음)');
   assert.match(app, /case 'boardSettingsAck': if \(!onResidentAck\(m\)\) onBoardSettingsAck\(m\);/, '이 토스트의 저장 결과는 설정 창 결과와 섞지 않는다');
 });
+
+test('방 필터 표시·동료 카드 퀘스트로 출근·길드 게시판 오브젝트 (6.1·11.19): 기능이 꺼지면 모두 없다', () => {
+  const marks = app.match(/getMarks: \(\) => \{[\s\S]*?\n    \},/)[0];
+  assert.match(marks, /if \(!questsEnabled\(state\)\) return \{\};/);
+  assert.match(marks, /b\.questBlocked \+ b\.questWarn && '📜❗', b\.questReview && '📜▤', \(b\.boardAlert \|\| b\.boardStopped\) && '📜🔴'/);
+  assert.match(app, /function onQuestState\(\) \{\n    roomFilter\.refresh\(\);/, '퀘스트·게시판 방송 뒤 방 필터 표시도 갱신');
+  const card = app.match(/function questOnlyHTML\(a\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(card, /if \(!a\.questOnly \|\| !questsEnabled\(state\) \|\| party\.mode\) return '';/);
+  assert.match(card, /n \? t\('qb\.shell\.questOnlyHeld', \{ count: n \}\) : t\('qb\.shell\.questOnly'\)/, 'heldPersonal이 없는 서버면 건수 없이');
+  assert.match(app, /if \(hold\) \{ if \(state\.agents\.has\(hold\.dataset\.releaseHold\)\) send\(\{ type: 'summon', id: hold\.dataset\.releaseHold \}\); return true; \}/, '[보류 풀기] = 기존 summon');
+  const npc = app.match(/function renderBoardNpc\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(npc, /const b = questsEnabled\(state\) \? state\.boards\.find\(\(x\) => x\.roomId === roomId\) : null;/);
+  assert.match(npc, /el\.classList\.toggle\('hidden', !b\);/);
+  assert.match(npc, /goQuest\(r\)/);
+  assert.match(app, /const boardAlert = questsEnabled\(state\) && state\.boards\.some\(\(b\) => boardCounts\(b\)\.alert\);/, '길드 ❗에 게시판 확인 대기·정지(사용자 정지 제외)');
+  // 게시판 담당은 동료 목록(state.agents)에 없다 → 작업 중 n/총원·로그 동료 필터에 들지 않는다 (6.1)
+  assert.doesNotMatch(app, /state\.agents\.set\([^)]*board/);
+});
