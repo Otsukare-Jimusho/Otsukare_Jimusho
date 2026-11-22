@@ -1,7 +1,7 @@
 // AC8 noAdventurer · AC9 실패 횟수 · AC9a memberPaused · AC18 예산·depFailed (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, pauseByFailure } from './helpers/quest-flow.js';
 
 async function inProgress(h, { members = ['Ann', 'Bo'], items } = {}) {
   const r = await room(h, '블로그팀', members);
@@ -62,8 +62,7 @@ test('AC9a-01·02 남은 sub 전부 일시정지 큐 → memberPaused, 재개하
   try {
     const r = await inProgress(h, { members: ['Ann'] });
     const ann = r.ids[0];
-    h.send({ type: 'pauseQueue', id: ann });
-    await h.agentAfter(ann, (a) => a.queuePaused);
+    await pauseByFailure(h, ann);
     ok(await assign(r.board, r.questId, 'k1'));
     await questAfter(h, r.questId, statusIs('blocked', 'memberPaused'));
     h.send({ type: 'resumeQueue', id: ann });
@@ -98,7 +97,7 @@ test('AC18-08·09·10·11 배정 예산: 30/30은 막지 않고 넘는 시도에
       const sub = quest(h, r.questId).subs.find((s) => s.planKey === `k${i}` && ['queued', 'working'].includes(s.status));
       await runSub(h, r.ids[0], null, { subId: sub.id, fail: 'rate_limit' });
       h.send({ type: 'resumeQueue', id: r.ids[0] });
-      await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)); return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
+      await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)).quest; return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
     }
     // D-Z25: 상한에 딱 닿아도 막지 않는다 → 넘는 시도에서 거부 + blocked(budget)
     q = quest(h, r.questId);
@@ -128,7 +127,7 @@ test('AC18-20b 일반 failed는 뒤 항목을 depFailed로 만들지 않고, 재
     const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1.subId)?.status === 'failed');
     assert.ok(!q.subs.some((s) => s.cancelReason === 'depFailed'));
     assert.ok(rejected(await assign(r.board, r.questId, 'k2')), '의존이 아직 reported가 아님');
-    const s1b = ok(await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)); return b.assign({ questId: r.questId, planKey: 'k1', agentId: r.ids[1], text: '다시', bodyRev: g.bodyRev, rev: g.rev }); }));
+    const s1b = ok(await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)).quest; return b.assign({ questId: r.questId, planKey: 'k1', agentId: r.ids[1], text: '다시', bodyRev: g.bodyRev, rev: g.rev }); }));
     await runSub(h, r.ids[1], null, { subId: s1b.subId });
     await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1b.subId)?.status === 'reported');
     assert.equal(ok(await assign(r.board, r.questId, 'k2')).existing, false);
@@ -141,7 +140,7 @@ test('AC18-20·20e cancel_sub abandon(미배정 항목) → 뒤 항목 depFailed
     const r = await inProgress(h, { items: (ids) => [
       { key: 'k1', title: '조사', text: '조사', assignee: ids[0], deps: [] },
       { key: 'k2', title: '초안', text: '초안', assignee: ids[1], deps: ['k1'] }] });
-    ok(await boardTurn(r.board, async (b) => b.cancelSub({ questId: r.questId, planKey: 'k1', abandon: true, rev: ok(await b.questGet(r.questId)).rev })));
+    ok(await boardTurn(r.board, async (b) => b.cancelSub({ questId: r.questId, planKey: 'k1', abandon: true, rev: ok(await b.questGet(r.questId)).quest.rev })));
     const q = await questAfter(h, r.questId, (x) => x.plan.items.find((i) => i.key === 'k1')?.abandoned);
     assert.ok(q.plan.items.find((i) => i.key === 'k2') && JSON.stringify(q).includes('depFailed'));
   } finally { await h.close(); }

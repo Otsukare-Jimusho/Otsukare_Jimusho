@@ -12,7 +12,9 @@
 //  - 서버는 SessionStart(쉬는 중)를 받은 뒤에 붙여 넣는다 → room()이 게시판·동료 모두 SessionStart를 먼저 보낸다.
 //  - 하위 의뢰 머리말: 동료 큐 항목 text 첫 줄 `[퀘스트 q_… · s_… · n_<8hex> · '<방>' 게시판]`(11.6)
 import { startServer } from './server-harness.js';
-import { connectBoard, peer } from './fake-board.js';
+import { connectBoard, peer, boardRuns, waitBoardRun } from './fake-board.js';
+// 새 방 게시판이 저절로 출근하지 않은 방 (room()이 boardControl start로 깨운 방). 고쳐지면 비어 있어야 한다
+export const BOARD_AUTOSTART_MISSING = new Set();
 
 // W2 연결(dev4 ②③) 전에는 통합 수락 테스트를 건너뛴다. 연결되면 QA_QUEST_LIVE=1로 돌려 보고, 통과하면 이 줄을 false로 바꾼다
 export const SKIP = process.env.QA_QUEST_LIVE === '1' ? false : '서버 연결(W2) 전 — QA_QUEST_LIVE=1로 실행';
@@ -110,22 +112,45 @@ export const ok = (res) => { if (res.status !== 200 || !res.body?.ok) throw new 
 export const rejected = (res) => res.status === 403 || (res.status === 200 && res.body?.ok === false);
 
 // 계획 저장(quest_plan) → 저장 결과. items: [{ key, title, text, assignee, deps }]
-export async function plan(board, questId, items) {
-  return boardTurn(board, async (b) => ok(await b.questPlan({ questId, items, rev: (await b.questGet(questId)).body?.result?.rev })));
+// 도구 응답이 방송보다 먼저 온다 → 응답의 rev까지 방송을 기다린 뒤 돌려준다(이어서 quest(h)·cmd가 옛 rev를 읽지 않게)
+export async function syncRev(h, questId, rev, timeoutMs = 3000) {
+  if (!h || rev == null) return;
+  try { await h.wait((m) => m.type === 'quest' && m.quest.id === questId && m.quest.rev >= rev, 0, timeoutMs); } catch { /* 방송이 없으면 그대로 */ }
 }
-export async function assign(board, questId, planKey, text = `${planKey} 해 줘`) {
-  return boardTurn(board, async (b) => {
-    const q = ok(await b.questGet(questId));
-    return b.assign({ questId, planKey, text, bodyRev: q.bodyRev, rev: q.rev });
+const hOf = (board) => BOARD_H.get(board)?.h;
+export async function plan(board, questId, items) {
+  const res = await boardTurn(board, async (b) => ok(await b.questPlan({ questId, items, rev: ok(await b.questGet(questId)).quest.rev })));
+  await syncRev(hOf(board), questId, res?.rev);
+  return res;
+}
+export async function assign(board, questId, planKey, text = `${planKey} 해 줘`, { agentId } = {}) {
+  const res = await boardTurn(board, async (b) => {
+    const q = ok(await b.questGet(questId)).quest;
+    return b.assign({ questId, planKey, text, bodyRev: q.bodyRev, rev: q.rev, ...(agentId ? { agentId } : {}) });
   });
+  if (res?.body?.ok) await syncRev(hOf(board), questId, res.body.result.rev);
+  return res;
 }
 
+// room() 밖에서 connectBoard한 게시판(재시작 뒤 등)을 묶음 턴 도우미에 등록한다. seen=0이면 그 출근에서 받은 묶음을 처음부터 본다
+export async function trackBoard(h, board, { fromStart = true } = {}) {
+  BOARD_H.set(board, { h, seen: fromStart ? 0 : (await h.fakeInput(board.run)).length });
+  return board;
+}
 // 방 + 동료 n명 + 게시판 연결
 export async function room(h, name, members = [], { offline = [] } = {}) {
   const roomId = await makeRoom(h, name);
   const agents = [];
   for (const nm of members) agents.push(await h.hire({ name: nm, roomId, offline: offline.includes(nm) }));
   for (const a of agents) if (!offline.includes(a.name)) await peer(h, a.id).raw({ hook_event_name: 'SessionStart', source: 'startup' });
+  // 새로 만든 방의 게시판이 always 모드에서 저절로 출근하지 않으면(dev4 P2 시점 실측: ensure만 하고 출근 없음)
+  // P2 이후 동작을 계속 보려고 boardControl start로 깨운다. 저절로 출근해야 맞다 → BOARD_AUTOSTART_MISSING에 기록
+  if (!(await boardRuns(h, roomId)).length) {
+    try { await waitBoardRun(h, roomId, { timeoutMs: 3000 }); } catch {
+      BOARD_AUTOSTART_MISSING.add(roomId);
+      h.send({ type: 'boardControl', roomId, action: 'start' });
+    }
+  }
   const board = await connectBoard(h, roomId);
   BOARD_H.set(board, { h, seen: h.fakeInput ? (await h.fakeInput(board.run)).length : 0 });
   await board.sessionStart();
@@ -155,4 +180,18 @@ export async function runSub(h, agentId, subText, { fail, subId, wrap = 'auto' }
   return fail ? p.stopFailure(fail) : p.stop();
 }
 
+// 동료를 개인 과업으로 바쁘게 둔다(이어서 넣는 하위 의뢰가 큐에 '미시작'으로 남게). 쉬는 중(SessionStart 뒤)이어야 한다
+export async function makeBusy(h, agentId, text = '바쁜 개인 과업') {
+  const seen = (await h.fakeInput(agentId)).length;
+  h.send({ type: 'order', id: agentId, text, requestId: rid('busy') });
+  await h.waitInput(agentId, (_b, t) => t.includes(text), { from: seen });
+  await peer(h, agentId).prompt(text);
+  return h.agentAfter(agentId, (a) => a.status === 'working' && !!a.currentTask);
+}
+// 대기열을 실제 경로로 일시정지시킨다: 개인 과업을 StopFailure로 끝낸다(사용자가 직접 멈추는 WS 명령은 없다)
+export async function pauseByFailure(h, agentId) {
+  await makeBusy(h, agentId, '실패할 개인 과업');
+  await peer(h, agentId).stopFailure('tool_error');
+  return h.agentAfter(agentId, (a) => !!a.queuePaused);
+}
 export { peer };

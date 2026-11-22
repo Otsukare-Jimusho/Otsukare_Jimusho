@@ -27,8 +27,15 @@ test('AC10b-01 큐 [하위 의뢰(진행 중), 개인 의뢰]에서 취소 → �
     assert.equal((await cmd(h, 'cancelQuest', { questId: r.questId })).ok, true);
     await questAfter(h, r.questId, statusIs('cancelled'), from);
     await p.raw({ hook_event_name: 'Stop', is_interrupt: true });
+    // 서버가 P를 붙여 넣는다(가짜 claude는 스스로 UserPromptSubmit을 보내지 않으므로 stdin으로 본다)
+    const seen = (await h.fakeInput(ann)).length;
+    await h.waitInput(ann, (_b, text) => text.includes('개인 의뢰 P'), { from: seen > 0 ? 0 : 0 });
+    await p.prompt('개인 의뢰 P');
     const a = await h.agentAfter(ann, (x) => x.currentTask?.text?.includes('개인 의뢰 P'), from);
     assert.equal(a.queuePaused ?? false, false);
+    // dev4 ①(P3-1에서 고침): 취소 Esc의 정리 타이머가 이어서 시작한 P를 1.2초 뒤 '중단'으로 끊으면 안 된다
+    await new Promise((res) => setTimeout(res, 2000));
+    assert.ok(h.agent(ann).currentTask?.text?.includes('개인 의뢰 P'), 'P가 정리 타이머에 끊기지 않음');
   } finally { await h.close(); }
 });
 

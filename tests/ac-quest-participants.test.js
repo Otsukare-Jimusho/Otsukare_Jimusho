@@ -1,7 +1,7 @@
 // AC19 참여 동료 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, questAfter, statusIs, plan, assign, ok, rejected, cmd, queueItem, boardTurn } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, questAfter, statusIs, plan, assign, ok, rejected, cmd, queueItem, boardTurn, peer, subPrompt, trackBoard, quest, makeBusy } from './helpers/quest-flow.js';
 
 async function planned(h, { members, participants, offline = [] }) {
   const r = await room(h, '블로그팀', members, { offline });
@@ -13,23 +13,38 @@ async function planned(h, { members, participants, offline = [] }) {
 }
 
 test('AC19-02·03 퇴근 중 참여 동료는 assign 때 출근(questOnly), 큐 앞의 개인 의뢰는 남는다', { ...T, skip: SKIP }, async () => {
-  const h = await questServer();
+  // 큐에 개인 의뢰가 있는 퇴근 동료: 일반 order는 퇴근 동료를 출근시키므로, 의뢰를 넣은 뒤 서버를 재시작해 만든다
+  //  (재시작하면 동료는 퇴근 상태로 돌아오고 큐는 남는다. dismissedByUser는 없다)
+  const h0 = await questServer();
+  let h = h0;
   try {
-    const r = await planned(h, { members: ['Cy'], participants: (ids) => ids, offline: ['Cy'] });
-    const cy = r.ids[0];
-    h.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-1' });
-    await h.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
-    const runs0 = (await h.fakeRuns()).filter((x) => x.env.JIMUSHO_AGENT_ID === cy).length;
+    const r0 = await room(h0, '블로그팀', []);
+    // SessionStart를 보내지 않은 동료(아직 출근 중)에게 의뢰 → 붙여 넣지 않고 큐에만 둔다
+    const cy = (await h0.hire({ name: 'Cy', roomId: r0.roomId })).id;
+    h0.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-1' });
+    await h0.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
+    const { boardRuns, connectBoard } = await import('./helpers/fake-board.js');
+    const before = (await boardRuns(h0, r0.roomId)).length; // 재시작 전 출근 기록(비밀값 파일은 이미 지워짐)은 건너뛴다
+    await h0.close({ keepDir: true });
+    h = await questServer({ reuseDir: h0.dir });
+    await h.snapshot();
+    assert.equal(h.agent(cy).status, 'offline');
+    h.send({ type: 'boardControl', roomId: r0.roomId, action: 'start' }); // 재시작 뒤 출근이 늦으면 깨운다(이미 출근 중이면 무시)
+    const board = await trackBoard(h, await connectBoard(h, r0.roomId, { skip: before }));
+    await board.sessionStart();
+    const a0 = await post(h, { roomId: r0.roomId, participants: [cy], planFirst: false });
+    await questAfter(h, a0.questId, statusIs('planning'));
     const from = h.messages.length;
-    const s = ok(await assign(r.board, r.questId, 'k1'));
-    const a = await h.agentAfter(cy, (x) => x.status !== 'offline' && x.questOnly);
+    await plan(board, a0.questId, [{ key: 'k1', title: '일', text: '일', assignee: cy, deps: [] }]);
+    const s = ok(await assign(board, a0.questId, 'k1'));
+    const a = await h.agentAfter(cy, (x) => x.status !== 'offline' && x.questOnly, from);
     // 회귀(qa1 dev4 리뷰): summon이 scheduler에 들어가기 전에 판정이 돌면 memberOffline이 깜빡인다 → 한 번도 방송되면 안 된다
-    const flashed = h.messages.slice(from).some((m) => m.type === 'quest' && m.quest.id === r.questId && m.quest.blockedReason === 'memberOffline');
+    const flashed = h.messages.slice(from).some((m) => m.type === 'quest' && m.quest.id === a0.questId && m.quest.blockedReason === 'memberOffline');
     assert.equal(flashed, false, 'assign 직후 memberOffline이 방송됨(summon → scheduler 순서 확인)');
-    assert.equal(a.heldPersonal, 1);
-    assert.ok((await h.fakeRuns()).filter((x) => x.env.JIMUSHO_AGENT_ID === cy).length > runs0);
-    assert.ok((h.agent(cy).queue ?? []).some((it) => it.text?.includes('개인 의뢰 P')));
-    assert.ok(queueItem(h, cy, s.subId) || h.agent(cy).currentTask, '하위 의뢰가 큐 또는 실행 중');
+    await peer(h, cy).raw({ hook_event_name: 'SessionStart', source: 'startup' });
+    assert.match(await subPrompt(h, cy, s.subId), new RegExp(s.subId), '퀘스트 항목을 먼저 붙여 넣는다');
+    assert.equal(h.agent(cy).heldPersonal, 1);
+    assert.ok((h.agent(cy).queue ?? []).some((it) => it.text?.includes('개인 의뢰 P')), '개인 의뢰는 큐에 남는다');
   } finally { await h.close(); }
 });
 
@@ -65,7 +80,7 @@ test('AC19-01·07·08 roster: 참여 동료는 상태·큐, 비참여는 이름�
     const dan = r.ids[1];
     const np = roster.nonParticipants.find((x) => x.id === dan);
     assert.deepEqual(Object.keys(np).sort(), ['id', 'job', 'name']);
-    const q = ok(await r.board.questGet(r.questId));
+    const q = ok(await r.board.questGet(r.questId)).quest;
     const bad = await boardTurn(r.board, (b) => b.assign({ questId: r.questId, planKey: 'k1', agentId: dan, text: 'x', bodyRev: q.bodyRev, rev: q.rev }));
     assert.ok(rejected(bad));
   } finally { await h.close(); }
@@ -75,9 +90,12 @@ test('AC19-13 참여에서 빼기 → 미시작 sub는 cancelled(removed), 진�
   const h = await questServer();
   try {
     const r = await planned(h, { members: ['Ann', 'Bo'], participants: (ids) => ids });
+    // Bo가 쉬는 중이면 바로 붙여 넣어져 '진행 중'이 된다 → 미시작으로 남기려고 Bo를 개인 과업으로 바쁘게 둔다
+    await makeBusy(h, r.ids[1]);
     const s2 = ok(await assign(r.board, r.questId, 'k2'));
     assert.equal((await cmd(h, 'setQuestParticipants', { questId: r.questId, add: [], remove: [r.ids[1]] })).ok, true);
-    const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s2.subId)?.status === 'cancelled');
+    const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s2.subId)?.status === 'cancelled', 0, 5000)
+      .catch((e) => { throw new Error(`sub: ${JSON.stringify(quest(h, r.questId)?.subs)} parts: ${JSON.stringify(quest(h, r.questId)?.participants)}`); });
     assert.equal(q.subs.find((s) => s.id === s2.subId).cancelReason, 'removed');
     assert.equal(queueItem(h, r.ids[1], s2.subId), null);
   } finally { await h.close(); }

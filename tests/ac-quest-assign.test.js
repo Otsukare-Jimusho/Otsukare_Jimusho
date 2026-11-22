@@ -28,8 +28,9 @@ test('AC4-01·03 assign 2번 → 두 동료 큐에 questRef 항목, 같은 key �
     const s2 = ok(await assign(r.board, r.questId, 'k2'));
     assert.equal(s1.existing, false);
     assert.ok(s1.budgetLeft);
-    assert.ok(queueItem(h, r.ids[0], s1.subId) || h.agent(r.ids[0]).currentTask);
-    assert.ok(queueItem(h, r.ids[1], s2.subId) || h.agent(r.ids[1]).currentTask);
+    // 쉬는 동료에게는 바로 붙여 넣는다(큐에서 빠짐). 붙여 넣은 글 첫 줄이 그 sub의 머리말이다
+    assert.match(await subPrompt(h, r.ids[0], s1.subId), new RegExp(s1.subId));
+    assert.match(await subPrompt(h, r.ids[1], s2.subId), new RegExp(s2.subId));
     const again = ok(await assign(r.board, r.questId, 'k1'));
     assert.equal(again.subId, s1.subId);
     assert.equal(again.existing, true);
@@ -43,7 +44,7 @@ test('AC4-05 외부 입력 턴(inflight 없음)에서 assign 거부, 조회는 �
   try {
     const r = await approved(h);
     await endTurn(r.board); // 열린 묶음 턴을 닫는다 → 이제 inflight 없음
-    const q = ok(await r.board.questGet(r.questId));
+    const q = ok(await r.board.questGet(r.questId)).quest;
     assert.ok(rejected(await r.board.assign({ questId: r.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev, rev: q.rev })));
     assert.equal((await r.board.questList()).body.ok, true);
   } finally { await h.close(); }
@@ -72,7 +73,7 @@ test('AC4-07b 머리말이 <pasted_content>로 감싸져 와도(claude 2.1.330, 
   try {
     const r = await approved(h, { members: ['Ann'] });
     const s1 = ok(await boardTurn(r.board, async (b) => {
-      const q = ok(await b.questGet(r.questId));
+      const q = ok(await b.questGet(r.questId)).quest;
       return b.assign({ questId: r.questId, planKey: 'k1', text: Array.from({ length: 6 }, (_, i) => `${i + 1}. 긴 지시 줄`).join('\n'), bodyRev: q.bodyRev, rev: q.rev });
     }));
     const p = peer(h, r.ids[0]);
@@ -110,11 +111,11 @@ test('AC6-01·02·03 reviewing: 살아 있는 sub가 있으면 거부, 결과 �
   try {
     const r = await approved(h, { members: ['Ann'] });
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    const early = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).rev }));
+    const early = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).quest.rev }));
     assert.ok(rejected(early));
     await runSub(h, r.ids[0], null, { subId: s1.subId });
     await questAfter(h, r.questId, (q) => q.subs.every((s) => s.status === 'reported' || s.planKey !== 'k1'));
-    const bad = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [{ subId: s1.subId, path: '/etc/passwd' }] }, rev: ok(await b.questGet(r.questId)).rev }));
+    const bad = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [{ subId: s1.subId, path: '/etc/passwd' }] }, rev: ok(await b.questGet(r.questId)).quest.rev }));
     assert.ok(rejected(bad));
   } finally { await h.close(); }
 });
@@ -128,8 +129,8 @@ test('AC7-01·03 퀘스트 완료: reported만 done + XP, reviewing 아닐 때�
     await runSub(h, r.ids[0], null, { subId: s1.subId });
     await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
     // k2는 빼고 진행 대신 계획에서 접어 둔다(abandon) → cancelled
-    await boardTurn(r.board, async (b) => ok(await b.cancelSub({ questId: r.questId, planKey: 'k2', abandon: true, rev: ok(await b.questGet(r.questId)).rev })));
-    await boardTurn(r.board, async (b) => ok(await b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).rev })));
+    await boardTurn(r.board, async (b) => ok(await b.cancelSub({ questId: r.questId, planKey: 'k2', abandon: true, rev: ok(await b.questGet(r.questId)).quest.rev })));
+    await boardTurn(r.board, async (b) => ok(await b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).quest.rev })));
     await questAfter(h, r.questId, statusIs('reviewing'));
     const xp0 = h.agent(r.ids[0]).xp ?? 0;
     assert.equal((await cmd(h, 'confirmQuest', { questId: r.questId })).ok, true);
@@ -165,20 +166,20 @@ test('AC12-1a·1b·2·4·5 음성: 다른 방·비참여 assign, done 전이, bo
     const other = await room(h, 'B팀', ['Bo']);
     const a = await post(h, { roomId: r.roomId, participants: [r.ids[0]], planFirst: false });
     await questAfter(h, a.questId, statusIs('planning'));
-    const cyc = await boardTurn(r.board, async (b) => b.questPlan({ questId: a.questId, rev: ok(await b.questGet(a.questId)).rev, items: [
+    const cyc = await boardTurn(r.board, async (b) => b.questPlan({ questId: a.questId, rev: ok(await b.questGet(a.questId)).quest.rev, items: [
       { key: 'k1', title: 'a', text: 'a', assignee: r.ids[0], deps: ['k2'] },
       { key: 'k2', title: 'b', text: 'b', assignee: r.ids[0], deps: ['k1'] }] }));
     assert.ok(rejected(cyc));
     await plan(r.board, a.questId, [{ key: 'k1', title: 'a', text: 'a', assignee: r.ids[0], deps: [] }]);
     for (const agentId of [other.ids[0], r.ids[1]]) {
-      const res = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)); return b.assign({ questId: a.questId, planKey: 'k1', agentId, text: 'x', bodyRev: q.bodyRev, rev: q.rev }); });
+      const res = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)).quest; return b.assign({ questId: a.questId, planKey: 'k1', agentId, text: 'x', bodyRev: q.bodyRev, rev: q.rev }); });
       assert.ok(rejected(res), `assign to ${agentId}`);
     }
     for (const status of ['done', 'cancelled']) {
-      const res = await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, status, rev: ok(await b.questGet(a.questId)).rev }));
+      const res = await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, status, rev: ok(await b.questGet(a.questId)).quest.rev }));
       assert.ok(rejected(res), status);
     }
-    const stale = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)); return b.assign({ questId: a.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev - 1, rev: q.rev }); });
+    const stale = await boardTurn(r.board, async (b) => { const q = ok(await b.questGet(a.questId)).quest; return b.assign({ questId: a.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev - 1, rev: q.rev }); });
     assert.ok(rejected(stale));
     assert.equal(quest(h, a.questId).subs.length, 0);
   } finally { await h.close(); }
@@ -202,8 +203,8 @@ test('AC12-7 다른 방·없는·이미 참여 중인 id로 suggestParticipants 
     const other = await room(h, 'B팀', ['Bo']);
     const a = await post(h, { roomId: r.roomId, participants: [r.ids[0]] });
     await questAfter(h, a.questId, statusIs('planning'));
-    await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, note: '참여 제안', suggestParticipants: [other.ids[0], 'nope', r.ids[0], r.ids[1]], rev: ok(await b.questGet(a.questId)).rev }));
-    const q = await questAfter(h, a.questId, (x) => Array.isArray(x.suggestParticipants));
+    const res = ok(await boardTurn(r.board, async (b) => b.questUpdate({ questId: a.questId, note: '참여 제안', suggestParticipants: [other.ids[0], 'nope', r.ids[0], r.ids[1]], rev: ok(await b.questGet(a.questId)).quest.rev })));
+    const q = await questAfter(h, a.questId, (x) => x.rev >= res.rev);
     assert.deepEqual(q.suggestParticipants, [r.ids[1]]);
   } finally { await h.close(); }
 });
