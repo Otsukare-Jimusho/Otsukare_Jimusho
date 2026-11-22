@@ -82,6 +82,17 @@ const blockedCall = (a, ev) => (ev?.tool_use_id ? lockBlockedCalls.get(a.id)?.fi
 const forgetBlocked = (a, entry) => { const l = lockBlockedCalls.get(a.id); if (l) lockBlockedCalls.set(a.id, l.filter((e) => e !== entry)); };
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
+// 게시판 세션 (기획서 11.1, id = 'board:'+roomId). 동료 Map(agents)과 따로 둔다 — 동료 조회(handle 등)는 기본으로 게시판을 찾지 않는다.
+// W0: 비어 있다. dev5 boards.js가 들어오면 그 모듈이 채운다
+/** @type {Map<string, any>} */
+const boards = new Map();
+const isBoard = (a) => !!a && boards.get(a.id) === a;
+// 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
+const alive = (a) => agents.has(a.id) || boards.has(a.id);
+// hook·hook-ack·status 요청의 대상 (11.1 #1). 동료가 먼저, 없으면 게시판
+const hookTarget = (id) => agents.get(id) ?? boards.get(id);
+// 기능 플래그 (11.17): 개발 중 기본 0. 꺼져 있으면 snapshot.features.boards:false → 화면이 퀘스트 기능을 숨긴다
+const BOARDS_ENABLED = process.env.JIMUSHO_BOARDS === '1';
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
 const savedJobs = []; // 사용자가 저장해 두고 고용할 때 다시 고르는 직업 { id, name, prompt }
@@ -131,6 +142,13 @@ function saveAgents() {
     console.error(t('console.saveFail', { file: 'agents.json' }), e.message);
     return false;
   }
+}
+
+// 저장·방송을 종류별로 나눈다 (11.1 #7). 동료는 지금과 같다(agents.json·{type:'agent'}).
+// 게시판은 boards.json·{type:'board'} — W0에는 게시판이 없으므로 아무것도 하지 않는다 (dev5 연결 때 채운다)
+function persist(a) {
+  if (isBoard(a)) return true;
+  return saveAgents();
 }
 
 function saveTasks() {
@@ -200,6 +218,10 @@ function broadcast(msg) {
   for (const c of wss.clients) if (c.readyState === 1) c.send(s);
 }
 const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
+function push(a) {
+  if (isBoard(a)) return;
+  pushAgent(a);
+}
 // 화면 연출 신호. event는 hook 이름(또는 app.*), variant로 같은 이벤트 안의 연출을 나눈다 (packs/README.md)
 const cue = (a, event, variant = null, ctx = {}) => broadcast({ type: 'cue', id: a.id, event, variant, ctx });
 
@@ -230,6 +252,7 @@ function snapshot() {
     doneTasks,
     defaultCwd: DEFAULT_CWD,
     pack: activePack ? { id: activePack.id, version: activePack.version } : null,
+    features: { boards: BOARDS_ENABLED },
   };
 }
 
@@ -248,7 +271,7 @@ function onStatus(a, st) {
   const size = Number.isFinite(st.context_window_size) ? st.context_window_size : a.context?.size ?? null;
   if (a.context?.used === used && a.context?.size === size) return;
   a.context = { used, size };
-  pushAgent(a);
+  push(a);
 }
 
 // fresh: 기록이 있어도 이어 가지 않고 새 대화(새 세션 ID)로 출근한다 (1.5 "새 대화로 출근", 퇴근 중일 때만 — 확인은 부르는 쪽)
@@ -293,8 +316,8 @@ function summon(a, { fresh = false } = {}) {
   a.status = 'booting';
   a.action = null;
   a.waitingMessage = null;
-  saveAgents();
-  pushAgent(a);
+  persist(a);
+  push(a);
   // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
   const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
@@ -312,7 +335,7 @@ function summon(a, { fresh = false } = {}) {
       rt.trustSeen = true;
       clearTimeout(rt.bootTimer);
       setWaiting(a, 'trust', m('wait.trustFolder', { cwd: a.cwd }));
-      pushAgent(a);
+      push(a);
       log(a.id, '🔐', m('log.says', { name: a.name, text: a.waitingMessage }), 'warn');
     }
   });
@@ -327,11 +350,11 @@ function summon(a, { fresh = false } = {}) {
     a.subagents = []; a.compacting = false; a.currentCwd = null; a.waitingKind = null;
     a.bgJobs = []; clearTimeout(rt.bgTimer); // 프로세스가 끝나면 백그라운드 작업도 함께 끝난다
     // 해고된 동료: 이미 목록에서 제거됐으므로 다시 broadcast하지 않는다
-    if (rt.fired || !agents.has(a.id)) return;
+    if (rt.fired || !alive(a)) return;
     a.status = 'offline';
     a.action = null;
     a.waitingMessage = null;
-    pushAgent(a);
+    push(a);
     cue(a, 'app.offline', rt.dismissed || exitCode === 0 ? 'dismissed' : 'crashed');
     if (rt.dismissed || exitCode === 0) log(a.id, '🌙', m('log.left', { name: a.name }));
     else log(a.id, '💥', m('log.crashed', { name: a.name, code: exitCode }), 'error');
@@ -346,7 +369,7 @@ function armBootTimer(a, rt) {
   rt.bootTimer = setTimeout(() => {
     if (a.status === 'booting') {
       setWaiting(a, 'permission', m('wait.bootCheck'));
-      pushAgent(a);
+      push(a);
       log(a.id, '❗', m('log.says', { name: a.name, text: a.waitingMessage }), 'warn');
     }
   }, 10000);
@@ -378,12 +401,16 @@ function trustAnswered(a, rt, trusted) {
   a.waitingKind = null; a.waitingMessage = null;
   if (trusted) { a.status = 'booting'; armBootTimer(a, rt); }
   log(a.id, trusted ? '🔓' : '🚪', m(trusted ? 'log.trusted' : 'log.notTrusted', { name: a.name }), trusted ? 'info' : 'warn');
-  pushAgent(a);
+  push(a);
 }
+
+// 붙여 넣기 정리 (11.5, AC13c): PTY에 넣는 모든 글이 여기를 거친다. W0은 그대로 돌려준다 — dev1 server/sanitize-paste.js가 들어오면 바꾼다
+const sanitizePaste = (text) => text;
 
 function writePrompt(a, text) {
   const rt = runtime.get(a.id);
   if (!rt) return false;
+  text = sanitizePaste(text);
   // bracketed paste로 넣어야 여러 줄 지시가 중간에 제출되지 않는다
   rt.pty.write(`\x1b[200~${text}\x1b[201~`);
   setTimeout(() => rt.pty.write('\r'), 150);
@@ -401,13 +428,13 @@ function flushQueue(a) {
   const next = a.queue.shift();
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
-  saveAgents();
+  persist(a);
   writePrompt(a, next.text);
-  pushAgent(a);
+  push(a);
   clearTimeout(rt.startTimer);
   rt.startTimer = setTimeout(() => {
     rt.startTimer = null;
-    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (runtime.get(a.id) !== rt || !alive(a)) return;
     if (a.status !== 'working' || a.currentTask || a.compacting) return;
     // 시작되지 않은 의뢰가 '작업 중'으로 남아 대기열을 막지 않게 대기로 돌린다
     a.status = 'idle'; a.action = null; a.monster = null;
@@ -415,7 +442,7 @@ function flushQueue(a) {
     log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
     // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
     if (!slash) pauseQueue(a, m('pause.notStarted'));
-    pushAgent(a);
+    push(a);
     flushQueue(a);
   }, START_TIMEOUT_MS);
 }
@@ -494,13 +521,13 @@ function armSummonGrace(a) {
   const id = a.currentTask.id;
   rt.summonTimer = setTimeout(() => {
     rt.summonTimer = null;
-    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (runtime.get(a.id) !== rt || !alive(a)) return;
     if (a.currentTask?.id !== id || !a.currentTask.held || bgSummons(a)) return;
     a.status = 'idle'; a.action = null; a.monster = null;
     log(a.id, '🧚', m('log.summonsLost', { name: a.name }), 'warn');
     finishTask(a, 'review');
-    saveAgents();
-    pushAgent(a);
+    persist(a);
+    push(a);
     cue(a, 'Stop', 'review', {});
     flushQueue(a);
   }, SUMMON_GRACE_MS);
@@ -531,10 +558,10 @@ function setBgJobs(a, rt, jobs) {
   if (next === Infinity) return;
   rt.bgTimer = setTimeout(() => {
     rt.bgTimer = null;
-    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (runtime.get(a.id) !== rt || !alive(a)) return;
     const before = a.bgJobs;
     setBgJobs(a, rt, withoutJobs(before, []));
-    if (a.bgJobs !== before) pushAgent(a);
+    if (a.bgJobs !== before) push(a);
   }, Math.max(0, next - Date.now()) + 50);
 }
 // 끝난 작업을 목록에서 빼고 로그를 남긴다
@@ -568,7 +595,7 @@ function clearWaiting(a) {
 function pauseQueue(a, reason) {
   if (!a.queue.length) return;
   a.queuePaused = { reason, at: Date.now() };
-  saveAgents();
+  persist(a);
   log(a.id, '⏸️', m('log.queuePaused', { name: a.name, count: a.queue.length, reason }), 'warn');
 }
 
@@ -594,11 +621,11 @@ function settleAfterEsc(a, icon, text, cancelOnProgress = false) {
   clearTimeout(rt.settleTimer);
   const seq = rt.progressSeq;
   rt.settleTimer = setTimeout(() => {
-    if (runtime.get(a.id) !== rt || !agents.has(a.id)) return;
+    if (runtime.get(a.id) !== rt || !alive(a)) return;
     if (cancelOnProgress && rt.progressSeq !== seq) return;
     if (a.status === 'working' || a.status === 'waiting') {
       endInterrupted(a, icon, text);
-      pushAgent(a);
+      push(a);
       cue(a, 'app.interrupt'); // hook 없이 멈춘 경우에도 중단 연출을 재생한다 (hook으로 오면 PostToolUseFailure interrupt)
     }
   }, 1200);
@@ -626,12 +653,12 @@ function onHook(a, ev) {
       if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== a.sessionId) {
         a.sessionId = ev.session_id;
         if (ev.source === 'clear') a.hasHistory = false; // 빈 세션은 resume할 수 없으므로 첫 과업 전까지 기록 없음으로 둔다
-        saveAgents();
+        persist(a);
       }
       // compact·clear 뒤에는 시스템 프롬프트가 이 PTY의 실행 인자로 다시 기록된다 (recorded-prompt.js의 알려진 한계 참고)
       if (ev.source === 'compact' || ev.source === 'clear') {
         a.recordedPrompt = recordOnSessionStart(a.recordedPrompt, { source: ev.source, sessionId: a.sessionId, launch: rt?.launch });
-        saveAgents();
+        persist(a);
       }
       if (a.status === 'booting' || (a.status === 'waiting' && !a.currentTask)) a.status = 'idle';
       if (!a.currentTask) { a.waitingKind = null; a.waitingMessage = null; }
@@ -669,7 +696,7 @@ function onHook(a, ev) {
       a.waitingMessage = null;
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
-      if (!a.hasHistory) { a.hasHistory = true; saveAgents(); }
+      if (!a.hasHistory) { a.hasHistory = true; persist(a); }
       if (human) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
       break;
     }
@@ -713,7 +740,7 @@ function onHook(a, ev) {
       }
       const stopped = stoppedJobId(ev);
       if (stopped) endBgJobs(a, rt, [stopped]);
-      if (!a.currentTask) { if (job || stopped) pushAgent(a); return; }
+      if (!a.currentTask) { if (job || stopped) push(a); return; }
       a.status = 'working';
       a.waitingKind = null;
       a.waitingMessage = null;
@@ -890,7 +917,7 @@ function onHook(a, ev) {
       if (a.currentTask && bgSummons(a)) {
         // 연출 cue는 보내지 않는다: Stop.default가 있는 팩이면 완료 연출이 재생되므로 (qa N-2)
         holdForSummons(a, ev);
-        pushAgent(a);
+        push(a);
         return;
       }
       variant = a.currentTask ? 'review' : 'noTask';
@@ -905,7 +932,7 @@ function onHook(a, ev) {
         a.currentTask.summary = typeof ev.last_assistant_message === 'string' ? ev.last_assistant_message.slice(0, 12000) : '';
         log(a.id, '📦', m('log.runDone', { name: a.name }), 'success');
         finishTask(a, 'review');
-        saveAgents();
+        persist(a);
       }
       // 턴은 끝났지만 백그라운드 작업이 남았다 → 그냥 쉬는 것처럼 보이지 않게 알린다 (끝나면 알림 턴이 끼어든다)
       setBgJobs(a, rt, withoutJobs(a.bgJobs, []));
@@ -944,7 +971,7 @@ function onHook(a, ev) {
       break;
     }
   }
-  pushAgent(a);
+  push(a);
   cue(a, name, variant, {
     tool: ev.tool_name || null,
     icon: a.action?.icon || null,
@@ -1008,7 +1035,7 @@ function approved(a) {
   clearWaiting(a);
   if (runtime.get(a.id)) runtime.get(a.id).dialogHookSeen = true; // 늦게 온 권한 알림이 대기 상태를 되살리지 않게
   log(a.id, '✅', m(kind === 'plan' ? 'log.approvedPlan' : 'log.approvedRequest', { name: a.name }));
-  pushAgent(a);
+  push(a);
 }
 
 // Esc는 대화상자를 거절하거나 실행을 멈춘다. 어느 쪽이든 Claude Code는 다음 지시를 기다리며 Stop hook을 보내지 않을 수 있다
@@ -1017,7 +1044,7 @@ function escSent(a, wasWaiting) {
     const kind = a.waitingKind;
     clearWaiting(a);
     if (a.currentTask) a.action = { kind: 'think', icon: '✋', text: m(kind === 'question' ? 'action.questionSkipped' : 'action.requestDenied') };
-    pushAgent(a);
+    push(a);
     settleAfterEsc(a, '✋', m(kind === 'question' ? 'log.escQuestion' : 'log.escDeny', { name: a.name }), true);
   } else {
     settleAfterEsc(a, '✋', m('log.stopped', { name: a.name }));
@@ -1043,7 +1070,7 @@ function roomChange(err, op, roomId) {
   if (res.error) return err(res.error), null;
   if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
   broadcastRooms();
-  for (const a of roomMembers(roomId ?? res.room?.id)) pushAgent(a);
+  for (const a of roomMembers(roomId ?? res.room?.id)) push(a);
   return res;
 }
 // 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…' (entry.roomId = 그 방)
@@ -1082,7 +1109,7 @@ function bundleChange(err, op, logIt) {
   const ids = res.roomIds || [];
   if (ids.length) {
     broadcastRooms();
-    for (const id of ids) for (const a of roomMembers(id)) pushAgent(a);
+    for (const id of ids) for (const a of roomMembers(id)) push(a);
   }
   logIt(res.bundle, ids);
   return res;
@@ -1096,7 +1123,7 @@ function officeChange(err, op) {
   if (!res.rulesChanged) return res; // 바뀐 게 없으면 저장도 방송도 하지 않는다 (빈 규칙을 처음 저장해도 rooms.json이 생기지 않게)
   if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
   broadcast({ type: 'office', office: rooms.office() });
-  for (const a of agents.values()) pushAgent(a);
+  for (const a of agents.values()) push(a);
   const o = res.office;
   if (o.rules) log(null, '🏢', m('log.office', { rev: o.rulesRev, rules: clip(o.rules, 40) }));
   else log(null, '🏢', m('log.officeCleared', { rev: o.rulesRev }));
@@ -1128,7 +1155,7 @@ function enqueueOrder(a, text, requestId) {
   const item = { id: randomUUID(), text };
   a.queue.push(item);
   a.orderReceipts.push({ requestId, queueId: item.id });
-  if (!saveAgents()) {
+  if (!persist(a)) {
     a.queue.pop(); a.orderReceipts.pop();
     return { error: m('err.saveFailed') };
   }
@@ -1137,7 +1164,7 @@ function enqueueOrder(a, text, requestId) {
 // 큐에 넣은 뒤: 퇴근 중이면 출근시키고, 쉬는 중이면 바로 시작한다
 function startOrder(a) {
   if (!runtime.get(a.id)) summon(a);
-  pushAgent(a);
+  push(a);
   flushQueue(a);
 }
 
@@ -1183,7 +1210,7 @@ function handle(ws, msg) {
       };
       agents.set(agent.id, agent);
       saveAgents();
-      pushAgent(agent);
+      push(agent);
       ws.send(JSON.stringify({ type: 'hired', id: agent.id })); // 고용한 창에서만 새 에이전트를 바로 선택한다
       log(agent.id, '🎉', m('log.hired', { name, cls: jobLabel(profile.job) }), 'success');
       if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
@@ -1197,9 +1224,9 @@ function handle(ws, msg) {
       if (profile.error) return err(profile.error);
       const before = { name: a.name, job: a.job, hero: a.hero, role: a.role };
       Object.assign(a, profile);
-      if (!saveAgents()) { Object.assign(a, before); return err(m('err.saveFailed')); }
+      if (!persist(a)) { Object.assign(a, before); return err(m('err.saveFailed')); }
       if (msg.saveJob && !profile.job.preset && !storeJob(profile.job)) err(m('err.jobSave'));
-      pushAgent(a);
+      push(a);
       const promptChanged = JSON.stringify([before.job, before.role]) !== JSON.stringify([a.job, a.role]);
       // 기록이 있는 대화는 재출근해도 지시가 바뀌지 않는다(시스템 프롬프트 스냅샷) → 사실대로 안내한다
       log(a.id, '✏️', m(updateLogKey(a, { promptChanged, online: !!runtime.get(a.id) }), { name: a.name }));
@@ -1302,8 +1329,8 @@ function handle(ws, msg) {
       if (roomFull(roomId, agents.values(), rooms, a)) return err(m('room.err.full', { max: ROOM_AGENTS_MAX }));
       const before = a.roomId;
       a.roomId = roomId;
-      if (!saveAgents()) { a.roomId = before; return err(m('err.saveFailed')); }
-      pushAgent(a);
+      if (!persist(a)) { a.roomId = before; return err(m('err.saveFailed')); }
+      push(a);
       break;
     }
     case 'deleteJob': {
@@ -1365,10 +1392,10 @@ function handle(ws, msg) {
       const target = String(msg.target || '').trim();
       if (!target) return err(m('mergeFail.targetMissing', { branch: a.worktree.branch, target }));
       a.queue.push({ id: randomUUID(), text: t('merge.resolvePrompt', { target, branch: a.worktree.branch }) });
-      if (!saveAgents()) { a.queue.pop(); return err(m('err.saveFailed')); }
+      if (!persist(a)) { a.queue.pop(); return err(m('err.saveFailed')); }
       log(a.id, '📮', m('log.resolveOrdered', { name: a.name, target }));
       if (!runtime.get(a.id)) summon(a);
-      pushAgent(a);
+      push(a);
       flushQueue(a);
       break;
     }
@@ -1415,7 +1442,7 @@ function handle(ws, msg) {
       const alreadyRewarded = a.rewardedTasks.includes(task.id);
       if (!alreadyRewarded) {
         a.xp += 5; a.rewardedTasks.push(task.id);
-        if (!saveAgents()) {
+        if (!persist(a)) {
           a.xp -= 5; a.rewardedTasks.pop();
           return err(m('err.rewardSave'));
         }
@@ -1424,11 +1451,11 @@ function handle(ws, msg) {
       task.confirmedAt = Date.now();
       if (!saveTasks()) {
         task.result = 'review'; delete task.confirmedAt;
-        pushAgent(a);
+        push(a);
         return err(m('err.doneSave'));
       }
       log(a.id, '🏆', m('log.confirmed', { name: a.name }), 'success');
-      pushAgent(a);
+      push(a);
       cue(a, 'app.confirm');
       broadcast({ type: 'doneTasks', doneTasks });
       break;
@@ -1437,16 +1464,16 @@ function handle(ws, msg) {
       if (a) {
         a.queue = a.queue.filter((q) => q.id !== msg.queueId);
         if (!a.queue.length) a.queuePaused = null;
-        saveAgents(); pushAgent(a);
+        persist(a); push(a);
       }
       break;
     case 'resumeQueue':
       if (!a?.queuePaused) return;
       a.queuePaused = null;
-      saveAgents();
+      persist(a);
       log(a.id, '▶️', m('log.queueResumed', { name: a.name }));
       if (!runtime.get(a.id)) summon(a);
-      pushAgent(a);
+      push(a);
       flushQueue(a);
       break;
     case 'approve': {
@@ -1540,7 +1567,7 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
     req.on('end', () => {
-      const a = agents.get(req.headers['x-agent-id']);
+      const a = hookTarget(req.headers['x-agent-id']);
       let ev = null;
       try { ev = JSON.parse(body); } catch {}
       // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
@@ -1578,7 +1605,7 @@ const server = http.createServer((req, res) => {
           if (isSpawnTool(late.ev)) lateSpawnId = ev.tool_use_id;
         }
       }
-      try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); pushAgent(a); }
+      try { onHook(a, ev ?? JSON.parse(body)); } catch (e) { console.error(t('console.hookError'), e); push(a); }
       if (lateSpawnId) dropSpawn(runtime.get(a.id), lateSpawnId);
     });
     return;
@@ -1594,9 +1621,9 @@ const server = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
     // 갱신·저장·push를 끝낸 뒤 204 (emit.js가 0.5초에서 끊거나 응답 쓰기가 실패해도 반영은 이미 끝나 있다)
     req.on('end', () => {
-      const a = agents.get(req.headers['x-agent-id']);
+      const a = hookTarget(req.headers['x-agent-id']);
       try {
-        if (a && injector.ack(a, JSON.parse(body)?.nonce)) { saveAgents(); pushAgent(a); }
+        if (a && injector.ack(a, JSON.parse(body)?.nonce)) { persist(a); push(a); }
       } catch {}
       try { res.writeHead(204).end(); } catch {}
     });
@@ -1612,7 +1639,7 @@ const server = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; if (body.length > 1e5) req.destroy(); });
     req.on('end', () => {
       res.writeHead(204).end();
-      const a = agents.get(req.headers['x-agent-id']);
+      const a = hookTarget(req.headers['x-agent-id']);
       if (!a) return;
       try { onStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); }
     });
