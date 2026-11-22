@@ -60,3 +60,30 @@ export function summonArgs(a, { settings, t, locks = [] }) {
     ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),
   ];
 }
+
+// ── 게시판 실행 인자 (기획서 11.2·11.15, 소유: dev1) — 계약 (W0 확정) ──────────────────
+//   boardSummonArgs(board, { settings, locks = [], mcpConfigPath, addDirs = [], model, prompt, name }) → string[]
+//     board  = { sessionId, hasHistory }   (boards.js의 board 객체. 다른 필드는 보지 않는다)
+//     settings = hookSettings()(hook + statusLine). 여기에 방 잠금(locks)과 BOARD_DENY_MCP를 permissions.deny로 합산한다
+//     순서: --settings <JSON> --tools "Read,Grep,Glob" --mcp-config <mcpConfigPath> --strict-mcp-config
+//           --allowedTools "mcp__jimusho-board" --permission-mode dontAsk [--add-dir <d>]… [--model <m>]
+//           --append-system-prompt <prompt> -n <name> (--resume <sid> | --session-id <sid>)
+//     addDirs: 호출하는 쪽이 boardAddDirs로 거른 목록(최대 20). 방 잠금에 경로 지정 규칙이 있으면 빈 배열을 넘긴다.
+//     model: resolveModel 결과. 비었거나 'default'면 --model을 붙이지 않는다(Q11).
+//     name: 화면 이름 "<방 이름> 게시판"(서버 언어로 호출하는 쪽이 만든다)
+//     순수 함수. 예외를 던지지 않는다. 일반 동료의 summonArgs는 바이트 동일(AC13).
+//   BOARD_DENY_MCP: 빌트인 플러그인 MCP 도구(PreToolUse hook·dontAsk를 거치지 않는다 — P0 실측) → 설정 deny로만 막힌다
+//   boardAddDirs(candidates, { locks, home }) → { dirs: string[], limited: boolean }
+//     11.2 --add-dir 조건: 경로 지정 잠금(Read(…)·Grep(…)·Glob(…))이 하나라도 있으면 dirs=[] · limited=true.
+//     사용자 홈·드라이브 루트·깊이 1 이하 폴더 제외, 중복 제거, 최대 20.
+export const BOARD_TOOLS = 'Read,Grep,Glob';
+export const BOARD_MCP_ALLOW = 'mcp__jimusho-board';
+export const BOARD_DENY_MCP = ['mcp__easel'];
+
+// W0: 빈 구현 (W1에서 채운다)
+export function boardSummonArgs(_board, _opts = {}) {
+  return [];
+}
+export function boardAddDirs(_candidates, _opts = {}) {
+  return { dirs: [], limited: false };
+}
