@@ -700,9 +700,13 @@ export function createBoards(deps = {}) {
       reason = 'failure';
       zeroCallStop = true;
     }
-    // 시연·측정용 턴 결과(D-B3, 11.18-7 인증 0건 오탐률): 화면 board.lastTurn + 턴마다 로그 한 줄
+    // 턴 결과(D-B3): 측정은 board.lastTurn. 화면 로그는 턴마다 한 줄(11.1 #5, D-B3b) —
+    // 정상 stop은 dev4 turnLog, 인증 0건은 noCalls, transient·expired·model은 각자 로그가 이미 한 줄이므로
+    // turnEnd는 그 밖의 failure(StopFailure·크래시·시작 안 됨)와 aborted에만 남긴다
     b.lastTurn = { reason, calls: inf.calls, at: now(), zeroCallStop };
-    log(b, '🧾', 'qb.boards.turnEnd', { reason, calls: inf.calls, batchId: inf.batchId, events: inf.count ?? inf.eventIds.length });
+    if ((reason === 'failure' && !zeroCallStop) || reason === 'aborted') {
+      log(b, '🧾', 'qb.boards.turnEnd', { reason, calls: inf.calls, batchId: inf.batchId, events: inf.count ?? inf.eventIds.length });
+    }
     if (reason !== 'aborted' && reason !== 'expired' && !inf.counted) { inf.counted = true; bumpTurns(b); }
     if (reason === 'stop') {
       const used = b.recordedPrompt?.model;

@@ -265,7 +265,15 @@ test('D-B3: settleBoardTurn마다 board.lastTurn {reason, calls, at, zeroCallSto
     ctx.clock.advance(31_000);
     ctx.boards.onHook('r1', { hook_event_name: 'PostToolUseFailure', is_interrupt: true });
     assert.equal(ctx.boards.publicBoard('r1').lastTurn.reason, 'aborted');
-    assert.deepEqual(turnLogs(), [['stop', 1, 2], ['failure', 0, 1], ['transient', 0, 1], ['aborted', 0, 1]]);
+    // D-B3b: 턴마다 화면 로그 한 줄 — stop(dev4 turnLog)·인증 0건(noCalls)·transient(자기 로그)에는 turnEnd를 남기지 않는다
+    assert.deepEqual(turnLogs(), [['aborted', 0, 1]]);
+    assert.equal(ctx.calls.logs.filter((l) => l.k === 'qb.boards.noCalls').length, 1);
+    assert.equal(ctx.calls.logs.filter((l) => l.k === 'qb.boards.transient').length, 1);
+    // 진짜 StopFailure(그 밖의 failure)는 turnEnd 한 줄
+    ctx.clock.advance(1000);
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'billing_error' });
+    assert.deepEqual(turnLogs().at(-1), ['failure', 0, 1]);
+    assert.equal(ctx.boards.publicBoard('r1').lastTurn.zeroCallStop, false);
   } finally { ctx.cleanup(); }
 });
 
