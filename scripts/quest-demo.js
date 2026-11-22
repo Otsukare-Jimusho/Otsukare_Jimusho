@@ -21,7 +21,7 @@
 // 주의
 //   - 포트 4777(지금 사무소 서버)은 쓰지 않는다. --port 4777은 거부한다.
 //   - 자동 승인은 좁게 한다(qa3): 연습 폴더(practice) 신뢰, 게시판 폴더(<dir>/data/boards) 신뢰,
-//     연습 폴더 안 파일의 Write·Edit·MultiEdit·NotebookEdit, 셸 기호 없는 `git status|log|diff|fetch|pull|add|commit …`만.
+//     연습 폴더 안 파일의 Write·Edit·MultiEdit·NotebookEdit, 인자까지 화이트리스트인 git 명령(gitAllowed)만.
 //     그 밖의 확인 창은 [사람 확인]으로 로그에 남기고 기다린다(브라우저 --keep 화면이나 터미널에서 직접 답한다).
 //   - 사용자 전역 ~/.claude/settings.json의 hooks(예: Slack 알림)는 동료·게시판 세션에서도 턴마다 돈다(p0-report D-P2).
 //     있으면 목록을 로그에 적고 --yes 없이는 시작하지 않는다.
@@ -118,7 +118,34 @@ const now = () => new Date().toISOString().slice(11, 19);
 // ── 자동 승인 범위 (순수 함수 — 단위 테스트가 있다, qa3 반려 1)
 const inside = (p, root) => typeof p === 'string' && !p.includes('…') && !/(^|[\\/])\.\.([\\/]|$)/.test(p) && (resolve(p) === root || resolve(p).startsWith(root + '/'));
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-const GIT_OK = /^git (status|log|diff|fetch|pull|add|commit)( [^;&|`$<>()\\\n]*)?$/;
+// git은 인자까지 화이트리스트(qa3 반려·PM 결정: --upload-pack·--output·--no-index·--template·.. 등으로 임의 실행·폴더 밖 접근이 된다)
+//   git status | git fetch | git pull          인자 없음
+//   git log [--oneline] [-n N]                 그 밖의 옵션 없음
+//   git diff [상대 경로…] | git add . | git add 상대 경로…   (-·/로 시작하지 않고 .. 조각 없는 경로)
+//   git commit -m "<글>"                       -m 하나만, 글에 따옴표·역슬래시·$·`·줄바꿈 없음
+const REL_PATH = /^(?![-/~])[\w.\-/]+$/;
+const relOk = (x) => REL_PATH.test(x) && !x.split('/').includes('..');
+export function gitAllowed(command) {
+  const c = String(command ?? '').trim();
+  const cm = /^git commit -m (["'])([^"'\\$`\n\r]*)\1$/.exec(c);
+  if (cm) return cm[2].trim().length > 0;
+  if (/[;&|`$<>()\\'"\n\r]/.test(c)) return false;
+  const [g, sub, ...a] = c.split(/\s+/);
+  if (g !== 'git') return false;
+  if (['status', 'pull', 'fetch'].includes(sub)) return a.length === 0;
+  if (sub === 'log') {
+    let one = false, n = false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === '--oneline' && !one) { one = true; continue; }
+      if (a[i] === '-n' && !n && /^\d{1,3}$/.test(a[i + 1] ?? '')) { n = true; i++; continue; }
+      return false;
+    }
+    return true;
+  }
+  if (sub === 'diff') return a.every(relOk);
+  if (sub === 'add') return a.length > 0 && (a.length === 1 && a[0] === '.' ? true : a.every(relOk));
+  return false;
+}
 // waiting: { kind: 'trust'|'permission', message: {k, p} }, roots: { practice, boards } → { ok, why }
 export function approvalDecision({ kind, message }, { practice, boards }) {
   const p = message?.p ?? {};
@@ -133,7 +160,7 @@ export function approvalDecision({ kind, message }, { practice, boards }) {
     const tool = i < 0 ? detail : detail.slice(0, i);
     const target = i < 0 ? '' : detail.slice(i + 2).trim();
     if (EDIT_TOOLS.has(tool) && inside(target, practice)) return { ok: true, why: `${tool} ${target}` };
-    if (tool === 'Bash' && GIT_OK.test(target)) return { ok: true, why: `Bash ${target}` };
+    if (tool === 'Bash' && gitAllowed(target)) return { ok: true, why: `Bash ${target}` };
     return { ok: false, why: detail || '?' };
   }
   return { ok: false, why: `${kind} ${msgText(message)}` };

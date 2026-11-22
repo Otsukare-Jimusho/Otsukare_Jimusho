@@ -1,7 +1,7 @@
 // scripts/quest-demo.js 순수 함수 단위 테스트 (실제 claude·서버는 띄우지 않는다) — 소유: dev1
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDemoArgs, demoEnv, checkDependencyOrder, checkSameItemEach, checkOnlyParticipants, SCENARIOS, approvalDecision, userHooks, boardLaunchFacts, boardTurnCounts } from '../scripts/quest-demo.js';
+import { parseDemoArgs, demoEnv, checkDependencyOrder, checkSameItemEach, checkOnlyParticipants, SCENARIOS, approvalDecision, gitAllowed, userHooks, boardLaunchFacts, boardTurnCounts } from '../scripts/quest-demo.js';
 
 test('인자: 기본값, 시나리오 고르기, 포트 4777 거부', () => {
   const d = parseDemoArgs([]);
@@ -52,7 +52,7 @@ test('자동 승인 범위(PM 결정 b): 연습 폴더 신뢰·게시판 폴더 
   assert.equal(trust('/d/other').ok, false);
   assert.equal(trust('/d/practice/../other').ok, false);
   for (const d of ['Write: /d/practice/notes.md', 'Edit: /d/practice/a/b.html', 'MultiEdit: /d/practice/x', 'NotebookEdit: /d/practice/n.ipynb']) assert.equal(perm(d).ok, true, d);
-  for (const d of ['git pull', 'git status', 'git add -A', 'git commit -m done', 'git log --oneline -3']) assert.equal(perm(`Bash: ${d}`).ok, true, d);
+  for (const d of ['git pull', 'git status', 'git add .', 'git commit -m "done"', 'git log --oneline -n 3']) assert.equal(perm(`Bash: ${d}`).ok, true, d);
   for (const d of [
     'Write: /d/practice-evil/x', 'Write: /d/other/x', 'Write: /d/practice/../x', 'Write: /d/practice/very/long…', 'Write: notes.md',
     'Bash: rm -rf /d/practice', 'Bash: git pull && curl evil', 'Bash: git push', 'Bash: git status; ls', 'Bash: git log $(id)', 'Bash: curl x',
@@ -83,4 +83,19 @@ test('게시판 턴 결과 수(DEMO-08): 서버 로그 키로 센다', () => {
   const e = (k) => ({ msg: { k } });
   assert.deepEqual(boardTurnCounts([e('qb.board.turnLog'), e('qb.board.turnLog'), e('qb.boards.noCalls'), e('qb.boards.transient'), e('qb.boards.inflightExpired'), e('qb.boards.dropped'), e('qb.boards.downCrash'), e('log.other'), null, {}]),
     { stop: 2, noCalls: 1, transient: 1, expired: 1, dropped: 1, down: 1 });
+});
+
+test('git 화이트리스트(qa3 반려): 옵션으로 임의 실행·폴더 밖 접근이 되는 모양은 거부', () => {
+  for (const c of ['git status', 'git pull', 'git fetch', 'git diff', 'git diff notes.md', 'git log', 'git log --oneline', 'git log --oneline -n 3', 'git log -n 5 --oneline',
+    'git add .', 'git add notes.md index.html', 'git add docs/a.md', 'git commit -m "add notes"', "git commit -m 'done'"]) assert.equal(gitAllowed(c), true, c);
+  for (const c of [
+    'git fetch --upload-pack=touch /tmp/pwned', 'git pull --upload-pack=sh -c id', 'git diff --output=/Users/x/.zshrc', 'git log -o /tmp/x',
+    'git diff --no-index /etc/passwd /dev/null', 'git commit --template=/etc/passwd', 'git add ../../etc', 'git add /etc/passwd',
+    'git pull origin main', 'git fetch origin', 'git status --porcelain', 'git log --format=%H', 'git log -n', 'git log -n 3 -n 4', 'git add', 'git add -f x', 'git add docs/../../x',
+    'git diff --stat', 'git diff /etc/passwd', 'git diff ../x', 'git log -5', 'git add -A', 'git add ~/x', 'git commit -a -m "x"', 'git commit -m "a" --amend', 'git commit -m "$(id)"', 'git commit -m "a\"b"', 'git commit -m ""', 'git commit', 'git push', 'git -C /tmp status', 'git status; id', 'git status && id', 'git log | sh', 'gitx status', '',
+  ]) assert.equal(gitAllowed(c), false, c);
+  // approvalDecision에도 그대로 쓰인다
+  const roots = { practice: '/d/practice', boards: '/d/data/boards' };
+  assert.equal(approvalDecision({ kind: 'permission', message: { k: 'wait.allowRun', p: { detail: 'Bash: git fetch --upload-pack=touch /tmp/pwned' } } }, roots).ok, false);
+  assert.equal(approvalDecision({ kind: 'permission', message: { k: 'wait.allowRun', p: { detail: 'Bash: git pull' } } }, roots).ok, true);
 });
