@@ -294,6 +294,27 @@ export const QB = {
     // 결과 검토 모달: 퀘스트를 한 장으로 접기 (6.1)
     'qb.shell.reviewQuest': '📜 {title} · 하위 {count}건', 'qb.shell.reviewQuestHint': '퀘스트 보기에서 결과를 확인해요', 'qb.shell.reviewOpen': '열기',
     // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기)
+    // 지도 (6.1·6.8): 방 메뉴 · 방 카드 배지 · 사무소 카드 게시판 설정
+    'qb.shell.mapPost': '📜 퀘스트 게시판에 의뢰', 'qb.shell.mapPostOffline': '연결이 끊겨 있어요', 'qb.shell.mapPostFull': '대기가 꽉 찼어요 ({max}건)',
+    'qb.shell.badgeBlocked': '결정이 필요한 퀘스트 {count}건', 'qb.shell.badgeReview': '검토를 기다리는 퀘스트 {count}건',
+    'qb.shell.badgeBoard': '게시판 담당이 확인을 기다리거나 멈췄어요', 'qb.shell.badgeBoardStopped': '게시판 담당을 정지해 두었어요',
+    'qb.shell.officeBoards': '⚙ 게시판 설정', 'qb.shell.officeBoardsLabel': '모든 게시판 설정 열기 (모델·상주 방식·예산)',
+    // 게시판 설정 창 (6.8·11.20, public/board-settings-ui.js)
+    'qb.shell.bsTitle': '⚙ 게시판 설정', 'qb.shell.bsHint': '모든 방의 게시판 담당에게 적용돼요. 방마다 모델을 바꾸려면 퀘스트 보기의 ⚙를 쓰세요.',
+    'qb.shell.bsEnvOff': '환경 변수(JIMUSHO_BOARDS=0)로 게시판 기능이 꺼져 있어요. 지금 값은 볼 수만 있어요.',
+    'qb.shell.bsOldServer': '이 서버는 게시판 설정을 지원하지 않아요. 서버를 업데이트한 뒤 다시 열어 주세요.',
+    'qb.shell.bsOffline': '연결이 끊겨 있어요. 다시 연결되면 바꿀 수 있어요.', 'qb.shell.bsLoading': '설정을 불러오는 중…',
+    'qb.shell.bsModel': '기본 모델', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default(Claude Code 기본값) 또는 모델 id. 바꾸면 게시판 담당이 새 대화로 다시 시작해요.',
+    'qb.shell.bsMode': '상주 방식', 'qb.shell.bsModeAlways': '항상 출근', 'qb.shell.bsModeOnDemand': '일이 있을 때만 출근',
+    'qb.shell.bsModeHint': '다음에 게시판 담당이 쉴 때부터 적용돼요.',
+    'qb.shell.bsBudget': '차수 예산 기본값', 'qb.shell.bsAssignMin': '배정 최소', 'qb.shell.bsRatio': '배정 = 항목 수 ×', 'qb.shell.bsPlanMax': '계획 횟수',
+    'qb.shell.bsTurnMin': '게시판 턴 최소', 'qb.shell.bsStep': '`계속` 1회에 더할 양', 'qb.shell.bsStepHint': '기본 예산 대비 배수 (0.5 = 50%)',
+    'qb.shell.bsBudgetHint': '차수마다 배정은 max(배정 최소, 항목 수 × 배수), 턴은 max(턴 최소, 항목 수 × 3)이에요. 사람 행동으로 생긴 턴은 세지 않아요.',
+    'qb.shell.bsAdvanced': '고급', 'qb.shell.bsMaxResident': '상주 권장 기준(게시판 수)', 'qb.shell.bsUnlimited': '무제한',
+    'qb.shell.bsMaxResidentHint': '넘으면 한 번 안내하고 일부 절전을 권해요. 자동으로 바꾸지는 않아요.',
+    'qb.shell.bsDefaults': '기본값으로', 'qb.shell.bsSave': '저장', 'qb.shell.bsClose': '닫기',
+    'qb.shell.bsSaving': '저장하는 중…', 'qb.shell.bsSaved': '저장했어요.', 'qb.shell.bsFailed': '저장하지 못했어요.', 'qb.shell.bsNoChange': '바뀐 것이 없어요.',
+    'qb.shell.bsNoReply': '서버가 응답하지 않아요. 잠시 뒤 다시 저장해 주세요.', 'qb.shell.bsChangedElsewhere': '다른 창에서 설정이 바뀌었어요. 저장하면 지금 칸의 값으로 덮어써요.',
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
@@ -583,6 +604,27 @@ export const QB = {
     // Results review dialog: fold each quest into one card (6.1)
     'qb.shell.reviewQuest': '📜 {title} · {count, plural, one {1 sub-task} other {{count} sub-tasks}}', 'qb.shell.reviewQuestHint': 'Review the results in the quest view', 'qb.shell.reviewOpen': 'Open',
     // Board keeper terminal (quest view ⚙ View terminal)
+    // Map (6.1·6.8): room menu · room card badges · board settings on the office card
+    'qb.shell.mapPost': '📜 Post to the quest board', 'qb.shell.mapPostOffline': 'Not connected', 'qb.shell.mapPostFull': 'The queue is full ({max})',
+    'qb.shell.badgeBlocked': '{count, plural, one {1 quest needs} other {{count} quests need}} a decision', 'qb.shell.badgeReview': '{count, plural, one {1 quest is} other {{count} quests are}} waiting for review',
+    'qb.shell.badgeBoard': 'The board keeper is waiting for you or has stopped', 'qb.shell.badgeBoardStopped': 'You stopped the board keeper',
+    'qb.shell.officeBoards': '⚙ Board settings', 'qb.shell.officeBoardsLabel': 'Open settings for all boards (model, residency, budget)',
+    // Board settings window (6.8·11.20, public/board-settings-ui.js)
+    'qb.shell.bsTitle': '⚙ Board settings', 'qb.shell.bsHint': 'Applies to the board keepers of every room. To change one room\'s model, use ⚙ in the quest view.',
+    'qb.shell.bsEnvOff': 'The board feature is turned off by an environment variable (JIMUSHO_BOARDS=0). You can only view the current values.',
+    'qb.shell.bsOldServer': 'This server does not support board settings. Update the server and open this again.',
+    'qb.shell.bsOffline': 'Not connected. You can change settings once reconnected.', 'qb.shell.bsLoading': 'Loading settings…',
+    'qb.shell.bsModel': 'Default model', 'qb.shell.bsModelHint': 'opus · sonnet · haiku · default (Claude Code default) or a model id. Changing it restarts board keepers in a new conversation.',
+    'qb.shell.bsMode': 'Residency', 'qb.shell.bsModeAlways': 'Always on duty', 'qb.shell.bsModeOnDemand': 'Only when there is work',
+    'qb.shell.bsModeHint': 'Applies from the next time a board keeper is idle.',
+    'qb.shell.bsBudget': 'Default budget per round', 'qb.shell.bsAssignMin': 'Minimum assignments', 'qb.shell.bsRatio': 'Assignments = items ×', 'qb.shell.bsPlanMax': 'Plan attempts',
+    'qb.shell.bsTurnMin': 'Minimum board turns', 'qb.shell.bsStep': 'Added per `Continue`', 'qb.shell.bsStepHint': 'Multiple of the base budget (0.5 = 50%)',
+    'qb.shell.bsBudgetHint': 'Each round allows max(minimum assignments, items × multiple) assignments and max(minimum turns, items × 3) turns. Turns caused by your own actions are not counted.',
+    'qb.shell.bsAdvanced': 'Advanced', 'qb.shell.bsMaxResident': 'Recommended resident boards', 'qb.shell.bsUnlimited': 'Unlimited',
+    'qb.shell.bsMaxResidentHint': 'When exceeded, you get one notice suggesting some boards sleep. Nothing changes automatically.',
+    'qb.shell.bsDefaults': 'Reset to defaults', 'qb.shell.bsSave': 'Save', 'qb.shell.bsClose': 'Close',
+    'qb.shell.bsSaving': 'Saving…', 'qb.shell.bsSaved': 'Saved.', 'qb.shell.bsFailed': 'Could not save.', 'qb.shell.bsNoChange': 'Nothing changed.',
+    'qb.shell.bsNoReply': 'The server is not responding. Try saving again in a moment.', 'qb.shell.bsChangedElsewhere': 'Settings were changed in another window. Saving will overwrite them with the values here.',
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };

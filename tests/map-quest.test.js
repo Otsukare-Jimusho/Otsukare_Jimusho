@@ -1,0 +1,46 @@
+// 지도의 퀘스트 게시판 진입·배지 (기획서 6.1·6.8). 지도는 DOM 모듈이라 소스 모양을 검사하고, 동작은 헤드리스 확인(병합 요청에 기록)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..');
+const map = await readFile(resolve(root, 'public/map.js'), 'utf8');
+const app = await readFile(resolve(root, 'public/app.js'), 'utf8');
+const fn = (src, name) => src.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0] || '';
+
+test('방 메뉴 `📜 퀘스트 게시판에 의뢰`: 기능이 꺼지면 숨기고, 동료 0명이어도 누를 수 있고, 못 누르면 이유를 보인다', () => {
+  const post = fn(map, 'postItem');
+  assert.match(post, /if \(!q\?\.enabled\) return '';/, '꺼지면 항목 자체를 숨긴다');
+  assert.doesNotMatch(post, /members/, '동료 수로 막지 않는다');
+  assert.match(post, /disabled title="\$\{esc\(why\)\}"/);
+  assert.match(post, /map-menu-why/);
+  assert.match(map, /\+ postItem\(r\.id\)/);
+  assert.match(map, /else if \(act === 'post'\) \{ close\(\); deps\.postQuest\?\.\(roomId\); \}/, '지도를 닫고 app이 방 필터 → 보기 → 입력칸');
+  const getQ = app.match(/getQuestMap: \(\) => \(\{[\s\S]*?\n    \}\),/)[0];
+  assert.match(getQ, /qb\.shell\.mapPostOffline/);
+  assert.match(getQ, /qb\.shell\.mapPostFull/);
+  assert.match(getQ, /questUi\.waitingCount\?\.\(state\.quests, roomId\)/, '대기 수는 quest-ui와 같은 규칙(holdsSlot 제외)');
+  assert.match(app, /postQuest: \(roomId\) => \{ if \(goQuest\(roomId\)\) \{ try \{ questUi\.openPost\?\.\(roomId\);/);
+});
+
+test('방 카드 배지는 alerts.js byRoom으로: 📜❗(결정 필요 + 카드 ❗) · 📜▤ · 📜🔴(확인 대기·정지·사용자 정지)', () => {
+  const b = fn(map, 'questBadges');
+  assert.match(b, /q\?\.enabled \? q\.byRoom\?\.\[roomId\] : null/);
+  assert.match(b, /b\.questBlocked \+ b\.questWarn/);
+  assert.match(b, /b\.questReview/);
+  assert.match(b, /b\.boardAlert \|\| b\.boardStopped/);
+  assert.match(map, /\$\{questBadges\(r\.id\)\}/);
+  assert.match(app, /byRoom: countAlerts\(alertInput\(\)\)\.byRoom/);
+  assert.match(app, /function onQuestState\(\) \{[^}]*map\.render\(\)/, '퀘스트·게시판 방송 뒤 지도도 다시 그린다');
+});
+
+test('사무소 카드 `⚙ 게시판 설정`: 사무소 규칙 버튼 밖 형제 버튼, 새 서버면(꺼져 있어도) 보인다, 옛 서버면 없다', () => {
+  assert.match(map, /<\/button>`\n      \+ \(questMap\(\)\?\.settings && deps\.openBoardSettings \? `<button type="button" class="btn small office-boards" data-map-board-settings/);
+  assert.match(map, /if \(e\.target\.closest\('\[data-map-board-settings\]'\)\) \{[\s\S]*?deps\.openBoardSettings\?\.\(\);/);
+  assert.match(app, /settings: !!state\.features && typeof state\.features\.boards === 'boolean'/);
+});
+
+test('지도 getQuestMap은 예외가 나도 지도 전체를 멈추지 않는다', () => {
+  assert.match(map, /const questMap = \(\) => \{ try \{ return deps\.getQuestMap\?\.\(\) \|\| null; \} catch \{ return null; \} \};/);
+});

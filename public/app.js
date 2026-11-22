@@ -8,7 +8,7 @@ import { initRoomFilter } from './room-filter.js';
 import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 // 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
 import * as questUi from './quest-ui.js';
-import { openBoardSettings } from './board-settings-ui.js';
+import { openBoardSettings, refreshBoardSettings, onBoardSettingsAck } from './board-settings-ui.js';
 import { countAlerts, cycleTargets, nextTarget } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
 const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
 
@@ -73,6 +73,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     state.conn = { key, cls };
     const el = $('#conn'); el.textContent = t(key); el.className = `conn ${cls}`;
     renderConnection();
+    refreshBoardSettings(state); // 열린 게시판 설정 창: 끊기면 읽기 전용, 다시 붙으면 snapshot 값으로
   }
   function renderConnection() {
     document.querySelectorAll('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
@@ -93,7 +94,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   // 퀘스트·게시판 방송 뒤: 퀘스트 보기를 다시 그린다 (상단 숫자·배지는 다음 커밋에서 alerts.js로)
   function onQuestState() {
-    renderStats(); renderQuestBoard(); applyView();
+    renderStats(); renderQuestBoard(); applyView(); map.render(); // 지도 방 카드 배지·📜 메뉴
     if ($('#reviews-dialog').open) renderReviews();
   }
 
@@ -165,7 +166,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       case 'quest': if (m.quest?.id) { upsertById(state.quests, m.quest); onQuestState(); } break;
       case 'questRemoved': state.quests = state.quests.filter((q) => q.id !== m.id); onQuestState(); break;
       case 'board': if (m.board?.roomId) { upsertById(state.boards, m.board, 'roomId'); onQuestState(); } break;
-      case 'boardSettings': state.boardSettings = m.settings ?? null; onQuestState(); break;
+      case 'boardSettings': state.boardSettings = m.settings ?? null; onQuestState(); refreshBoardSettings(state); break;
+      case 'boardSettingsAck': onBoardSettingsAck(m); break; // 설정 창 저장 결과 (보낸 창에만)
       case 'questAck': try { questUi.onQuestAck?.(m); } catch (e) { console.error('onQuestAck', e); } break;
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
@@ -902,6 +904,20 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
     getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
     goRoom: (roomId) => roomFilter.select(roomId), // 방 카드 더블클릭 → 전장·로그를 그 방으로
+    // 퀘스트 게시판 (6.1·6.8): 방 메뉴 `📜 퀘스트 게시판에 의뢰`·방 카드 배지·사무소 카드 ⚙ 게시판 설정
+    getQuestMap: () => ({
+      enabled: questsEnabled(state),
+      settings: !!state.features && typeof state.features.boards === 'boolean', // 새 서버면 꺼져 있어도 창(읽기 전용 안내)을 연다
+      byRoom: countAlerts(alertInput()).byRoom,
+      post: (roomId) => {
+        if (!state.connected) return { off: true, reasonKey: 'qb.shell.mapPostOffline' };
+        const max = questUi.WAIT_MAX ?? 10;
+        const waiting = questUi.waitingCount?.(state.quests, roomId) ?? 0;
+        return waiting >= max ? { off: true, reasonKey: 'qb.shell.mapPostFull', params: { max } } : { off: false };
+      },
+    }),
+    postQuest: (roomId) => { if (goQuest(roomId)) { try { questUi.openPost?.(roomId); } catch (e) { console.error('openPost', e); } } },
+    openBoardSettings: () => openBoardSettings({ send, state }),
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
