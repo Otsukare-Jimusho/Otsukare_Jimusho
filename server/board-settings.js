@@ -33,7 +33,8 @@
 //   반환값이 'default'면 `--model`을 붙이지 않는다(dev1 boardSummonArgs가 판단). null은 돌려주지 않는다.
 //
 // featureEnabled(env = process.env) → boolean
-//   개발 중 기본값 0(11.17): env.JIMUSHO_BOARDS === '1'일 때만 true. 출시 커밋에서 기본 1로 바꾼다(PM 결정).
+//   출시 기본값 켬(11.17·R2-3-08): env.JIMUSHO_BOARDS === '0'일 때만 false(테스트·문제 해결용, Q10). 그 밖은 모두 true.
+//   테스트 하니스는 HARNESS_ENV로 '0'을 고정하고, 퀘스트 테스트만 startServer({ boards: true })로 켠다(11.16).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const BOARD_MODEL_ALIASES = Object.freeze(['opus', 'sonnet', 'haiku']);
@@ -151,5 +152,5 @@ export function resolveModel(roomId, boardsJson, settings) {
 }
 
 export function featureEnabled(env = process.env) {
-  return env?.JIMUSHO_BOARDS === '1';
+  return env?.JIMUSHO_BOARDS !== '0';
 }

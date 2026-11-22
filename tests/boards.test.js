@@ -1384,8 +1384,9 @@ test('board-settings: validatePatch·applyPatch·isValidModel', () => {
   assert.deepEqual(next, { lang: 'ko', boards: { model: 'opus', mode: 'onDemand', budget: { assignMin: 25, step: 1 } } });
 });
 
-test('board-settings: 기능 플래그(개발 중 기본 꺼짐)', () => {
-  assert.equal(featureEnabled({}), false);
-  assert.equal(featureEnabled({ JIMUSHO_BOARDS: '0' }), false);
+test('board-settings: 기능 플래그(출시 기본 켬, JIMUSHO_BOARDS=0만 끔)', () => {
+  assert.equal(featureEnabled({}), true);
   assert.equal(featureEnabled({ JIMUSHO_BOARDS: '1' }), true);
+  assert.equal(featureEnabled({ JIMUSHO_BOARDS: '' }), true);
+  assert.equal(featureEnabled({ JIMUSHO_BOARDS: '0' }), false);
 });
