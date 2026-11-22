@@ -74,13 +74,18 @@ export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn
 //  받은 PTY 입력(stdin) 바이트는 <FAKE_CLAUDE_LOG>.stdin에 {pid, at, b64} 줄로 덧붙인다(qa2 요청, AC13c 바이트 검사).
 //  실제 claude처럼 raw 모드로 읽는다 → 터미널 줄 규칙이 \r을 \n으로 바꾸거나 줄 단위로 묶지 않고, 서버가 쓴 바이트 그대로 남는다
 const FAKE_CLAUDE = `// 가짜 claude
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
 appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ at: Date.now(), pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2), env }) + '\\n');
 if (process.stdin.isTTY) { try { process.stdin.setRawMode(true); } catch {} }
 process.stdin.on('data', (d) => {
   try { appendFileSync(process.env.FAKE_CLAUDE_LOG + '.stdin', JSON.stringify({ pid: process.pid, at: Date.now(), b64: Buffer.from(d).toString('base64') }) + '\\n'); } catch {}
 });
+// 확인 화면 흉내: FAKE_CLAUDE_SCREEN(PTY 원문 파일)을 시작할 때 그린다. FAKE_CLAUDE_SCREEN_BOARD=1이면 게시판 출근(--mcp-config)만
+const screen = process.env.FAKE_CLAUDE_SCREEN;
+if (screen && (process.env.FAKE_CLAUDE_SCREEN_BOARD !== '1' || process.argv.includes('--mcp-config'))) {
+  try { process.stdout.write(readFileSync(screen)); } catch {}
+}
 process.stdout.write('fake claude ready\\r\\n');
 process.stdin.resume();
 setInterval(() => {}, 1 << 30);
@@ -150,8 +155,10 @@ export async function freePort() {
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
 // reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
 // boards: true면 JIMUSHO_BOARDS=1 (퀘스트·게시판 테스트만). times: TIME_ENV 키로 시간 env를 줄인다. env가 가장 우선한다
-export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, startTimeoutMs = 30000, reuseDir = null } = {}) {
-  const baseEnv = serverEnv({ boards, times, env });
+// fakeScreen: { file, boardsOnly = true } — 가짜 claude가 시작할 때 그 PTY 원문(예: tests/fixtures/trust-folder-2.1.330.txt)을 그린다
+export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, fakeScreen = null, startTimeoutMs = 30000, reuseDir = null } = {}) {
+  const screenEnv = fakeScreen?.file ? { FAKE_CLAUDE_SCREEN: resolve(fakeScreen.file), FAKE_CLAUDE_SCREEN_BOARD: fakeScreen.boardsOnly === false ? '0' : '1' } : {};
+  const baseEnv = { ...serverEnv({ boards, times, env }), ...screenEnv };
   // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
   const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
   if (!reuseDir) {

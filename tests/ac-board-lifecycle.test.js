@@ -50,11 +50,12 @@ test('AC17 크래시 백오프: 앱이 끄지 않은 종료는 다시 출근, 10
   } finally { await h.close(); }
 });
 
-test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않는다', { ...T, skip: BOARD_SKIP }, async () => {
-  // 가정: 화면이 boardTrust{roomId, accept:false}를 보낸다(dev5 onTrust 계약). 가짜 claude는 신뢰 창을 그리지 않는다
-  const h = await fast();
+test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않는다', T, async () => {
+  // 가짜 claude가 실제 2.1.330 신뢰 화면 원문(dev1 fixture)을 그린다 → 서버가 waiting(trust)로 알아본다 → 화면이 거부를 보낸다
+  const h = await fast({ fakeScreen: { file: new URL('./fixtures/trust-folder-2.1.330.txt', import.meta.url).pathname } });
   try {
     await waitBoardRun(h, 'lobby');
+    await boardAfter(h, 'lobby', (b) => b.status === 'waiting' && b.waitingKind === 'trust');
     const from = h.messages.length;
     h.send({ type: 'boardTrust', roomId: 'lobby', accept: false });
     await boardAfter(h, 'lobby', (b) => b.status === 'down' && b.downReason === 'trust', from);
