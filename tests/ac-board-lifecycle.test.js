@@ -186,6 +186,32 @@ test('AC17 서버를 재시작해도 --resume <같은 sid>, 정지한 게시판�
   } finally { await h.close(); if (dir) await removeDir(dir); }
 });
 
+// 11.1 #5·D-B3b: 게시판 턴 하나는 화면 로그에 한 줄만 남긴다(끝나는 방식마다 그 줄의 키가 다르다)
+const TURN_ENDS = {
+  'stop(정상)': [async (b) => { await b.questList(); await b.stop(); }, 'qb.board.turnLog'],
+  'Stop(인증 0건)': [async (b) => b.stop(), 'qb.boards.noCalls'],
+  'StopFailure rate_limit': [async (b) => b.stopFailure('rate_limit'), 'qb.boards.transient'],
+  'StopFailure 그 밖': [async (b) => b.stopFailure('unknown_error'), 'qb.boards.turnEnd'],
+  'idle_prompt 중단': [async (b) => b.hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt', session_id: b.sid }), 'qb.boards.turnEnd'],
+};
+for (const [name, [end, key]] of Object.entries(TURN_ENDS)) {
+  test(`11.1 #5 게시판 턴 1번 = 화면 로그 1줄 — ${name} → ${key}`, { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'dev5 c6d5068(D-B3b) 병합 뒤 켠다' }, async () => {
+    const h = await fast();
+    try {
+      const board = await bootBoard(h, 'lobby');
+      await postAndBatch(h, board);
+      const from = h.messages.length;
+      await board.promptSubmit('[batch]');
+      await end(board);
+      await h.wait((m) => m.type === 'log' && m.entry?.text?.k === key, from);
+      // 펜스: 그 뒤 hook 하나가 처리될 때까지(서버는 같은 게시판 hook을 순서대로 처리) 다른 로그가 붙지 않았는지 본다
+      await board.hook({ hook_event_name: 'Notification', notification_type: 'other', session_id: board.sid });
+      const logs = h.messages.slice(from).filter((m) => m.type === 'log').map((m) => m.entry.text?.k);
+      assert.deepEqual(logs, [key]);
+    } finally { await h.close(); }
+  });
+}
+
 test('AC11(a) 게시판 턴 도중 크래시 → 다시 출근한 뒤 같은 이벤트가 다시 전달된다', T, async () => {
   const h = await fast();
   try {
