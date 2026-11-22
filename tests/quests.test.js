@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createQuestStore, QUEST_COMMANDS, BLOCK_REASONS, SAVE_DEBOUNCE_MS, ARCHIVE_AFTER_MS } from '../server/quests.js';
 
 // ── 하니스 ──
-function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = null, derive = null, cfg } = {}) {
+function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = null, derive = null, deriveSub: deriveSubFn = null, cfg } = {}) {
   let t = 1_000_000;
   const timers = [];
   const agents = {};
@@ -25,6 +25,7 @@ function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = nul
     clearTimeout: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
     settings: () => ({ budget: cfg }),
     deriveBlocked: derive ? (q) => derive(q) : undefined,
+    deriveSub: deriveSubFn ? (sub, q) => deriveSubFn(sub, q) : undefined,
   });
   const tick = (ms) => { t += ms; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.fn(); } };
   return { store, rooms, agents, world, tick, advance: (ms) => { t += ms; }, timers };
@@ -727,4 +728,16 @@ test('D-U5 renameQuest는 done·cancelled에서도 된다', () => {
   cmd(env, 'cancelQuest', id);
   const r = cmd(env, 'renameQuest', id, { title: '새 이름' });
   assert.equal(r.ok, true); assert.equal(q(env, id).title, '새 이름');
+});
+test('AC5 다시 열려 도는 reported sub는 deriveSub 값(working)으로 보이고, null이면 저장값', () => {
+  let reopened = false;
+  const env = setup({ deriveSub: (s) => (s.status === 'reported' && reopened ? 'working' : null) });
+  const id = running(env);
+  const s = assign(env, id, 'k1').subId; env.store.markDispatched(s);
+  env.store.subTerminal(s, { status: 'reported', taskRev: 1 });
+  const st = () => env.store.publicQuest(q(env, id)).subs[0].status;
+  assert.equal(st(), 'reported');
+  reopened = true; assert.equal(st(), 'working');
+  reopened = false; env.store.subTerminal(s, { status: 'failed', failCode: 'x' }); // reported는 failed로 안 바뀜(저장값 유지)
+  assert.equal(st(), 'reported');
 });

@@ -22,7 +22,8 @@
 //      roomMembers(roomId) → agentId[],       // roomIdOf 기준 실제 소속 동료(게시판 제외)
 //      agent(id) → { id, name, job, status, queuePaused, dismissedByUser } | null,
 //    },
-//    deriveSub?: (sub, quest) → 'queued'|'working'|'waiting'|null,  // dev6 투영. 저장 안 하는 파생 상태(5.3). 없으면 'queued'
+//    deriveSub?: (sub, quest) → 'queued'|'working'|'waiting'|null,  // dev6 투영. 저장 안 하는 파생 상태(5.3). 저장값이 reported여도
+//                                   다시 열려 돌면 working·waiting을 돌려준다. null이면 저장값을 그대로 보인다
 //    deriveBlocked?: (quest) → { reason, info, alerts } | null,  // dev6. 해제 때 파생 사유(memberPaused·memberOffline) 재판정(D-Z7),
 //    deriveWarnings?: (quest) → [{ kind, agentId, name }],  // dev6. 카드 ❗ → PublicQuest.warnings (D-W1)
 //    (dev6 makeStoreHooks가 위 셋을 만든다)
@@ -467,7 +468,9 @@ export function createQuestStore(deps = {}) {
     const left = calcLeft(q.budget, cfg());
     const limits = budgetLimits(q.budget, cfg());
     const wl = q.status === 'posted' ? waitingList(q.roomId) : [];
-    const subStatus = (s) => (s.status === OPEN_SUB ? (deps.deriveSub?.(s, q) || (s.dispatchedAt ? 'working' : 'queued')) : s.status);
+    // deriveSub는 저장값 위의 파생 상태: queued의 working·waiting, 그리고 다시 열려 도는 reported의 working·waiting(5.3).
+    // null이면 저장값(queued는 dispatchedAt로 queued/working)
+    const subStatus = (s) => deps.deriveSub?.(s, q) ?? (s.status === OPEN_SUB ? (s.dispatchedAt ? 'working' : 'queued') : s.status);
     return {
       id: q.id, roomId: q.roomId, title: q.title, text: q.text, status: q.status,
       blockedReason: q.blockedReason, blockedFrom: q.blockedFrom, blockedInfo: q.blockedInfo,
