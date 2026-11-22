@@ -199,16 +199,6 @@ export function lockCount(room) {
   return (Array.isArray(l.presets) ? l.presets.length : 0) + (Array.isArray(l.rules) ? l.rules.length : 0);
 }
 
-// ───────── 방에 의뢰 (2단계) ─────────
-// 확인창의 받는 사람. 기본은 소속 전원(퇴근한 동료도 출근), onlineOnly면 퇴근한 동료를 뺀다. 최종 판단은 서버(orderRoom)
-export function roomOrderPlan(roomId, agents = [], rooms = [], onlineOnly = false) {
-  const members = groupAgents(agents, rooms)[roomId] || [];
-  const off = members.filter((a) => a.status === 'offline');
-  return onlineOnly
-    ? { members, recipients: members.filter((a) => a.status !== 'offline'), waking: [], skipped: off }
-    : { members, recipients: members, waking: off, skipped: [] };
-}
-
 // ───────── 사무소 규칙 카드 (2단계) ─────────
 // office: null | { rules, rulesRev, … } (snapshot.office / {type:'office'}) → 카드에 보일 요약
 export function officeSummary(office) {
@@ -274,7 +264,7 @@ export function createMap(deps) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const dialog = $('#map-dialog'), body = $('#map-body'), menu = $('#map-menu'), ask = $('#map-ask'), toastEl = $('#map-toast');
   // menu: null | { kind:'room', roomId } | { kind:'agent', agentId }
-  const ui = { menu: null, anchor: null, ask: null, toast: null, order: null, lastCreate: null };
+  const ui = { menu: null, anchor: null, ask: null, toast: null, lastCreate: null };
 
   const rooms = () => deps.getRooms() || [];
   const agents = () => [...deps.getAgents().values()];
@@ -361,7 +351,6 @@ export function createMap(deps) {
     if (ui.menu) renderMenu();
     if (ui.ask?.roomId && !findRoom(ui.ask.roomId)) ask.close();
     if (ui.ask?.kind === 'create') renderTemplatePick();
-    if (ui.order) { if (findRoom(ui.order.roomId)) renderOrder(); else orderDlg.close(); }
     if (rdrag.on) markReorder();
     if (ui.toast) drawToast(); // 이름·방 이름·언어가 바뀌면 토스트 문구도 따라간다
     if (drag.on) { if (deps.getAgents().has(drag.id)) markDrag(); else endDrag(); }
@@ -443,7 +432,6 @@ export function createMap(deps) {
       const batch = roomBatchTargets(members);
       const batchItem = (kind, key, cls = '') => item(`batch-${kind}`, key, cls, !batch[kind].length, { count: batch[kind].length });
       html = item('rename', 'map.rename') + (r.id === LOBBY_ID ? '' : item('settings', 'map.settings'))
-        + item('order', 'map.orderRoom', '', !members.length)
         + postItem(r.id)
         + sep + batchItem('summon', 'map.summonRoom') + batchItem('dismiss', 'map.dismissRoom') + batchItem('fire', 'map.fireRoom', 'danger')
         + (r.id === LOBBY_ID ? '' : sep + item('forward', 'map.moveForward', '', !shiftRoom(all, r.id, -1)) + item('back', 'map.moveBack', '', !shiftRoom(all, r.id, 1))
@@ -990,91 +978,6 @@ export function createMap(deps) {
     sendOrder(shiftRoom(rooms(), grip.dataset.mapRoomGrip, delta));
   });
 
-  // ───────── 방에 의뢰 (2단계): ⋯ → 📮 방에 의뢰 확인창 (#map-order) ─────────
-  // ui.order: null | { roomId, requestId, sentText, sending, timer }
-  //  같은 글을 다시 보내면 같은 requestId를 쓴다 → 서버가 중복 없이 한 번만 넣는다. 글을 고치면 새 requestId
-  const orderDlg = $('#map-order');
-  const ORDER_WAIT_MS = 8000;
-  const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `ro-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  function openOrder(roomId) {
-    if (!findRoom(roomId)) return;
-    ui.order = { roomId, requestId: null, sentText: null, sending: false, timer: null };
-    $('#map-order-text').value = '';
-    $('#map-order-online').checked = false;
-    $('#map-order-error').textContent = '';
-    renderOrder();
-    orderDlg.showModal();
-    $('#map-order-text').focus();
-  }
-  function renderOrder() {
-    const o = ui.order;
-    if (!o) return;
-    const r = findRoom(o.roomId);
-    const plan = roomOrderPlan(o.roomId, agents(), rooms(), $('#map-order-online').checked);
-    $('#map-order-title').textContent = t('map.orderTitle', { name: roomName(r) });
-    $('#map-order-who').textContent = plan.recipients.length ? t('map.orderWho', { count: plan.recipients.length }) : t('map.orderNobody');
-    const html = plan.members.map((a) => {
-      const st = deps.statusOf(a), out = !plan.recipients.includes(a);
-      return `<li class="${out ? 'skip' : ''}"><i class="dot" style="background:${st.color}"></i><span class="who">${esc(a.name)}</span><small>${esc(out ? t('map.orderSkipped') : a.status === 'offline' ? t('map.orderWillArrive') : st.label)}</small></li>`;
-    }).join('');
-    const list = $('#map-order-list');
-    if (list.renderedHTML !== html) { list.innerHTML = html; list.renderedHTML = html; }
-    const note = $('#map-order-offline');
-    note.textContent = plan.waking.length ? t('map.orderWaking', { count: plan.waking.length }) : plan.skipped.length ? t('map.orderSkipNote', { count: plan.skipped.length }) : '';
-    note.hidden = !note.textContent;
-    $('#map-order-online').closest('label').hidden = !plan.members.some((a) => a.status === 'offline');
-    const ok = $('#map-order-ok');
-    ok.disabled = o.sending || !plan.recipients.length || !deps.isConnected();
-    ok.textContent = t(o.sending ? 'map.orderSending' : 'map.orderSend', { count: plan.recipients.length });
-  }
-  function submitOrder() {
-    const o = ui.order;
-    if (!o || o.sending) return;
-    const text = $('#map-order-text').value.trim();
-    if (!text) { $('#map-order-error').textContent = t('map.orderEmpty'); $('#map-order-text').focus(); return; }
-    const onlineOnly = $('#map-order-online').checked;
-    if (!roomOrderPlan(o.roomId, agents(), rooms(), onlineOnly).recipients.length) return;
-    const key = `${onlineOnly ? 1 : 0}\n${text}`;
-    if (o.sentText !== key) { o.requestId = newRequestId(); o.sentText = key; }
-    $('#map-order-error').textContent = '';
-    if (!deps.send({ type: 'orderRoom', roomId: o.roomId, text, requestId: o.requestId, onlineOnly })) return;
-    o.sending = true;
-    clearTimeout(o.timer);
-    o.timer = setTimeout(() => {
-      if (ui.order !== o || !o.sending) return;
-      o.sending = false;
-      $('#map-order-error').textContent = t('map.orderNoReply');
-      renderOrder();
-    }, ORDER_WAIT_MS);
-    renderOrder();
-  }
-  // 서버 roomOrderAccepted {roomId, requestId, ids} (보낸 창에만 온다)
-  function onRoomOrderAccepted(m) {
-    const o = ui.order;
-    const room = findRoom(m.roomId);
-    const text = t('map.orderDone', { name: roomName(room), count: (m.ids || []).length });
-    if (o && o.requestId === m.requestId) { clearTimeout(o.timer); o.sending = false; orderDlg.close(); }
-    if (dialog.open) showToast(text); else deps.toast?.(text);
-  }
-  // 서버 오류 중 이 창이 보낸 요청이면 창 안에 적고 다시 보낼 수 있게 푼다
-  function onOrderError(m, text) {
-    const o = ui.order;
-    if (!o || !m?.requestId || m.requestId !== o.requestId) return false;
-    clearTimeout(o.timer); o.sending = false;
-    $('#map-order-error').textContent = text;
-    renderOrder();
-    return true;
-  }
-  $('#map-order-form').addEventListener('submit', (e) => { e.preventDefault(); submitOrder(); });
-  $('#map-order-online').addEventListener('change', renderOrder);
-  $('#map-order-text').addEventListener('input', () => { $('#map-order-error').textContent = ''; });
-  $('#map-order-cancel').onclick = () => orderDlg.close();
-  orderDlg.addEventListener('close', () => {
-    const o = ui.order;
-    clearTimeout(o?.timer); ui.order = null;
-    if (o && dialog.open) body.querySelector(`[data-map-room-menu="${CSS.escape(o.roomId)}"]`)?.focus();
-  });
-
   // ───────── 이벤트 ─────────
   body.addEventListener('click', (e) => {
     if (drag.justDropped || rdrag.justDropped || fdrag.justDropped) return;
@@ -1138,7 +1041,6 @@ export function createMap(deps) {
     if (act === 'rename') openAsk({ kind: 'rename', roomId });
     else if (act === 'delete') openAsk({ kind: 'delete', roomId });
     else if (act === 'settings') openRoomSettings(roomId);
-    else if (act === 'order') openOrder(roomId);
     else if (act === 'post') { close(); deps.postQuest?.(roomId); }
     else if (act.startsWith('batch-')) {
       // 방 일괄 출근·퇴근·해고: 확인 창·worktree 정리 질문은 파티 일괄 처리와 같은 것을 쓴다 (app.js)
@@ -1214,7 +1116,6 @@ export function createMap(deps) {
     get isOpen() { return dialog.open; },
     // 지도가 열려 있을 때 서버 오류는 모달 뒤의 전역 토스트 대신 지도 안에 보여 준다.
     //  m(오류 메시지)의 requestId가 방 의뢰 창의 것이면 그 창 안에 적는다
-    showError(text, m) { if (onOrderError(m, text) || onCreateError(m)) return; if (dialog.open) showToast(text); },
-    onRoomOrderAccepted,
+    showError(text, m) { if (onCreateError(m)) return; if (dialog.open) showToast(text); },
   };
 }

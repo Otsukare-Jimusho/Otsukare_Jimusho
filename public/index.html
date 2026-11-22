@@ -212,25 +212,6 @@
     </form>
   </dialog>
 
-  <!-- 지도의 방 카드 ⋯ → 📮 방에 의뢰 확인창 (public/map.js) -->
-  <dialog id="map-order" class="modal map-ask map-order">
-    <form id="map-order-form" novalidate>
-      <h3 id="map-order-title"></h3>
-      <p class="hint" id="map-order-who"></p>
-      <ul class="map-order-list" id="map-order-list"></ul>
-      <label class="check map-order-only"><input type="checkbox" id="map-order-online" /> <span data-i18n="map.orderOnlineOnly"></span></label>
-      <p class="hint map-order-offline" id="map-order-offline" hidden></p>
-      <label class="map-order-field"><span data-i18n="map.orderTextLabel"></span>
-        <textarea id="map-order-text" rows="4" data-i18n-placeholder="map.orderPlaceholder"></textarea>
-      </label>
-      <p class="map-ask-error" id="map-order-error" role="alert"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn" id="map-order-cancel" data-i18n="map.cancel"></button>
-        <button type="submit" class="btn primary" id="map-order-ok"></button>
-      </div>
-    </form>
-  </dialog>
-
   <!-- 방 설정 패널 / 받는 지시 보기: 내용은 public/room-ui.js가 채운다 (지도 방 카드 ⋯ → 방 설정, 파티 카드 방 칩 → 받는 지시 보기) -->
   <dialog id="room-dialog" class="modal room-modal"></dialog>
   <dialog id="prompt-dialog" class="modal term-modal prompt-modal"></dialog>

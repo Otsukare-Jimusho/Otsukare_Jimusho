@@ -95,8 +95,8 @@ test('qb.* 문구: 두 언어 키가 같고, qb. 접두사만 쓰고, 기존 사
 });
 
 test('3장 용어: 영어 개인 의뢰·과업은 Order/Task — Quest는 퀘스트 게시판(qb.*)에만 쓴다', () => {
-  // 지울 방에 의뢰(map.order*·log.roomOrder)는 Q3 제거 때 사라진다. console.noPack은 폴더 이름(packs/quest-guild)
-  const allow = (k) => k.startsWith('qb.') || k.startsWith('map.order') || k === 'log.roomOrder' || k === 'console.noPack';
+  // console.noPack은 폴더 이름(packs/quest-guild)
+  const allow = (k) => k.startsWith('qb.') || k === 'console.noPack';
   const left = dictKeys('en').filter((k) => !allow(k) && /\bquests?\b/i.test(t(k, new Proxy({}, { has: () => false }), 'en')));
   assert.deepEqual(left, [], `영어 개인 의뢰 문구에 Quest가 남음: ${left.join(', ')}`);
   assert.equal(t('tabs.order', {}, 'en'), 'Order');
@@ -110,6 +110,14 @@ test('화면 문구(qb.shell.*)에 마크다운 백틱이 그대로 보이지 �
     const bad = Object.keys(QB[lang]).filter((k) => k.startsWith('qb.shell.') && QB[lang][k].includes('`'));
     assert.deepEqual(bad, [], lang);
   }
+});
+
+test('Q3 제거(11.14, AC14): 지운 map.order*·log.roomOrder 키가 남아 있지 않고 지도에 방에 의뢰가 없다', async () => {
+  for (const lang of LANGS) assert.deepEqual(dictKeys(lang).filter((k) => k.startsWith('map.order') || k === 'log.roomOrder'), [], lang);
+  const map = await readFile(resolve(root, 'public/map.js'), 'utf8');
+  const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
+  assert.doesNotMatch(map, /\broomOrderPlan\b|\borderRoom\b|map-order|onRoomOrderAccepted/, 'reorderRooms(방 순서)는 남는다');
+  assert.doesNotMatch(html, /map-order/);
 });
 
 test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', () => {

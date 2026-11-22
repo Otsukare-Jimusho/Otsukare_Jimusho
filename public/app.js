@@ -160,7 +160,6 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       case 'office': state.office = m.office ?? null; map.render(); renderParty(); refreshRoomUI(); break; // 지도 사무소 카드 · 파티 칩 ↻ · 사무소 규칙 패널
       case 'roomTemplates': state.roomTemplates = m.templates || []; map.render(); renderParty(); refreshRoomUI(); break; // 방 만들기 템플릿 목록 · 방 설정 템플릿 저장 안내
       case 'bundles': state.bundles = m.bundles || []; renderParty(); refreshRoomUI(); break; // 방 설정 묶음 목록 · 묶음 관리 창 (public/bundle-ui.js)
-      case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
       case 'mapLayout': state.mapLayout = m.layout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; map.render(); break; // 지도 자유 배치·사무소 카드 자리
       // 퀘스트 게시판 방송 (기획서 11.13). W0: 상태만 갱신 — 화면 연결은 W1(dev7 renderQuests, dev8 알림)
       case 'quest': if (m.quest?.id) { upsertById(state.quests, m.quest); onQuestState(); } break;

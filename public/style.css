@@ -798,7 +798,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 /* 방 만들기 창: 빈 방 / 템플릿에서 */
 .map-ask-source { display: flex; gap: 16px; margin: 0 0 10px; }
 .map-ask-source label { align-items: center; margin: 0; cursor: pointer; }
-.map-ask-source input, .map-order-only input { margin-top: 0 !important; }
+.map-ask-source input { margin-top: 0 !important; }
 .map-ask-tpl { margin: 0 0 10px; }
 .map-ask-tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .map-ask-tpl-row label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -808,17 +808,6 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask-tpl .hint { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .map-ask-tpl[hidden], .map-ask-source[hidden] { display: none; }
 /* 방에 의뢰 확인창 */
-.map-order { width: min(480px, 94vw); }
-.map-order-list { list-style: none; margin: 0 0 8px; padding: 4px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; }
-.map-order-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; font-size: 13px; }
-.map-order-list li .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
-.map-order-list li .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-order-list li small { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
-.map-order-list li.skip { opacity: .5; }
-.modal label.map-order-only { align-items: center; margin: 0 0 6px; cursor: pointer; }
-.modal label.map-order-only[hidden], .map-order-offline[hidden] { display: none; }
-.map-order-field { display: block; }
-.map-order-field textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }
 /* ───────── 지도 3단계: 자유 배치 (public/map.js) ─────────
    .map-canvas = 지도 영역. 카드 pos {x,y}는 --x·--y 비율: left = (영역 폭 − 카드 폭)·x, top = (--hv − 64px)·y
    --hv(pos 세로 기준, 폭과 무관한 1680px = map.js VIRTUAL_H)와 실제 높이(가장 아래 카드까지)는 map.js layoutFree가 정한다 (64px = FREE_HEAD) */

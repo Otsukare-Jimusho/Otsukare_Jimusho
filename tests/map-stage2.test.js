@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang } from '../public/i18n.js';
-import { orderIds, shiftRoom, placeRoom, roomOrderPlan, roomRoster, officeSummary, LOBBY_ID } from '../public/map.js';
+import { orderIds, shiftRoom, placeRoom, roomRoster, officeSummary, LOBBY_ID } from '../public/map.js';
 import { builtinRoomTemplates, userRoomTemplates, roomTemplateList, suggestRoomName, createRoomMsg, templateLocks, lockNames } from '../public/map-templates.js';
 import { checkRules } from '../public/room-ui.js';
 
@@ -41,23 +41,6 @@ test('순서: 끌어 놓기는 대상 앞/뒤에 넣고, 로비 위면 맨 앞, 
   assert.equal(placeRoom(ROOMS, 'r_a', 'r_x'), null, '지운 방 위');
 });
 
-test('방에 의뢰: 기본은 소속 전원(퇴근한 동료는 출근), 일하는 동료에게만이면 퇴근한 동료를 뺀다', () => {
-  const agents = [
-    { id: 'a1', name: '하나', roomId: 'r_a', status: 'idle' },
-    { id: 'a2', name: '둘', roomId: 'r_a', status: 'working' },
-    { id: 'a3', name: '셋', roomId: 'r_a', status: 'offline' },
-    { id: 'a4', name: '넷', roomId: 'r_b', status: 'idle' },
-    { id: 'a5', name: '다섯', roomId: 'r_x', status: 'idle' }, // 지운 방 → 로비
-  ];
-  const all = roomOrderPlan('r_a', agents, ROOMS);
-  assert.deepEqual(all.recipients.map((a) => a.id), ['a1', 'a2', 'a3']);
-  assert.deepEqual(all.waking.map((a) => a.id), ['a3']);
-  assert.deepEqual(all.skipped, []);
-  const on = roomOrderPlan('r_a', agents, ROOMS, true);
-  assert.deepEqual(on.recipients.map((a) => a.id), ['a1', 'a2']);
-  assert.deepEqual(on.skipped.map((a) => a.id), ['a3']);
-  assert.deepEqual(on.waking, []);
-});
 
 // 11.14 R2-2-10: 방에 의뢰가 사라져도 소속 판정은 남는다 — 기준 대상을 roster(서버 rosterOf·roomIdOf와 같은 기준)로
 test('방 소속(roster): 지운 방·없는 방·roomId 없음은 로비, 원래 방에는 들지 않는다', () => {
