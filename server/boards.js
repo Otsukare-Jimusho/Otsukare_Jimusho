@@ -122,6 +122,10 @@
 //   onSettingsChanged(prev, next)       model 변경 → setModel(null), mode 변경 → 다음 유휴 시점부터
 //   onRoomChanged(roomId, { room?, locksPending?, dirsPending?, readScopeLimited? })   화면 표시 갱신(다음 출근부터 적용)
 //   onPromptChanged()                   BOARD_PROMPT_REV·서버 언어가 바뀜 → 모든 게시판에 모델 변경과 같은 규칙 적용
+//   onLaunchChanged(roomId) → { ok, relaunch: 'now'|'afterTurn'|'nextStart' }   (D-B5) 실행 인자(--add-dir 소속 폴더·방 잠금)가 바뀜.
+//     쉬고 있고(idle·booting) outbox·inflight가 비었으면 곧바로 앱 퇴근 → 같은 대화(--resume)로 다시 출근해 새 인자를 쓴다.
+//     일하는 중이면 그 턴이 끝난 뒤(보낼 이벤트가 남아 있어도 먼저 다시 출근 — 새 폴더를 읽을 수 있게). 떠 있지 않으면 다음 출근에 저절로.
+//     모델·rev·언어 변경 대기가 같이 있으면 그쪽(새 대화)이 이긴다. dirsPending·locksPending 표시는 dev4가 onRoomChanged로 준다
 //   새 대화 조건(--resume 유지 = AC17): 저장된 recordedPrompt의 { sessionId, model, promptRev, lang }가 지금 값과
 //     모두 같고 hasHistory면 resume, 아니면 새 sessionId + needsDigest.
 //
@@ -497,6 +501,7 @@ export function createBoards(deps = {}) {
     }
     b.rt.forceNew = false;
     b.modelPending = false;
+    b.launchPending = false; // 이번 출근이 새 인자를 쓴다(D-B5)
     b.rt.secret = secret.secret;
     b.rt.secretFile = secret.file || null;
     b.rt.dismissed = false;
@@ -791,6 +796,7 @@ export function createBoards(deps = {}) {
   function afterIdle(b) {
     if (!b.rt.running || b.status !== 'idle') return;
     if (b.modelPending && !b.rt.inflight && !b.rt.expired) { renew(b); return; }
+    if (b.launchPending && !b.rt.inflight && !b.rt.expired && !b.rt.maintenance && !b.rt.compacting) { relaunch(b); return; }
     if (pending(b).length) { scheduleFlush(b); return; }
     if (b.rt.maintenance) return; // 정비 명령(/compact·/clear)이 끝날 때까지 다시 보내지 않는다
     if (typeof b.hp === 'number' && b.hp < HP_COMPACT && !b.rt.compacting) {
@@ -1072,6 +1078,7 @@ export function createBoards(deps = {}) {
       waitingMessage: null,
       transientUntil: null,
       modelPending: false,
+      launchPending: false,
       dirsPending: false,
       locksPending: false,
       readScopeLimited: false,
@@ -1213,6 +1220,23 @@ export function createBoards(deps = {}) {
   function onPromptChanged() {
     for (const b of map.values()) requestRenew(b);
   }
+  // 같은 대화(--resume)로 다시 출근해 새 실행 인자를 쓴다(D-B5). renew와 달리 forceNew·digest 없음
+  function relaunch(b) {
+    b.launchPending = false;
+    log(b, '🔁', 'qb.boards.relaunch', { room: b.room?.name || b.roomId });
+    dismiss(b, () => queueSummon(b));
+  }
+  function onLaunchChanged(roomId) {
+    const b = map.get(roomId);
+    if (!b) return { ok: false, error: 'qb.boards.noBoard' };
+    if (!b.rt.running) return { ok: true, relaunch: 'nextStart' }; // 다음 출근 인자가 새로 만들어진다
+    if (b.modelPending) return { ok: true, relaunch: 'afterTurn' }; // 새 대화로 다시 출근할 때 함께 적용
+    b.launchPending = true;
+    const quiet = (b.status === 'idle' || b.status === 'booting') && !b.rt.inflight && !b.rt.expired
+      && pending(b).length === 0 && !b.rt.compacting && !b.rt.maintenance;
+    if (quiet) { relaunch(b); return { ok: true, relaunch: 'now' }; }
+    return { ok: true, relaunch: 'afterTurn' };
+  }
 
   function watchable(roomId) {
     const b = map.get(roomId);
@@ -1277,6 +1301,7 @@ export function createBoards(deps = {}) {
     onSettingsChanged,
     onRoomChanged,
     onPromptChanged,
+    onLaunchChanged,
     load,
     flushNow: writeNow,
   };

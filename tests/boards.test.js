@@ -658,6 +658,71 @@ test('qa1 경합: down(model) 뒤 퇴근이 끝나기 전에 모델을 바꿔도
   } finally { ctx.cleanup(); }
 });
 
+test('D-B5: 쉬는 중 실행 인자 변경(onLaunchChanged)은 곧바로 같은 대화(--resume)로 다시 출근, digest 없음', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(ctx, 'r1'); // 대화 기록이 생김
+    const sid = ctx.calls.spawn[0].sessionId;
+    assert.deepEqual(ctx.boards.onLaunchChanged('r1'), { ok: true, relaunch: 'now' });
+    await tick();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.kill.length, 1);
+    assert.deepEqual([ctx.calls.spawn.length, ctx.calls.spawn[1].sessionId, ctx.calls.spawn[1].resume], [2, sid, true]);
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.relaunch'));
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'resume' });
+    send(ctx, 'r1', [{ type: 'nudge', questId: 'q1' }]);
+    assert.doesNotMatch(ctx.calls.prompts.at(-1).text, /상태 요약/, '같은 대화라 digest 없음');
+  } finally { ctx.cleanup(); }
+});
+
+test('D-B5: 일하는 중이면 그 턴이 끝난 뒤 다시 출근, 남은 이벤트는 다시 출근한 뒤 전달', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    assert.deepEqual(ctx.boards.onLaunchChanged('r1'), { ok: true, relaunch: 'afterTurn' });
+    assert.equal(ctx.calls.kill.length, 0, '턴 도중에는 끄지 않음');
+    ctx.boards.enqueue('r1', { type: 'sub.completed', questId: 'q1' }); // 턴 도중 새 이벤트
+    ctx.boards.noteCall('r1');
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    await tick();
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.kill.length, 1);
+    assert.equal(ctx.calls.prompts.length, 1, '남은 이벤트를 옛 인자로 보내지 않음');
+    assert.equal(ctx.calls.spawn.length, 2);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'resume' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 2);
+    assert.ok(ctx.boards.inflight('r1').events.some((e) => e.type === 'sub.completed'));
+  } finally { ctx.cleanup(); }
+});
+
+test('D-B5: 떠 있지 않으면 다음 출근에 저절로, 모델 변경 대기가 있으면 새 대화 쪽이 이김, 모르는 방은 오류', async () => {
+  const ctx = setup();
+  try {
+    ctx.boards.ensure('r1', {});
+    assert.deepEqual(ctx.boards.onLaunchChanged('r1'), { ok: true, relaunch: 'nextStart' });
+    assert.equal(ctx.boards.onLaunchChanged('zz').ok, false);
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.boards.setModel('r1', 'haiku');
+    ctx.boards.onLaunchChanged('r1');
+    ctx.boards.noteCall('r1');
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    await tick();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 2, '한 번만 다시 출근');
+    assert.deepEqual([ctx.calls.spawn[1].model, ctx.calls.spawn[1].resume], ['haiku', false]);
+    assert.ok(!ctx.calls.logs.some((l) => l.k === 'qb.boards.relaunch'));
+  } finally { ctx.cleanup(); }
+});
+
 test('AC13d·AC17: 일하는 중 모델 변경은 modelPending → 턴이 끝난 뒤 새 대화 + digest', async () => {
   const ctx = setup();
   try {
