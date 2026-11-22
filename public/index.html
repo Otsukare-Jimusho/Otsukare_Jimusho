@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="/style.css" />
   <!-- 활성 에셋 팩의 UI 스킨 (버튼·패널·상단 바·배경 이미지와 9-slice 수치) -->
   <link rel="stylesheet" href="/pack/skin.css" />
+  <!-- 퀘스트 보기(dev7) · 게시판 화면 틀(dev8) -->
+  <link rel="stylesheet" href="/quest.css" />
+  <link rel="stylesheet" href="/board-shell.css" />
 </head>
 <!-- 화면 문구는 public/i18n.js 사전의 키로 넣는다: data-i18n(글자), data-i18n-placeholder·-aria(aria-label)·-title(속성) -->
 <body>
@@ -66,12 +69,14 @@
 
     <div class="panel frame order-panel">
       <div class="order-heading"><h2><span data-i18n="order.title"></span> <span class="target" id="order-target"></span></h2>
-        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button><button class="btn small" id="btn-results-expand" data-i18n="log.expand" data-i18n-aria="result.expandLabel" data-i18n-title="log.expandTitle"></button></div>
+        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button><button class="btn small" id="order-view-quest" data-order-view="quest" aria-pressed="false" hidden>📜</button><button class="btn small" id="btn-results-expand" data-i18n="log.expand" data-i18n-aria="result.expandLabel" data-i18n-title="log.expandTitle"></button></div>
       </div>
       <div class="order-body" id="order-body">
         <p class="hint" data-i18n="order.pickAgent"></p>
       </div>
       <div class="results-body" id="results-body"></div>
+      <!-- 퀘스트 보기(기획서 6.2): 게시판 기능이 꺼져 있으면(snapshot.features 없음 포함) 숨김 -->
+      <div class="quest-body" id="quest-body" hidden></div>
       <p class="order-feedback" id="order-feedback" role="status" aria-live="polite"></p>
     </div>
 
@@ -267,6 +272,9 @@
     </div>
     <div id="term"></div>
   </dialog>
+
+  <!-- 게시판 설정 창(기획서 6.8) 틀: 내용은 dev8 board-settings-ui.js가 채운다 -->
+  <dialog id="board-settings-dialog" class="modal board-settings-modal"></dialog>
 
   <div class="toast hidden" id="toast" role="alert"></div>
 
