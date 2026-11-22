@@ -167,6 +167,7 @@ Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ─
 ## Good to know
 
 - **Local only.** The server listens only on `127.0.0.1` and checks the WebSocket Origin and a hook token. Still, your companions are **Claude Code with real permissions**, so use it only in an environment you trust.
+- **The quest board has not been tested on Windows yet (checked on macOS).** Cleanup of the board keeper's MCP server and Windows paths in its read scope and locks have not been checked on a real machine.
 - **No progress percentage.** Not even the agent knows how much work remains. Instead, it shows the tool call count and elapsed time.
 - **The approve and deny buttons press terminal keys (Enter, Esc) for you.** Behavior may change if the Claude Code UI changes.
 - **The result summary is the agent's last message.** It is not a guarantee that the work succeeded. Files created by commands (Bash) aren't collected automatically, and file links point to the current file in the working folder, not a copy from the time of the run.
