@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   mountQuestView, renderQuests, focusQuest, openPost, onQuestAck, questsEnabled, questViewModel, questViewHTML,
-  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
+  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, trustActionable, trustMessage, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
@@ -438,6 +438,18 @@ test('방 소속: 없는 방·삭제된 방에 남은 동료는 로비 동료로
   assert.deepEqual(questViewModel(st, 'lobby').post.members.map((m) => m.id), ['gone', 'old', 'lob']);
   assert.deepEqual(questViewModel(st, 'r1').post.members.map((m) => m.id), ['ann']);
   assert.deepEqual(questViewModel(st, 'rx').post.members, []);
+});
+
+test('폴더 신뢰 승인·거절: waiting·trust일 때만 그리고 보낼 수 있다 (qa1, D-U2)', () => {
+  assert.equal(trustActionable(board({ status: 'waiting', waitingKind: 'trust' })), true);
+  for (const b of [board({ status: 'waiting', waitingKind: 'permission' }), board({ status: 'working', waitingKind: 'trust' }), board({ status: 'down', downReason: 'trust' }), board({ status: 'idle' }), null, undefined]) {
+    assert.equal(trustActionable(b), false, JSON.stringify(b));
+    const html = questViewHTML(questViewModel(stateOf([], { boards: b ? [b] : [] }), 'r1'), tKo, { has: { terminal: true } });
+    assert.ok(!html.includes('trustYes') && !html.includes('trustNo'), JSON.stringify(b));
+  }
+  const html = questViewHTML(questViewModel(stateOf([], { boards: [board({ status: 'waiting', waitingKind: 'trust' })] }), 'r1'), tKo);
+  assert.match(html, /data-q-act="trustNo" data-room="r1"/);
+  assert.deepEqual(trustMessage('r1', false), { type: 'boardTrust', roomId: 'r1', accept: false });
 });
 
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {

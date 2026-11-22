@@ -362,6 +362,8 @@ export function actionMessages(q, act, { text = '', roomId } = {}) {
   }
 }
 
+export const trustMessage = (roomId, accept) => ({ type: 'boardTrust', roomId, accept: !!accept });
+
 // 제목 바꾸기 (renameQuest, 모든 상태 D-U5). 빈 제목이면 게시판 담당의 제안에 맡긴다
 export const renameMessage = (q, title) => ({ type: 'renameQuest', questId: q.id, rev: q.rev, title: String(title ?? '').trim() });
 
@@ -457,6 +459,10 @@ export function timelineLine(e, ctx = {}) {
 }
 
 // ── 게시판 담당 줄 (6.2, AC15) ──
+// 폴더 신뢰 승인·거절을 보낼 수 있는 때: 지금 그 게시판이 trust 확인을 기다리는 동안뿐.
+// 서버의 거부는 언제든 down(trust)+종료라, 낡은 버튼(조합 중 미룬 그리기·늦은 클릭)이 일하는 게시판을 세우지 않게 누를 때 다시 본다(qa1)
+export const trustActionable = (board) => board?.status === 'waiting' && board?.waitingKind === 'trust';
+
 export function boardLine(board, { now = Date.now() } = {}) {
   if (!board) return { key: 'offline', icon: '⚪' };
   if (board.transientUntil && board.transientUntil > now) return { key: 'rateLimit', icon: '⏳', until: board.transientUntil };
@@ -598,7 +604,7 @@ export function questViewHTML(model, t, opts = {}) {
     }
   }
   if (bl.key === 'waiting' && bl.kind !== 'trust' && has.terminal) h.push(` <button class="btn small primary" data-q-act="boardTerminal">${T('qb.questUi.menu.terminal')}</button>`); // D-U2
-  if (bl.key === 'waiting' && bl.kind === 'trust') h.push(` <button class="btn small primary" data-q-act="trustYes">${T('qb.questUi.board.trustYes')}</button> <button class="btn small" data-q-act="trustNo">${T('qb.questUi.board.trustNo')}</button>`);
+  if (bl.key === 'waiting' && trustActionable(b)) h.push(` <button class="btn small primary" data-q-act="trustYes" data-room="${esc(model.roomId)}">${T('qb.questUi.board.trustYes')}</button> <button class="btn small" data-q-act="trustNo" data-room="${esc(model.roomId)}">${T('qb.questUi.board.trustNo')}</button>`);
   if (b?.dirsPending || b?.readScopeLimited) h.push(` <span class="qv-note">${T(b.dirsPending ? 'qb.questUi.board.dirsPending' : 'qb.questUi.board.readScopeLimited')}</span>`);
   h.push(` <button class="btn small qv-gear" data-q-act="menuBoard" aria-haspopup="true" aria-expanded="${model.menu === 'board'}">⚙</button></div>`);
   if (model.menu === 'board') h.push(boardMenuHTML(model, T, has));
@@ -999,7 +1005,12 @@ function handleClick(view, e) {
     case 'boardStop': send(view, [{ type: 'boardControl', roomId, action: 'stop' }]); view.ui.menu = null; break;
     case 'boardTerminal': view.deps.openBoardTerminal?.(roomId); view.ui.menu = null; break;
     case 'boardSettings': view.deps.openBoardSettings?.(); view.ui.menu = null; break;
-    case 'trustYes': case 'trustNo': send(view, [{ type: 'boardTrust', roomId, accept: act === 'trustYes' }]); break;
+    case 'trustYes': case 'trustNo': {
+      // 누른 순간의 상태로 다시 확인한다: 다른 방 버튼이거나 이미 trust 대기가 아니면 보내지 않고 다시 그린다
+      const board = (view.state?.boards || []).find((x) => x.roomId === roomId);
+      if (btn.dataset.room === roomId && trustActionable(board)) send(view, [trustMessage(roomId, act === 'trustYes')]);
+      break;
+    }
     case 'modelPrev': { const b = (view.state.boards || []).find((x) => x.roomId === roomId); if (b?.prevModel) send(view, [{ type: 'boardSetModel', roomId, model: b.prevModel }]); break; }
     case 'modelDefault': send(view, [{ type: 'boardSetModel', roomId, model: 'default' }]); break;
     case 'modelApply': {
