@@ -18,7 +18,7 @@
 // TOOL_SCHEMAS: { [tool]: { description, inputSchema } } — MCP tools/list용 인자 이름·필수 여부의 단일 출처(dev1이 import, 파일 끝)
 //
 // createBoardApi({ store, boards, rosterOf, now, settings }) → { handle }
-//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, boardUpdate
+//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, boardUpdate, budgetBlock
 //   boards   : dev5 createBoards — authenticate(secret) → roomId|null, inflight(roomId) → rt.inflight|null,
 //              noteCall(roomId), onHello(roomId), humanOnly(roomId, questId) → boolean
 //   rosterOf : (roomId) → 방 소속 동료(roomIdOf 기준) [{ id, name, job, status, queue, queuePaused, hp, cwd, branch }]
@@ -42,8 +42,10 @@
 //   quest_get({ questId }) → { quest }   publicQuest + 요약 전문 + 타임라인 + 지난 차수 sub(조회 전용)
 //   quest_plan({ questId, rev, items }) → { rev, changed: key[], budgetLeft }
 //     받는 상태: planning · blocked(question|planApproval|noAdventurer)만(D-Z15, 아니면 'badStatus')
+//     예산(D-Z25): humanOnly가 아닌 턴에서 plan.used ≥ 상한이면 'budgetPlan' + store.budgetBlock(questId, 'plan')
 //     validatePlan → store.applyPlan(questId, items, { rev, humanTurn }). humanTurn = boards.humanOnly(roomId, questId)
 //   assign({ questId, planKey, text?, bodyRev, rev, agentId? }) → { subId, existing, budgetLeft }
+//     예산(D-Z25): assignCheck가 budgetAssign이고 아직 blocked가 아니면 store.budgetBlock(questId, 'assign'). 응답은 거부 + 그 events·effects
 //     assignCheck → 기존 sub면 existing:true(변경 없음, rev 검사 전에 판정: 같은 묶음 재전송 AC11a)
 //     아니면 rev 검사 → store.createSub(questId, { planKey, agentId, text, rev }). text가 없으면 항목 text(그것도 없으면 title)
 //   cancel_sub({ questId, subId, rev }) → { budgetLeft }   미시작 건만('subStarted', 종결이면 'subClosed')
@@ -61,10 +63,10 @@
 //
 // 오류 code (quest-plan.js PLAN_ERRORS·ASSIGN_ERRORS 외)
 //   'auth' | 'unknownTool' | 'badArgs' | 'notBatchTurn' | 'noSuchQuest' | 'staleRev' | 'noSuchSub' | 'subStarted'
-//   | 'badStatus' | 'badReason' | 'badResultFile' | 'subsAlive' | 'subClosed' | store가 돌려준 code
+//   | 'badStatus' | 'badReason' | 'badResultFile' | 'subsAlive' | 'subClosed' | 'budgetPlan' | store가 돌려준 code
 // ──────────────────────────────────────────────────────────────────────────────────
 
-import { validatePlan, diffPlan, budgetLeft, assignCheck, isLiveSub, isStartedSub } from './quest-plan.js';
+import { validatePlan, diffPlan, budgetLeft, budgetLimits, assignCheck, isLiveSub, isStartedSub } from './quest-plan.js';
 
 export const BOARD_API_PATH = '/board/api';
 export const BOARD_SECRET_HEADER = 'x-jimusho-board-secret';
@@ -72,7 +74,7 @@ export const READ_TOOLS = Object.freeze(['roster', 'quest_list', 'quest_get']);
 export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update']);
 export const HELLO_TOOL = 'hello';
 export const LOBBY_ROSTER_MAX = 30;
-export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed']);
+export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed', 'budgetPlan']);
 
 export const QUEST_TITLE_MAX = 80;
 export const NOTE_MAX = 4000;
@@ -117,7 +119,8 @@ const MESSAGES = {
   depsNotReported: 'dependencies are not reported yet in this round',
   depAbandoned: 'a dependency was abandoned in this round',
   itemAbandoned: 'this plan item was abandoned in this round',
-  budgetAssign: 'assignment budget of this round is used up',
+  budgetAssign: 'assignment budget of this round is used up; the user must press continue',
+  budgetPlan: 'plan budget of this round is used up; the user must press continue',
   needsDecision: 'this item failed repeatedly; waiting for the user to retry or skip it',
 };
 
@@ -147,6 +150,13 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     if (!r || r.ok === false) return failErr(r?.error ?? 'badArgs');
     const q = r.quest ?? store.get(questId);
     return ok({ ...result, rev: q?.rev, budgetLeft: left(q) }, r);
+  }
+
+  // D-Z25: 예산 소진으로 거부할 때 blocked(budget)으로 바꾼다. 이미 blocked면 store를 부르지 않는다(D-Z7은 store도 지킨다)
+  function budgetBlocked(q, kind, res) {
+    if (q.status === 'blocked' || !store.budgetBlock) return res;
+    const r = store.budgetBlock(q.id, kind);
+    return { ...res, ...(r?.events?.length ? { events: r.events } : {}), ...(r?.effects?.length ? { effects: r.effects } : {}) };
   }
 
   function roster(roomId, args) {
@@ -197,6 +207,8 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     const prev = q.plan?.items?.length ? q.plan.items : null;
     const changed = diffPlan(prev, v.items);
     const humanTurn = !!boards.humanOnly?.(roomId, q.id);
+    // D-Z25: 계획 예산을 넘는 시도에서 막는다(사람 행동만인 턴은 예산에서 빠지므로 막지 않는다)
+    if (!humanTurn && (q.budget?.plan?.used || 0) >= budgetLimits(q.budget, cfg()).plan) return budgetBlocked(q, 'plan', fail('budgetPlan', { detail: left(q) }));
     return fromStore(store.applyPlan(q.id, v.items, { rev: args.rev, humanTurn }), q.id, { changed });
   }
 
@@ -204,6 +216,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     if (!isStr(args.planKey)) return fail('badArgs', { detail: 'planKey' });
     if (args.text != null && !isStr(args.text)) return fail('badArgs', { detail: 'text' });
     const ac = assignCheck(q, args.planKey, args.agentId ?? null, { bodyRev: args.bodyRev, cfg: cfg() });
+    if (!ac.ok && ac.error.code === 'budgetAssign') return budgetBlocked(q, 'assign', failErr(ac.error)); // D-Z25
     if (!ac.ok) return failErr(ac.error);
     if (ac.existingSubId) return ok({ subId: ac.existingSubId, existing: true, rev: q.rev, budgetLeft: left(q) });
     if (args.rev !== q.rev) return fail('staleRev', { detail: { rev: q.rev } });

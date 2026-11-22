@@ -371,3 +371,55 @@ test('D-Z23 assign: blocked(repeatedFailure) 항목은 needsDecision, 다른 항
   assert.equal(err(call('assign', { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1 })), 'needsDecision');
   assert.equal(call('assign', { questId: 'q1', planKey: 'k3', bodyRev: 0, rev: 1 }).body.ok, true);
 });
+
+test('D-Z25 assign: 배정 예산 소진 시도 → budgetAssign 거부 + store.budgetBlock(assign), 이미 blocked면 부르지 않는다', () => {
+  for (const [status, blockedReason, want] of [['in_progress', null, 1], ['blocked', 'budget', 0]]) {
+    const calls = [];
+    const q = baseQuest({ status, blockedReason, budget: { ...newBudget(1), assign: { used: 20 } } });
+    const store = { get: () => q, budgetBlock: (id, kind) => { calls.push([id, kind]); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId: id }] }; } };
+    const a = createBoardApi({ store, boards: { authenticate: () => 'r_a', inflight: () => ({}), noteCall() {} }, rosterOf: () => [] });
+    const r = a.handle({ secret: 's', tool: 'assign', args: { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1 } });
+    assert.equal(r.body.error.code, 'budgetAssign');
+    assert.equal(calls.length, want, status);
+    if (want) {
+      assert.deepEqual(calls[0], ['q1', 'assign']);
+      assert.deepEqual(r.effects, [{ t: 'broadcastQuest', questId: 'q1' }]);
+    }
+  }
+});
+
+test('D-Z25 assign: 상한에 딱 닿는 배정(19→20)은 막지 않는다', () => {
+  const { call, qs } = setup({ quests: [baseQuest({ budget: { ...newBudget(1), assign: { used: 19 } } })] });
+  const r = call('assign', { questId: 'q1', planKey: 'k1', bodyRev: 0, rev: 1 });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.result.budgetLeft.assign, 0);
+  assert.equal(qs.get('q1').status, 'in_progress');
+});
+
+test('D-Z25 quest_plan: 계획 예산 소진 시도 → budgetPlan + budgetBlock(plan), 사람 행동만인 턴은 통과', () => {
+  for (const humanOnly of [false, true]) {
+    const calls = [];
+    const q = baseQuest({ status: 'planning', budget: { ...newBudget(1), plan: { used: 3 } } });
+    const store = {
+      get: () => q,
+      budgetBlock: (id, kind) => { calls.push(['budgetBlock', id, kind]); return { ok: true, events: [], effects: [] }; },
+      applyPlan: (id) => { calls.push(['applyPlan', id]); return { ok: true, quest: { ...q, rev: 2 }, events: [], effects: [] }; },
+    };
+    const a = createBoardApi({ store, boards: { authenticate: () => 'r_a', inflight: () => ({}), noteCall() {}, humanOnly: () => humanOnly }, rosterOf: () => [] });
+    const r = a.handle({ secret: 's', tool: 'quest_plan', args: { questId: 'q1', rev: 1, items: [item('k1')] } });
+    if (humanOnly) {
+      assert.equal(r.body.ok, true, 'AC18-17 사람 행동만인 턴');
+      assert.deepEqual(calls, [['applyPlan', 'q1']]);
+    } else {
+      assert.equal(r.body.error.code, 'budgetPlan');
+      assert.deepEqual(calls, [['budgetBlock', 'q1', 'plan']], 'applyPlan은 부르지 않는다');
+    }
+  }
+});
+
+test('D-Z25 quest_plan: 계획 예산 2/3에서 세 번째 계획은 받는다(상한에 닿는 순간은 막지 않음)', () => {
+  const { call } = setup({ quests: [baseQuest({ status: 'planning', budget: { ...newBudget(1), plan: { used: 2 } } })] });
+  const r = call('quest_plan', { questId: 'q1', rev: 1, items: [item('k1')] });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.result.budgetLeft.plan, 0);
+});
