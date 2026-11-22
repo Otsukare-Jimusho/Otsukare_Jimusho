@@ -1637,6 +1637,10 @@ function setupBoards(purgedRoomIds) {
     batchPrompt, t, promptRev: () => BOARD_PROMPT_REV, lang: getLang,
     log: (icon, msg, extra) => log(null, icon, msg, 'info', extra || {}),
     broadcast: (board) => { broadcast({ type: 'board', board }); boardReadyChanged(board); },
+    // D-C6: boards가 부른 store.countTurn·block(boardStalled 등)의 Result — 다른 도메인 결과와 같은 실행기로
+    onDomain: (r) => runQuest(r),
+    // 안내(상주 수 초과 등) → 화면 dev8 onBoardNotice
+    notice: (n) => broadcast({ type: 'boardNotice', ...n }),
     env: process.env,
   });
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
