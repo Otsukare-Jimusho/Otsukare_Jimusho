@@ -8,6 +8,7 @@
 //   JSON-RPC: initialize(받은 protocolVersion을 돌려준다, capabilities.tools) · notifications/initialized ·
 //     ping · tools/list · tools/call. 그 밖의 요청은 -32601. (P0 실측: Claude Code는 먼저 server/discover를 보낸다 → -32601)
 //   initialize 뒤 한 번 `{ tool: 'hello' }`를 보낸다(성공하면 서버가 비밀값 파일을 지운다, 11.3 흐름 4).
+//     실패했으면(서버 미기동·일시 오류) 다음 도구 호출이 서버에 닿은 뒤 다시 보낸다(최대 3번, 403이면 안 보냄).
 //   tools/call → POST http://127.0.0.1:<port>/board/api, 헤더 x-jimusho-board-secret, 본문 { tool, args } (dev3 board-api.js 주석)
 //     200 { ok:true, result } → content text = JSON(result), isError:false
 //     200 { ok:false, error:{ code, message, key?, detail? } } → content text = "<code>: <message>" + detail JSON, isError:true
@@ -82,11 +83,18 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
     return { body };
   }
 
+  // hello가 성공해야 서버가 1회용 비밀 파일을 지운다(11.3 흐름 4). 기동 때 서버가 늦거나 일시 오류로 실패하면
+  // 다음 도구 호출이 성공한 뒤 한 번 더 보낸다(qa1 권고). 403(auth lost)이면 다시 보내지 않는다
+  let helloOk = false;
+  let helloTries = 0;
   async function hello() {
+    helloTries++;
     const r = await call('hello', {});
-    log(r.body?.ok ? 'hello ok' : `hello failed: ${r.lost ? AUTH_LOST : r.error || errorText(r.body?.error)}`);
+    helloOk = r.body?.ok === true;
+    log(helloOk ? 'hello ok' : `hello failed: ${r.lost ? AUTH_LOST : r.error || errorText(r.body?.error)}`);
     return r;
   }
+  const retryHello = () => { if (!helloOk && key && helloTries < 3) hello().catch(() => {}); };
 
   async function handle(msg) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return fail(null, -32600, 'Invalid Request');
@@ -110,13 +118,14 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
       const r = await call(name, params?.arguments);
       if (r.lost) return ok(id, textResult(AUTH_LOST, true));
       if (r.error) return ok(id, textResult(r.error, true));
+      retryHello(); // 서버에 닿았다(인증 통과) → 아직 hello가 안 됐으면 다시
       if (r.body.ok === true) return ok(id, textResult(JSON.stringify(r.body.result ?? null), false));
       return ok(id, textResult(errorText(r.body.error), true));
     }
     return fail(id, -32601, `Method not found: ${method}`);
   }
 
-  return { handle, hello, get authLost() { return !key; } };
+  return { handle, hello, get authLost() { return !key; }, get helloOk() { return helloOk; } };
 }
 
 // 줄 단위 stdio 루프. 응답 순서는 요청 순서와 달라도 된다(JSON-RPC id로 맞춘다)

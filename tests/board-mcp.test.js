@@ -175,3 +175,33 @@ test('createMcpServer: 연결 실패는 unreachable, 비밀값 유지', async ()
   assert.equal(errorText({ code: 'staleRev', message: 'rev changed' }), 'staleRev: rev changed');
   assert.equal(errorText(null), 'error');
 });
+
+test('hello가 기동 때 실패하면 다음 도구 호출이 서버에 닿은 뒤 다시 보낸다(최대 3번, 403이면 안 보냄)', async () => {
+  const calls = [];
+  let up = false;
+  const fetch = async (_url, init) => {
+    const { tool } = JSON.parse(init.body);
+    calls.push(tool);
+    if (!up) { const e = new Error('connect ECONNREFUSED'); e.code = 'ECONNREFUSED'; throw e; }
+    return { status: 200, json: async () => ({ ok: true, result: tool === 'hello' ? { roomId: 'r1' } : {} }) };
+  };
+  const s = createMcpServer({ secret: 's', port: 1, fetch });
+  await s.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  await until(() => calls.length === 1);
+  assert.equal(s.helloOk, false);
+  up = true;
+  await s.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'roster', arguments: {} } });
+  await until(() => s.helloOk);
+  assert.deepEqual(calls, ['hello', 'roster', 'hello']);
+  await s.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'roster', arguments: {} } });
+  assert.deepEqual(calls, ['hello', 'roster', 'hello', 'roster'], '성공한 뒤에는 다시 보내지 않는다');
+
+  // 403이면 비밀값을 버리므로 hello도 다시 보내지 않는다
+  const calls2 = [];
+  const s2 = createMcpServer({ secret: 's', port: 1, fetch: async (_u, init) => { calls2.push(JSON.parse(init.body).tool); return { status: 403, json: async () => ({}) }; } });
+  await s2.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  await until(() => calls2.length === 1);
+  await s2.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'roster', arguments: {} } });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(calls2, ['hello']);
+});
