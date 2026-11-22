@@ -1,7 +1,7 @@
 // 게시판 담당 세션의 수명주기 · outbox (기획서 11.4·11.8·11.15 적용·6.6 적용 시점·11.1 #16·digest)
 // 이 모듈은 index.js를 import하지 않는다. 필요한 것은 모두 deps로 받는다(contracts.md 원칙).
 //
-// ── 계약 (W0 확정) ─────────────────────────────────────────────────────────────
+// ── 계약 ─────────────────────────────────────────────────────────────────────
 //
 // 식별자: 게시판 id = 'board:' + roomId (로비는 'board:lobby'). 아래 API의 인자는 모두 roomId다.
 //
@@ -9,114 +9,133 @@
 //   deps = {
 //     store,                     // dev2 퀘스트 저장소: outboxOf(roomId) → Event[](배열 참조, 직접 고친다), touch(),
 //                                //   countTurn(roomId, { [questId]: 'human'|'system' }), block(questId, reason, info),
-//                                //   activeByRoom(roomId), publicQuest(q)  (digest용)
+//                                //   get(questId) → { status, blockedReason, … }(D-Z4), activeByRoom(roomId) (digest·머리줄),
+//                                //   byRoom(roomId)(있으면 digest의 최근 완료 5건)
 //     dataDir,                   // boards.json, boards/<roomId>/ 가 들어갈 곳
 //     settings: () => boardSettings,   // board-settings.js readBoardSettings 결과를 돌려주는 함수(매번 최신)
 //     spawn(board, launch),      // dev4: PTY를 띄운다. launch = { sessionId, resume: boolean, model, promptRev, lang,
 //                                //   secretFile }. 실행 인자 조립은 dev4가 dev1 boardSummonArgs로 한다.
-//     kill(board),               // dev4: PTY를 끈다(앱이 끄는 종료 → onExit에 byApp:true로 돌아와야 한다)
+//                                //   던지면 '시작 안 됨' → failure·크래시 백오프로 처리한다.
+//     kill(board),               // dev4: PTY를 끈다(→ 나중에 onExit(roomId, { byApp:true })로 돌아와야 한다)
 //     writePrompt(board, text),  // dev4: sanitizePaste를 거친 붙여 넣기 + Enter
 //     writeCommand(board, cmd),  // dev4: 정비 명령('/clear'|'/compact'). inflight·tries·턴 예산과 무관(A-8)
 //     issueSecret(roomId) → { secret, file },  revokeSecret(roomId)   // dev1 board-secret.js를 dev4가 감싸서 준다
+//                                //   (없으면 메모리 비밀값만 만든다 — 테스트용)
 //     batchPrompt({ batchId, active:[{questId,status,open}] }, events, t) → string,  // dev1 board-prompt.js 담당(합의)
+//     t,                         // 서버 번역 함수(batchPrompt에 그대로 넘긴다)
 //     promptRev: () => BOARD_PROMPT_REV,  lang: () => 서버 언어
 //     now, setTimeout, clearTimeout,          // 가짜 시계 주입용
-//     log(icon, msg, extra),                  // 로그 한 줄
+//     log(icon, msg, extra),                  // 로그 한 줄. msg는 m('qb.boards.…') 객체, extra.roomId
 //     broadcast(publicBoard),                 // {type:'board', board} 방송(dev4가 감싼다)
-//     env = process.env,                      // JIMUSHO_BOARD_BACKOFF_MS="5000,30000,120000" 등
+//     env = process.env,                      // 아래 환경 변수
 //   }
+//   환경 변수: JIMUSHO_BOARD_BACKOFF_MS="5000,30000,120000"(크래시 백오프), JIMUSHO_SUMMON_GAP_MS(700, 차례 출근 간격),
+//     JIMUSHO_BOARD_DEBOUNCE_MS(300), JIMUSHO_BOARD_INFLIGHT_MS(30분 안전장치), JIMUSHO_BOARD_TRANSIENT_MS
+//     ="30000,120000,300000,600000,1800000"(사용 한도 대기), JIMUSHO_BOARD_CLEAR_MS(10분, /clear),
+//     JIMUSHO_BOARD_SLEEP_MS(10분, onDemand 절전), JIMUSHO_BOARD_CRASH_WINDOW_MS(10분)
 //
 // ─ 게시판 목록
 //   ensure(roomId, room) → board        방이 생기거나 서버가 시작될 때. 이미 있으면 room 정보만 갱신. 출근은 하지 않는다.
 //   remove(roomId)                      방 삭제: 퇴근(aborted) + 비밀값 무효 + Map에서 뺀다. boards.json 기록은 남긴다(복원용)
 //   purge(roomId)                       영구 삭제: boards.json 기록과 boards/<roomId>/ 까지 지운다
 //   get(roomId) → board | undefined     board = { id, roomId, room, sessionId, hasHistory, model, stoppedByUser,
-//                                         recordedPrompt, status, downReason, rt }  (rt는 저장하지 않는 런타임)
+//                                         recordedPrompt, status, downReason, …, rt }  (rt는 저장하지 않는 런타임)
 //   list() → board[]
 //   publicBoard(roomId) → PublicBoard   = 기획서 11.13 `board` 객체:
 //     { roomId, status: 'offline'|'booting'|'idle'|'working'|'waiting'|'sleeping'|'down',
-//       waitingKind: null|'trust'|'permission', waitingMessage: string|null,
+//       waitingKind: null|'trust'|'permission'|…, waitingMessage,
 //       downReason: null|'crash'|'trust'|'model'|'user', transientUntil: number|null(ms epoch),
 //       model: string (해석된 값, 'default' 포함), modelPending: boolean, dirsPending: boolean,
 //       readScopeLimited: boolean, turnsToday: number, hp: number|null }
 //   publicList() → PublicBoard[]        snapshot.boards
 //   startAll()                          서버 시작(listen 콜백 안): 차례 출근. stoppedByUser는 건너뛰고 down(user).
 //                                       mode='onDemand'면 outbox가 빈 게시판은 sleeping으로 둔다.
+//                                       상주 수가 maxResident를 넘으면 log 1번(qb.boards.residentOver).
+//   watchable(roomId) → boolean         정체 감시 대상인지(dev6): down·sleeping·transient 대기면 false(11.4, AC16)
 //
 // ─ 수명 (dev4가 hook·PTY 사건을 그대로 넘긴다)
-//   onHook(roomId, ev)                  ev = { event: 'SessionStart'|'UserPromptSubmit'|'Stop'|'StopFailure'|'SessionEnd'
-//                                         |'Notification'|'PreCompact'|'PostCompact'|'PermissionRequest', ...payload }
-//                                       StopFailure는 ev.error('rate_limit'|'overloaded'|'server_error'|'model_not_found'|…)
-//                                       SessionStart는 ev.source('startup'|'resume'|'clear'|'compact'), ev.session_id
+//   onHook(roomId, ev)                  ev = hook 본문 + { hook_event_name } (index.js가 받는 모양 그대로)
+//                                       SessionStart(source, session_id) · UserPromptSubmit · Stop · StopFailure(error)
+//                                       · SessionEnd · Notification(notification_type) · PermissionRequest
+//                                       · PreCompact · PostCompact · PostToolUseFailure(is_interrupt)
 //   onExit(roomId, { code, byApp })     byApp: 앱이 kill한 종료. 아니면 크래시로 본다(코드 0 포함, E7)
-//   onTrust(roomId, accepted)           폴더 신뢰 응답. 거부면 바로 down(trust)
-//   onInput(roomId)                     사람이 게시판 터미널에 직접 입력 → 다음 턴은 '외부 입력' 턴(external)
-//   크래시 백오프: JIMUSHO_BOARD_BACKOFF_MS(기본 5000,30000,120000). 10분 안에 3번이면 down(crash).
-//   down 사유: 'crash' | 'trust' | 'model' | 'user'. down 중에는 outbox를 비우지 않는다.
+//   onTrust(roomId, accepted)           폴더 신뢰 응답. 거부면 바로 down(trust). 승인이면 booting
+//   onWaiting(roomId, kind|null, msg)   폴더 신뢰 창 등 PTY 화면에서 알아낸 확인 대기(dev4). null이면 해제
+//   onInput(roomId)                     사람이 게시판 터미널에 직접 입력 → 다음 UserPromptSubmit은 '외부 입력' 턴
+//   onContext(roomId, { hp })           상태줄 컨텍스트 잔량(0~100). < 30이고 쉬면 /compact
+//   크래시 백오프: 5s→30s→2m(연속 크래시 수로 고른다), 10분 안에 3번째 크래시면 down(crash).
 //
 // ─ outbox (11.4)
 //   이벤트 모양(contracts 1.1): { id, type, origin: 'human'|'system', questId?, subId?, taskRev?, at, tries, data? }
 //     id = 'e_' + 무작위 8hex. tries는 0에서 시작. enqueue가 id·at·tries를 채운다(넘겨 온 값이 있으면 그대로).
+//     origin은 만드는 쪽(dev2·dev6)이 D-Z12대로 채운다. 빠졌으면 'system'.
 //   enqueue(roomId, event) → event      store.outboxOf(roomId)에 push + store.touch(). 300ms 디바운스 뒤 flush.
-//                                       onDemand·sleeping이면 출근시킨다. stoppedByUser면 쌓아 두기만 한다.
-//   flush(roomId)                       쉬는 중(idle) + 압축 중 아님 + inflight 없음 + down 아님일 때만:
+//                                       onDemand·sleeping이면 출근시킨다. stoppedByUser·down이면 쌓아 두기만 한다.
+//   flush(roomId) → boolean             쉬는 중(idle) + 압축 중 아님 + inflight 없음 + 사용 한도 대기 아님일 때만:
 //                                       미전달분 전부를 batchPrompt 한 개로 writePrompt. needsDigest면 맨 앞에 digest.
-//                                       rt.inflight = { batchId:'b_xxxx', eventIds:[], startedAt, calls:0, humanByQuest }
-//                                       D-Z4: store.get(questId)가 blocked(budget)인 퀘스트의 origin='system' 이벤트는
-//                                       outbox에 남겨 두고 이번 묶음에서 뺀다(human은 보낸다). `계속` 뒤 다음 flush에 실린다.
-//                                       → store.get(questId) → { status, blockedReason } 이 필요하다(dev2).
-//                                       origin은 만드는 쪽(dev2·dev6)이 D-Z12 목록대로 채운다. boards는 판정하지 않는다.
+//                                       D-Z4: blocked(budget) 퀘스트의 system 이벤트는 outbox에 남기고 이번 묶음에서 뺀다.
+//                                       rt.inflight = { batchId:'b_xxxx', eventIds, events, count, startedAt, calls:0 }
+//                                       (count = 이벤트 수, dev4 턴 로그용. Stop을 onHook에 넘기기 전에 읽는다 — settle 뒤엔 null)
 //   inflight(roomId) → rt.inflight | null   (dev3 board-api 턴 검증. 30분 안전장치로 되돌린 턴도 그 턴이 끝날 때까지
 //                                           { …, expired:true }로 돌려준다 — A-16)
-//   noteCall(roomId)                    인증된 /board/api 호출 1건(hello 제외). rt.inflight.calls++
+//   noteCall(roomId)                    인증된 /board/api 호출 1건(hello 제외). inflight.calls++
 //   settleBoardTurn(roomId, reason)     reason: 'stop'|'transient'|'model'|'failure'|'aborted'|'expired' (11.4 표)
 //     stop      : calls ≥ 1 → 확정(outbox에서 제거, store.countTurn). calls = 0 → failure로 처리
-//     transient : 되돌림, tries 그대로, transientUntil = 30s→2m→5m→10m→30m(상한)
+//     transient : 되돌림, tries 그대로, transientUntil = 30s→2m→5m→10m→30m(상한). 확정되면 단계 초기화
 //     model     : 되돌림, tries 그대로, down(model)
-//     failure   : 되돌림, tries+1. 3이 된 이벤트는 버리고 그 questId에 store.block(questId, 'boardStalled')
+//     failure   : 되돌림, tries+1. 3이 된 이벤트는 버리고 그 questId에 store.block(questId, 'boardStalled', info)
+//                 (같은 퀘스트는 묶음당 1번). 쉬는 중이면 백오프 간격 뒤 다시 보낸다
 //     aborted   : 되돌림, tries 그대로
-//     expired   : 30분 안전장치(inflight.startedAt + 30분). 되돌림 + 재전송 예약, tries 그대로
+//     expired   : 30분 안전장치. 되돌림 + 그 턴이 끝나면 재전송, tries 그대로
 //   사람 턴 판정: 확정된 묶음의 이벤트를 questId별로 묶어, 전부 origin='human'이면 'human', 아니면 'system'.
-//     questId 없는 이벤트는 세지 않는다. → store.countTurn(roomId, map)
-//   humanOnly(roomId, questId) → boolean   지금 inflight 묶음에서 그 퀘스트 이벤트가 전부 human인지
+//     questId 없는 이벤트는 세지 않는다. → store.countTurn(roomId, map) (map이 비면 부르지 않는다)
+//   humanOnly(roomId, questId) → boolean   지금 inflight 묶음에서 그 퀘스트 이벤트가 1건 이상이고 전부 human인지
 //                                           (dev3: quest_plan을 plan.used에서 뺄지 판정)
 //
 // ─ 인증 (dev1 board-secret.js 사용, 11.3)
 //   authenticate(secret) → roomId | null    출근마다 새로 발급된 비밀값과 비교(timingSafeEqual)
-//   onHello(roomId)                         첫 hello 성공 → 1회용 비밀 파일 삭제(dev4가 board-api에서 부른다)
+//   onHello(roomId)                         첫 hello 성공 → 1회용 비밀 파일 삭제
 //
 // ─ 제어
 //   control(roomId | 'all', action: 'start'|'stop'|'restart') → { ok, error? }
-//     stop: stoppedByUser=true 저장 + 퇴근(aborted) + down(user). start/restart: stoppedByUser 해제 + (재)출근
+//     stop: stoppedByUser=true 저장 + 퇴근(aborted) + down(user). start/restart: stoppedByUser·down 해제 + (재)출근.
+//     restart는 일하는 중이어도 퇴근(aborted) 뒤 다시 출근한다(새 비밀값). start는 이미 떠 있으면 그대로 둔다.
 //   setModel(roomId | null, model | null) → { ok, error? }
-//     roomId=null이면 전역 변경이 일어난 뒤 영향 받는 게시판을 다시 출근시키는 용도(값 저장은 board-settings + dev4).
-//     방별 값 저장은 boards.json. model=null이면 방별 값 삭제(전역 따름).
-//     적용: 쉬는 중이고 outbox·inflight가 비었으면 즉시 새 대화 + digest, 아니면 modelPending → Stop 뒤.
-//   onSettingsChanged(prev, next)       mode·model 변경 반영(mode는 다음 유휴 시점부터)
-//   onRoomChanged(roomId, { locks?, dirs? })   locksPending·dirsPending 표시(다음 출근부터 적용)
-//   새 대화 조건(--resume 유지 = AC17): 저장된 recordedPrompt의 { model, promptRev, lang }가 지금 값과 모두 같으면 resume,
-//     하나라도 다르면 새 sessionId + needsDigest.
+//     roomId가 있으면 방별 값 저장(boards.json). model=null이면 방별 값 삭제(전역 따름). 형식이 틀리면 badModel.
+//     roomId=null이면 전역 값이 바뀐 뒤(저장은 dev4가 board-settings로) 영향 받는 게시판을 다시 출근시키는 용도.
+//     적용(6.6): 해석된 모델이 기록과 다르면 쉬는 중이고 outbox·inflight가 비었으면 즉시 새 대화 + digest,
+//     아니면 modelPending → 턴이 끝난 뒤. down(model)이면 바로 다시 출근한다.
+//   onSettingsChanged(prev, next)       model 변경 → setModel(null), mode 변경 → 다음 유휴 시점부터
+//   onRoomChanged(roomId, { room?, locksPending?, dirsPending?, readScopeLimited? })   화면 표시 갱신(다음 출근부터 적용)
+//   onPromptChanged()                   BOARD_PROMPT_REV·서버 언어가 바뀜 → 모든 게시판에 모델 변경과 같은 규칙 적용
+//   새 대화 조건(--resume 유지 = AC17): 저장된 recordedPrompt의 { sessionId, model, promptRev, lang }가 지금 값과
+//     모두 같고 hasHistory면 resume, 아니면 새 sessionId + needsDigest.
 //
 // ─ 차례 출근 (11.8 ③, 11.19 동료 출근도 사용)
 //   scheduler = { add(key, fn, { delayMs }?), has(key), remove(key), size() }
-//     0.5~1초 간격(JIMUSHO_SUMMON_GAP_MS, 기본 700)으로 하나씩 fn(). 같은 key가 이미 있으면 add는 false(중복 없음).
+//     JIMUSHO_SUMMON_GAP_MS 간격으로 하나씩 fn(). 같은 key가 이미 있으면 add는 false(중복 없음).
 //     delayMs: 그 시간 뒤에 줄을 선다. 크래시 백오프(게시판·동료 모두)는 이것으로 건다 → 대기 중에도 has(key)가 참(D-Z17).
 //     key는 게시판 'board:<roomId>', 동료 agentId. fn이 던져도 큐는 멈추지 않는다(log).
-//   backoff(key, { onGiveUp }) → { scheduled: boolean, delayMs, attempt }   크래시 백오프 계산 + scheduler.add(delay).
-//     게시판과 동료(11.19 크래시 재출근)가 같은 규칙을 쓴다: 5s→30s→2m, 10분 안에 3번이면 scheduled:false + onGiveUp().
-//     resetBackoff(key): 정상 출근(SessionStart 뒤 첫 Stop 등) 때 카운터 초기화.
+//   backoff(key, { run, onGiveUp }) → { scheduled: boolean, delayMs, attempt }   크래시 1번 = 1번 부른다.
+//     게시판과 동료(11.19 크래시 재출근)가 같은 규칙을 쓴다. 포기하면 scheduled:false + onGiveUp().
+//   resetBackoff(key): 정상 턴(Stop) 때 연속 카운터 초기화(10분 창 기록은 남는다).
 //
 // ─ 저장: data/boards.json  { version: 1, boards: { [roomId]: { sessionId, hasHistory, model?, stoppedByUser?,
-//     recordedPrompt: { sessionId, model, promptRev, lang, at } } } }
-//   게시판 전용 정규화(11.1 #16): normalizeRecord(recorded-prompt.js)는 쓰지 않는다.
+//     recordedPrompt: { sessionId, model, promptRev, lang, at } | null } } }
+//   게시판 전용 정규화(11.1 #16): normalizeRecord(recorded-prompt.js)는 쓰지 않는다(normalizeBoardRecord).
 //   load() / flushNow()                 load는 createBoards 안에서 1번. 저장은 200ms 디바운스, 종료 때 flushNow.
 //
 // ─ 컨텍스트 정리(11.8): 활성 퀘스트 0 + idle + outbox 빔 + 10분 → writeCommand('/clear').
 //   HP < 30% + idle → writeCommand('/compact'). compact·clear 뒤 needsDigest.
-//   상주 권장 기준(maxResident) 초과 시 1번만 log + broadcast 안내.
 //
 // 오류: 모르는 roomId → 조용히 무시(undefined/null/{ok:false,error:'qb.boards.noBoard'}). 던지지 않는다.
 // ─────────────────────────────────────────────────────────────────────────────
+
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { writeFileAtomic } from './safe-write.js';
+import { isValidModel, resolveModel } from './board-settings.js';
 
 export const BOARD_ID_PREFIX = 'board:';
 export const boardIdOf = (roomId) => BOARD_ID_PREFIX + roomId;
@@ -126,51 +145,1011 @@ export const roomIdOfBoard = (id) =>
 export const BOARD_STATUSES = Object.freeze(['offline', 'booting', 'idle', 'working', 'waiting', 'sleeping', 'down']);
 export const DOWN_REASONS = Object.freeze(['crash', 'trust', 'model', 'user']);
 export const SETTLE_REASONS = Object.freeze(['stop', 'transient', 'model', 'failure', 'aborted', 'expired']);
+export const TRANSIENT_ERRORS = Object.freeze(['rate_limit', 'overloaded', 'server_error']);
 export const MAX_TRIES = 3;
+export const HP_COMPACT = 30;
+// i18n 키는 글자 그대로 둔다(tests/i18n.test.js가 코드에서 키를 찾는다)
+const DOWN_KEYS = Object.freeze({
+  crash: 'qb.boards.downCrash', trust: 'qb.boards.downTrust', model: 'qb.boards.downModel', user: 'qb.boards.downUser',
+});
 
-// 차례 출근 큐 — W0 뼈대(아무것도 실행하지 않는다)
-export function createScheduler(_deps = {}) {
+const MIN = 60_000;
+const m = (k, p) => (p ? { k, p } : { k });
+const hex = (n) => randomBytes(n).toString('hex');
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function msList(raw, fallback) {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  const l = raw.split(',').map((s) => Number(s.trim()));
+  return l.length && l.every((n) => Number.isFinite(n) && n >= 0) ? l : fallback;
+}
+function msOne(raw, fallback) {
+  const n = Number(raw);
+  return raw != null && raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+// boards.json 한 칸의 recordedPrompt — 게시판 전용 정규화(11.1 #16)
+// 동료용 normalizeRecord는 parts(job/role)를 요구해 게시판 기록을 버린다 → 그러면 재시작마다 새 대화가 된다
+export function normalizeBoardRecord(rec, sessionId) {
+  if (!isObj(rec)) return null;
+  if (typeof rec.sessionId !== 'string' || !rec.sessionId || rec.sessionId !== sessionId) return null;
+  if (typeof rec.model !== 'string' || !rec.model) return null;
+  if (!(typeof rec.promptRev === 'string' || typeof rec.promptRev === 'number')) return null;
+  if (typeof rec.lang !== 'string' || !rec.lang) return null;
+  return { sessionId: rec.sessionId, model: rec.model, promptRev: rec.promptRev, lang: rec.lang, at: Number(rec.at) || 0 };
+}
+
+export function normalizeBoardEntry(raw) {
+  if (!isObj(raw) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
+  const e = { sessionId: raw.sessionId, hasHistory: raw.hasHistory === true };
+  if (isValidModel(raw.model)) e.model = raw.model;
+  if (raw.stoppedByUser === true) e.stoppedByUser = true;
+  e.recordedPrompt = normalizeBoardRecord(raw.recordedPrompt, raw.sessionId);
+  if (!e.recordedPrompt) e.hasHistory = false; // 기록 없는 대화는 무엇으로 시작했는지 모른다 → 새 대화
+  return e;
+}
+
+// 차례 출근 큐 (11.8 ③, 11.19, D-Z17)
+export function createScheduler(deps = {}) {
+  const now = deps.now || Date.now;
+  const setT = deps.setTimeout || setTimeout;
+  const clearT = deps.clearTimeout || clearTimeout;
+  const gap = msOne(deps.env?.JIMUSHO_SUMMON_GAP_MS, 700);
+  const log = deps.log || (() => {});
+  const entries = new Map(); // key → { fn, delayTimer|null }
+  const order = []; // 줄 선 key
+  let tick = null;
+  let lastRun = -Infinity;
+
+  function pump() {
+    if (tick || !order.length) return;
+    const wait = Math.max(0, lastRun + gap - now());
+    tick = setT(() => {
+      tick = null;
+      const key = order.shift();
+      const e = entries.get(key);
+      entries.delete(key);
+      if (e) {
+        lastRun = now();
+        try { e.fn(); } catch (err) { log('⚠️', m('qb.boards.schedulerError', { key, error: String(err?.message || err) }), {}); }
+      }
+      pump();
+    }, wait);
+  }
+
   return {
-    add(_key, _fn, _opts) { return false; },
-    has(_key) { return false; },
-    remove(_key) { return false; },
-    size() { return 0; },
+    add(key, fn, opts = {}) {
+      if (entries.has(key) || typeof fn !== 'function') return false;
+      const delayMs = Number(opts?.delayMs) > 0 ? Number(opts.delayMs) : 0;
+      const e = { fn, delayTimer: null };
+      entries.set(key, e);
+      if (delayMs) {
+        e.delayTimer = setT(() => { e.delayTimer = null; if (entries.get(key) === e) { order.push(key); pump(); } }, delayMs);
+      } else {
+        order.push(key);
+        pump();
+      }
+      return true;
+    },
+    has(key) { return entries.has(key); },
+    remove(key) {
+      const e = entries.get(key);
+      if (!e) return false;
+      if (e.delayTimer) clearT(e.delayTimer);
+      entries.delete(key);
+      const i = order.indexOf(key);
+      if (i >= 0) order.splice(i, 1);
+      return true;
+    },
+    size() { return entries.size; },
   };
 }
 
-// W0 뼈대: 모든 함수는 아무 일도 하지 않는다. 본 구현은 W1.
 export function createBoards(deps = {}) {
-  const scheduler = createScheduler(deps);
-  const none = { ok: false, error: 'qb.boards.notImplemented' };
+  const store = deps.store;
+  const now = deps.now || Date.now;
+  const setT = deps.setTimeout || setTimeout;
+  const clearT = deps.clearTimeout || clearTimeout;
+  const env = deps.env || process.env;
+  const settings = () => (typeof deps.settings === 'function' ? deps.settings() : deps.settings) || { model: 'opus', mode: 'always', maxResident: null };
+  const promptRev = () => (typeof deps.promptRev === 'function' ? deps.promptRev() : deps.promptRev ?? 0);
+  const lang = () => (typeof deps.lang === 'function' ? deps.lang() : deps.lang || 'ko');
+  const logFn = deps.log || (() => {});
+  const broadcastFn = deps.broadcast || (() => {});
+  const dataDir = deps.dataDir || null;
+  const file = dataDir ? join(dataDir, 'boards.json') : null;
+
+  const BACKOFF = msList(env.JIMUSHO_BOARD_BACKOFF_MS, [5000, 30000, 120000]);
+  const TRANSIENT = msList(env.JIMUSHO_BOARD_TRANSIENT_MS, [30000, 2 * MIN, 5 * MIN, 10 * MIN, 30 * MIN]);
+  const DEBOUNCE = msOne(env.JIMUSHO_BOARD_DEBOUNCE_MS, 300);
+  const INFLIGHT_MAX = msOne(env.JIMUSHO_BOARD_INFLIGHT_MS, 30 * MIN);
+  const CLEAR_AFTER = msOne(env.JIMUSHO_BOARD_CLEAR_MS, 10 * MIN);
+  const SLEEP_AFTER = msOne(env.JIMUSHO_BOARD_SLEEP_MS, 10 * MIN);
+  const CRASH_WINDOW = msOne(env.JIMUSHO_BOARD_CRASH_WINDOW_MS, 10 * MIN);
+
+  const scheduler = createScheduler({ now, setTimeout: setT, clearTimeout: clearT, env, log: logFn });
+  const map = new Map(); // roomId → board
+  let saved = { version: 1, boards: {} }; // boards.json 내용(지워진 방의 기록 포함)
+  let saveTimer = null;
+  let residentNoticed = false;
+
+  const log = (b, icon, k, p, extra = {}) => logFn(icon, m(k, p), { roomId: b?.roomId, ...extra });
+  const outbox = (roomId) => (store?.outboxOf ? store.outboxOf(roomId) : []) || [];
+  const touch = () => { try { store?.touch?.(); } catch { /* 저장 실패는 store가 기록한다 */ } };
+
+  // ── 크래시 백오프 (게시판·동료 공통, D-Z17)
+  const crashes = new Map(); // key → { times: [], streak }
+  function backoff(key, { run, onGiveUp } = {}) {
+    const c = crashes.get(key) || { times: [], streak: 0 };
+    crashes.set(key, c);
+    const t = now();
+    c.times = c.times.filter((x) => t - x < CRASH_WINDOW);
+    c.times.push(t);
+    c.streak++;
+    const attempt = c.times.length;
+    if (attempt >= 3) {
+      c.times = [];
+      c.streak = 0;
+      scheduler.remove(key);
+      try { onGiveUp?.(); } catch { /* 부르는 쪽 오류는 무시 */ }
+      return { scheduled: false, delayMs: 0, attempt };
+    }
+    const delayMs = BACKOFF[Math.min(c.streak - 1, BACKOFF.length - 1)] ?? 0;
+    scheduler.remove(key);
+    scheduler.add(key, run || (() => {}), { delayMs });
+    return { scheduled: true, delayMs, attempt };
+  }
+  function resetBackoff(key) {
+    const c = crashes.get(key);
+    if (c) c.streak = 0;
+  }
+
+  // ── 저장
+  function load() {
+    saved = { version: 1, boards: {} };
+    if (!file || !existsSync(file)) return;
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      for (const [roomId, entry] of Object.entries(isObj(raw?.boards) ? raw.boards : {})) {
+        const e = normalizeBoardEntry(entry);
+        if (e) saved.boards[roomId] = e;
+      }
+    } catch (e) {
+      logFn('⚠️', m('qb.boards.readFail', { error: String(e?.message || e) }), {});
+    }
+  }
+  function entryOf(b) {
+    const e = { sessionId: b.sessionId, hasHistory: !!b.hasHistory };
+    if (b.model) e.model = b.model;
+    if (b.stoppedByUser) e.stoppedByUser = true;
+    e.recordedPrompt = b.recordedPrompt || null;
+    return e;
+  }
+  function writeNow() {
+    if (saveTimer) { clearT(saveTimer); saveTimer = null; }
+    for (const b of map.values()) saved.boards[b.roomId] = entryOf(b);
+    if (!file) return true;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileAtomic(file, JSON.stringify(saved, null, 2));
+      return true;
+    } catch (e) {
+      logFn('⚠️', m('qb.boards.saveFail', { error: String(e?.message || e) }), {});
+      return false;
+    }
+  }
+  function persist() {
+    if (saveTimer) return;
+    saveTimer = setT(() => { saveTimer = null; writeNow(); }, 200);
+  }
+
+  // ── 공개 모양
+  const modelOf = (b) => resolveModel(b.roomId, { boards: { [b.roomId]: { model: b.model } } }, settings());
+  function turnsToday(b) {
+    const day = new Date(now()).toDateString();
+    return b.turns?.day === day ? b.turns.n : 0;
+  }
+  function publicOf(b) {
+    const transient = b.transientUntil && b.transientUntil > now() ? b.transientUntil : null;
+    return {
+      roomId: b.roomId,
+      status: b.status,
+      waitingKind: b.waitingKind || null,
+      waitingMessage: b.waitingMessage || null,
+      downReason: b.status === 'down' ? b.downReason || null : null,
+      transientUntil: transient,
+      model: modelOf(b),
+      modelPending: !!b.modelPending,
+      dirsPending: !!b.dirsPending,
+      locksPending: !!b.locksPending,
+      readScopeLimited: !!b.readScopeLimited,
+      turnsToday: turnsToday(b),
+      hp: typeof b.hp === 'number' ? b.hp : null,
+    };
+  }
+  const push = (b) => { try { broadcastFn(publicOf(b)); } catch { /* 방송 실패는 무시 */ } };
+
+  // ── 상태 헬퍼
+  function clearTimers(b, ...names) {
+    for (const n of names) if (b.rt[n]) { clearT(b.rt[n]); b.rt[n] = null; }
+  }
+  function setStatus(b, status) {
+    b.status = status;
+    if (status !== 'waiting') { b.waitingKind = null; b.waitingMessage = null; }
+    if (status !== 'down') b.downReason = null;
+  }
+  function revoke(b) {
+    if (b.rt.secret || b.rt.secretFile) {
+      try { deps.revokeSecret?.(b.roomId); } catch { /* 이미 지워졌다 */ }
+      if (b.rt.secretFile && !deps.revokeSecret) { try { unlinkSync(b.rt.secretFile); } catch { /* 없음 */ } }
+    }
+    b.rt.secret = null;
+    b.rt.secretFile = null;
+  }
+  // 앱이 시작한 퇴근. afterExit는 onExit 뒤에 부른다
+  function dismiss(b, afterExit = null) {
+    clearTimers(b, 'idleTimer', 'retryTimer');
+    if (!b.rt.running) { if (afterExit) afterExit(); return; }
+    b.rt.dismissed = true;
+    b.rt.afterExit = afterExit;
+    try { deps.kill?.(b); } catch { /* 이미 끝났다 */ }
+  }
+  function down(b, reason) {
+    scheduler.remove(b.id);
+    clearTimers(b, 'debounce', 'retryTimer', 'idleTimer', 'transientTimer');
+    b.transientUntil = null;
+    setStatus(b, 'down');
+    b.downReason = reason;
+    if (b.rt.running) dismiss(b);
+    log(b, reason === 'user' ? '⏸️' : '🔴', DOWN_KEYS[reason], { room: b.room?.name || b.roomId });
+    push(b);
+  }
+
+  // ── 출근
+  function launchTarget(b) {
+    return { model: modelOf(b), promptRev: promptRev(), lang: lang() };
+  }
+  function sameRecord(b) {
+    const r = b.recordedPrompt;
+    const cur = launchTarget(b);
+    return !!r && r.sessionId === b.sessionId && r.model === cur.model && r.promptRev === cur.promptRev && r.lang === cur.lang;
+  }
+  function summon(b, { force = false } = {}) {
+    if (!map.has(b.roomId) || b.rt.running) return false;
+    if (b.stoppedByUser && !force) { if (b.status !== 'down') down(b, 'user'); return false; }
+    if (b.status === 'down' && !force) return false;
+    scheduler.remove(b.id);
+    const cur = launchTarget(b);
+    const resume = b.hasHistory && sameRecord(b) && !b.rt.forceNew;
+    if (!resume) {
+      const hadConversation = b.hasHistory || !!b.recordedPrompt;
+      b.sessionId = randomUUID();
+      b.hasHistory = false;
+      if (hadConversation || b.rt.forceNew) b.rt.needsDigest = true;
+      b.recordedPrompt = { sessionId: b.sessionId, ...cur, at: now() };
+    }
+    b.rt.forceNew = false;
+    b.modelPending = false;
+    revoke(b);
+    let secret;
+    try { secret = deps.issueSecret ? deps.issueSecret(b.roomId) : { secret: hex(32), file: null }; }
+    catch (e) { secret = null; log(b, '⚠️', 'qb.boards.secretFail', { error: String(e?.message || e) }); }
+    b.rt.secret = secret?.secret || null;
+    b.rt.secretFile = secret?.file || null;
+    b.rt.dismissed = false;
+    b.rt.afterExit = null;
+    b.rt.compacting = false;
+    b.rt.external = false;
+    setStatus(b, 'booting');
+    b.transientUntil = b.transientUntil && b.transientUntil > now() ? b.transientUntil : null;
+    persist();
+    b.rt.running = true;
+    try {
+      deps.spawn?.(b, { sessionId: b.sessionId, resume, ...cur, secretFile: b.rt.secretFile });
+    } catch (e) {
+      // 시작 안 됨 = failure(11.4) + 크래시 백오프
+      b.rt.running = false;
+      log(b, '💥', 'qb.boards.spawnFail', { error: String(e?.message || e) });
+      crashed(b);
+      return false;
+    }
+    log(b, '📜', resume ? 'qb.boards.summonResume' : 'qb.boards.summonNew', { room: b.room?.name || b.roomId });
+    push(b);
+    return true;
+  }
+  function queueSummon(b, opts) {
+    if (scheduler.has(b.id) || b.rt.running) return;
+    scheduler.add(b.id, () => summon(b, opts));
+  }
+  function crashed(b) {
+    revoke(b);
+    if (b.stoppedByUser) { down(b, 'user'); return; }
+    if (b.status === 'down') { push(b); return; }
+    setStatus(b, 'offline');
+    backoff(b.id, { run: () => summon(b), onGiveUp: () => down(b, 'crash') });
+    push(b);
+  }
+
+  // 새 대화 + digest로 다시 출근 (모델·프롬프트 rev·언어 변경, 11.8)
+  function renew(b) {
+    b.modelPending = false;
+    b.rt.forceNew = true;
+    if (!b.rt.running) {
+      if (b.status === 'down' && b.downReason === 'model') { setStatus(b, 'offline'); queueSummon(b, { force: true }); }
+      push(b);
+      return;
+    }
+    log(b, '🔁', 'qb.boards.renew', { room: b.room?.name || b.roomId });
+    dismiss(b, () => queueSummon(b));
+  }
+  function requestRenew(b) {
+    if (b.stoppedByUser) { b.rt.forceNew = true; push(b); return; }
+    if (!b.rt.running) {
+      // 떠 있지 않다: 다음 출근이 기록과 비교해 새 대화로 시작한다. 모델 정지는 바로 다시 출근
+      if (b.status === 'down' && b.downReason === 'model') renew(b);
+      else push(b);
+      return;
+    }
+    if (sameRecord(b)) { b.modelPending = false; push(b); return; }
+    const quiet = b.status === 'idle' && !b.rt.inflight && !b.rt.expired && pending(b).length === 0 && !b.rt.compacting;
+    if (quiet) renew(b);
+    else { b.modelPending = true; push(b); }
+  }
+
+  // ── outbox
+  function holdForBudget(ev) {
+    if (ev.origin === 'human' || !ev.questId || !store?.get) return false;
+    try {
+      const q = store.get(ev.questId);
+      return !!q && q.status === 'blocked' && q.blockedReason === 'budget';
+    } catch { return false; }
+  }
+  const pending = (b) => outbox(b.roomId).filter((ev) => !holdForBudget(ev));
+
+  function scheduleFlush(b, delay = DEBOUNCE) {
+    if (b.rt.debounce) return;
+    b.rt.debounce = setT(() => { b.rt.debounce = null; flush(b.roomId); }, delay);
+  }
+  function digestText(b) {
+    let quests = [];
+    try { quests = store?.activeByRoom?.(b.roomId) || []; } catch { quests = []; }
+    let recent = [];
+    try {
+      recent = (store?.byRoom?.(b.roomId) || []).filter((q) => q.status === 'done').slice(-5);
+    } catch { recent = []; }
+    const en = lang() === 'en';
+    const lines = [en ? `[Otsukare Office · board state digest · active quests ${quests.length}]`
+      : `[오츠카레 사무소 · 게시판 상태 요약 · 활성 퀘스트 ${quests.length}건]`];
+    for (const q of quests) {
+      const subs = Array.isArray(q.subs) ? q.subs : [];
+      const by = {};
+      for (const s of subs) if (s.round === undefined || s.round === q.round) by[s.status] = (by[s.status] || 0) + 1;
+      const counts = Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ');
+      lines.push(`- ${q.id} · ${q.status}${q.blockedReason ? `(${q.blockedReason})` : ''} · ${q.title || ''}${counts ? ` · ${counts}` : ''}`);
+    }
+    if (recent.length) {
+      lines.push(en ? 'Recently done:' : '최근 완료:');
+      for (const q of recent) lines.push(`- ${q.id} · ${q.title || ''}`);
+    }
+    lines.push(en ? 'Use quest_get for details.' : '자세한 내용은 quest_get으로 확인하세요.');
+    return lines.join('\n');
+  }
+  function headerOf(batchId) {
+    return (b) => {
+      let quests = [];
+      try { quests = store?.activeByRoom?.(b.roomId) || []; } catch { quests = []; }
+      const active = quests.map((q) => ({
+        questId: q.id,
+        status: q.status,
+        open: (q.subs || []).filter((s) => (s.round === undefined || s.round === q.round) && ['queued', 'working', 'waiting'].includes(s.status)).length,
+      }));
+      return { batchId, active };
+    };
+  }
+  function flush(roomId) {
+    const b = map.get(roomId);
+    if (!b) return false;
+    clearTimers(b, 'debounce');
+    if (!b.rt.running || b.status !== 'idle' || b.rt.compacting || b.rt.inflight || b.rt.expired) return false;
+    if (b.transientUntil && b.transientUntil > now()) return false;
+    if (b.rt.retryTimer) return false;
+    const events = pending(b);
+    if (!events.length) return false;
+    const batchId = 'b_' + hex(4);
+    const header = headerOf(batchId)(b);
+    let text;
+    try {
+      text = typeof deps.batchPrompt === 'function'
+        ? deps.batchPrompt(header, events, deps.t)
+        : [`[batch ${batchId}]`, ...events.map((e) => `${e.type} ${e.questId || ''}`)].join('\n');
+    } catch (e) {
+      log(b, '⚠️', 'qb.boards.promptFail', { error: String(e?.message || e) });
+      return false;
+    }
+    if (b.rt.needsDigest) text = digestText(b) + '\n\n' + text;
+    b.rt.inflight = { batchId, eventIds: events.map((e) => e.id), events: events.slice(), count: events.length, startedAt: now(), calls: 0 };
+    b.rt.inflightTimer = setT(() => { b.rt.inflightTimer = null; settle(b, 'expired'); }, INFLIGHT_MAX);
+    clearTimers(b, 'idleTimer');
+    setStatus(b, 'working');
+    try {
+      deps.writePrompt?.(b, text);
+    } catch (e) {
+      log(b, '⚠️', 'qb.boards.writeFail', { error: String(e?.message || e) });
+      settle(b, 'failure');
+      return false;
+    }
+    push(b);
+    return true;
+  }
+  function enqueue(roomId, event) {
+    const ev = isObj(event) ? event : {};
+    if (typeof ev.id !== 'string' || !ev.id) ev.id = 'e_' + hex(4);
+    if (typeof ev.at !== 'number') ev.at = now();
+    if (typeof ev.tries !== 'number') ev.tries = 0;
+    if (ev.origin !== 'human') ev.origin = 'system';
+    const b = map.get(roomId);
+    if (!store?.outboxOf) return ev;
+    const box = outbox(roomId);
+    if (box.some((x) => x.id === ev.id)) return ev;
+    box.push(ev);
+    touch();
+    if (!b) return ev;
+    if (b.stoppedByUser || b.status === 'down') return ev;
+    if (!b.rt.running) {
+      if (b.status === 'sleeping' || settings().mode === 'onDemand') queueSummon(b);
+      return ev;
+    }
+    clearTimers(b, 'idleTimer');
+    scheduleFlush(b);
+    return ev;
+  }
+
+  function removeEvents(b, ids) {
+    const box = outbox(b.roomId);
+    const set = new Set(ids);
+    for (let i = box.length - 1; i >= 0; i--) if (set.has(box[i].id)) box.splice(i, 1);
+    touch();
+  }
+  function countTurns(b, events) {
+    const byQuest = new Map();
+    for (const e of events) {
+      if (!e.questId) continue;
+      const prev = byQuest.get(e.questId);
+      byQuest.set(e.questId, prev === 'system' ? 'system' : e.origin === 'human' ? 'human' : 'system');
+    }
+    if (!byQuest.size || !store?.countTurn) return;
+    try { store.countTurn(b.roomId, Object.fromEntries(byQuest)); } catch (e) {
+      log(b, '⚠️', 'qb.boards.countFail', { error: String(e?.message || e) });
+    }
+  }
+  function bumpTurns(b) {
+    const day = new Date(now()).toDateString();
+    b.turns = b.turns?.day === day ? { day, n: b.turns.n + 1 } : { day, n: 1 };
+  }
+
+  // 11.4 표
+  function settle(b, reason) {
+    if (!SETTLE_REASONS.includes(reason)) return;
+    const inf = b.rt.inflight;
+    if (!inf) return;
+    clearTimers(b, 'inflightTimer');
+    b.rt.inflight = null;
+    if (reason === 'stop' && inf.calls < 1) {
+      log(b, '⚠️', 'qb.boards.noCalls', { batchId: inf.batchId });
+      reason = 'failure';
+    }
+    bumpTurns(b);
+    if (reason === 'stop') {
+      removeEvents(b, inf.eventIds);
+      countTurns(b, inf.events);
+      b.rt.needsDigest = false;
+      b.rt.transientStep = 0;
+      push(b);
+      return;
+    }
+    if (reason === 'expired') {
+      // 되돌림 + 재전송 예약. 그 턴이 끝날 때까지 그 턴의 변경 호출은 계속 받는다(A-16)
+      b.rt.expired = inf;
+      log(b, '⏱️', 'qb.boards.inflightExpired', { batchId: inf.batchId });
+      push(b);
+      return;
+    }
+    if (reason === 'transient') {
+      const step = Math.min(b.rt.transientStep || 0, TRANSIENT.length - 1);
+      b.rt.transientStep = (b.rt.transientStep || 0) + 1;
+      const delay = TRANSIENT[step];
+      b.transientUntil = now() + delay;
+      clearTimers(b, 'transientTimer');
+      b.rt.transientTimer = setT(() => {
+        b.rt.transientTimer = null;
+        b.transientUntil = null;
+        push(b);
+        flush(b.roomId);
+      }, delay);
+      log(b, '⏳', 'qb.boards.transient', { minutes: Math.max(1, Math.ceil(delay / 60_000)) });
+      push(b);
+      return;
+    }
+    if (reason === 'model') {
+      down(b, 'model');
+      return;
+    }
+    if (reason === 'failure') {
+      const box = outbox(b.roomId);
+      const ids = new Set(inf.eventIds);
+      const dropped = [];
+      let maxTries = 0;
+      for (const ev of box) {
+        if (!ids.has(ev.id)) continue;
+        ev.tries = (ev.tries || 0) + 1;
+        if (ev.tries >= MAX_TRIES) dropped.push(ev);
+        else maxTries = Math.max(maxTries, ev.tries);
+      }
+      if (dropped.length) {
+        removeEvents(b, dropped.map((e) => e.id));
+        const quests = [...new Set(dropped.map((e) => e.questId).filter(Boolean))];
+        for (const qid of quests) {
+          try { store?.block?.(qid, 'boardStalled', { byBoard: true, events: dropped.filter((e) => e.questId === qid).map((e) => e.type) }); }
+          catch (e) { log(b, '⚠️', 'qb.boards.blockFail', { error: String(e?.message || e) }); }
+        }
+        log(b, '🛑', 'qb.boards.dropped', { count: dropped.length });
+      } else touch();
+      if (maxTries > 0 && box.some((e) => ids.has(e.id))) {
+        const delay = BACKOFF[Math.min(maxTries - 1, BACKOFF.length - 1)] ?? 0;
+        clearTimers(b, 'retryTimer');
+        b.rt.retryTimer = setT(() => { b.rt.retryTimer = null; flush(b.roomId); }, delay);
+      }
+      push(b);
+      return;
+    }
+    // aborted: 되돌림, tries 그대로
+    push(b);
+  }
+
+  // 쉬게 된 뒤: 모델 변경 대기·재전송·정리 타이머
+  function afterIdle(b) {
+    if (!b.rt.running || b.status !== 'idle') return;
+    if (b.modelPending && !b.rt.inflight && !b.rt.expired) { renew(b); return; }
+    if (pending(b).length) { scheduleFlush(b); return; }
+    if (typeof b.hp === 'number' && b.hp < HP_COMPACT && !b.rt.compacting) {
+      b.rt.maintenance = '/compact';
+      try { deps.writeCommand?.(b, '/compact'); } catch { /* 다음에 다시 */ }
+      return;
+    }
+    clearTimers(b, 'idleTimer');
+    let active = 0;
+    try { active = (store?.activeByRoom?.(b.roomId) || []).length; } catch { active = 0; }
+    const onDemand = settings().mode === 'onDemand';
+    if (onDemand && active === 0) {
+      b.rt.idleTimer = setT(() => {
+        b.rt.idleTimer = null;
+        if (b.status === 'idle' && !pending(b).length && !b.rt.inflight) sleep(b);
+      }, SLEEP_AFTER);
+    } else if (active === 0 && b.hasHistory) {
+      b.rt.idleTimer = setT(() => {
+        b.rt.idleTimer = null;
+        let still = 0;
+        try { still = (store?.activeByRoom?.(b.roomId) || []).length; } catch { still = 0; }
+        if (b.status === 'idle' && !still && !pending(b).length && !b.rt.inflight) {
+          b.rt.maintenance = '/clear';
+          try { deps.writeCommand?.(b, '/clear'); } catch { /* 다음에 다시 */ }
+        }
+      }, CLEAR_AFTER);
+    }
+  }
+  function sleep(b) {
+    log(b, '💤', 'qb.boards.sleep', { room: b.room?.name || b.roomId });
+    dismiss(b, () => { setStatus(b, 'sleeping'); push(b); });
+  }
+
+  // ── hook
+  function onHook(roomId, ev = {}) {
+    const b = map.get(roomId);
+    if (!b) return;
+    const name = ev.hook_event_name || ev.event;
+    switch (name) {
+      case 'SessionStart': {
+        if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== b.sessionId) {
+          b.sessionId = ev.session_id;
+          if (b.recordedPrompt) b.recordedPrompt = { ...b.recordedPrompt, sessionId: b.sessionId };
+          if (ev.source === 'clear') b.hasHistory = false;
+          persist();
+        }
+        if (ev.source === 'clear' || ev.source === 'compact') {
+          b.rt.needsDigest = true;
+          b.rt.compacting = false;
+          b.recordedPrompt = { sessionId: b.sessionId, ...launchTarget(b), at: now() };
+          persist();
+        }
+        b.rt.maintenance = null;
+        if (b.status === 'booting' || b.status === 'offline' || (b.status === 'waiting' && b.waitingKind === 'trust')
+          || (b.status === 'working' && !b.rt.inflight)) setStatus(b, 'idle');
+        push(b);
+        afterIdle(b);
+        return;
+      }
+      case 'UserPromptSubmit': {
+        if (!b.hasHistory) { b.hasHistory = true; persist(); }
+        if (b.rt.maintenance) { b.rt.maintenance = null; return; }
+        if (!b.rt.inflight) {
+          // 서버 묶음이 아닌 턴 = 외부 입력(E21). 변경 도구는 board-api가 inflight로 거른다
+          b.rt.external = true;
+          log(b, '⌨️', 'qb.boards.external', { room: b.room?.name || b.roomId });
+        }
+        clearTimers(b, 'idleTimer');
+        setStatus(b, 'working');
+        push(b);
+        return;
+      }
+      case 'Stop': {
+        b.rt.external = false;
+        b.rt.maintenance = null;
+        if (b.rt.inflight) settle(b, 'stop');
+        if (b.rt.expired) b.rt.expired = null; // 되돌린 턴이 실제로 끝났다
+        resetBackoff(b.id);
+        if (b.status === 'down' || b.status === 'sleeping') return;
+        setStatus(b, 'idle');
+        push(b);
+        afterIdle(b);
+        return;
+      }
+      case 'StopFailure': {
+        b.rt.external = false;
+        const err = ev.error;
+        const reason = TRANSIENT_ERRORS.includes(err) ? 'transient' : err === 'model_not_found' ? 'model' : 'failure';
+        // 30분 안전장치로 되돌린 턴이 실패로 끝났으면 그 사유도 반영한다(사용 한도 대기·tries)
+        if (!b.rt.inflight && b.rt.expired) b.rt.inflight = b.rt.expired;
+        b.rt.expired = null;
+        if (reason === 'model') {
+          if (b.rt.inflight) settle(b, 'model');
+          else down(b, 'model');
+          return;
+        }
+        if (b.rt.inflight) settle(b, reason);
+        if (b.status === 'down' || b.status === 'sleeping') return;
+        setStatus(b, 'idle');
+        push(b);
+        if (reason !== 'transient') afterIdle(b);
+        return;
+      }
+      case 'PostToolUseFailure': {
+        if (ev.is_interrupt && b.rt.inflight) {
+          settle(b, 'aborted');
+          setStatus(b, 'idle');
+          push(b);
+          afterIdle(b);
+        }
+        return;
+      }
+      case 'SessionEnd': {
+        if (b.rt.inflight) settle(b, 'aborted');
+        if (b.rt.expired) b.rt.expired = null;
+        if (b.status !== 'down' && b.status !== 'sleeping') setStatus(b, 'idle');
+        push(b);
+        return;
+      }
+      case 'Notification': {
+        const type = ev.notification_type;
+        if (type === 'permission_prompt') {
+          setStatus(b, 'waiting');
+          b.waitingKind = 'permission';
+          b.waitingMessage = typeof ev.message === 'string' ? ev.message.slice(0, 200) : null;
+          push(b);
+        } else if (type === 'idle_prompt') {
+          // hook 없이 끝난 턴(터미널에서 거절 등) → idle_prompt 정리 = aborted
+          if (b.rt.inflight) settle(b, 'aborted');
+          if (b.rt.expired) b.rt.expired = null;
+          if (b.status === 'working' || b.status === 'waiting') { setStatus(b, 'idle'); push(b); afterIdle(b); }
+        }
+        return;
+      }
+      case 'PermissionRequest': {
+        setStatus(b, 'waiting');
+        b.waitingKind = 'permission';
+        b.waitingMessage = typeof ev.tool_name === 'string' ? ev.tool_name : null;
+        push(b);
+        return;
+      }
+      case 'PreCompact': {
+        b.rt.compacting = true;
+        return;
+      }
+      case 'PostCompact': {
+        b.rt.compacting = false;
+        b.rt.needsDigest = true;
+        b.rt.maintenance = null;
+        if (b.status === 'working' && !b.rt.inflight) setStatus(b, 'idle');
+        push(b);
+        afterIdle(b);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  function onExit(roomId, { byApp = false } = {}) {
+    const b = map.get(roomId);
+    if (!b) return;
+    const wasRunning = b.rt.running;
+    b.rt.running = false;
+    b.rt.compacting = false;
+    b.rt.external = false;
+    clearTimers(b, 'idleTimer', 'retryTimer', 'debounce');
+    const app = byApp || b.rt.dismissed;
+    if (b.rt.inflight) settle(b, app ? 'aborted' : 'failure');
+    b.rt.expired = null;
+    revoke(b);
+    if (app) {
+      const after = b.rt.afterExit;
+      b.rt.dismissed = false;
+      b.rt.afterExit = null;
+      if (b.status !== 'down' && b.status !== 'sleeping') setStatus(b, 'offline');
+      push(b);
+      if (after) after();
+      return;
+    }
+    if (!wasRunning && b.status === 'down') return;
+    log(b, '💥', 'qb.boards.crash', { room: b.room?.name || b.roomId });
+    crashed(b);
+  }
+
+  function onTrust(roomId, accepted) {
+    const b = map.get(roomId);
+    if (!b) return;
+    if (accepted) {
+      if (b.status === 'waiting' && b.waitingKind === 'trust') setStatus(b, 'booting');
+      push(b);
+      return;
+    }
+    down(b, 'trust');
+  }
+  function onWaiting(roomId, kind, message) {
+    const b = map.get(roomId);
+    if (!b) return;
+    if (kind) {
+      setStatus(b, 'waiting');
+      b.waitingKind = kind;
+      b.waitingMessage = message ?? null;
+    } else if (b.status === 'waiting') {
+      setStatus(b, b.rt.inflight ? 'working' : 'idle');
+    }
+    push(b);
+  }
+  function onInput(roomId) {
+    const b = map.get(roomId);
+    if (b) b.rt.external = true;
+  }
+  function onContext(roomId, { hp } = {}) {
+    const b = map.get(roomId);
+    if (!b || typeof hp !== 'number') return;
+    b.hp = hp;
+    if (hp < HP_COMPACT && b.status === 'idle') afterIdle(b);
+  }
+
+  // ── 목록
+  function make(roomId, room) {
+    const e = saved.boards[roomId];
+    const b = {
+      id: boardIdOf(roomId),
+      roomId,
+      room: room || null,
+      sessionId: e?.sessionId || randomUUID(),
+      hasHistory: !!e?.hasHistory,
+      model: e?.model,
+      stoppedByUser: !!e?.stoppedByUser,
+      recordedPrompt: e?.recordedPrompt || null,
+      status: e?.stoppedByUser ? 'down' : 'offline',
+      downReason: e?.stoppedByUser ? 'user' : null,
+      waitingKind: null,
+      waitingMessage: null,
+      transientUntil: null,
+      modelPending: false,
+      dirsPending: false,
+      locksPending: false,
+      readScopeLimited: false,
+      hp: null,
+      turns: null,
+      rt: { running: false, inflight: null, expired: null, needsDigest: false, compacting: false, external: false,
+        maintenance: null, dismissed: false, afterExit: null, forceNew: false, secret: null, secretFile: null, transientStep: 0 },
+    };
+    if (!b.model) delete b.model;
+    return b;
+  }
+  function ensure(roomId, room) {
+    if (typeof roomId !== 'string' || !roomId) return undefined;
+    let b = map.get(roomId);
+    if (b) { if (room) b.room = room; return b; }
+    b = make(roomId, room);
+    map.set(roomId, b);
+    persist();
+    push(b);
+    return b;
+  }
+  function remove(roomId) {
+    const b = map.get(roomId);
+    if (!b) return;
+    scheduler.remove(b.id);
+    clearTimers(b, 'debounce', 'retryTimer', 'idleTimer', 'transientTimer', 'inflightTimer');
+    if (b.rt.inflight) settle(b, 'aborted');
+    if (b.rt.running) { b.rt.dismissed = true; try { deps.kill?.(b); } catch { /* 이미 끝남 */ } }
+    revoke(b);
+    saved.boards[roomId] = entryOf(b);
+    map.delete(roomId);
+    writeNow();
+  }
+  function purge(roomId) {
+    if (map.has(roomId)) remove(roomId);
+    delete saved.boards[roomId];
+    crashes.delete(boardIdOf(roomId));
+    writeNow();
+    if (dataDir) { try { rmSync(join(dataDir, 'boards', roomId), { recursive: true, force: true }); } catch { /* 없음 */ } }
+  }
+
+  function startAll() {
+    const s = settings();
+    let resident = 0;
+    for (const b of map.values()) {
+      if (b.stoppedByUser) { if (b.status !== 'down') down(b, 'user'); else push(b); continue; }
+      if (b.status === 'down') continue;
+      if (s.mode === 'onDemand' && !pending(b).length) { setStatus(b, 'sleeping'); push(b); continue; }
+      resident++;
+      queueSummon(b);
+    }
+    if (!residentNoticed && typeof s.maxResident === 'number' && resident > s.maxResident) {
+      residentNoticed = true;
+      logFn('ℹ️', m('qb.boards.residentOver', { count: resident, max: s.maxResident }), { notice: 'residentOver' });
+    }
+  }
+
+  // ── 인증
+  function authenticate(secret) {
+    if (typeof secret !== 'string' || !secret) return null;
+    const got = Buffer.from(secret);
+    for (const b of map.values()) {
+      if (!b.rt.secret) continue;
+      const want = Buffer.from(b.rt.secret);
+      if (want.length === got.length && timingSafeEqual(want, got)) return b.roomId;
+    }
+    return null;
+  }
+  function onHello(roomId) {
+    const b = map.get(roomId);
+    if (!b?.rt.secretFile) return;
+    try { unlinkSync(b.rt.secretFile); } catch { /* 이미 없다 */ }
+    b.rt.secretFile = null;
+  }
+
+  // ── 제어
+  function controlOne(b, action) {
+    if (action === 'stop') {
+      b.stoppedByUser = true;
+      persist();
+      down(b, 'user');
+      return;
+    }
+    const wasStopped = b.stoppedByUser;
+    b.stoppedByUser = false;
+    persist();
+    crashes.delete(b.id);
+    if (b.status === 'down') setStatus(b, 'offline');
+    if (action === 'restart' && b.rt.running) {
+      dismiss(b, () => queueSummon(b));
+      push(b);
+      return;
+    }
+    if (!b.rt.running) {
+      scheduler.remove(b.id);
+      queueSummon(b, { force: true });
+    }
+    if (wasStopped) log(b, '▶️', 'qb.boards.started', { room: b.room?.name || b.roomId });
+    push(b);
+  }
+  function control(target, action) {
+    if (!['start', 'stop', 'restart'].includes(action)) return { ok: false, error: 'qb.boards.badAction' };
+    if (target === 'all') { for (const b of map.values()) controlOne(b, action); return { ok: true }; }
+    const b = map.get(target);
+    if (!b) return { ok: false, error: 'qb.boards.noBoard' };
+    controlOne(b, action);
+    return { ok: true };
+  }
+  function setModel(roomId, model) {
+    if (model !== null && model !== undefined && !isValidModel(model)) return { ok: false, error: 'qb.boards.badModel' };
+    if (roomId === null || roomId === undefined) {
+      for (const b of map.values()) if (!b.model) requestRenew(b);
+      return { ok: true };
+    }
+    const b = map.get(roomId);
+    if (!b) return { ok: false, error: 'qb.boards.noBoard' };
+    if (model) b.model = model; else delete b.model;
+    persist();
+    requestRenew(b);
+    return { ok: true };
+  }
+  function onSettingsChanged(prev = {}, next = {}) {
+    if (prev.model !== next.model) setModel(null, null);
+    if (prev.mode !== next.mode) {
+      for (const b of map.values()) {
+        if (next.mode === 'always' && b.status === 'sleeping') queueSummon(b);
+        else if (next.mode === 'onDemand' && b.status === 'idle') afterIdle(b);
+      }
+    }
+  }
+  function onRoomChanged(roomId, info = {}) {
+    const b = map.get(roomId);
+    if (!b) return;
+    if (info.room) b.room = info.room;
+    for (const k of ['locksPending', 'dirsPending', 'readScopeLimited']) if (k in info) b[k] = !!info[k];
+    push(b);
+  }
+  function onPromptChanged() {
+    for (const b of map.values()) requestRenew(b);
+  }
+
+  function watchable(roomId) {
+    const b = map.get(roomId);
+    if (!b) return false;
+    if (b.status === 'down' || b.status === 'sleeping') return false;
+    if (b.transientUntil && b.transientUntil > now()) return false;
+    return true;
+  }
+
+  load();
+
   return {
     scheduler,
-    backoff(_key, _opts) { return { scheduled: false, delayMs: 0, attempt: 0 }; },
-    resetBackoff(_key) {},
-    ensure(_roomId, _room) { return undefined; },
-    remove(_roomId) {},
-    purge(_roomId) {},
-    get(_roomId) { return undefined; },
-    list() { return []; },
-    publicBoard(_roomId) { return null; },
-    publicList() { return []; },
-    startAll() {},
-    onHook(_roomId, _ev) {},
-    onExit(_roomId, _info) {},
-    onTrust(_roomId, _accepted) {},
-    onInput(_roomId) {},
-    enqueue(_roomId, event) { return event; },
-    flush(_roomId) {},
-    inflight(_roomId) { return null; },
-    noteCall(_roomId) {},
-    settleBoardTurn(_roomId, _reason) {},
-    humanOnly(_roomId, _questId) { return false; },
-    authenticate(_secret) { return null; },
-    onHello(_roomId) {},
-    control(_target, _action) { return none; },
-    setModel(_roomId, _model) { return none; },
-    onSettingsChanged(_prev, _next) {},
-    onRoomChanged(_roomId, _info) {},
-    load() {},
-    flushNow() {},
+    backoff,
+    resetBackoff,
+    ensure,
+    remove,
+    purge,
+    get: (roomId) => map.get(roomId),
+    list: () => [...map.values()],
+    publicBoard: (roomId) => (map.has(roomId) ? publicOf(map.get(roomId)) : null),
+    publicList: () => [...map.values()].map(publicOf),
+    startAll,
+    watchable,
+    onHook,
+    onExit,
+    onTrust,
+    onWaiting,
+    onInput,
+    onContext,
+    enqueue,
+    flush,
+    inflight(roomId) {
+      const b = map.get(roomId);
+      if (!b) return null;
+      if (b.rt.inflight) return b.rt.inflight;
+      if (b.rt.expired) return { ...b.rt.expired, expired: true };
+      return null;
+    },
+    noteCall(roomId) {
+      const b = map.get(roomId);
+      if (!b) return;
+      if (b.rt.inflight) b.rt.inflight.calls++;
+      else if (b.rt.expired) b.rt.expired.calls++;
+    },
+    settleBoardTurn(roomId, reason) {
+      const b = map.get(roomId);
+      if (b) settle(b, reason);
+    },
+    humanOnly(roomId, questId) {
+      const b = map.get(roomId);
+      const inf = b?.rt.inflight || b?.rt.expired;
+      if (!inf || !questId) return false;
+      const evs = inf.events.filter((e) => e.questId === questId);
+      return evs.length > 0 && evs.every((e) => e.origin === 'human');
+    },
+    digest: (roomId) => (map.has(roomId) ? digestText(map.get(roomId)) : ''),
+    authenticate,
+    onHello,
+    control,
+    setModel,
+    onSettingsChanged,
+    onRoomChanged,
+    onPromptChanged,
+    load,
+    flushNow: writeNow,
   };
 }

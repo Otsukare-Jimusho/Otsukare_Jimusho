@@ -1,22 +1,780 @@
-// dev5 boards.js · board-settings.js 단위 테스트 (W0: export 모양만 확인)
+// dev5 boards.js · board-settings.js 단위 테스트 (가짜 spawn·가짜 시계)
+// AC17 전부, AC11(a)(a2), AC16 중 게시판 상태 예외(watchable), 11.20·11.15 설정
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBoards, createScheduler, boardIdOf, roomIdOfBoard } from '../server/boards.js';
-import { readBoardSettings, featureEnabled, BOARD_DEFAULTS } from '../server/board-settings.js';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createBoards, createScheduler, boardIdOf, roomIdOfBoard, normalizeBoardEntry } from '../server/boards.js';
+import {
+  readBoardSettings, featureEnabled, BOARD_DEFAULTS, validatePatch, applyPatch, ensureBoardModelKey,
+  resolveModel, isValidModel,
+} from '../server/board-settings.js';
 
-test('boards: W0 뼈대 export', () => {
-  const b = createBoards({});
-  for (const k of ['ensure', 'remove', 'get', 'list', 'publicBoard', 'onHook', 'onExit', 'enqueue', 'inflight',
-    'noteCall', 'settleBoardTurn', 'authenticate', 'control', 'setModel']) assert.equal(typeof b[k], 'function', k);
-  assert.equal(typeof b.scheduler.add, 'function');
-  assert.equal(typeof createScheduler().has, 'function');
-  assert.equal(boardIdOf('r1'), 'board:r1');
-  assert.equal(roomIdOfBoard('board:lobby'), 'lobby');
-  assert.equal(roomIdOfBoard('a1'), null);
+// ── 가짜 시계
+function fakeClock(start = Date.UTC(2026, 10, 22, 3, 0, 0)) {
+  let t = start;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    now: () => t,
+    setTimeout: (fn, ms) => { const id = ++seq; timers.set(id, { at: t + Math.max(0, ms || 0), fn, id }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        let next = null;
+        for (const x of timers.values()) if (x.at <= end && (!next || x.at < next.at || (x.at === next.at && x.id < next.id))) next = x;
+        if (!next) break;
+        timers.delete(next.id);
+        t = next.at;
+        next.fn();
+      }
+      t = end;
+    },
+    pending: () => timers.size,
+  };
+}
+
+function fakeStore() {
+  const boxes = new Map();
+  const quests = new Map();
+  return {
+    boxes, quests, touches: 0, turns: [], blocks: [],
+    outboxOf(roomId) { if (!boxes.has(roomId)) boxes.set(roomId, []); return boxes.get(roomId); },
+    touch() { this.touches++; },
+    countTurn(roomId, m) { this.turns.push({ roomId, m }); },
+    block(questId, reason, info) { this.blocks.push({ questId, reason, info }); },
+    get(id) { return quests.get(id); },
+    activeByRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId && q.status !== 'done' && q.status !== 'cancelled'); },
+    byRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId); },
+  };
+}
+
+function setup(opts = {}) {
+  const clock = opts.clock || fakeClock();
+  const dataDir = opts.dataDir || mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  const store = opts.store || fakeStore();
+  const calls = { spawn: [], kill: [], prompts: [], commands: [], logs: [], pushes: [], revoked: [] };
+  let cfg = { ...BOARD_DEFAULTS, budget: { ...BOARD_DEFAULTS.budget }, ...(opts.settings || {}) };
+  let rev = opts.promptRev ?? 1;
+  let lng = opts.lang ?? 'ko';
+  let secretN = 0;
+  const env = { JIMUSHO_SUMMON_GAP_MS: '10', JIMUSHO_BOARD_BACKOFF_MS: '5000,30000,120000', ...(opts.env || {}) };
+  const deps = {
+    store, dataDir, env,
+    settings: () => cfg,
+    promptRev: () => rev,
+    lang: () => lng,
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    spawn: (b, launch) => { if (opts.spawnThrows) throw new Error('nope'); calls.spawn.push({ roomId: b.roomId, ...launch }); },
+    kill: (b) => { calls.kill.push(b.roomId); if (opts.autoExit !== false) queueMicrotask(() => boards.onExit(b.roomId, { code: 0, byApp: true })); },
+    writePrompt: (b, text) => calls.prompts.push({ roomId: b.roomId, text }),
+    writeCommand: (b, cmd) => calls.commands.push({ roomId: b.roomId, cmd }),
+    issueSecret: (roomId) => ({ secret: `s${++secretN}-${roomId}`, file: null }),
+    revokeSecret: (roomId) => calls.revoked.push(roomId),
+    batchPrompt: (header, events) => `[batch ${header.batchId}]\n` + events.map((e) => `${e.type}:${e.id}`).join('\n'),
+    log: (icon, msg, extra) => calls.logs.push({ icon, k: msg.k, p: msg.p, extra }),
+    broadcast: (pb) => calls.pushes.push(pb),
+  };
+  const boards = createBoards(deps);
+  return {
+    boards, clock, store, calls, dataDir, deps,
+    setCfg: (patch) => { const prev = cfg; cfg = { ...cfg, ...patch }; return prev; },
+    setRev: (v) => { rev = v; },
+    setLang: (v) => { lng = v; },
+    cleanup: () => rmSync(dataDir, { recursive: true, force: true }),
+  };
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+// 게시판을 띄우고 SessionStart까지
+async function boot(ctx, roomId = 'r1') {
+  ctx.boards.ensure(roomId, { id: roomId, name: '방 ' + roomId });
+  ctx.boards.startAll();
+  ctx.clock.advance(50);
+  ctx.boards.onHook(roomId, { hook_event_name: 'SessionStart', source: 'startup' });
+  return ctx.boards.get(roomId);
+}
+// 이벤트를 넣고 디바운스를 지나 묶음이 나가게
+function send(ctx, roomId, events) {
+  for (const e of events) ctx.boards.enqueue(roomId, e);
+  ctx.clock.advance(400);
+  return ctx.boards.inflight(roomId);
+}
+const stopOk = (ctx, roomId) => {
+  ctx.boards.onHook(roomId, { hook_event_name: 'UserPromptSubmit' });
+  ctx.boards.noteCall(roomId);
+  ctx.boards.onHook(roomId, { hook_event_name: 'Stop' });
+};
+
+// ───────────────────────── 기본 모양
+
+test('boards: id 변환과 공개 모양(11.13 board 객체)', async () => {
+  const ctx = setup();
+  try {
+    assert.equal(boardIdOf('r1'), 'board:r1');
+    assert.equal(roomIdOfBoard('board:lobby'), 'lobby');
+    assert.equal(roomIdOfBoard('a1'), null);
+    ctx.boards.ensure('r1', { name: 'A' });
+    const pb = ctx.boards.publicBoard('r1');
+    for (const k of ['roomId', 'status', 'waitingKind', 'waitingMessage', 'downReason', 'transientUntil', 'model',
+      'modelPending', 'dirsPending', 'readScopeLimited', 'turnsToday', 'hp']) assert.ok(k in pb, k);
+    assert.equal(pb.status, 'offline');
+    assert.equal(pb.model, 'opus');
+    assert.equal(ctx.boards.publicBoard('nope'), null);
+    assert.equal(ctx.boards.control('nope', 'stop').ok, false);
+  } finally { ctx.cleanup(); }
 });
 
-test('board-settings: 기본값과 기능 플래그(개발 중 기본 꺼짐)', () => {
+test('AC1: startAll은 차례로 출근시키고(간격) SessionStart 뒤 idle', async () => {
+  const ctx = setup({ env: { JIMUSHO_SUMMON_GAP_MS: '700' } });
+  try {
+    for (const r of ['r1', 'r2', 'lobby']) ctx.boards.ensure(r, { name: r });
+    ctx.boards.startAll();
+    ctx.clock.advance(1);
+    assert.equal(ctx.calls.spawn.length, 1);
+    ctx.clock.advance(700);
+    assert.equal(ctx.calls.spawn.length, 2);
+    ctx.clock.advance(700);
+    assert.equal(ctx.calls.spawn.length, 3);
+    assert.equal(ctx.boards.get('r1').status, 'booting');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(ctx.boards.get('r1').status, 'idle');
+    assert.equal(ctx.calls.spawn[0].resume, false);
+  } finally { ctx.cleanup(); }
+});
+
+// ───────────────────────── outbox · settleBoardTurn (11.4)
+
+test('outbox: 300ms 디바운스로 묶어 한 프롬프트, Stop+인증 호출이면 확정하고 사람 턴을 퀘스트별로 센다', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.boards.enqueue('r1', { type: 'quest.note', origin: 'human', questId: 'qA' });
+    ctx.clock.advance(100);
+    ctx.boards.enqueue('r1', { type: 'sub.completed', origin: 'system', questId: 'qB' });
+    ctx.boards.enqueue('r1', { type: 'quest.answer', origin: 'human', questId: 'qB' });
+    ctx.boards.enqueue('r1', { type: 'roster.changed', origin: 'system' });
+    assert.equal(ctx.calls.prompts.length, 0);
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 1);
+    const ev = ctx.store.outboxOf('r1')[0];
+    assert.match(ev.id, /^e_[0-9a-f]{8}$/);
+    assert.equal(ev.tries, 0);
+    const inf = ctx.boards.inflight('r1');
+    assert.equal(inf.eventIds.length, 4);
+    assert.equal(inf.count, 4);
+    assert.match(inf.batchId, /^b_[0-9a-f]{8}$/);
+    assert.equal(ctx.boards.humanOnly('r1', 'qA'), true);
+    assert.equal(ctx.boards.humanOnly('r1', 'qB'), false);
+    assert.equal(ctx.boards.get('r1').status, 'working');
+    stopOk(ctx, 'r1');
+    assert.equal(ctx.store.outboxOf('r1').length, 0);
+    assert.deepEqual(ctx.store.turns, [{ roomId: 'r1', m: { qA: 'human', qB: 'system' } }]);
+    assert.equal(ctx.boards.inflight('r1'), null);
+    assert.equal(ctx.boards.publicBoard('r1').turnsToday, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC17: 인증 호출 0건 Stop = failure(tries+1), 3번이면 이벤트를 버리고 boardStalled', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', origin: 'system', questId: 'q1' }]);
+    for (let i = 1; i <= 3; i++) {
+      assert.ok(ctx.boards.inflight('r1'), `try ${i} 전달됨`);
+      ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+      ctx.boards.onHook('r1', { hook_event_name: 'Stop' }); // noteCall 없음
+      if (i < 3) {
+        assert.equal(ctx.store.outboxOf('r1')[0].tries, i);
+        ctx.clock.advance(200_000); // 재전송 백오프
+      }
+    }
+    assert.equal(ctx.store.outboxOf('r1').length, 0);
+    assert.deepEqual(ctx.store.blocks.map((b) => [b.questId, b.reason]), [['q1', 'boardStalled']]);
+    assert.equal(ctx.store.turns.length, 0);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC11(a): rate_limit StopFailure 5번 연속에도 이벤트는 남고 tries 그대로, 대기 표시는 30s→2m→… 상한 30분', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', origin: 'system', questId: 'q1' }]);
+    const waits = [];
+    for (let i = 0; i < 6; i++) {
+      assert.ok(ctx.boards.inflight('r1'));
+      ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'rate_limit' });
+      const pb = ctx.boards.publicBoard('r1');
+      waits.push(pb.transientUntil - ctx.clock.now());
+      assert.equal(ctx.boards.watchable('r1'), false, 'transient 중 정체 감시 안 함(AC16)');
+      ctx.clock.advance(waits[i] + 1); // 대기가 끝나면 바로 다시 보낸다
+    }
+    assert.deepEqual(waits, [30_000, 120_000, 300_000, 600_000, 1_800_000, 1_800_000]);
+    assert.equal(ctx.store.outboxOf('r1').length, 1);
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    stopOk(ctx, 'r1');
+    assert.equal(ctx.store.outboxOf('r1').length, 0);
+    // 확정되면 단계 초기화
+    send(ctx, 'r1', [{ type: 'nudge', origin: 'human', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'overloaded' });
+    assert.equal(ctx.boards.publicBoard('r1').transientUntil - ctx.clock.now(), 30_000);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC11(a): 턴 도중 크래시 → 다시 출근한 뒤 같은 이벤트가 다시 전달된다(tries+1)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    const inf = send(ctx, 'r1', [{ type: 'quest.posted', origin: 'system', questId: 'q1' }]);
+    const id = inf.eventIds[0];
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.boards.onExit('r1', { code: 1 });
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 1);
+    assert.ok(ctx.boards.scheduler.has('board:r1'), '백오프 대기 중에도 scheduler.has (D-Z17)');
+    ctx.clock.advance(5_000 + 50);
+    assert.equal(ctx.calls.spawn.length, 2);
+    assert.equal(ctx.calls.spawn[1].resume, true, '크래시 재출근은 같은 대화');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'resume' });
+    ctx.clock.advance(10_000);
+    assert.equal(ctx.boards.inflight('r1')?.eventIds[0], id);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC11(a2): aborted(Esc·idle_prompt·SessionEnd·앱 퇴근)는 tries 변화 없이 다시 전달', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', origin: 'system', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'PostToolUseFailure', is_interrupt: true });
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.clock.advance(400);
+    assert.ok(ctx.boards.inflight('r1'), 'Esc 뒤 재전달');
+    ctx.boards.onHook('r1', { hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.clock.advance(400);
+    assert.ok(ctx.boards.inflight('r1'), 'idle_prompt 정리 뒤 재전달');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionEnd', reason: 'other' });
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.boards.control('r1', 'restart');
+    await tick();
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 2, 'restart = 퇴근 뒤 다시 출근');
+  } finally { ctx.cleanup(); }
+});
+
+test('AC11(a2): inflight가 30분을 넘으면 되돌리고, 그 턴이 끝날 때까지 변경 호출을 받는다(A-16)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    const inf = send(ctx, 'r1', [{ type: 'quest.posted', origin: 'system', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.clock.advance(30 * 60_000 + 1);
+    const late = ctx.boards.inflight('r1');
+    assert.equal(late.expired, true);
+    assert.equal(late.batchId, inf.batchId);
+    assert.equal(ctx.store.outboxOf('r1').length, 1);
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.boards.noteCall('r1');
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    ctx.clock.advance(400);
+    const again = ctx.boards.inflight('r1');
+    assert.ok(again && !again.expired, '재전송');
+    assert.notEqual(again.batchId, inf.batchId);
+    // 되돌린 턴이 사용 한도로 끝나도 대기를 건다
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.clock.advance(30 * 60_000 + 1);
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'rate_limit' });
+    assert.ok(ctx.boards.publicBoard('r1').transientUntil > ctx.clock.now());
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+  } finally { ctx.cleanup(); }
+});
+
+test('D-Z4: blocked(budget) 퀘스트의 system 이벤트는 보류, human은 전달', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'blocked', blockedReason: 'budget' });
+    const inf = send(ctx, 'r1', [
+      { type: 'sub.completed', origin: 'system', questId: 'q1' },
+      { type: 'quest.note', origin: 'human', questId: 'q1' },
+    ]);
+    assert.equal(inf.events.length, 1);
+    assert.equal(inf.events[0].type, 'quest.note');
+    stopOk(ctx, 'r1');
+    assert.equal(ctx.store.outboxOf('r1').length, 1, 'system 이벤트는 남는다');
+    ctx.store.quests.get('q1').status = 'in_progress';
+    ctx.boards.flush('r1');
+    assert.equal(ctx.boards.inflight('r1').events[0].type, 'sub.completed');
+  } finally { ctx.cleanup(); }
+});
+
+test('외부 입력 턴: 묶음 없이 온 UserPromptSubmit은 inflight 없음(변경 도구 거부의 근거)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
+    assert.equal(ctx.boards.inflight('r1'), null);
+    assert.equal(ctx.boards.get('r1').status, 'working');
+    ctx.boards.enqueue('r1', { type: 'quest.posted', questId: 'q1' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 0, '일하는 중에는 보내지 않는다');
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 1);
+    assert.equal(ctx.store.outboxOf('r1')[0].origin, 'system', 'origin 기본값');
+  } finally { ctx.cleanup(); }
+});
+
+test('압축 중에는 보내지 않고, compact 뒤 다음 묶음 맨 앞에 digest(AC11 d)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'in_progress', title: '소개 글', round: 1, subs: [{ status: 'working', round: 1 }] });
+    ctx.boards.onHook('r1', { hook_event_name: 'PreCompact', trigger: 'auto' });
+    send(ctx, 'r1', [{ type: 'sub.completed', questId: 'q1' }]);
+    assert.equal(ctx.calls.prompts.length, 0);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'compact' });
+    ctx.boards.onHook('r1', { hook_event_name: 'PostCompact' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 1);
+    assert.match(ctx.calls.prompts[0].text, /^\[오츠카레 사무소 · 게시판 상태 요약 · 활성 퀘스트 1건\]\n- q1 · in_progress · 소개 글 · working 1/);
+    assert.match(ctx.calls.prompts[0].text, /\[batch b_/);
+    stopOk(ctx, 'r1');
+    send(ctx, 'r1', [{ type: 'nudge', origin: 'human', questId: 'q1' }]);
+    assert.doesNotMatch(ctx.calls.prompts[1].text, /상태 요약/, 'digest는 한 번만');
+  } finally { ctx.cleanup(); }
+});
+
+// ───────────────────────── 수명주기 (11.8, AC17)
+
+test('AC17: 크래시 백오프 5s→30s, 10분 안에 3번이면 down(crash)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.boards.onExit('r1', { code: 0 }); // 앱이 끄지 않은 코드 0도 크래시(E7)
+    assert.equal(ctx.boards.get('r1').status, 'offline');
+    ctx.clock.advance(4_999);
+    assert.equal(ctx.calls.spawn.length, 1);
+    ctx.clock.advance(100);
+    assert.equal(ctx.calls.spawn.length, 2);
+    ctx.boards.onExit('r1', { code: 1 });
+    ctx.clock.advance(29_000);
+    assert.equal(ctx.calls.spawn.length, 2);
+    ctx.clock.advance(1_100);
+    assert.equal(ctx.calls.spawn.length, 3);
+    ctx.boards.onExit('r1', { code: 1 });
+    const pb = ctx.boards.publicBoard('r1');
+    assert.equal(pb.status, 'down');
+    assert.equal(pb.downReason, 'crash');
+    assert.equal(ctx.boards.scheduler.has('board:r1'), false);
+    assert.equal(ctx.boards.watchable('r1'), false, 'down 중 정체 감시 안 함(AC16)');
+    ctx.clock.advance(10 * 60_000);
+    assert.equal(ctx.calls.spawn.length, 3, '다시 출근하지 않는다');
+    // 다시 출근 버튼
+    ctx.boards.control('r1', 'start');
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 4);
+  } finally { ctx.cleanup(); }
+});
+
+test('크래시 백오프: 정상 턴(Stop) 뒤 연속 카운터가 풀리고, 10분이 지난 크래시는 세지 않는다', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.boards.onExit('r1', { code: 1 });
+    ctx.clock.advance(5_100);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'resume' });
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    ctx.clock.advance(11 * 60_000);
+    ctx.boards.onExit('r1', { code: 1 });
+    ctx.clock.advance(5_100);
+    assert.equal(ctx.calls.spawn.length, 3, '다시 5초 뒤 출근');
+    ctx.boards.onExit('r1', { code: 1 });
+    assert.notEqual(ctx.boards.get('r1').status, 'down');
+  } finally { ctx.cleanup(); }
+});
+
+test('backoff/scheduler는 동료 키에도 쓸 수 있다(D-Z17)', async () => {
+  const ctx = setup();
+  try {
+    let ran = 0;
+    let gaveUp = 0;
+    const r1 = ctx.boards.backoff('agent-7', { run: () => ran++, onGiveUp: () => gaveUp++ });
+    assert.deepEqual([r1.scheduled, r1.delayMs], [true, 5000]);
+    assert.ok(ctx.boards.scheduler.has('agent-7'));
+    ctx.clock.advance(5_100);
+    assert.equal(ran, 1);
+    assert.equal(ctx.boards.scheduler.has('agent-7'), false);
+    assert.equal(ctx.boards.backoff('agent-7', { run: () => ran++ }).delayMs, 30000);
+    assert.equal(ctx.boards.backoff('agent-7', { run: () => ran++, onGiveUp: () => gaveUp++ }).scheduled, false);
+    assert.equal(gaveUp, 1);
+    assert.equal(ctx.boards.scheduler.has('agent-7'), false);
+  } finally { ctx.cleanup(); }
+});
+
+test('scheduler: 간격·중복 없음·remove·던져도 멈추지 않음', () => {
+  const clock = fakeClock();
+  const logs = [];
+  const s = createScheduler({ ...clock, env: { JIMUSHO_SUMMON_GAP_MS: '500' }, log: (i, msg) => logs.push(msg.k) });
+  const ran = [];
+  assert.equal(s.add('a', () => { ran.push('a'); throw new Error('x'); }), true);
+  assert.equal(s.add('a', () => ran.push('a2')), false);
+  s.add('b', () => ran.push('b'));
+  s.add('c', () => ran.push('c'));
+  s.remove('c');
+  assert.equal(s.size(), 2);
+  clock.advance(1);
+  assert.deepEqual(ran, ['a']);
+  clock.advance(499);
+  assert.deepEqual(ran, ['a', 'b']);
+  assert.deepEqual(logs, ['qb.boards.schedulerError']);
+  assert.equal(s.size(), 0);
+});
+
+test('AC17: 폴더 신뢰 거부 → 바로 down(trust), 다시 출근으로 다시 묻는다', async () => {
+  const ctx = setup();
+  try {
+    ctx.boards.ensure('r1', { name: 'A' });
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    ctx.boards.onWaiting('r1', 'trust', '폴더를 신뢰할까요?');
+    assert.equal(ctx.boards.publicBoard('r1').status, 'waiting');
+    assert.equal(ctx.boards.publicBoard('r1').waitingKind, 'trust');
+    ctx.boards.onTrust('r1', false);
+    await tick();
+    const pb = ctx.boards.publicBoard('r1');
+    assert.equal(pb.status, 'down');
+    assert.equal(pb.downReason, 'trust');
+    assert.deepEqual(ctx.calls.kill, ['r1']);
+    ctx.clock.advance(10 * 60_000);
+    assert.equal(ctx.calls.spawn.length, 1, '백오프로 다시 띄우지 않는다');
+    ctx.boards.control('r1', 'start');
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 2);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC17: StopFailure model_not_found → down(model), outbox 유지. 이전 모델로 → 새 대화로 출근', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.boards.setModel('r1', 'claude-bogus-9');
+    // 쉬는 중이고 outbox 빔 → 즉시 새 대화
+    await tick();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 2);
+    assert.equal(ctx.calls.spawn[1].model, 'claude-bogus-9');
+    assert.equal(ctx.calls.spawn[1].resume, false);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'model_not_found' });
+    await tick();
+    const pb = ctx.boards.publicBoard('r1');
+    assert.deepEqual([pb.status, pb.downReason], ['down', 'model']);
+    assert.equal(ctx.store.outboxOf('r1').length, 1);
+    assert.equal(ctx.store.outboxOf('r1')[0].tries, 0);
+    ctx.clock.advance(10 * 60_000);
+    assert.equal(ctx.calls.spawn.length, 2, '백오프 없음');
+    ctx.boards.setModel('r1', null); // 전역 따름(opus)
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 3);
+    assert.equal(ctx.calls.spawn[2].model, 'opus');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.clock.advance(400);
+    assert.match(ctx.calls.prompts.at(-1).text, /상태 요약/, '새 대화 + digest');
+  } finally { ctx.cleanup(); }
+});
+
+test('AC13d·AC17: 일하는 중 모델 변경은 modelPending → 턴이 끝난 뒤 새 대화 + digest', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.setModel('r1', 'sonnet');
+    assert.equal(ctx.boards.publicBoard('r1').modelPending, true);
+    assert.equal(ctx.boards.publicBoard('r1').model, 'sonnet');
+    assert.equal(ctx.calls.kill.length, 0);
+    stopOk(ctx, 'r1');
+    await tick();
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.kill.length, 1);
+    assert.equal(ctx.calls.spawn.length, 2);
+    assert.deepEqual([ctx.calls.spawn[1].model, ctx.calls.spawn[1].resume], ['sonnet', false]);
+    assert.notEqual(ctx.calls.spawn[1].sessionId, ctx.calls.spawn[0].sessionId);
+    assert.equal(ctx.boards.publicBoard('r1').modelPending, false);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    send(ctx, 'r1', [{ type: 'nudge', questId: 'q1' }]);
+    assert.match(ctx.calls.prompts.at(-1).text, /^\[오츠카레 사무소 · 게시판 상태 요약/);
+  } finally { ctx.cleanup(); }
+});
+
+test('전역 모델 변경(setModel(null))은 방별 값이 없는 게시판만 다시 출근, default면 model=default', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx, 'r1');
+    ctx.boards.ensure('r2', { name: 'B' });
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    ctx.boards.onHook('r2', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.boards.setModel('r2', 'haiku');
+    await tick(); ctx.clock.advance(50);
+    ctx.boards.onHook('r2', { hook_event_name: 'SessionStart', source: 'startup' });
+    const before = ctx.calls.spawn.length;
+    const prev = ctx.setCfg({ model: 'default' });
+    ctx.boards.onSettingsChanged(prev, { ...prev, model: 'default' });
+    await tick(); ctx.clock.advance(50);
+    const fresh = ctx.calls.spawn.slice(before);
+    assert.deepEqual(fresh.map((s) => [s.roomId, s.model]), [['r1', 'default']]);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC17: 재시작해도 같은 sid로 --resume(모델·rev·언어 그대로), 하나라도 바뀌면 새 대화', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    const a = setup({ dataDir });
+    await boot(a);
+    send(a, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(a, 'r1');
+    a.boards.flushNow();
+    const sid = a.calls.spawn[0].sessionId;
+    const json = JSON.parse(readFileSync(join(dataDir, 'boards.json'), 'utf8'));
+    assert.equal(json.boards.r1.sessionId, sid);
+    assert.equal(json.boards.r1.hasHistory, true);
+    assert.deepEqual(Object.keys(json.boards.r1.recordedPrompt).sort(), ['at', 'lang', 'model', 'promptRev', 'sessionId']);
+
+    const b = setup({ dataDir });
+    await boot(b);
+    assert.deepEqual([b.calls.spawn[0].sessionId, b.calls.spawn[0].resume], [sid, true]);
+    b.boards.flushNow();
+
+    const c = setup({ dataDir, promptRev: 2 });
+    await boot(c);
+    assert.equal(c.calls.spawn[0].resume, false, '프롬프트 rev 변경');
+    assert.notEqual(c.calls.spawn[0].sessionId, sid);
+    c.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    c.boards.onHook('r1', { hook_event_name: 'Stop' });
+    c.boards.flushNow();
+
+    const d = setup({ dataDir, promptRev: 2, lang: 'en' });
+    await boot(d);
+    assert.equal(d.calls.spawn[0].resume, false, '언어 변경');
+    send(d, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    assert.match(d.calls.prompts[0].text, /^\[Otsukare Office · board state digest/);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('11.1 #16: boards.json 전용 정규화 — 동료 모양 recordedPrompt는 버리고 새 대화, 깨진 파일도 견딘다', () => {
+  assert.equal(normalizeBoardEntry({ sessionId: 's', hasHistory: true, recordedPrompt: { sessionId: 's', parts: {}, text: 'x' } }).hasHistory, false);
+  const ok = normalizeBoardEntry({ sessionId: 's', hasHistory: true, model: 'sonnet', stoppedByUser: true, recordedPrompt: { sessionId: 's', model: 'sonnet', promptRev: 3, lang: 'ko', at: 1 } });
+  assert.deepEqual(ok, { sessionId: 's', hasHistory: true, model: 'sonnet', stoppedByUser: true, recordedPrompt: { sessionId: 's', model: 'sonnet', promptRev: 3, lang: 'ko', at: 1 } });
+  assert.equal(normalizeBoardEntry({ sessionId: 's', model: 'bad model!' }).model, undefined);
+  assert.equal(normalizeBoardEntry(null), null);
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    writeFileSync(join(dataDir, 'boards.json'), '{broken');
+    const ctx = setup({ dataDir });
+    ctx.boards.ensure('r1', {});
+    assert.equal(ctx.boards.get('r1').status, 'offline');
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.readFail'));
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('AC17(R3-3-07): 게시판 정지는 재시작 뒤에도 down(user)로 남고 출근하지 않는다. 다시 출근하면 풀린다', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    const a = setup({ dataDir });
+    await boot(a);
+    a.boards.control('r1', 'stop');
+    await tick();
+    assert.deepEqual([a.boards.publicBoard('r1').status, a.boards.publicBoard('r1').downReason], ['down', 'user']);
+    a.boards.enqueue('r1', { type: 'quest.posted', questId: 'q1' }); // 게시는 받아 둔다
+    a.clock.advance(60_000);
+    assert.equal(a.calls.spawn.length, 1);
+    a.boards.flushNow();
+    assert.equal(JSON.parse(readFileSync(join(dataDir, 'boards.json'), 'utf8')).boards.r1.stoppedByUser, true);
+
+    const b = setup({ dataDir, settings: { mode: 'onDemand' } });
+    b.boards.ensure('r1', {});
+    b.boards.startAll();
+    b.boards.enqueue('r1', { type: 'quest.posted', questId: 'q2' });
+    b.clock.advance(60_000);
+    assert.equal(b.calls.spawn.length, 0, '서버 시작·onDemand 모두 출근하지 않음');
+    assert.deepEqual([b.boards.publicBoard('r1').status, b.boards.publicBoard('r1').downReason], ['down', 'user']);
+    b.boards.control('r1', 'start');
+    b.clock.advance(50);
+    assert.equal(b.calls.spawn.length, 1);
+    b.boards.flushNow();
+    assert.equal('stoppedByUser' in JSON.parse(readFileSync(join(dataDir, 'boards.json'), 'utf8')).boards.r1, false, 'true일 때만 키');
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('control all: 전부 정지·전부 출근', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx, 'r1');
+    ctx.boards.ensure('r2', {});
+    assert.equal(ctx.boards.control('all', 'stop').ok, true);
+    await tick();
+    assert.deepEqual(ctx.boards.publicList().map((p) => p.downReason), ['user', 'user']);
+    ctx.boards.control('all', 'start');
+    ctx.clock.advance(100);
+    assert.equal(ctx.calls.spawn.length, 3);
+    assert.equal(ctx.boards.control('r1', 'jump').ok, false);
+  } finally { ctx.cleanup(); }
+});
+
+test('AC17: onDemand — 처음엔 sleeping, outbox에 이벤트가 생기면 출근해 전달, 쉬면 다시 절전', async () => {
+  const ctx = setup({ settings: { mode: 'onDemand' }, env: { JIMUSHO_BOARD_SLEEP_MS: '60000' } });
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.clock.advance(1000);
+    assert.equal(ctx.boards.publicBoard('r1').status, 'sleeping');
+    assert.equal(ctx.boards.watchable('r1'), false, 'sleeping 중 정체 감시 안 함(AC16)');
+    assert.equal(ctx.calls.spawn.length, 0);
+    ctx.boards.enqueue('r1', { type: 'quest.posted', questId: 'q1' });
+    ctx.clock.advance(50);
+    assert.equal(ctx.calls.spawn.length, 1);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 1);
+    stopOk(ctx, 'r1');
+    ctx.clock.advance(60_001);
+    await tick();
+    assert.equal(ctx.boards.publicBoard('r1').status, 'sleeping');
+  } finally { ctx.cleanup(); }
+});
+
+test('컨텍스트 정리: 활성 0 + 쉼 + outbox 빔 + 10분 → /clear, HP<30 → /compact (writeCommand, 턴 아님)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(ctx, 'r1');
+    ctx.clock.advance(10 * 60_000 + 1);
+    assert.deepEqual(ctx.calls.commands.map((c) => c.cmd), ['/clear']);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' }); // 명령 자체의 제출은 무시
+    assert.equal(ctx.boards.get('r1').status, 'idle');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'clear', session_id: 'new-sid' });
+    assert.equal(ctx.boards.get('r1').sessionId, 'new-sid');
+    assert.equal(ctx.boards.get('r1').rt.needsDigest, true);
+    ctx.boards.onContext('r1', { hp: 20 });
+    assert.deepEqual(ctx.calls.commands.map((c) => c.cmd), ['/clear', '/compact']);
+    assert.equal(ctx.store.turns.length, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('인증: 출근마다 새 비밀값, 퇴근하면 무효. hello 뒤 비밀 파일 삭제', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    const ctx = setup({ dataDir });
+    const f = join(dataDir, 'boards', 'r1', 'secret-x');
+    mkdirSync(join(dataDir, 'boards', 'r1'), { recursive: true });
+    writeFileSync(f, 'x');
+    ctx.deps.issueSecret = () => ({ secret: 'aaaa', file: f });
+    await boot(ctx);
+    assert.equal(ctx.boards.authenticate('aaaa'), 'r1');
+    assert.equal(ctx.boards.authenticate('aaab'), null);
+    assert.equal(ctx.boards.authenticate(''), null);
+    ctx.boards.onHello('r1');
+    assert.equal(existsSync(f), false);
+    ctx.deps.issueSecret = () => ({ secret: 'bbbb', file: null });
+    ctx.boards.control('r1', 'restart');
+    await tick();
+    ctx.clock.advance(50);
+    assert.equal(ctx.boards.authenticate('aaaa'), null, '옛 비밀값 무효');
+    assert.equal(ctx.boards.authenticate('bbbb'), 'r1');
+    assert.ok(ctx.calls.revoked.includes('r1'));
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('방 삭제·영구 삭제: remove는 기록을 남기고, purge는 기록과 폴더를 지운다', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    const sid = ctx.boards.get('r1').sessionId;
+    ctx.boards.remove('r1');
+    assert.equal(ctx.boards.get('r1'), undefined);
+    assert.deepEqual(ctx.calls.kill, ['r1']);
+    const back = ctx.boards.ensure('r1', {});
+    assert.equal(back.sessionId, sid, '복원하면 기록을 이어 쓴다');
+    mkdirSync(join(ctx.dataDir, 'boards', 'r1'), { recursive: true });
+    ctx.boards.purge('r1');
+    assert.equal(existsSync(join(ctx.dataDir, 'boards', 'r1')), false);
+    assert.equal(JSON.parse(readFileSync(join(ctx.dataDir, 'boards.json'), 'utf8')).boards.r1, undefined);
+  } finally { ctx.cleanup(); }
+});
+
+test('상주 권장 기준을 넘으면 한 번만 안내', async () => {
+  const ctx = setup({ settings: { maxResident: 1 } });
+  try {
+    ctx.boards.ensure('r1', {}); ctx.boards.ensure('r2', {});
+    ctx.boards.startAll();
+    ctx.boards.startAll();
+    assert.equal(ctx.calls.logs.filter((l) => l.k === 'qb.boards.residentOver').length, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('시작 안 됨(spawn이 던짐) → 크래시 백오프', async () => {
+  const ctx = setup({ spawnThrows: true });
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.clock.advance(50);
+    assert.equal(ctx.boards.get('r1').status, 'offline');
+    assert.ok(ctx.boards.scheduler.has('board:r1'));
+    ctx.clock.advance(5_100 + 30_100);
+    assert.deepEqual([ctx.boards.publicBoard('r1').status, ctx.boards.publicBoard('r1').downReason], ['down', 'crash']);
+  } finally { ctx.cleanup(); }
+});
+
+// ───────────────────────── board-settings (11.20 · 11.15)
+
+test('board-settings: 기본값 채우기·잘못된 값 무시', () => {
   assert.deepEqual(readBoardSettings({}), { ...BOARD_DEFAULTS, budget: { ...BOARD_DEFAULTS.budget } });
+  assert.deepEqual(readBoardSettings(null).budget, { ...BOARD_DEFAULTS.budget });
+  const s = readBoardSettings({ boards: { model: 'default', mode: 'onDemand', maxResident: 4, budget: { assignMin: 30, ratio: 'x', step: 0.25 } } });
+  assert.deepEqual(s, { model: 'default', mode: 'onDemand', maxResident: 4, budget: { assignMin: 30, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.25 } });
+  assert.equal(readBoardSettings({ boards: { model: 'has space', mode: 'x', maxResident: 0 } }).model, 'opus');
+});
+
+test('board-settings 11.15: boards.model 키가 없으면 opus 기록, default·다른 값은 덮어쓰지 않음', () => {
+  const r1 = ensureBoardModelKey({ lang: 'ko' });
+  assert.deepEqual(r1, { changed: true, settings: { lang: 'ko', boards: { model: 'opus' } } });
+  const input = { boards: { model: 'default' } };
+  assert.equal(ensureBoardModelKey(input).changed, false);
+  assert.equal(ensureBoardModelKey({ boards: { mode: 'always' } }).settings.boards.mode, 'always');
+  assert.equal(ensureBoardModelKey(undefined).changed, true);
+});
+
+test('board-settings: resolveModel 순서 방별 → 전역 → default', () => {
+  assert.equal(resolveModel('r1', { boards: { r1: { model: 'haiku' } } }, { model: 'opus' }), 'haiku');
+  assert.equal(resolveModel('r1', { boards: {} }, { model: 'sonnet' }), 'sonnet');
+  assert.equal(resolveModel('r1', null, { model: 'default' }), 'default');
+  assert.equal(resolveModel('r1', null, {}), 'default');
+});
+
+test('board-settings: validatePatch·applyPatch·isValidModel', () => {
+  for (const v of ['opus', 'sonnet', 'haiku', 'default', 'claude-opus-4-1[1m]', 'us.anthropic.x:1']) assert.equal(isValidModel(v), true, v);
+  for (const v of ['', 'a b', 'x'.repeat(101), null, 3, '$(rm)']) assert.equal(isValidModel(v), false, String(v));
+  assert.deepEqual(validatePatch({ model: 'sonnet', budget: { turnMin: 60 } }), { ok: true, patch: { model: 'sonnet', budget: { turnMin: 60 } } });
+  assert.equal(validatePatch({ model: 'a b' }).error, 'qb.boardSettings.badModel');
+  assert.equal(validatePatch({ mode: 'sometimes' }).error, 'qb.boardSettings.badMode');
+  assert.equal(validatePatch({ maxResident: 0 }).error, 'qb.boardSettings.badNumber');
+  assert.equal(validatePatch({ maxResident: null }).ok, true);
+  assert.equal(validatePatch({ budget: { planMax: 2.5 } }).error, 'qb.boardSettings.badNumber');
+  assert.deepEqual(validatePatch({ budget: { foo: 1 } }), { ok: false, error: 'qb.boardSettings.unknownKey', field: 'budget.foo' });
+  assert.equal(validatePatch({ enabled: false }).error, 'qb.boardSettings.unknownKey');
+  assert.equal(validatePatch('x').error, 'qb.boardSettings.badPatch');
+  const next = applyPatch({ lang: 'ko', boards: { model: 'opus', budget: { assignMin: 25 } } }, { mode: 'onDemand', budget: { step: 1 } });
+  assert.deepEqual(next, { lang: 'ko', boards: { model: 'opus', mode: 'onDemand', budget: { assignMin: 25, step: 1 } } });
+});
+
+test('board-settings: 기능 플래그(개발 중 기본 꺼짐)', () => {
   assert.equal(featureEnabled({}), false);
   assert.equal(featureEnabled({ JIMUSHO_BOARDS: '0' }), false);
   assert.equal(featureEnabled({ JIMUSHO_BOARDS: '1' }), true);
