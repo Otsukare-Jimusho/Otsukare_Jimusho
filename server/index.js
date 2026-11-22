@@ -2008,11 +2008,16 @@ function handle(ws, msg) {
       broadcast({ type: 'jobs', jobs: savedJobs });
       break;
     }
-    case 'summon':
+    case 'summon': {
       if (!a) break;
-      if (clearUserHold(a)) { persist(a); push(a); }
+      // 출근 중 questOnly 세션의 [보류 풀기](A-12)도 이 명령이다 — summon()은 PTY가 있으면 바로 돌아가므로 여기서 알리고 다음 의뢰를 꺼낸다(qa2)
+      const wasQuestOnly = !!runtime.get(a.id)?.questOnly;
+      if (clearUserHold(a)) persist(a);
+      if (wasQuestOnly || !runtime.get(a.id)) push(a);
       summon(a);
+      if (wasQuestOnly) flushQueue(a);
       break;
+    }
     case 'newConversation':
       // 지금까지의 대화를 잇지 않고 새 대화로 출근한다 (지시를 처음부터 새로 받는다). 출근 중이면 퇴근부터
       if (!a) return;

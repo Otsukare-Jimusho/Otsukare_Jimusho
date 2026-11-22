@@ -670,3 +670,43 @@ test('D-B5: 턴을 한 번 한 게시판은 동료 고용 뒤 곧바로 같은 �
     assert.ok(r >= 0 && again.argv[r + 1] === board.sid, `같은 sid로 --resume: ${JSON.stringify(again.argv)}`);
   } finally { await h.close(); }
 });
+
+// qa2 결함: 출근 중 questOnly 세션에 summon([보류 풀기], A-12) → 곧바로 questOnly:false·heldPersonal 0 방송 + 보류됐던 개인 의뢰 시작
+test('A-12 [보류 풀기]: 출근 중 questOnly 동료에게 summon → questOnly 해제가 바로 방송되고 보류된 개인 의뢰가 붙여 넣어진다', { timeout: 180000 }, async () => {
+  const { questServer, room, peer } = await import('./helpers/quest-flow.js');
+  const { removeDir } = await import('./helpers/server-harness.js');
+  // questOnly 세션을 만든다: 큐에 하위 의뢰가 남은 채 재시작(11.9) → 참여 동료가 questOnly로 출근
+  let h = await questServer();
+  let dir;
+  try {
+    const { post, questAfter, statusIs, plan, assign, ok } = await import('./helpers/quest-flow.js');
+    const r = await room(h, '보류팀', ['Ann']);
+    const ann = r.ids[0];
+    const a = await post(h, { roomId: r.roomId, participants: r.ids, planFirst: false });
+    await questAfter(h, a.questId, statusIs('planning'));
+    await plan(r.board, a.questId, [{ key: 'k1', title: '일', text: '일', assignee: ann, deps: [] }]);
+    await peer(h, ann).prompt('하던 일');
+    await h.agentAfter(ann, (x) => x.status === 'working');
+    const f = h.send({ type: 'order', id: ann, text: '보류될 개인 일 P', requestId: 'p-1' });
+    await h.wait((x) => x.type === 'orderAccepted' && x.requestId === 'p-1', f);
+    const s1 = ok(await assign(r.board, a.questId, 'k1'));
+    await h.agentAfter(ann, (x) => (x.queue || []).some((it) => it.questRef?.subId === s1.subId));
+    dir = h.dir;
+    await h.close({ keepDir: true });
+    h = await startServer({ boards: true, reuseDir: dir });
+    await h.snapshot();
+    const on = await h.agentAfter(ann, (x) => x.status !== 'offline' && x.questOnly === true);
+    assert.equal(on.heldPersonal, 1);
+    // 세션 준비 + 하위 의뢰 한 건 처리(큐의 퀘스트 항목이 빠지게) → 쉬는 중
+    const p = peer(h, ann);
+    await p.raw({ hook_event_name: 'SessionStart', source: 'startup' });
+    await p.prompt((h.agent(ann).queue || []).find((it) => it.questRef)?.text ?? '');
+    await p.stop();
+    await h.agentAfter(ann, (x) => x.status === 'idle' && x.questOnly === true);
+    const before = (await h.fakeInput(ann)).length;
+    const from = h.messages.length;
+    h.send({ type: 'summon', id: ann });
+    await h.agentAfter(ann, (x) => x.questOnly === false && x.heldPersonal === 0, from);
+    await h.waitInput(ann, (_b, text) => text.includes('보류될 개인 일 P'), { from: before });
+  } finally { await h.close(); if (dir) await removeDir(dir); }
+});
