@@ -180,3 +180,25 @@ test('P1 켜짐에서도 동료 실행 인자는 꺼짐과 바이트 동일 (AC1
   const norm = (a) => a.map((x, i) => (a[i - 1] === '--session-id' ? '<SID>' : x));
   assert.deepEqual(norm(on), norm(off));
 });
+
+test('P1 켜짐: setBoardSettings → 보낸 창에 boardSettingsAck, 성공이면 boardSettings 방송·settings.json 저장, 틀리면 키 그대로 (dev8 약속)', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    let from = h.send({ type: 'setBoardSettings', patch: { mode: 'onDemand', budget: { planMax: 4 } }, requestId: 's1' });
+    const ok = await h.wait((x) => x.type === 'boardSettingsAck' && x.requestId === 's1', from);
+    assert.equal(ok.ok, true);
+    const b = await h.wait((x) => x.type === 'boardSettings', from);
+    assert.equal(b.settings.mode, 'onDemand');
+    assert.equal(b.settings.budget.planMax, 4);
+    const saved = (await h.readData('settings.json')).boards;
+    assert.equal(saved.mode, 'onDemand');
+    assert.equal(saved.model, 'opus', '다른 키는 그대로');
+    from = h.send({ type: 'setBoardSettings', patch: { mode: 'sometimes' }, requestId: 's2' });
+    const bad = await h.wait((x) => x.type === 'boardSettingsAck' && x.requestId === 's2', from);
+    assert.deepEqual([bad.ok, bad.error, bad.field], [false, 'qb.boardSettings.badMode', 'mode']);
+    from = h.send({ type: 'boardSetModel', roomId: null, model: 'sonnet', requestId: 's3' });
+    await h.wait((x) => x.type === 'boardSettingsAck' && x.requestId === 's3' && x.ok, from);
+    assert.equal((await h.readData('settings.json')).boards.model, 'sonnet');
+  } finally { await h.close(); }
+});

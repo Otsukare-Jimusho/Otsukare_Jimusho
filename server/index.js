@@ -1401,24 +1401,28 @@ function handleBoard(ws, msg, err) {
       }
       // 전역 값: settings.json boards.model을 고친 뒤 영향 받는 게시판을 다시 출근시킨다(6.6)
       if (model == null) return;
-      return saveBoardSettings(ws, { model }, err);
+      return saveBoardSettings(ws, { model }, msg.requestId);
     }
     case 'getBoardSettings':
       ws.send(JSON.stringify({ type: 'boardSettings', settings: boardSettingsNow(), requestId: msg.requestId }));
       return;
     case 'setBoardSettings':
-      return saveBoardSettings(ws, msg.patch, err, msg.requestId);
+      return saveBoardSettings(ws, msg.patch, msg.requestId);
   }
 }
 
-function saveBoardSettings(ws, patch, err, requestId) {
+// 게시판 설정 저장 (6.8·11.20, dev8과 맞춘 응답 모양): 보낸 창에 boardSettingsAck{requestId, ok, error?, field?}
+//   error는 dev5 validatePatch의 'qb.boardSettings.<code>' 키 문자열 그대로. 성공이면 전원에게 {type:'boardSettings', settings} 방송
+function saveBoardSettings(ws, patch, requestId) {
+  const ack = (ok, error, field) => ws.send(JSON.stringify({ type: 'boardSettingsAck', requestId: requestId ?? null, ok, ...(error && { error }), ...(field && { field }) }));
   const v = validatePatch(patch);
-  if (!v.ok) return err(m(v.error, { field: v.field }));
+  if (!v.ok) return ack(false, v.error, v.field);
   const prev = boardSettingsNow();
-  if (!writeSettings(applyPatch(readSettings(), v.patch))) return err(m('err.saveFailed'));
+  if (!writeSettings(applyPatch(readSettings(), v.patch))) return ack(false, 'err.saveFailed');
   const next = boardSettingsNow();
   boardsMod.onSettingsChanged(prev, next);
-  broadcast({ type: 'boardSettings', settings: next, requestId });
+  ack(true);
+  broadcast({ type: 'boardSettings', settings: next });
 }
 
 // 서버 시작 때 한 번 (11.8 ①의 정리 결과를 받는다)
