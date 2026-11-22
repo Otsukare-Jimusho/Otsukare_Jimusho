@@ -28,12 +28,12 @@ import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js
 // 퀘스트·게시판 (기획서 11장). 기능 플래그가 꺼져 있으면 아래 모듈은 만들지 않는다(기존 동작 그대로)
 import { createBoards, boardIdOf, roomIdOfBoard } from './boards.js';
 import { readBoardSettings, ensureBoardModelKey, featureEnabled, validatePatch, applyPatch, isValidModel } from './board-settings.js';
-import { boardSummonArgs, boardAddDirs } from './summon-args.js';
+import { boardSummonArgs, boardAddDirs, sameLocks } from './summon-args.js';
 import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig, writeMcpConfig } from './board-secret.js';
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
-import { makeStoreHooks } from './quest-observe.js';
+import { makeStoreHooks, stripPasteWrapper } from './quest-observe.js';
 import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
@@ -92,6 +92,9 @@ const lockBlockedCalls = new Map();
 const rememberBlocked = (a, entry) => { if (!entry.id) return; const l = lockBlockedCalls.get(a.id) ?? []; l.push(entry); if (l.length > 50) l.shift(); lockBlockedCalls.set(a.id, l); };
 const blockedCall = (a, ev) => (ev?.tool_use_id ? lockBlockedCalls.get(a.id)?.find((e) => e.id === ev.tool_use_id) ?? null : null);
 const forgetBlocked = (a, entry) => { const l = lockBlockedCalls.get(a.id); if (l) lockBlockedCalls.set(a.id, l.filter((e) => e !== entry)); };
+// 게시판용 주입 (11.1 #9): 방 규칙·묶음·사무소 규칙만 동료와 같은 방식(hook 응답 + ack)으로 넣는다.
+// 직업 지시는 없고(boardPrompt가 실행 인자로 간다) recordedPrompt 모양이 달라 launch 예상 기록도 쓰지 않는다
+const boardInjector = createInjector({ effectiveFor: (b) => effectiveOf({ roomId: b.roomId }, rooms), promptTargetFor: () => null, officeFor: () => officeFor(), launchFor: () => null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 // 게시판 세션 (기획서 11.1, id = 'board:'+roomId). 동료 Map(agents)과 따로 둔다 — 동료 조회(handle 등)는 기본으로 게시판을 찾지 않는다.
@@ -733,9 +736,11 @@ function onHook(a, ev) {
     case 'UserPromptSubmit': {
       // 시스템 메시지(서브에이전트 완료 알림 등)는 과업으로 세지 않는다: 지금 과업을 유지하고 새 과업·로그를 만들지 않는다
       // 다른 세션(PM 등)이 보낸 메시지는 새로 맡긴 일이므로 사람 의뢰와 같이 새 과업이 된다 (과업 이름은 태그를 벗긴 본문)
-      const human = !isSystemPrompt(ev.prompt);
+      // D-P5: 긴 붙여 넣기(4줄·약 1000자 이상)는 claude가 <pasted_content …>로 감싸 보낸다 → 한 겹 벗긴 본문으로 판단한다
+      const prompt = stripPasteWrapper(ev.prompt);
+      const human = !isSystemPrompt(prompt);
       clearSpawns(rt); // 새 턴: 앞 턴에서 소환되지 않은 호출 기록은 버린다 (Stop 없이 끝난 턴 대비)
-      const text = peerTaskText(ev.prompt) ?? (ev.prompt || '');
+      const text = peerTaskText(prompt) ?? prompt;
       if (human) {
         // 소환수를 기다리며 붙잡아 둔 과업은 메인 턴이 이미 끝났으므로 지금까지의 결과로 검토에 올린다(교체가 아님)
         if (a.currentTask) finishTask(a, a.currentTask.held ? 'review' : 'replaced');
@@ -743,9 +748,9 @@ function onHook(a, ev) {
         a.monster = jobMonster(a.job, activePack); // 새 과업: 첫 도구 사용 전까지는 직업 기본 몬스터
       } else {
         // 완료 알림이 왔다 = 그 서브에이전트는 끝났다 (SubagentStop을 놓쳤어도 소환수 목록에서 뺀다)
-        const doneId = notifiedTaskId(ev.prompt);
+        const doneId = notifiedTaskId(prompt);
         if (doneId && a.subagents?.some((s) => s.id === doneId)) a.subagents = a.subagents.filter((s) => s.id !== doneId);
-        endBgJobs(a, rt, endedTaskIds(ev.prompt)); // 끝난 백그라운드 셸·Monitor (Monitor의 중간 이벤트 알림은 <status>가 없어 그대로 둔다)
+        endBgJobs(a, rt, endedTaskIds(prompt)); // 끝난 백그라운드 셸·Monitor (Monitor의 중간 이벤트 알림은 <status>가 없어 그대로 둔다)
         if (a.currentTask) delete a.currentTask.held; // 턴이 다시 시작됐다. 이번 Stop에서 남은 소환수가 없으면 끝난다
         if (rt) { clearTimeout(rt.summonTimer); rt.summonTimer = null; }
         // 과업 도중이면 그대로 잇고, 쉬는 중이면 이번 출근의 마지막 과업을 다시 연다(없으면 과업 없이 처리)
@@ -1261,6 +1266,7 @@ function syncBoards() {
   for (const r of rooms.list()) if (r.id !== LOBBY_ID && !r.deletedAt) live.add(r.id);
   for (const roomId of live) boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
   for (const b of boardsMod.list()) if (!live.has(b.roomId)) boardsMod.remove(b.roomId);
+  refreshBoardsPending();
 }
 
 // 방 소속 동료 (dev3 roster 도구용, roomIdOf 기준)
@@ -1353,6 +1359,7 @@ function roomMembersOf(roomId) { return [...agents.values()].filter((x) => roomI
 const roomsOfAgents = (ids) => new Map(ids.map((id) => [id, agents.has(id) ? roomIdOf(agents.get(id), rooms) : null]));
 function membershipChanged(ids, before, cause, roomId) {
   if (!questStore) return;
+  refreshBoardsPending();
   runQuest(onMembershipChange(ids, before, roomsOfAgents(ids), questStore, {
     agent: (id) => agents.get(id) ?? null, scheduled: (id) => !!boardsMod?.scheduler.has(id), roomMembers: roomMembersOf, cause, roomId,
   }));
@@ -1373,7 +1380,7 @@ function handleQuestCommand(ws, msg) {
   if (!questStore) return;
   const r = questStore.command(msg.type, msg);
   ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: !!r?.ok,
-    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...(r?.quest?.rev != null && { rev: r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
+    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
   runQuest(r);
 }
 
@@ -1384,9 +1391,7 @@ function spawnBoard(b, launch) {
   const cwd = boardCwd(roomId);
   const locks = locksOf({ roomId }, rooms);
   const mcpConfigPath = writeMcpConfig(dir, mcpConfig({ secretFile: launch.secretFile, port: PORT }));
-  // 소속 동료의 폴더·워크트리 (참여자 변경으로는 바뀌지 않는다, 11.2)
-  const candidates = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).flatMap((x) => [x.cwd, x.worktree?.path]).filter(Boolean);
-  const { dirs, limited } = boardAddDirs(candidates, { locks, home: homedir() });
+  const { dirs, limited } = boardDirsOf(roomId, locks);
   const args = boardSummonArgs({ sessionId: launch.sessionId, hasHistory: !!launch.resume }, {
     settings: hookSettings(), locks, mcpConfigPath, addDirs: dirs, model: launch.model,
     prompt: boardPrompt({ id: roomId, name: boardRoomName(roomId) }, t), name: t('qb.board.ptyName', { room: boardRoomName(roomId) }),
@@ -1394,7 +1399,7 @@ function spawnBoard(b, launch) {
   const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
   // trustFrom: 이미 답한 신뢰 화면 뒤부터만 본다(시작 폴더 → --add-dir 화면이 연달아 뜰 수 있다, dev1 D-P3·P4)
-  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, trustKind: null, trustFrom: 0, byApp: false, board: true };
+  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, launchDirs: dirs, trustKind: null, trustFrom: 0, byApp: false, board: true };
   runtime.set(b.id, rt);
   boardsMod.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
   p.onData((d) => {
@@ -1418,6 +1423,24 @@ function spawnBoard(b, launch) {
     if (runtime.get(b.id) === rt) runtime.delete(b.id);
     boardsMod?.onExit(roomId, { code: exitCode, byApp: rt.byApp });
   });
+}
+
+// 게시판 --add-dir 후보: 소속 동료의 폴더·워크트리 (참여자 변경으로는 바뀌지 않는다, 11.2). 경로 잠금이 있으면 dirs=[]·limited
+function boardDirsOf(roomId, locks) {
+  const candidates = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).flatMap((x) => [x.cwd, x.worktree?.path]).filter(Boolean);
+  return boardAddDirs(candidates, { locks, home: homedir() });
+}
+// 출근 중인 게시판의 실행 인자와 지금 방 잠금·소속 폴더가 다르면 '다음 출근부터' 표시 (11.2 locksPending·dirsPending, D-C5 F3)
+function refreshBoardsPending() {
+  if (!boardsMod) return;
+  for (const b of boardsMod.list()) {
+    const rt = runtime.get(b.id);
+    if (!rt) { boardsMod.onRoomChanged(b.roomId, { locksPending: false, dirsPending: false }); continue; }
+    const locks = locksOf({ roomId: b.roomId }, rooms);
+    const { dirs } = boardDirsOf(b.roomId, locks);
+    const same = (x, y) => JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+    boardsMod.onRoomChanged(b.roomId, { locksPending: !sameLocks(rt.launchLocks, locks), dirsPending: !same(rt.launchDirs || [], dirs) });
+  }
 }
 
 function killBoard(b) {
@@ -1447,8 +1470,11 @@ function acceptBoardTrust(b, rt, done) {
 // 동료 onHook(과업·대기열·연출)은 거치지 않는다 → doneTasks·결과 검토·cue가 생기지 않는다(11.1 #4·#6)
 function boardHookRequest(b, ev, res) {
   let reply = { status: 204 };
-  try { if (ev?.hook_event_name === 'PreToolUse') reply = lockGuard.reply(b, ev); } catch (e) { console.error(t('console.hookError'), e); }
-  if (reply.status === 200) res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(reply.body);
+  try {
+    if (ev?.hook_event_name === 'PreToolUse') reply = lockGuard.reply(b, ev);
+    else if (ev) reply = boardInjector.reply(b, ev);
+  } catch (e) { console.error(t('console.hookError'), e); }
+  if (reply.status === 200) res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...(reply.nonce ? { 'x-jimusho-nonce': reply.nonce } : {}) }).end(reply.body);
   else res.writeHead(204).end();
   if (!ev?.hook_event_name) return;
   try {
@@ -1598,7 +1624,9 @@ function setupBoards(purgedRoomIds) {
 
 // 고용 직후 퀘스트 참여자 자동 추가 (11.19, 카드의 '고용하기' = hire{questId}) — dev2 store.onHired
 function onHired(agent, roomId, questId) {
-  if (questStore) runQuest(questStore.onHired(agent.id, roomId, questId));
+  if (!questStore) return;
+  refreshBoardsPending();
+  runQuest(questStore.onHired(agent.id, roomId, questId));
 }
 
 function handle(ws, msg) {
@@ -2083,7 +2111,8 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       const a = hookTarget(req.headers['x-agent-id']);
       try {
-        if (a && !isBoard(a) && injector.ack(a, JSON.parse(body)?.nonce)) { persist(a); push(a); }
+        if (a && isBoard(a)) boardInjector.ack(a, JSON.parse(body)?.nonce);
+        else if (a && injector.ack(a, JSON.parse(body)?.nonce)) { persist(a); push(a); }
       } catch {}
       try { res.writeHead(204).end(); } catch {}
     });
@@ -2186,7 +2215,7 @@ server.listen(PORT, HOST, () => {
 
 function shutdown() {
   try { boardsMod?.flushNow(); } catch {}
-  try { questStore?.flushNow(); } catch {}
+  try { questStore?.close(); } catch {}
   for (const rt of runtime.values()) rt.pty.kill();
   process.exit(0);
 }

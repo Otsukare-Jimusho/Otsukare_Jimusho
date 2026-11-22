@@ -258,3 +258,33 @@ test('P2 켜짐: 방을 지우면 그 방 활성 퀘스트가 cancelled(roomDele
     assert.equal(gone.quest.cancelReason, 'roomDeleted');
   } finally { await h.close(); }
 });
+
+test('P1 켜짐: 방 규칙은 그 방 게시판에도 hook으로 주입되고 ack 뒤엔 다시 넣지 않는다 (11.1 #9)', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const from = h.send({ type: 'createRoom', name: '규칙방', rules: '보고는 세 줄로' });
+    const roomId = (await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '규칙방'), from)).rooms.find((r) => r.name === '규칙방').id;
+    const r1 = await h.postHook('board:' + roomId, { hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(r1.status, 200);
+    assert.match(r1.text, /보고는 세 줄로/);
+    assert.ok(r1.nonce);
+    assert.equal((await h.hookAck('board:' + roomId, r1.nonce)).status, 204);
+    const r2 = await h.postHook('board:' + roomId, { hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+    assert.equal(r2.status, 204, 'ack한 규칙은 다시 넣지 않는다');
+    // 규칙이 없는 로비 게시판은 주입 없음
+    assert.equal((await h.postHook('board:lobby', { hook_event_name: 'SessionStart', source: 'startup' })).status, 204);
+  } finally { await h.close(); }
+});
+
+test('D-P5: <pasted_content>로 감싼 긴 의뢰는 한 겹 벗긴 본문이 과업 이름이 된다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const { id } = await h.hire({ name: '긴글' });
+    const body = '첫 줄\n둘째 줄\n셋째 줄\n넷째 줄';
+    const from = h.messages.length;
+    await h.postHook(id, { hook_event_name: 'UserPromptSubmit', prompt: `\n\n<pasted_content id="ab12">\n${body}\n</pasted_content id="ab12">\n` });
+    const a = await h.agentAfter(id, (x) => !!x.currentTask, from);
+    assert.equal(a.currentTask.text, body);
+  } finally { await h.close(); }
+});
