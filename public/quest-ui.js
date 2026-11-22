@@ -392,7 +392,8 @@ export function planRows(q, { agents = [] } = {}) {
     return {
       key: it.key, num: numOf(i), title: it.title || '', text: it.text || '',
       assignee: sub?.agentId || it.assignee || null, assigneeName: nameOf(agents, sub?.agentId || it.assignee),
-      changed: !!it.changed, waitDeps: wait, editable, deps: it.deps || [], abandoned: !!it.abandoned, depFailed: !!it.depFailed,
+      // D-U11: ✎는 계획 확인 중에만(서버 plan.changed는 누적된다)
+      changed: editable && !!it.changed, waitDeps: wait, editable, deps: it.deps || [], abandoned: !!it.abandoned, depFailed: !!it.depFailed,
       removable: editable && !dependents.length, removeBlockedBy: dependents,
       sub: sub ? { id: sub.id, status: sub.status, failCode: sub.failCode || null, cancelReason: sub.cancelReason || null } : null,
     };
@@ -596,7 +597,6 @@ export function questViewHTML(model, t, opts = {}) {
 
   // 상단 담당 줄
   const bl = model.boardLine, b = model.board;
-  const roomTitle = model.roomName ?? t('qb.questUi.lobby');
   let status = `${bl.icon} ${T(K(`board.${bl.key}`), bl.until ? { time: hhmm(bl.until) } : {})}`;
   if (bl.key === 'down') status += ` · ${T(K(`down.${bl.reason}`))}`;
   if (bl.key === 'waiting' && b?.waitingMessage) status += ` · ${esc(tx(b.waitingMessage))}`;
@@ -604,7 +604,8 @@ export function questViewHTML(model, t, opts = {}) {
   if (b?.model) facts.push(esc(b.model === 'default' ? t('qb.questUi.model.default') : b.model) + (b.modelPending ? ` (${T('qb.questUi.model.pending')})` : ''));
   if (b) facts.push(T('qb.questUi.board.turns', { count: b.turnsToday ?? 0 }));
   if (b && b.hp != null) facts.push(`HP ${esc(Math.round(b.hp))}%`);
-  h.push(`<header class="qv-head"><h3>📜 ${T('qb.questUi.heading', { room: roomTitle })}</h3><div class="qv-board" data-board-status="${esc(bl.key)}"><span>${T('qb.questUi.board.label')} ${status}</span>${facts.length ? ` · <span class="qv-facts">${facts.join(' · ')}</span>` : ''}`);
+  // D-U12: 방 제목은 패널 제목(dev8)이 보인다 → 여기서는 게시판 담당 줄만
+  h.push(`<header class="qv-head"><div class="qv-board" data-board-status="${esc(bl.key)}"><span>${T('qb.questUi.board.label')} ${status}</span>${facts.length ? ` · <span class="qv-facts">${facts.join(' · ')}</span>` : ''}`);
   if (bl.key === 'down') {
     h.push(` <button class="btn small primary" data-q-act="boardStart">${T('qb.questUi.board.start')}</button>`);
     if (bl.reason === 'model') {

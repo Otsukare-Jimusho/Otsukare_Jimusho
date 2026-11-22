@@ -486,6 +486,22 @@ test('걸어 보기 수정: 질문 카드 답하기 1개, 직업 이름 번역, 
   assert.match(questViewHTML(questViewModel(stateOf([quest({ status: 'done' })]), 'r1'), tKo), /data-q-field="text"/);
 });
 
+test('✎ 지난 계획과 달라짐은 계획 확인(blocked planApproval) 중에만 (D-U11)', () => {
+  const items = [{ key: 'a', title: 'A', deps: [], changed: true }, { key: 'b', title: 'B', deps: [] }];
+  const at = (extra) => questViewHTML(questViewModel(stateOf([quest({ plan: { rev: 2, items }, ...extra })]), 'r1', { ended: true, expanded: new Map([['q1', true]]) }), tKo);
+  assert.match(at({ status: 'blocked', blockedReason: 'planApproval' }), /✎ 지난 계획과 달라짐/);
+  for (const extra of [{ status: 'in_progress' }, { status: 'reviewing' }, { status: 'done' }, { status: 'blocked', blockedReason: 'budget' }]) {
+    assert.ok(!at(extra).includes('지난 계획과 달라짐'), JSON.stringify(extra));
+  }
+});
+
+test('머리에는 방 제목 없이 게시판 담당 줄만 (D-U12, 패널 제목과 겹치지 않게)', () => {
+  const html = questViewHTML(questViewModel(stateOf([]), 'r1'), tKo);
+  assert.match(html, /^<header class="qv-head"><div class="qv-board"/);
+  assert.ok(!html.includes('<h3>') && !html.includes("'블로그팀' 퀘스트"));
+  assert.match(html, /게시판 담당 🟢 대기/);
+});
+
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {
   const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
   assert.match(html, /<button[^>]*id="order-view-quest"[^>]*\bhidden\b/);

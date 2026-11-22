@@ -121,8 +121,6 @@ export const QB = {
 
     // ── dev7 ── 퀘스트 보기 화면 (public/quest-ui.js)
     'qb.questUi.tab': '퀘스트',
-    'qb.questUi.heading': '\'{room}\' 퀘스트',
-    'qb.questUi.lobby': '로비',
     'qb.questUi.board.label': '게시판 담당',
     'qb.questUi.board.offline': '퇴근',
     'qb.questUi.board.booting': '출근 중',
@@ -484,8 +482,6 @@ export const QB = {
 
     // ── dev7 ── quest view (public/quest-ui.js)
     'qb.questUi.tab': 'Quests',
-    'qb.questUi.heading': '\'{room}\' quests',
-    'qb.questUi.lobby': 'Lobby',
     'qb.questUi.board.label': 'Board keeper',
     'qb.questUi.board.offline': 'Off duty',
     'qb.questUi.board.booting': 'Clocking in',
