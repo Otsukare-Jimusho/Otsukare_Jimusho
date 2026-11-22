@@ -5,11 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, sleep, WAIT_MS } from './helpers/server-harness.js';
 import { bootBoard, boardState, boardAfter, waitBatch } from './helpers/fake-board.js';
-import { post, cmd, quest, SKIP } from './helpers/quest-flow.js';
+import { post, cmd, quest } from './helpers/quest-flow.js';
 
 const T = { timeout: 120000 };
-// 퀘스트 명령(postQuest·cancelQuest·confirmQuest)이 필요한 시나리오는 index.js P2 연결 전까지 qa2와 같은 스위치로 건너뛴다
-const TQ = { ...T, skip: SKIP };
 const FAST = {
   JIMUSHO_BOARD_DEBOUNCE_MS: '20', JIMUSHO_SUMMON_GAP_MS: '20', JIMUSHO_BOARD_BACKOFF_MS: '50,50,50',
   JIMUSHO_BOARD_CLEAR_MS: '300', JIMUSHO_BOARD_SLEEP_MS: '300',
@@ -47,7 +45,7 @@ const waitFor = async (pred, ms = WAIT_MS, what = 'condition') => {
   throw new Error(`timeout: ${what}`);
 };
 
-test('C-1·C-2: 활성 퀘스트가 없어지고 쉬면 /clear 1번 → SessionStart(clear) 뒤 다음 묶음에 상태 요약', TQ, async () => {
+test('C-1·C-2: 활성 퀘스트가 없어지고 쉬면 /clear 1번 → SessionStart(clear) 뒤 다음 묶음에 상태 요약', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -67,7 +65,7 @@ test('C-1·C-2: 활성 퀘스트가 없어지고 쉬면 /clear 1번 → SessionS
   } finally { await h.close(); }
 });
 
-test('C-3: 마지막 턴 때 reviewing이던 퀘스트를 사람이 확인으로 끝내도(게시판 턴 없음) /clear', TQ, async () => {
+test('C-3: 마지막 턴 때 reviewing이던 퀘스트를 사람이 확인으로 끝내도(게시판 턴 없음) /clear', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -109,7 +107,7 @@ test('C-5·C-6: 컨텍스트가 줄면 /compact 1번만, 압축이 끝나면 hp�
   } finally { await h.close(); }
 });
 
-test('C-7: 일하는 중에는 /compact를 보내지 않고, 턴이 끝나 쉬면 보낸다', TQ, async () => {
+test('C-7: 일하는 중에는 /compact를 보내지 않고, 턴이 끝나 쉬면 보낸다', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -127,7 +125,7 @@ test('C-7: 일하는 중에는 /compact를 보내지 않고, 턴이 끝나 쉬�
   } finally { await h.close(); }
 });
 
-test('C-9: onDemand — 처음엔 sleeping, 게시하면 출근해 전달, 퀘스트가 끝나고 쉬면 다시 sleeping', TQ, async () => {
+test('C-9: onDemand — 처음엔 sleeping, 게시하면 출근해 전달, 퀘스트가 끝나고 쉬면 다시 sleeping', T, async () => {
   const h = await fast({ data: { 'settings.json': JSON.stringify({ boards: { model: 'opus', mode: 'onDemand' } }) } });
   try {
     await boardAfter(h, 'lobby', (b) => b.status === 'sleeping');
