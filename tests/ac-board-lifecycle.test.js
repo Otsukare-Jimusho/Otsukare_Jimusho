@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, removeDir, sleep } from './helpers/server-harness.js';
 import { BOARD_SKIP, boardRuns, waitBoardRun, bootBoard, boardState, boardAfter, waitBatch, connectBoard, callBoardApi, argAfter2 as arg } from './helpers/fake-board.js';
-import { post, questAfter, statusIs, plan } from './helpers/quest-flow.js';
+import { post, questAfter, statusIs } from './helpers/quest-flow.js';
 
 const T = { timeout: 120000 };
 // 짧은 시간 env: 크래시 백오프·failure 재전송 간격, 사용 한도 대기, 디바운스
@@ -212,10 +212,15 @@ test('AC16 계획 시간 초과 → blocked(question), 늦게 온 계획은 받�
   try {
     const board = await bootBoard(h, 'lobby');
     const { questId } = await postAndBatch(h, board);
-    await okTurn(board);
+    // 계획 턴이 길어진다: 묶음을 받은 턴이 아직 끝나지 않은 채 계획 시간(300ms)이 지난다
+    await board.promptSubmit('[batch]');
     await questAfter(h, questId, statusIs('blocked', 'question'), 0, 15000);
-    const res = await plan(board, questId, [{ key: 'k1', title: '조사', text: '조사', assignee: null, deps: [] }]);
-    assert.equal(res?.ok ?? res?.body?.ok ?? true, true, `늦은 계획 수용: ${JSON.stringify(res)}`);
+    // 같은 턴에서 늦게 도착한 계획은 받아들인다(D-Z15: blocked(question)에서 quest_plan 허용). 묶음 턴 밖의 변경 호출은 notBatchTurn이 맞다
+    const rev = (await board.questGet(questId)).body.result.quest.rev;
+    const res = await board.questPlan({ questId, rev, items: [{ key: 'k1', title: '조사', text: '조사', assignee: null, deps: [] }] });
+    assert.equal(res.body?.ok, true, `늦은 계획 수용: ${res.text}`);
+    await board.stop();
+    await questAfter(h, questId, (q) => q.status !== 'blocked' || q.blockedReason !== 'question');
   } finally { await h.close(); }
 });
 
