@@ -34,6 +34,7 @@ export const QB = {
     // ── dev3 ── 계획 검증 · 게시판 도구 API (server/quest-plan.js, server/board-api.js)
 
     // ── dev4 ── index.js 연결 · 로그 (server/index.js)
+    'qb.board.turnLog': "'{room}' 게시판: 이벤트 {count}건 처리",
 
     // ── dev5 ── 게시판 세션 · outbox · 설정 (server/boards.js, server/board-settings.js)
 
@@ -70,6 +71,7 @@ export const QB = {
     // ── dev3 ── plan validation · board tool API (server/quest-plan.js, server/board-api.js)
 
     // ── dev4 ── index.js wiring · logs (server/index.js)
+    'qb.board.turnLog': "'{room}' board: handled {count} events",
 
     // ── dev5 ── board session · outbox · settings (server/boards.js, server/board-settings.js)
 
