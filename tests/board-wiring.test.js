@@ -456,3 +456,85 @@ test('AC11: 게시판 묶음 턴 도중 SIGTERM → 재시작 뒤 같은 대화(
     assert.ok(batch2.includes(ack.questId), '확정되지 않은 이벤트를 다시 받는다');
   } finally { await h.close(); if (dir) await removeDir(dir); }
 });
+
+// ── 9.3 막힘 회귀 (qa3 발견, dev1 진단): 2.1.330 연속 신뢰 화면(시작 폴더 → --add-dir) 원문 fixture를 그리는 가짜 claude
+// 화살표(↓)마다 커서를 옮겨 다시 그리고, Yes에서 Enter면 다음 화면(0.4초 늦게, 커서는 그보다 0.6초 늦게) → 끝나면 ready. IGNORE_ENTER=1이면 --add-dir 화면의 첫 Enter를 먹지 않고 No로 다시 그린다
+const TRUST_FAKE = `import { readFileSync, appendFileSync } from 'node:fs';
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
+appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ at: Date.now(), pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2), env }) + '\\n');
+const FX = { folder: readFileSync(process.env.FX_FOLDER, 'utf8'), addDir: readFileSync(process.env.FX_ADDDIR, 'utf8') };
+const YES = { folder: '1. Yes, I trust this folder', addDir: '1. Yes, add it' };
+let state = 'folder', cursor = 'no', ignored = false;
+const draw = () => process.stdout.write('\\r\\n\\u276f ' + (cursor === 'yes' ? YES[state] : '2. No, exit') + '\\r\\n');
+if (process.stdin.isTTY) { try { process.stdin.setRawMode(true); } catch {} }
+setTimeout(() => process.stdout.write(FX.folder), 100);
+process.stdin.on('data', (d) => {
+  const s = d.toString('latin1');
+  appendFileSync(process.env.FAKE_CLAUDE_LOG + '.stdin', JSON.stringify({ pid: process.pid, at: Date.now(), b64: Buffer.from(d).toString('base64') }) + '\\n');
+  if (state === 'done') return;
+  if (s.includes('\\x1b[B')) { cursor = cursor === 'yes' ? 'no' : 'yes'; draw(); return; }
+  if (s.includes('\\r') && cursor === 'yes') {
+    if (state === 'addDir' && process.env.IGNORE_ENTER === '1' && !ignored) { ignored = true; cursor = 'no'; draw(); return; }
+    // 실제 2.1.330처럼 화면 글이 먼저, 커서(❯)는 0.6초 뒤에 그려진다 — 그 사이 앞 화면의 '❯ Yes'를 읽으면 일찍 Enter
+    if (state === 'folder') { state = 'addDir'; cursor = 'no'; setTimeout(() => { process.stdout.write(FX.addDir.split('\u276f').join(' ')); setTimeout(draw, 600); }, 400); }
+    else { state = 'done'; process.stdout.write('ready\\r\\n'); }
+  }
+});
+process.stdin.resume();
+setInterval(() => {}, 1 << 30);
+`;
+async function trustServer(extraEnv = {}) {
+  const { writeFile, chmod } = await import('node:fs/promises');
+  const { join, resolve } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { mkdtemp } = await import('node:fs/promises');
+  const d = await mkdtemp(join(tmpdir(), 'jimusho-trustfake-'));
+  const js = join(d, 'fake.mjs');
+  await writeFile(js, TRUST_FAKE);
+  const bin = join(d, 'claude');
+  await writeFile(bin, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
+  await chmod(bin, 0o755);
+  const fx = (f) => resolve(import.meta.dirname, 'fixtures', f);
+  const h = await startServer({ boards: true, env: { CLAUDE_BIN: bin, FX_FOLDER: fx('trust-folder-2.1.330.txt'), FX_ADDDIR: fx('trust-adddir-2.1.330.txt'), ...extraEnv } });
+  return h;
+}
+const trustWaiting = (k) => (b) => b.roomId === 'lobby' && b.status === 'waiting' && b.waitingKind === 'trust' && b.waitingMessage?.k === k;
+
+test('9.3 회귀: 시작 폴더 → --add-dir 신뢰 화면이 이어서 떠도 각각 승인한다(앞 화면 커서로 일찍 Enter 하지 않는다)', { timeout: 60000, skip: process.platform === 'win32' }, async () => {
+  const { boardAfter } = await import('./helpers/fake-board.js');
+  const h = await trustServer();
+  try {
+    await h.snapshot();
+    await boardAfter(h, 'lobby', trustWaiting('qb.board.trustFolder'));
+    let from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', trustWaiting('qb.board.trustAddDir'), from);
+    from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', (b) => b.status === 'booting' && !b.waitingKind, from);
+    const keys = (await h.fakeInput('board:lobby')).toString('latin1');
+    assert.equal(keys, '\x1b[B\r\x1b[B\r', '화면마다 ↓ 한 번 + Enter 한 번');
+    await new Promise((r) => setTimeout(r, 1800)); // 승인 뒤 확인(1.5초)이 다시 대기로 올리지 않는다
+    assert.equal(h.messages.slice(from).some((x) => x.type === 'board' && x.board.waitingKind === 'trust' && x.board.status === 'waiting'), false);
+  } finally { await h.close(); }
+});
+
+test('9.3 회귀: 승인 Enter가 먹지 않아 같은 확인 화면(커서 No)이 남으면 다시 waiting(trust)로 올린다 — 조용히 booting에 남지 않는다', { timeout: 60000, skip: process.platform === 'win32' }, async () => {
+  const { boardAfter } = await import('./helpers/fake-board.js');
+  const h = await trustServer({ IGNORE_ENTER: '1' });
+  try {
+    await h.snapshot();
+    await boardAfter(h, 'lobby', trustWaiting('qb.board.trustFolder'));
+    let from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', trustWaiting('qb.board.trustAddDir'), from);
+    from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', (b) => b.status === 'booting', from);
+    await boardAfter(h, 'lobby', trustWaiting('qb.board.trustAddDir'), from, 10000);
+    // 다시 승인하면 이번엔 넘어간다
+    from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', (b) => b.status === 'booting' && !b.waitingKind, from);
+  } finally { await h.close(); }
+});

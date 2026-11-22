@@ -428,7 +428,7 @@ function armBootTimer(a, rt) {
 // 폴더 신뢰 승인: 기본 선택이 "No, exit"이고 목록이 순환하므로, 화면의 커서가 "Yes"에 올 때까지 한 칸씩 내린 뒤 Enter.
 // 커서를 읽지 못하면 엉뚱한 선택지를 고르지 않도록 멈추고 터미널에서 직접 고르게 한다
 function acceptTrust(a, rt) {
-  const step = (tries) => {
+  const step = (tries, waits = 0) => {
     if (runtime.get(a.id) !== rt || a.waitingKind !== 'trust') return;
     const cursor = trustCursor(screenText(rt.buffer));
     if (cursor === 'yes') {
@@ -436,6 +436,8 @@ function acceptTrust(a, rt) {
       trustAnswered(a, rt, true);
       return;
     }
+    // 화면이 아직 다 그려지지 않았을 수 있다 → 300ms 간격으로 5번까지 다시 읽는다(dev1)
+    if (cursor == null && waits < 5) { setTimeout(() => step(tries, waits + 1), 300); return; }
     if (tries >= 3 || cursor == null) {
       log(a.id, '⚠️', m('log.trustManual', { name: a.name }), 'warn');
       return;
@@ -1513,7 +1515,7 @@ function spawnBoard(b, launch) {
   const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
   // trustFrom: 이미 답한 신뢰 화면 뒤부터만 본다(시작 폴더 → --add-dir 화면이 연달아 뜰 수 있다, dev1 D-P3·P4)
-  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, launchDirs: dirs, trustKind: null, trustFrom: 0, byApp: false, board: true };
+  const rt = { pty: p, buffer: '', cwd, launch: { args }, launchLocks: locks, launchDirs: dirs, trustKind: null, trustFrom: 0, byApp: false, board: true };
   runtime.set(b.id, rt);
   boardsMod.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
   p.onData((d) => {
@@ -1529,7 +1531,7 @@ function spawnBoard(b, launch) {
       const kind = trustPromptKind(screenText(rt.buffer.slice(rt.trustFrom)));
       if (kind) {
         rt.trustKind = kind;
-        boardsMod?.onWaiting(roomId, 'trust', kind === 'addDir' ? m('qb.board.trustAddDir') : m('qb.board.trustFolder', { cwd }));
+        boardsMod?.onWaiting(roomId, 'trust', boardTrustMsg(kind, cwd));
       }
     }
   });
@@ -1568,17 +1570,42 @@ function killBoard(b) {
 // 신뢰 화면 하나에 답했다 → 지금까지의 출력은 다시 보지 않는다(다음 화면이 뜨면 새로 감지)
 function trustAnsweredBoard(rt) { rt.trustKind = null; rt.trustFrom = rt.buffer.length; }
 // 폴더 신뢰 승인: 동료 acceptTrust와 같은 방식으로 커서를 'Yes'에 맞춘 뒤 Enter. 못 읽으면 터미널에서 직접 고르게 둔다
+// 커서는 **지금 신뢰 화면이 시작된 뒤**의 출력에서만 읽는다(앞 화면의 "❯ Yes"를 보고 일찍 Enter를 보내지 않게, dev1 시연 결함).
+// 화면이 아직 다 그려지지 않아 커서가 없으면 300ms 간격으로 5번까지 다시 읽는다
 function acceptBoardTrust(b, rt, done) {
-  const step = (tries) => {
+  const screenFrom = rt.trustFrom;
+  const kind = rt.trustKind;
+  const screen = () => screenText(rt.buffer.slice(screenFrom));
+  const step = (tries, waits) => {
     if (runtime.get(b.id) !== rt) return;
-    const cursor = trustCursor(screenText(rt.buffer));
-    if (cursor === 'yes') { rt.pty.write('\r'); trustAnsweredBoard(rt); done(true); return; }
+    const cursor = trustCursor(screen());
+    if (cursor === 'yes') {
+      rt.pty.write('\r');
+      trustAnsweredBoard(rt);
+      done(true);
+      verifyBoardTrust(b, rt, kind, screenFrom);
+      return;
+    }
+    if (cursor == null && waits < 5) { setTimeout(() => step(tries, waits + 1), 300); return; }
     if (tries >= 3 || cursor == null) { log(null, '⚠️', m('qb.board.trustManual', { room: boardRoomName(b.roomId) }), 'warn', { roomId: b.roomId }); return; }
     rt.pty.write('\x1b[B');
-    setTimeout(() => step(tries + 1), 300);
+    setTimeout(() => step(tries + 1, waits), 300);
   };
-  step(0);
+  step(0, 0);
 }
+// 승인 뒤 확인: 다음 화면이 뜨지 않았는데 같은 신뢰 화면이 커서 'No'로 남아 있으면(Enter가 먹지 않음) 확인 대기를 다시 올린다
+// — 사람에게 ❗ 없이 멈추지 않게
+function verifyBoardTrust(b, rt, kind, screenFrom) {
+  setTimeout(() => {
+    if (runtime.get(b.id) !== rt || rt.trustKind) return; // 끝났거나 다음 화면을 이미 잡았다
+    const s = screenText(rt.buffer.slice(screenFrom));
+    if (trustPromptKind(s) !== kind || trustCursor(s) !== 'no') return;
+    rt.trustKind = kind;
+    rt.trustFrom = screenFrom;
+    boardsMod?.onWaiting(b.roomId, 'trust', boardTrustMsg(kind, rt.cwd));
+  }, 1500);
+}
+const boardTrustMsg = (kind, cwd) => (kind === 'addDir' ? m('qb.board.trustAddDir') : m('qb.board.trustFolder', { cwd }));
 
 // 게시판 hook: 잠금 보조 가드(PreToolUse)만 응답하고, 나머지는 boards.onHook에 그대로 넘긴다.
 // 동료 onHook(과업·대기열·연출)은 거치지 않는다 → doneTasks·결과 검토·cue가 생기지 않는다(11.1 #4·#6)
