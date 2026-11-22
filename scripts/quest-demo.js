@@ -254,11 +254,16 @@ export async function runDemo(opts) {
   const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: demoEnv(process.env, { GIT_AUTHOR_NAME: 'demo', GIT_AUTHOR_EMAIL: 'demo@example.invalid', GIT_COMMITTER_NAME: 'demo', GIT_COMMITTER_EMAIL: 'demo@example.invalid' }) }).toString();
   if (!existsSync(practice)) {
     await mkdir(practice, { recursive: true });
-    git(dir, 'init', '-q', '--bare', origin);
+    git(dir, 'init', '-q', '--bare', '-b', 'main', origin); // 기본 가지 이름이 master인 환경에서도 clone이 main을 받게
     git(practice, 'init', '-q', '-b', 'main');
     await writeFile(join(practice, 'README.md'), '# practice\n');
     git(practice, 'add', '-A'); git(practice, 'commit', '-qm', 'init');
     git(practice, 'remote', 'add', 'origin', origin); git(practice, 'push', '-q', '-u', 'origin', 'main');
+    // 원격에만 있는 커밋 하나: 시나리오 6의 git pull이 실제로 받아 오게 한다(qa3: 전에는 모두 Already up to date)
+    const upstream = join(dir, 'practice-upstream');
+    git(dir, 'clone', '-q', '-b', 'main', origin, upstream);
+    await writeFile(join(upstream, 'UPSTREAM.md'), '# from upstream\n원격에서 먼저 올라온 변경입니다.\n');
+    git(upstream, 'add', '-A'); git(upstream, 'commit', '-qm', 'upstream: UPSTREAM.md'); git(upstream, 'push', '-q', 'origin', 'main');
   }
 
   await writeFile(logMd, `# 퀘스트 게시판 시연 로그\n\n- 시작 ${new Date().toISOString()} · 포트 ${opts.port} · 게시판 모델 ${opts.model} · 언어 ${opts.lang}\n- 폴더 ${dir}\n- 시나리오 ${opts.scenarios.join(', ')}\n- 사용자 전역 hook: ${hooks.length ? hooks.map((h) => `${h.event}×${h.count}`).join(', ') + ' (턴마다 실행됨, --yes로 진행)' : '없음'}\n- 자동 승인: ${opts.autoApprove ? '연습 폴더 신뢰·게시판 폴더 신뢰·연습 폴더 안 Write/Edit·git 명령만' : '끔'}\n\n`);
@@ -541,6 +546,7 @@ export async function runDemo(opts) {
       if (n === 6) {
         const same = checkSameItemEach(q.plan, participants);
         push('참여 동료마다 같은 항목', same.ok, `${same.items}건`);
+        push('원격 커밋을 받아 옴(UPSTREAM.md)', existsSync(join(practice, 'UPSTREAM.md')));
       }
       // 확인 → done
       send({ type: 'confirmQuest', questId: qid, rev: q.rev, requestId: `${requestId}-confirm` });
