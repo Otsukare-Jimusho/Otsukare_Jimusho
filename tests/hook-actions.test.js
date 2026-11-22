@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { permissionDetail } from '../server/describe.js';
 import { tx } from '../public/i18n.js';
+import { inheritedEnv } from './helpers/server-harness.js';
 
 // 서버는 화면 문장을 메시지 객체로 보낸다 → 한국어로 번역해서 비교한다
 const ko = (v) => tx(v, 'ko');
@@ -32,7 +33,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
   await chmod(fake, 0o755);
   const port = 36000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws;

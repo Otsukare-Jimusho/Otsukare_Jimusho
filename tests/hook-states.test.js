@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { describeTool } from '../server/describe.js';
 import { tx } from '../public/i18n.js';
+import { inheritedEnv } from './helpers/server-harness.js';
 
 const ko = (v) => tx(v, 'ko');
 
@@ -33,7 +34,7 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
   if (process.platform !== 'win32') { fake = join(dir, 'fake-claude'); await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755); }
   const port = 16000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws;

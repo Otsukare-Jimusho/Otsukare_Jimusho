@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { killStray } from './helpers/server-harness.js';
+import { killStray, inheritedEnv } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,7 +26,7 @@ test('시작되지 않은 의뢰(내장 슬래시 명령 등)가 작업 중으�
 
   const port = 46000 + process.pid % 15000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'start-test', JIMUSHO_LANG: 'ko', JIMUSHO_START_TIMEOUT_MS: '400' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'start-test', JIMUSHO_LANG: 'ko', JIMUSHO_START_TIMEOUT_MS: '400' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws;
