@@ -131,3 +131,47 @@ export function peer(h, agentId) {
     stopFailure: (error) => raw({ hook_event_name: 'StopFailure', error }),
   };
 }
+
+// ── 게시판 공개 상태·입력 (qa1 ac-board-*, 11.13 board 객체)
+//  boardState(h, roomId) → 마지막으로 받은 PublicBoard ({type:'board', board} 방송 → snapshot.boards 순) | null
+//  boardAfter(h, roomId, pred, from=0, timeoutMs) → 조건을 만족하는 PublicBoard 방송을 기다린다
+//  bootBoard(h, roomId, { skip }) → 출근 기록을 기다려 connectBoard + SessionStart, idle까지 → FakeBoard
+//  boardInput(h, board|run) → 그 게시판 출근(pid)이 받은 PTY 바이트(Buffer). 묶음 프롬프트·digest가 여기 들어온다
+//  waitBatch(h, board, { from }) → 새로 들어온 묶음 하나(\x1b[200~…\x1b[201~ 안쪽 글)를 기다린다
+export function boardState(h, roomId) {
+  for (let i = h.messages.length - 1; i >= 0; i--) {
+    const m = h.messages[i];
+    if (m.type === 'board' && m.board?.roomId === roomId) return m.board;
+    if (m.type === 'snapshot') return m.boards?.find((b) => b.roomId === roomId) ?? null;
+  }
+  return null;
+}
+export async function boardAfter(h, roomId, pred, from = 0, timeoutMs) {
+  const m = await h.wait((x) => (x.type === 'board' && x.board?.roomId === roomId && pred(x.board))
+    || (x.type === 'snapshot' && x.boards?.some((b) => b.roomId === roomId && pred(b))), from, timeoutMs);
+  return m.type === 'board' ? m.board : m.boards.find((b) => b.roomId === roomId);
+}
+export async function bootBoard(h, roomId, { skip = 0, timeoutMs } = {}) {
+  const from = h.messages.length;
+  const board = await connectBoard(h, roomId, { skip, timeoutMs });
+  await board.sessionStart();
+  if (boardState(h, roomId)?.status !== 'idle') await boardAfter(h, roomId, (b) => b.status === 'idle', from);
+  return board;
+}
+export const boardInput = (h, who) => h.fakeInput(who?.run ?? who);
+// 묶음 = 첫 \x1b[200~ 뒤부터 마지막 \x1b[201~ 앞까지. 서버가 뒤이어 쓰는 Enter(\r)까지 받은 뒤 돌려준다
+export async function waitBatch(h, board, { from = 0, timeoutMs } = {}) {
+  const buf = await h.waitInput(board.run, (_b, text) => text.includes('\x1b[200~') && text.endsWith('\x1b[201~\r'), { from, timeoutMs });
+  const s = buf.toString('latin1');
+  return buf.subarray(s.indexOf('\x1b[200~') + 6, s.lastIndexOf('\x1b[201~')).toString('utf8');
+}
+
+// 게시판 수락 테스트(ac-board-*) 켜기: dev4 P1 연결 전에는 건너뛴다. QA_BOARD_LIVE=1로 돌려 보고 통과하면 테스트별로 skip을 뗀다
+export const BOARD_SKIP = process.env.QA_BOARD_LIVE === '1' ? false : '게시판 연결(dev4 P1) 전 — QA_BOARD_LIVE=1로 실행';
+// 실행 인자에서 테스트마다 달라지는 값(임시 폴더·세션 id)을 지워 바이트 비교할 수 있게 한다
+export function normalizeArgv(argv, dir) {
+  const out = argv.map((x) => String(x).split(dir).join('<DIR>'));
+  for (const f of ['--session-id', '--resume']) { const i = out.indexOf(f); if (i >= 0) out[i + 1] = '<SID>'; }
+  return out;
+}
+export const argAfter2 = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
