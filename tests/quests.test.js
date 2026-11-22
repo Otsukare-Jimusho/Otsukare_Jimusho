@@ -914,6 +914,10 @@ test('D-S1 필드가 빠진 quests.json도 시작이 죽지 않고 기본값으�
     assert.equal(store.countTurn('R', { q_min: 'system' }).ok, true);
     assert.equal(store.get('q_min').budget.turns.used, 1);
     assert.deepEqual(store.purgeRoom('R').sort(), ['q_min', 'q_part']);
+    // D-S2: 버린 원본 6개가 quests.dropped.json에 보존되고, 다시 load하면 덧붙는다
+    const dropped = JSON.parse(readFileSync(join(dir, 'quests.dropped.json'), 'utf8')).dropped;
+    assert.equal(dropped.length, 6);
+    assert.deepEqual(dropped.map((x) => x.raw).slice(0, 4), [null, 42, 'str', { roomId: 'R', status: 'posted' }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('D-S1 quests.json이 JSON이지만 모양이 다르면(배열·quests 없음) 빈 상태', async () => {
@@ -927,4 +931,19 @@ test('D-S1 quests.json이 JSON이지만 모양이 다르면(배열·quests 없�
       assert.deepEqual(store.publicList(), [], body);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+test('D-S2 quests.dropped.json은 덧붙이고, 깨져 있으면 새로 시작한다', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'quests-'));
+  try {
+    const run = () => {
+      writeFileSync(join(dir, 'quests.json'), JSON.stringify({ quests: [{ id: 'bad' }] }));
+      createQuestStore({ dataDir: dir, log: () => {}, world: { roomMembers: () => [] } }).load();
+      return JSON.parse(readFileSync(join(dir, 'quests.dropped.json'), 'utf8')).dropped.length;
+    };
+    assert.equal(run(), 1);
+    assert.equal(run(), 2);
+    writeFileSync(join(dir, 'quests.dropped.json'), '{broken');
+    assert.equal(run(), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

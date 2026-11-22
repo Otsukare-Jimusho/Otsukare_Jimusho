@@ -33,7 +33,8 @@
 //
 //  수명·저장
 //    load()                          → string[] 아카이브로 옮긴 id. quests.json·outbox 읽기. 퀘스트마다 normalizeQuest로 빠진 필드를
-//                                      채우고, id·roomId·status를 읽을 수 없는 항목은 버리고 로그를 남긴다(D-S1). 7일 지난 종결은 아카이브
+//                                      채우고, id·roomId·status를 읽을 수 없는 항목은 버리고 로그를 남긴다(D-S1). 버린 퀘스트 원본은
+//                                      quests.dropped.json에 덧붙인다(D-S2, 최근 500개). 7일 지난 종결은 아카이브
 //    flushNow()                      → void. 디바운스 중인 저장을 즉시 쓴다(SIGTERM·테스트)
 //    touch(immediate = false)        → void. 바깥(dev5 outbox)에서 바꾼 뒤 저장 예약
 //    archive()                       → string[] 옮긴 questId(→ dev4가 questRemoved 방송). load()와 dev4의 주기 호출(1시간)
@@ -202,6 +203,8 @@ import { validatePlan, diffPlan, newBudget, bumpPlanItems, budgetLimits, budgetL
 
 export const QUESTS_FILE = 'quests.json';
 export const ARCHIVE_FILE = 'quests-archive.json';
+export const DROPPED_FILE = 'quests.dropped.json'; // load에서 버린 퀘스트 원본을 덧붙여 보존(D-S2)
+export const DROPPED_MAX = 500; // 오래된 것부터 버린다
 export const SAVE_DEBOUNCE_MS = 200;
 export const ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUMMARY_MAX = 4000;
@@ -603,6 +606,15 @@ export function createQuestStore(deps = {}) {
     return out.map(publicQuest);
   }
 
+  // 버린 원본 보존 (D-S2): { version, dropped: [{ at, raw }] }에 덧붙인다. 파일이 깨져 있으면 새로 시작한다
+  function keepDropped(list) {
+    if (!deps.dataDir) return;
+    const f = join(deps.dataDir, DROPPED_FILE);
+    let prev = [];
+    try { const d = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; if (Array.isArray(d?.dropped)) prev = d.dropped; } catch { /* 새로 시작 */ }
+    const all = [...prev, ...list.map((raw) => ({ at: now(), raw }))].slice(-DROPPED_MAX);
+    try { mkdirSync(deps.dataDir, { recursive: true }); writeFileAtomic(f, JSON.stringify({ version: 1, dropped: all })); } catch (e) { log('quests: 버린 원본 보존 실패: ' + e.message); }
+  }
   // ── 아카이브 (11.11) ──
   function readArchive() {
     const arc = readJson(archiveFile, null);
@@ -1150,11 +1162,16 @@ export function createQuestStore(deps = {}) {
       const d = readJson(file, null);
       if (d && typeof d === 'object') {
         const quests = [];
+        const dropped = [];
         for (const raw of Array.isArray(d.quests) ? d.quests : []) {
           const x = normalizeQuest(raw);
           if (x) quests.push(x);
-          else log(`quests: 읽을 수 없는 퀘스트를 버렸습니다: ${clipText(JSON.stringify(raw) ?? String(raw), 200)}`);
+          else {
+            dropped.push(raw);
+            log(`quests: 읽을 수 없는 퀘스트를 버렸습니다(원본은 ${DROPPED_FILE}): ${clipText(JSON.stringify(raw) ?? String(raw), 200)}`);
+          }
         }
+        if (dropped.length) keepDropped(dropped);
         const outbox = {};
         if (d.outbox && typeof d.outbox === 'object') for (const [roomId, list] of Object.entries(d.outbox)) {
           if (Array.isArray(list)) outbox[roomId] = list.filter((e) => e && typeof e === 'object' && typeof e.type === 'string');
