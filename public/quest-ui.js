@@ -406,6 +406,8 @@ export function planGroups(rows) {
       reported: list.filter((x) => ['reported', 'done'].includes(x.sub?.status)).length,
       failed: list.filter((x) => x.sub?.status === 'failed').length,
       waiting: list.filter((x) => x.sub?.status === 'waiting').length,
+      abandoned: list.filter((x) => x.abandoned).length,
+      depFailed: list.filter((x) => x.depFailed && !x.abandoned && !x.sub).length,
       changed: list.some((x) => x.changed), waitDeps: list[0].waitDeps,
     });
   }
@@ -705,8 +707,10 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
         + (g.reported ? ` <span class="qv-sub st-reported">${T('qb.questUi.plan.sameReported', { done: g.reported, count: g.count })}</span>` : '')
         + (g.failed ? ` <span class="qv-sub st-failed">${T('qb.questUi.plan.sameFailed', { count: g.failed })}</span>` : '')
         + (g.waiting ? ` <span class="qv-sub st-waiting">${T('qb.questUi.plan.sameWaiting', { count: g.waiting })}</span>` : '')
+        + (g.abandoned ? ` <span class="qv-sub st-cancelled">${T('qb.questUi.plan.sameAbandoned', { count: g.abandoned })}</span>` : '')
+        + (g.depFailed ? ` <span class="qv-sub st-failed">${T('qb.questUi.plan.sameDepFailed', { count: g.depFailed })}</span>` : '')
         + (g.changed ? ` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>` : '')
-        + (g.waitDeps.length && !g.reported ? ` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: g.waitDeps.join('') })}</span>` : '')
+        + (g.waitDeps.length && !g.reported && !g.abandoned && !g.depFailed ? ` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: g.waitDeps.join('') })}</span>` : '')
         + '</li>');
       if (open) for (const r of g.rows) rowHTML(r, true);
     }

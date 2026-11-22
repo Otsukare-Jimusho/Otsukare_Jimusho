@@ -372,6 +372,12 @@ test('같은 항목 접기: 제목·내용·의존이 같은 항목 2개 이상�
   assert.deepEqual([g2.reported, g2.failed, g2.waiting], [0, 2, 1]);
   const h2 = questViewHTML(questViewModel(stateOf([q2]), 'r1'), tKo);
   assert.match(h2, /<span class="qv-sub st-failed">실패 2<\/span> <span class="qv-sub st-waiting">승인 대기 1<\/span>/);
+  // PM·qa3: 접음·앞 항목 중단 수
+  const q3 = { ...q, subs: [], plan: { ...q.plan, items: items.map((it) => (it.key === 'a' ? { ...it, abandoned: true } : it.key === 'b' || it.key === 'd' ? { ...it, depFailed: true } : it)) } };
+  const g3 = planGroups(planRows(q3))[0];
+  assert.deepEqual([g3.abandoned, g3.depFailed], [1, 2]);
+  const h3 = questViewHTML(questViewModel(stateOf([q3]), 'r1'), tKo);
+  assert.match(h3, /<span class="qv-sub st-cancelled">접음 1<\/span> <span class="qv-sub st-failed">앞 항목 중단 2<\/span>/);
 });
 
 test('타임라인: dev2 TimelineEntry 모양을 사람이 읽는 한 줄로 (kind별 필드)', () => {
