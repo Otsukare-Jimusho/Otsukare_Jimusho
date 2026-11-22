@@ -974,7 +974,9 @@ export function createBoards(deps = {}) {
   function onContext(roomId, { hp } = {}) {
     const b = map.get(roomId);
     if (!b || typeof hp !== 'number') return;
+    const changed = b.hp !== hp;
     b.hp = hp;
+    if (changed) push(b); // 화면의 게시판 HP(11.13 board.hp)
     if (hp < HP_COMPACT && b.status === 'idle') afterIdle(b);
   }
 

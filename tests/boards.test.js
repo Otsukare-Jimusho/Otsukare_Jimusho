@@ -874,6 +874,17 @@ test('qa1 R1: /compact는 끝날 때까지 한 번만, 끝나면 hp를 비워 �
   } finally { ctx.cleanup(); }
 });
 
+test('onContext: hp가 바뀌면 board 방송(같은 값이면 방송 안 함)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    const n = ctx.calls.pushes.length;
+    ctx.boards.onContext('r1', { hp: 60 });
+    ctx.boards.onContext('r1', { hp: 60 });
+    assert.deepEqual(ctx.calls.pushes.slice(n).map((p) => p.hp), [60]);
+  } finally { ctx.cleanup(); }
+});
+
 test('qa1 R2: 서버 시작 직후 첫 출근에도 issueSecret 전에 revokeSecret(이전 실행의 secret-* 정리, 11.3 ⑤)', async () => {
   const ctx = setup();
   try {
