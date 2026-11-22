@@ -104,7 +104,7 @@ test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. �
 });
 
 // D-B5(9.3 실측): 잠금·소속 폴더가 바뀌면 쉬는 게시판은 곧바로 같은 대화(--resume)로 다시 출근해 새 인자를 쓴다. 일하는 중이면 그 턴이 끝난 뒤
-const DB5_SKIP = { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'D-B5(dev5 onLaunchChanged·dev4 refreshBoardsPending) 병합 뒤 켠다' };
+const DB5_SKIP = T; // D-B5 dev5 89d5472·dev4 3aee9e6 병합 뒤 상시
 
 test('D-B5 쉬는 게시판: 방 잠금을 바꾸면 곧바로 --resume <같은 sid>로 다시 출근하고 새 deny를 쓴다', DB5_SKIP, async () => {
   const h = await startServer({ boards: true, data: { 'rooms.json': roomsJson(room('r_a', 'A팀')) }, env: GAP });
