@@ -8,6 +8,8 @@
 // formatQuestHeader({ questId, subId, nonce, roomName }) → string
 // parseQuestHeader(prompt) → { questId, subId, nonce } | null
 //     UserPromptSubmit의 prompt 맨 앞(앞쪽 공백·줄바꿈은 건너뜀)에서 머리말을 읽는다. 형식이 다르면 null. 던지지 않는다.
+//     stripPasteWrapper를 먼저 거친다(긴 붙여 넣기의 <pasted_content> 한 겹, D-P5).
+// stripPasteWrapper(prompt) → string   D-P5. 앞 공백 + id가 맞는 <pasted_content id="hex"> 한 겹만 벗긴 안쪽 글(dev4·dev5도 쓴다)
 // matchPending(header, pending) → boolean
 //     (subId, nonce)가 pending(flushQueue가 꺼낸 큐 항목의 questRef = { questId, subId, nonce })과 같을 때만 true(11.6)
 // linkFromPrompt(prompt, pending, store, { taskId, cwd, branch }) → Result | null
@@ -102,6 +104,17 @@
 import { summonAllowed } from './quest-runtime.js';
 
 export const QUEST_HEADER_RE = /^\[퀘스트 (q_[A-Za-z0-9_-]+) · (s_[A-Za-z0-9_-]+) · (n_[0-9a-f]{8}) · '([^\n]*)' 게시판\]/;
+// D-P5: claude 2.1.330은 4줄 이상·약 1000자 이상 붙여 넣기를 UserPromptSubmit prompt에서
+//   `\n\n<pasted_content id="xxxx">\n원문\n</pasted_content id="xxxx">\n` 로 감싼다(dev1 실측, id는 hex)
+const PASTE_WRAP_RE = /^<pasted_content id="([0-9a-f]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">\s*$/;
+// stripPasteWrapper(prompt) → string: 앞 공백을 지우고, 여는·닫는 태그의 id가 같은 한 겹이면 그 안쪽 글을 그대로 돌려준다.
+// 감싸지 않았거나 id가 다르거나 닫는 태그가 없으면 앞 공백만 지운 원문. 안쪽 글은 바꾸지 않는다(한 겹만). 문자열이 아니면 ''.
+export function stripPasteWrapper(prompt) {
+  if (typeof prompt !== 'string') return '';
+  const body = prompt.replace(/^\s+/, '');
+  const m = PASTE_WRAP_RE.exec(body);
+  return m ? m[2] : body;
+}
 export const NO_ATTEMPT_CODES = new Set(['rate_limit', 'overloaded', 'server_error', 'interrupted', 'notStarted', 'lost', 'shutdown']);
 export const FAIL_ATTEMPT_MAX = 2;
 export const FAIL_TOTAL_MAX = 3;
@@ -135,7 +148,7 @@ export function formatQuestHeader({ questId, subId, nonce, roomName }) {
 }
 export function parseQuestHeader(prompt) {
   if (typeof prompt !== 'string') return null;
-  const m = QUEST_HEADER_RE.exec(prompt.replace(/^\s+/, ''));
+  const m = QUEST_HEADER_RE.exec(stripPasteWrapper(prompt));
   return m ? { questId: m[1], subId: m[2], nonce: m[3] } : null;
 }
 export function matchPending(header, pending) {
