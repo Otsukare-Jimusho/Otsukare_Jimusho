@@ -83,7 +83,7 @@
 //     planArrived(questId): 시간 초과 뒤 늦게 온 계획을 받았을 때 dev3이 부른다(A-11) → blocked(question, planTimeout)이면 unblock.
 //       반환 { events, effects }(emit하지 않는다. 부른 쪽이 실행).
 // reconcileOnStart(store, agents, doneTasks, ctx) → { events, effects }
-//     11.9 대조(로드 직후, 출근 전). 활성 퀘스트의 저장 'queued' sub마다:
+//     11.9 대조(로드 직후, 출근 전). agents는 Map·배열·객체 모두 받는다. 활성 퀘스트의 저장 'queued' sub마다:
 //       동료 큐에 그 questRef → 그대로 / doneTasks에 그 과업(id === sub.taskId 또는 questRef.subId === sub.id) → 그 결과로 종결 /
 //       그 밖(dispatchedAt만 있거나 흔적 없음) → failed(lost)(attempt 제외, AC11c)
 //     그다음 queued sub가 남은 참여 동료 중 summonAllowed인 동료마다 effects { t:'summon', agentId, questId, questOnly:true } (동료당 1번)
@@ -525,7 +525,11 @@ function questsForReconcile(store, ctx) {
 
 export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
   const acc = EMPTY();
-  const agentOf = (id) => (agents?.get ? agents.get(id) : agents?.[id]);
+  // agents: Map<id, Agent> · Agent[](또는 iterable) · { id: Agent } 모두 받는다
+  const byId = agents instanceof Map ? agents
+    : agents && typeof agents[Symbol.iterator] === 'function' ? new Map([...agents].filter(Boolean).map((x) => [x.id, x]))
+      : new Map(Object.entries(agents || {}));
+  const agentOf = (id) => byId.get(id);
   const done = Array.isArray(doneTasks) ? doneTasks : [];
   const qs = questsForReconcile(store, ctx);
   for (const q of qs) {

@@ -193,6 +193,19 @@ test('AC11(b)·AC19-05 재시작 출근 대상: queued sub가 있고 출근 조�
   assert.deepEqual(r.effects.filter((f) => f.t === 'summon'), [{ t: 'summon', agentId: 'a', questId: 'q_1', questOnly: true }]);
 });
 
+test('reconcileOnStart: agents를 배열([...agents.values()])·객체로 넘겨도 Map과 같은 결과', () => {
+  const results = [];
+  for (const shape of ['map', 'array', 'object']) {
+    const { world, q, store, doneTasks } = restartWorld();
+    const agents = shape === 'map' ? world.agents : shape === 'array' ? [...world.agents.values()] : Object.fromEntries(world.agents);
+    const r = reconcileOnStart(store, agents, doneTasks);
+    results.push([q.subs.map((s) => s.status + (s.failCode ? ':' + s.failCode : '')).join(','), r.effects.filter((f) => f.t === 'summon').map((f) => f.agentId).join(',')]);
+  }
+  assert.deepEqual(results[1], results[0], 'array');
+  assert.deepEqual(results[2], results[0], 'object');
+  assert.equal(results[0][1], 'a', '큐에 있는 a를 출근시킨다(배열이어도 queued로 본다)');
+});
+
 test('reconcileOnStart: ctx.roomIds로 퀘스트를 찾을 수 있고, 종결 퀘스트는 건너뛴다 / doneTasks의 questRef로도 찾는다', () => {
   const a = makeAgent('a', { status: 'offline' });
   const world = makeWorld([a]);
