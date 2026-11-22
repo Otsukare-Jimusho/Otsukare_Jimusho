@@ -553,3 +553,55 @@ test('D-U11: 하위 의뢰 머리말 줄은 과업 이름·실시간 로그에 �
     assert.doesNotMatch(JSON.stringify(h.messages.slice(from)), /n_0123abcd/, 'nonce는 화면으로 나가지 않는다');
   } finally { await h.close(); }
 });
+
+// 9.3 결함(qa3): 퀘스트 완료 뒤 그 하위 과업이 결과 검토에 'review'로 남던 문제 — grantXp가 confirmTask처럼 done으로 닫는다
+async function reviewedQuest(h) {
+  const { room, post, questAfter, statusIs, plan, assign, ok, runSub, boardTurn } = await import('./helpers/quest-flow.js');
+  const r = await room(h, '완료팀', ['Ann']);
+  const a = await post(h, { roomId: r.roomId, participants: r.ids, planFirst: false });
+  await questAfter(h, a.questId, statusIs('planning'));
+  await plan(r.board, a.questId, [{ key: 'k1', title: '일', text: '일', assignee: r.ids[0], deps: [] }]);
+  const s1 = ok(await assign(r.board, a.questId, 'k1'));
+  await runSub(h, r.ids[0], null, { subId: s1.subId });
+  const q = await questAfter(h, a.questId, (x) => x.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+  const taskId = q.subs.find((s) => s.id === s1.subId).taskId;
+  await boardTurn(r.board, async (b) => ok(await b.questUpdate({ questId: a.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(a.questId)).quest.rev })));
+  await questAfter(h, a.questId, statusIs('reviewing'));
+  return { r, questId: a.questId, taskId, ann: r.ids[0] };
+}
+const doneOf = (h, taskId) => h.messages.filter((x) => x.type === 'doneTasks').at(-1)?.doneTasks.find((t) => t.id === taskId);
+
+test('퀘스트 완료 → 하위 과업 결과가 done(confirmedAt)으로 닫히고 XP +5, tasks.json에도 저장 (6.5·AC7)', { timeout: 120000 }, async () => {
+  const { questServer, cmd, questAfter, statusIs } = await import('./helpers/quest-flow.js');
+  const h = await questServer();
+  try {
+    const { questId, taskId, ann } = await reviewedQuest(h);
+    assert.equal(doneOf(h, taskId)?.result, 'review');
+    const xp0 = h.agent(ann).xp ?? 0;
+    const from = h.messages.length;
+    assert.equal((await cmd(h, 'confirmQuest', { questId })).ok, true);
+    await questAfter(h, questId, statusIs('done'));
+    const msg = await h.wait((x) => x.type === 'doneTasks' && x.doneTasks.find((t) => t.id === taskId)?.result === 'done', from);
+    assert.ok(msg.doneTasks.find((t) => t.id === taskId).confirmedAt);
+    await h.agentAfter(ann, (x) => (x.xp ?? 0) === xp0 + 5);
+    assert.equal((await h.readData('tasks.json')).find((t) => t.id === taskId).result, 'done');
+  } finally { await h.close(); }
+});
+
+test('결과 탭에서 먼저 확인한 하위 과업(E12)은 퀘스트 완료 때 XP를 또 받지 않는다', { timeout: 120000 }, async () => {
+  const { questServer, cmd, questAfter, statusIs } = await import('./helpers/quest-flow.js');
+  const h = await questServer();
+  try {
+    const { questId, taskId, ann } = await reviewedQuest(h);
+    const xp0 = h.agent(ann).xp ?? 0;
+    let from = h.send({ type: 'confirmTask', id: ann, taskId });
+    await h.wait((x) => x.type === 'doneTasks' && x.doneTasks.find((t) => t.id === taskId)?.result === 'done', from);
+    await h.agentAfter(ann, (x) => (x.xp ?? 0) === xp0 + 5);
+    from = h.messages.length;
+    assert.equal((await cmd(h, 'confirmQuest', { questId })).ok, true);
+    await questAfter(h, questId, statusIs('done'), from);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(h.agent(ann).xp, xp0 + 5, 'XP는 한 번만');
+    assert.equal(doneOf(h, taskId).result, 'done');
+  } finally { await h.close(); }
+});

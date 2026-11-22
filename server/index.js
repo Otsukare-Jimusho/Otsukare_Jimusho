@@ -1406,13 +1406,23 @@ function runEffect(fx) {
       if (a?.dismissedByUser) { delete a.dismissedByUser; persist(a); push(a); }
       return;
     case 'grantXp': {
-      // confirmTask와 같은 규칙: 과업당 1번 (rewardedTasks)
+      // 퀘스트 완료 = 그 하위 과업 확인. confirmTask와 같은 규칙(6.5·AC7):
+      //  XP는 과업당 1번(rewardedTasks — 결과 탭에서 이미 확인한 과업(E12)은 또 주지 않는다),
+      //  결과 검토의 그 과업은 done + confirmedAt으로 닫는다(안 닫으면 상단 '결과 검토'에 낱장으로 다시 쌓인다)
       if (!a || !fx.taskId) return;
       a.rewardedTasks ||= [];
-      if (a.rewardedTasks.includes(fx.taskId)) return;
-      a.xp += 5; a.rewardedTasks.push(fx.taskId);
-      if (!persist(a)) { a.xp -= 5; a.rewardedTasks.pop(); return; }
-      push(a);
+      if (!a.rewardedTasks.includes(fx.taskId)) {
+        a.xp += 5; a.rewardedTasks.push(fx.taskId);
+        if (!persist(a)) { a.xp -= 5; a.rewardedTasks.pop(); return; }
+        push(a);
+      }
+      const task = doneTasks.find((x) => x.id === fx.taskId && x.agentId === a.id);
+      if (task && task.result === 'review') {
+        task.result = 'done';
+        task.confirmedAt = Date.now();
+        if (!saveTasks()) { task.result = 'review'; delete task.confirmedAt; return; }
+        broadcast({ type: 'doneTasks', doneTasks });
+      }
       return;
     }
     case 'log':
