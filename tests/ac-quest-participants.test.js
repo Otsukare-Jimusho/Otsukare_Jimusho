@@ -29,7 +29,6 @@ test('AC19-02·03 퇴근 중 참여 동료는 assign 때 출근(questOnly), 큐 
     h = await questServer({ reuseDir: h0.dir });
     await h.snapshot();
     assert.equal(h.agent(cy).status, 'offline');
-    h.send({ type: 'boardControl', roomId: r0.roomId, action: 'start' }); // 재시작 뒤 출근이 늦으면 깨운다(이미 출근 중이면 무시)
     const board = await trackBoard(h, await connectBoard(h, r0.roomId, { skip: before }));
     await board.sessionStart();
     const a0 = await post(h, { roomId: r0.roomId, participants: [cy], planFirst: false });

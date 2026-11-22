@@ -11,10 +11,8 @@
 //    변경 도구는 거부돼야 맞다). 한 턴에 여러 변경을 하려면 boardTurn 하나의 fn 안에서 부른다.
 //  - 서버는 SessionStart(쉬는 중)를 받은 뒤에 붙여 넣는다 → room()이 게시판·동료 모두 SessionStart를 먼저 보낸다.
 //  - 하위 의뢰 머리말: 동료 큐 항목 text 첫 줄 `[퀘스트 q_… · s_… · n_<8hex> · '<방>' 게시판]`(11.6)
-import { startServer } from './server-harness.js';
-import { connectBoard, peer, boardRuns, waitBoardRun } from './fake-board.js';
-// 새 방 게시판이 저절로 출근하지 않은 방 (room()이 boardControl start로 깨운 방). 고쳐지면 비어 있어야 한다
-export const BOARD_AUTOSTART_MISSING = new Set();
+import { startServer, RUN_MS } from './server-harness.js';
+import { connectBoard, peer } from './fake-board.js';
 
 // W2 연결(dev4 ②③) 전에는 통합 수락 테스트를 건너뛴다. 연결되면 QA_QUEST_LIVE=1로 돌려 보고, 통과하면 이 줄을 false로 바꾼다
 export const SKIP = process.env.QA_QUEST_LIVE === '1' ? false : '서버 연결(W2) 전 — QA_QUEST_LIVE=1로 실행';
@@ -143,15 +141,8 @@ export async function room(h, name, members = [], { offline = [] } = {}) {
   const agents = [];
   for (const nm of members) agents.push(await h.hire({ name: nm, roomId, offline: offline.includes(nm) }));
   for (const a of agents) if (!offline.includes(a.name)) await peer(h, a.id).raw({ hook_event_name: 'SessionStart', source: 'startup' });
-  // 새로 만든 방의 게시판이 always 모드에서 저절로 출근하지 않으면(dev4 P2 시점 실측: ensure만 하고 출근 없음)
-  // P2 이후 동작을 계속 보려고 boardControl start로 깨운다. 저절로 출근해야 맞다 → BOARD_AUTOSTART_MISSING에 기록
-  if (!(await boardRuns(h, roomId)).length) {
-    try { await waitBoardRun(h, roomId, { timeoutMs: 3000 }); } catch {
-      BOARD_AUTOSTART_MISSING.add(roomId);
-      h.send({ type: 'boardControl', roomId, action: 'start' });
-    }
-  }
-  const board = await connectBoard(h, roomId);
+  // 새 방 게시판은 always 모드에서 저절로 출근해야 한다(dev5 01c8d1d). 출근하지 않으면 connectBoard가 RUN_MS 뒤 실패한다
+  const board = await connectBoard(h, roomId, { timeoutMs: RUN_MS });
   BOARD_H.set(board, { h, seen: h.fakeInput ? (await h.fakeInput(board.run)).length : 0 });
   await board.sessionStart();
   return { roomId, agents, ids: agents.map((a) => a.id), board };
