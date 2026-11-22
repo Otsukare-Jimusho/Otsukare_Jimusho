@@ -728,6 +728,46 @@ test('11.1 #16: boards.json 전용 정규화 — 동료 모양 recordedPrompt는
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 });
 
+test('D-S1: boards.json 항목마다 기본값, 읽을 수 없는 항목은 버리고 로그, 나머지는 살린다', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    writeFileSync(join(dataDir, 'boards.json'), JSON.stringify({ version: 1, boards: {
+      r_ok: { sessionId: 'sid-ok', hasHistory: true, model: 'sonnet', recordedPrompt: { sessionId: 'sid-ok', model: 'sonnet', promptRev: 1, lang: 'ko', at: 1 } },
+      r_def: { sessionId: 'sid-def', hasHistory: 'yes', model: 'bad model!', stoppedByUser: 'true', recordedPrompt: 7 },
+      r_bad: { hasHistory: true },
+      r_null: null,
+      '../evil': { sessionId: 'sid-x' },
+    } }));
+    const ctx = setup({ dataDir });
+    const dropped = ctx.calls.logs.filter((l) => l.k === 'qb.boards.entryDropped').map((l) => l.p.roomId).sort();
+    assert.deepEqual(dropped, ['../evil', 'r_bad', 'r_null']);
+    const ok = ctx.boards.ensure('r_ok', {});
+    assert.deepEqual([ok.sessionId, ok.hasHistory, ok.model], ['sid-ok', true, 'sonnet']);
+    const def = ctx.boards.ensure('r_def', {});
+    assert.deepEqual([def.sessionId, def.hasHistory, def.model, def.stoppedByUser, def.recordedPrompt], ['sid-def', false, undefined, false, null], '틀린 필드는 기본값');
+    const fresh = ctx.boards.ensure('r_bad', {});
+    assert.notEqual(fresh.sessionId, undefined, '버린 항목은 새 게시판으로');
+    assert.equal(existsSync(join(dataDir, 'boards.json.bad')), false, '항목만 틀리면 파일은 그대로 쓴다');
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('D-S1: boards.json이 깨지면(.json 문법·모양) .bad로 옮기고 빈 상태로 시작, 다음 저장이 원본을 덮지 않는다', async () => {
+  for (const body of ['{broken', '[1,2]', JSON.stringify({ boards: 'x' })]) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+    try {
+      writeFileSync(join(dataDir, 'boards.json'), body);
+      const ctx = setup({ dataDir });
+      assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.readFail'), body);
+      assert.equal(readFileSync(join(dataDir, 'boards.json.bad'), 'utf8'), body, '원본 보존');
+      await boot(ctx);
+      assert.equal(ctx.calls.spawn.length, 1, '서버(게시판)는 뜬다');
+      ctx.boards.flushNow();
+      assert.equal(JSON.parse(readFileSync(join(dataDir, 'boards.json'), 'utf8')).boards.r1.sessionId, ctx.calls.spawn[0].sessionId);
+      assert.equal(readFileSync(join(dataDir, 'boards.json.bad'), 'utf8'), body);
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  }
+});
+
 test('AC17(R3-3-07): 게시판 정지는 재시작 뒤에도 down(user)로 남고 출근하지 않는다. 다시 출근하면 풀린다', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
   try {

@@ -136,6 +136,9 @@
 //     recordedPrompt: { sessionId, model, promptRev, lang, at } | null } } }
 //   게시판 전용 정규화(11.1 #16): normalizeRecord(recorded-prompt.js)는 쓰지 않는다(normalizeBoardRecord).
 //   load() / flushNow()                 load는 createBoards 안에서 1번. 저장은 200ms 디바운스, 종료 때 flushNow.
+//   로드 원칙(D-S1): 항목마다 기본값을 채우고, 읽을 수 없는 항목(방 id 형식·sessionId)은 버리고 로그(qb.boards.entryDropped).
+//   파일 전체를 읽을 수 없으면(JSON 깨짐·모양 틀림) boards.json.bad로 옮기고 로그(qb.boards.readFail) 뒤 빈 상태로 시작.
+//   던지지 않으므로 파일이 손상돼도 서버는 뜬다.
 //
 // ─ 컨텍스트 정리(11.8): 활성 퀘스트 0 + idle + outbox 빔 + 10분 → writeCommand('/clear').
 //   HP < 30% + idle → writeCommand('/compact'). compact·clear 뒤 needsDigest.
@@ -144,7 +147,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './safe-write.js';
 import { isValidModel, resolveModel } from './board-settings.js';
@@ -339,14 +342,21 @@ export function createBoards(deps = {}) {
   function load() {
     saved = { version: 1, boards: {} };
     if (!file || !existsSync(file)) return;
+    let raw;
     try {
-      const raw = JSON.parse(readFileSync(file, 'utf8'));
-      for (const [roomId, entry] of Object.entries(isObj(raw?.boards) ? raw.boards : {})) {
-        const e = normalizeBoardEntry(entry);
-        if (e) saved.boards[roomId] = e;
-      }
+      raw = JSON.parse(readFileSync(file, 'utf8'));
+      if (!isObj(raw) || (raw.boards !== undefined && !isObj(raw.boards))) throw new Error('unexpected shape');
     } catch (e) {
-      logFn('⚠️', m('qb.boards.readFail', { error: String(e?.message || e) }), {});
+      // 다음 저장이 손상된 원본을 덮어쓰지 않게 옮겨 둔다(dev2 quests.json과 같은 규칙)
+      let moved = false;
+      try { renameSync(file, file + '.bad'); moved = true; } catch { /* 옮기지 못해도 빈 상태로 시작 */ }
+      logFn('⚠️', m('qb.boards.readFail', { error: String(e?.message || e) + (moved ? ' (→ boards.json.bad)' : '') }), {});
+      return;
+    }
+    for (const [roomId, entry] of Object.entries(raw.boards || {})) {
+      const e = ROOM_ID_RE.test(roomId) ? normalizeBoardEntry(entry) : null;
+      if (e) saved.boards[roomId] = e;
+      else logFn('⚠️', m('qb.boards.entryDropped', { roomId: String(roomId).slice(0, 64) }), {});
     }
   }
   function entryOf(b) {
