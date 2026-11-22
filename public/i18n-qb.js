@@ -31,6 +31,13 @@ export const QB = {
     'qb.quests.err.budget': '이번 차수 예산을 다 썼어요',
     'qb.quests.err.started': '이미 시작한 하위 의뢰예요',
     'qb.quests.err.notImplemented': '아직 준비 중인 기능이에요',
+    'qb.quests.log.posted': "📜 '{title}' 퀘스트를 게시했어요",
+    'qb.quests.log.plan': "📜 '{title}' 계획이 나왔어요 ({n}건)",
+    'qb.quests.log.blocked': "📜 '{title}' 결정이 필요해요",
+    'qb.quests.log.reviewing': "📜 '{title}' 결과가 정리됐어요. 확인해 주세요",
+    'qb.quests.log.done': "📜 '{title}' 퀘스트 완료",
+    'qb.quests.log.failed': "📜 '{title}' 퀘스트가 실패했어요",
+    'qb.quests.log.cancelled': "📜 '{title}' 퀘스트를 취소했어요",
 
     // ── dev3 ── 계획 검증 · 게시판 도구 API (server/quest-plan.js, server/board-api.js)
 
@@ -282,6 +289,13 @@ export const QB = {
     'qb.quests.err.budget': "This round's budget is used up",
     'qb.quests.err.started': 'That sub-task has already started',
     'qb.quests.err.notImplemented': 'Not available yet',
+    'qb.quests.log.posted': "📜 Posted quest '{title}'",
+    'qb.quests.log.plan': "📜 Plan ready for '{title}' ({n} items)",
+    'qb.quests.log.blocked': "📜 '{title}' needs a decision",
+    'qb.quests.log.reviewing': "📜 '{title}' result is ready for review",
+    'qb.quests.log.done': "📜 Quest '{title}' completed",
+    'qb.quests.log.failed': "📜 Quest '{title}' failed",
+    'qb.quests.log.cancelled': "📜 Quest '{title}' cancelled",
 
     // ── dev3 ── plan validation · board tool API (server/quest-plan.js, server/board-api.js)
 
