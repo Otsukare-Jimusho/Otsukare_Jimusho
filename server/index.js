@@ -104,7 +104,6 @@ let questStore = null;
 let boardApi = null;
 let watchdog = null;
 let startupSummons = []; // 11.9 재시작 대조가 돌려준 출근 effects — listen 뒤에 실행한다
-let serverListening = false; // listen 콜백 뒤 true — 그 전에는 게시판을 출근시키지 않는다(11.8 ③)
 const boardById = (id) => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
 const isBoard = (a) => !!a && boardById(a.id) === a;
 // 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
@@ -1282,13 +1281,8 @@ function syncBoards() {
   if (!boardsMod) return;
   const live = new Set([LOBBY_ID]);
   for (const r of rooms.list()) if (r.id !== LOBBY_ID && !r.deletedAt) live.add(r.id);
-  const had = new Set(boardsMod.list().map((b) => b.roomId));
-  for (const roomId of live) {
-    const b = boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
-    // 새로 생긴(만든·복원한) 방의 게시판은 바로 출근시킨다. 서버 시작 때는 listen 뒤 startAll이 한다(11.8 ③)
-    // 사용자가 세워 둔 게시판(stoppedByUser)·onDemand는 그대로 둔다(onDemand는 outbox에 이벤트가 생기면 boards가 깨운다)
-    if (serverListening && b && !had.has(roomId) && !b.stoppedByUser && boardSettingsNow().mode !== 'onDemand') boardsMod.control(roomId, 'start');
-  }
+  // 새로 생긴(만든·복원한) 방의 게시판 출근은 boards.ensure가 한다(dev5, startAll 뒤면 바로·stoppedByUser·onDemand 제외)
+  for (const roomId of live) boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
   for (const b of boardsMod.list()) if (!live.has(b.roomId)) boardsMod.remove(b.roomId);
   refreshBoardsPending();
 }
@@ -2360,7 +2354,6 @@ setupBoards(purgedRooms);
 server.listen(PORT, HOST, () => {
   console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
   // ③ 게시판 첫 hook과 MCP hello가 서버에 닿아야 하므로 listen 뒤에 차례 출근
-  serverListening = true;
   try { boardsMod?.startAll(); } catch (e) { console.error(e); }
   if (questStore) {
     // 11.9: 대조가 고른 출근(참여 동료, questOnly)을 차례 출근 큐로 → 그다음 모든 동료 관찰(blocked 판정은 출근 예약 뒤)
