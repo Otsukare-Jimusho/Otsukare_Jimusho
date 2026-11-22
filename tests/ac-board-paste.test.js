@@ -27,7 +27,7 @@ async function idlePeer(h, name) {
 }
 const finish = (h, a) => h.postHook(a.id, { hook_event_name: 'Stop' });
 
-test('AC13c 개인 의뢰: ESC·제어 문자는 가짜 claude 바이트에 없고 \\r은 \\n. 일반·여러 줄·탭·한글·이모지는 바이트 그대로', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC13c 개인 의뢰: ESC·제어 문자는 가짜 claude 바이트에 없고 \\r은 \\n. 일반·여러 줄·탭·한글·이모지는 바이트 그대로', T, async () => {
   const h = await startServer({});
   try {
     const a = await idlePeer(h, '붙여넣기');

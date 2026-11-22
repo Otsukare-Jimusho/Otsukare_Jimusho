@@ -150,14 +150,16 @@ test('fakeInput/waitInput: 의뢰 붙여 넣기 바이트(\\x1b[200~…\\x1b[201
   } finally { await h.close(); }
 });
 
-// D-P5: 실제 claude 2.1.330처럼 4줄·1000자 이상 붙여 넣기는 pasted_content로 감싼다
+// D-P5: 실제 claude 2.1.330처럼 줄바꿈 3개 이상·800자 초과 붙여 넣기는 pasted_content로 감싼다 (dev1 p0-report 실측 바이트)
 import { claudePrompt } from './helpers/fake-board.js';
 
-test('claudePrompt: 3줄·999자는 그대로, 4줄 또는 1000자 이상은 pasted_content로 감싼다. wrap true/false로 강제', () => {
+test('claudePrompt: 줄바꿈 2개·800자는 그대로, 줄바꿈 3개·801자는 감싼다. 끝 \\n은 없을 때만 붙고 원문은 바이트 그대로', () => {
   assert.equal(claudePrompt('a\nb\nc'), 'a\nb\nc');
-  assert.equal(claudePrompt('x'.repeat(999)), 'x'.repeat(999));
+  assert.equal(claudePrompt('x'.repeat(800)), 'x'.repeat(800));
+  assert.equal(claudePrompt('a\nb\nc\n', { id: '0f05' }), '\n\n<pasted_content id="0f05">\na\nb\nc\n</pasted_content id="0f05">\n', '끝 \\n이 있으면 더 붙이지 않는다');
   assert.equal(claudePrompt('[퀘스트 q_1]\nb\nc\nd', { id: 'ab12' }), '\n\n<pasted_content id="ab12">\n[퀘스트 q_1]\nb\nc\nd\n</pasted_content id="ab12">\n');
-  assert.match(claudePrompt('y'.repeat(1000)), /^\n\n<pasted_content id="[0-9a-f]{4}">\ny{1000}\n<\/pasted_content id="[0-9a-f]{4}">\n$/);
+  assert.equal(claudePrompt('\n\nl0\n  l1  \n\nl3\n\n', { id: '13c0' }), '\n\n<pasted_content id="13c0">\n\n\nl0\n  l1  \n\nl3\n\n</pasted_content id="13c0">\n', '앞 줄바꿈·공백·빈 줄·끝 줄바꿈 여러 개 보존');
+  assert.match(claudePrompt('y'.repeat(801)), /^\n\n<pasted_content id="([0-9a-f]{4})">\ny{801}\n<\/pasted_content id="\1">\n$/);
   assert.match(claudePrompt('짧음', { wrap: true }), /<pasted_content/);
   assert.equal(claudePrompt('a\nb\nc\nd', { wrap: false }), 'a\nb\nc\nd');
 });
