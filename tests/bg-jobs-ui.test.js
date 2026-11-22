@@ -6,6 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { bgJobsOf, bgChipOf, bgJobsSectionHTML } from '../public/bg-jobs-ui.js';
 import { setLang } from '../public/i18n.js';
 import { startServer } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 setLang('ko');
 const job = (id, label, extra = {}) => ({ id, tool: 'Bash', label, startedAt: 1000, ...extra });
@@ -61,8 +63,8 @@ test('app.js·style.css: 칩은 이름표 옆에 있고, 몬스터 자리(행동
 test('서버 → 화면: hook에 따라 칩이 나타나고 사라진다', { timeout: 60000 }, async () => {
   const h = await startServer({});
   try {
-    const { id } = await h.hire({ name: '칩' });
-    const sid = h.agent(id).sessionId;
+    const { id, run } = await h.hire({ name: '칩' });
+    const sid = sidOf(run);
     const hook = async (ev) => {
       const from = h.messages.length;
       await h.postHook(id, { session_id: sid, ...ev });

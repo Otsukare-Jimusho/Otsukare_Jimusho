@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs, MONITOR_GRACE_MS } from '../server/bg-jobs.js';
 import { startServer, sleep } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 const done = (id, status = 'completed') => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>C:\\tmp\\${id}.output</output-file>\n<status>${status}</status>\n<summary>Background command "x" completed (exit code 0)</summary>\n</task-notification>`;
 const event = (id) => `<task-notification>\n<task-id>${id}</task-id>\n<summary>Monitor event: "로그 감시"</summary>\n<event>ERROR boom</event>\n</task-notification>`;
@@ -48,8 +50,8 @@ test('stoppedJobId·endedTaskIds·withoutJobs', () => {
 });
 
 async function setup(h, name) {
-  const { id } = await h.hire({ name });
-  const sid = h.agent(id).sessionId;
+  const { id, run } = await h.hire({ name });
+  const sid = sidOf(run);
   const hook = async (ev) => {
     const from = h.messages.length;
     await h.postHook(id, { session_id: sid, ...ev });
