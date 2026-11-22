@@ -187,6 +187,7 @@ test.todo('AC5-05 소환수 대기(held)는 review여도 working');
 test.todo('AC5-02 dispatchedAt은 writePrompt 전에 저장된다');
 test.todo('AC6-04·05 doneTasks에서 밀려난 보고도 다운로드, sub.files 밖·cwd 밖 경로는 거부');
 test.todo('AC7-02 결과 탭에서 먼저 확인한 과업은 XP를 다시 주지 않는다');
+test.todo('AC9b-13·14 plan.changed 누적, reported 항목 skipSub 거부 (D-Z27)');
 test.todo('AC9b-04·07·09·11 빼기·다시 계획·diff 표시, deps를 깨는 빼기는 거부 (D-Z16)');
 test.todo('AC12-1c·6b 로비↔방 교차 assign, 다른 방 비밀값으로 이 방 퀘스트 조작 거부');
 test.todo('AC12-3 planFirst 승인 전 assign 거부 (AC9b-02와 같은 경로를 음성 목록으로 따로 확인)');

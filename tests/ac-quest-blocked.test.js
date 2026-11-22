@@ -85,7 +85,7 @@ test('AC18-03·05·07 planFirst=false 20항목 계획 → 배정 상한 30, 응�
   } finally { await h.close(); }
 });
 
-test('AC18-08·09·10·11 배정 예산 도달 → blocked(budget), 계속 누를 때마다 기본의 50%씩', { ...T, skip: SKIP }, async () => {
+test('AC18-08·09·10·11 배정 예산: 30/30은 막지 않고 넘는 시도에서 blocked(budget), 계속 누를 때마다 기본의 50%씩 (D-Z25)', { ...T, skip: SKIP }, async () => {
   const h = await questServer();
   try {
     const r = await inProgress(h, { members: ['Ann'], items: (ids) => Array.from({ length: 20 }, (_, i) => ({ key: `k${i}`, title: `${i}`, text: `${i}`, assignee: ids[0], deps: [] })) });
@@ -100,9 +100,16 @@ test('AC18-08·09·10·11 배정 예산 도달 → blocked(budget), 계속 누�
       h.send({ type: 'resumeQueue', id: r.ids[0] });
       await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)); return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
     }
-    q = await questAfter(h, r.questId, statusIs('blocked', 'budget'));
+    // D-Z25: 상한에 딱 닿아도 막지 않는다 → 넘는 시도에서 거부 + blocked(budget)
+    q = quest(h, r.questId);
     assert.deepEqual([q.budget.used.assign, q.budget.limits.assign], [30, 30]);
-    assert.ok(rejected(await assign(r.board, r.questId, 'k19')));
+    assert.notEqual(q.status, 'blocked');
+    assert.equal(q.budgetLeft.assign, 0);
+    const k = quest(h, r.questId).subs.find((s) => s.planKey === 'k10' && s.status === 'queued');
+    await runSub(h, r.ids[0], null, { subId: k.id, fail: 'rate_limit' });
+    h.send({ type: 'resumeQueue', id: r.ids[0] });
+    assert.ok(rejected(await assign(r.board, r.questId, 'k10')), '31번째 배정 시도는 거부');
+    q = await questAfter(h, r.questId, statusIs('blocked', 'budget'));
     assert.equal((await cmd(h, 'continueBudget', { questId: r.questId })).ok, true);
     q = await questAfter(h, r.questId, (x) => x.status !== 'blocked');
     assert.equal(q.budget.limits.assign, 45);
@@ -149,6 +156,7 @@ test.todo('AC9a-03·04·05·05b·05c 일부만 멈춤/전부 승인 대기/pause
 test.todo('AC9a-07 blocked 퀘스트는 정체 감시(nudge·boardStalled) 대상이 아니다 (D-Z8)');
 test.todo('AC9a-08~12 blocked 중첩: 사유 하나 유지, 해제 때 파생·budget·repeatedFailure 재판정 (D-Z7·D-Z20)');
 test.todo('AC18-21 depFailed 뒤 retrySub → abandon 해제, 뒤 항목 미배정 복귀, plan.used 불변');
+test.todo('AC18-08b 30/30에서 더 배정할 게 없으면 blocked 없이 reviewing까지 간다 (D-Z25)');
 test.todo('AC18-12 보완 요청(reopenQuest) → 새 차수 예산');
 test.todo('AC18-13~19 사람 턴 판정(퀘스트별, 전부 human일 때만 제외), human 턴의 quest_plan은 plan.used 제외');
 test.todo('AC18-20c·d·e·f·g abandon은 지금 차수만, 퀘스트 취소는 depFailed 0, cancel_sub 받는 상태 (D-Z19b)');
