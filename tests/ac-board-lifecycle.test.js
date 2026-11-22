@@ -29,7 +29,7 @@ async function okTurn(board) {
   await board.stop();
 }
 
-test('AC17 크래시 백오프: 앱이 끄지 않은 종료는 다시 출근, 10분 안에 3번째 크래시면 down(crash). 보내지 못한 이벤트는 남는다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 크래시 백오프: 앱이 끄지 않은 종료는 다시 출근, 10분 안에 3번째 크래시면 down(crash). 보내지 못한 이벤트는 남는다', T, async () => {
   const h = await fast();
   try {
     let run = await waitBoardRun(h, 'lobby');
@@ -64,7 +64,7 @@ test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않�
   } finally { await h.close(); }
 });
 
-test('AC17 StopFailure model_not_found → down(model), outbox 유지. 모델을 바꾸면 새 대화로 출근해 같은 이벤트를 받는다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 StopFailure model_not_found → down(model), outbox 유지. 모델을 바꾸면 새 대화로 출근해 같은 이벤트를 받는다', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -80,7 +80,7 @@ test('AC17 StopFailure model_not_found → down(model), outbox 유지. 모델을
   } finally { await h.close(); }
 });
 
-test('AC17 onDemand: 처음엔 sleeping(출근 없음), outbox에 이벤트가 생기면 출근해 전달', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 onDemand: 처음엔 sleeping(출근 없음), outbox에 이벤트가 생기면 출근해 전달', T, async () => {
   const h = await fast({ data: { 'settings.json': { boards: { mode: 'onDemand' } } } });
   try {
     await boardAfter(h, 'lobby', (b) => b.status === 'sleeping');
@@ -91,7 +91,7 @@ test('AC17 onDemand: 처음엔 sleeping(출근 없음), outbox에 이벤트가 �
   } finally { await h.close(); }
 });
 
-test('AC17 모델을 바꾸면 새 대화 + 상태 요약(digest)이 다음 묶음 맨 앞에', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 모델을 바꾸면 새 대화 + 상태 요약(digest)이 다음 묶음 맨 앞에', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -140,7 +140,7 @@ test('AC17 /board/api 인증: 비밀값 없음·틀림·HOOK 토큰만 → 403. 
   } finally { await h.close(); }
 });
 
-test('AC17 서버를 재시작해도 --resume <같은 sid>, 정지한 게시판은 재시작 뒤에도 down(user)로 남고 출근하지 않는다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 서버를 재시작해도 --resume <같은 sid>, 정지한 게시판은 재시작 뒤에도 down(user)로 남고 출근하지 않는다', T, async () => {
   let h = await fast({ data: { 'rooms.json': { officeRules: null, mapLayout: 'grid', bundles: [], templates: [], rooms: [{ id: 'lobby', name: null, order: 0 }, { id: 'r_s', name: '정지방', rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null }] } } });
   let dir;
   try {
@@ -164,7 +164,7 @@ test('AC17 서버를 재시작해도 --resume <같은 sid>, 정지한 게시판�
   } finally { await h.close(); if (dir) await removeDir(dir); }
 });
 
-test('AC11(a) 게시판 턴 도중 크래시 → 다시 출근한 뒤 같은 이벤트가 다시 전달된다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC11(a) 게시판 턴 도중 크래시 → 다시 출근한 뒤 같은 이벤트가 다시 전달된다', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -176,7 +176,7 @@ test('AC11(a) 게시판 턴 도중 크래시 → 다시 출근한 뒤 같은 이
   } finally { await h.close(); }
 });
 
-test('AC11(a) rate_limit StopFailure 5번 연속에도 이벤트는 남고, 대기가 풀리면 다시 전달된다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC11(a) rate_limit StopFailure 5번 연속에도 이벤트는 남고, 대기가 풀리면 다시 전달된다', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -192,7 +192,7 @@ test('AC11(a) rate_limit StopFailure 5번 연속에도 이벤트는 남고, 대�
   } finally { await h.close(); }
 });
 
-test('AC11(a2) aborted(SessionEnd·idle_prompt)는 tries 변화 없이 다시 전달', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC11(a2) aborted(SessionEnd·idle_prompt)는 tries 변화 없이 다시 전달', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -230,7 +230,7 @@ test('AC16 게시판 확인 대기(권한 창)가 길어지면 boardWaiting', { 
   } finally { await h.close(); }
 });
 
-test('AC16 게시판이 down(user)·사용 한도 대기면 정체 감시가 돌지 않는다(boardStalled·재촉 없음)', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC16 게시판이 down(user)·사용 한도 대기면 정체 감시가 돌지 않는다(boardStalled·재촉 없음)', T, async () => {
   const h = await fast({ times: { stallMs: 200 }, env: { JIMUSHO_BOARD_TRANSIENT_MS: '5000' } });
   try {
     const board = await bootBoard(h, 'lobby');

@@ -45,7 +45,7 @@ test('AC13c 개인 의뢰: ESC·제어 문자는 가짜 claude 바이트에 없�
   } finally { await h.close(); }
 });
 
-test('AC13c 게시판 묶음: 동료 요약에 든 \\x1b[201~\\r!echo 주입이 게시판이 받은 바이트에 ESC로 남지 않고 줄 머리 !는 무력화', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC13c 게시판 묶음: 동료 요약에 든 \\x1b[201~\\r!echo 주입이 게시판이 받은 바이트에 ESC로 남지 않고 줄 머리 !는 무력화', T, async () => {
   const h = await startServer({ boards: true });
   try {
     const board = await bootBoard(h, 'lobby');
