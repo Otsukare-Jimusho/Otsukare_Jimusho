@@ -9,6 +9,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 // 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
 import * as questUi from './quest-ui.js';
 import { openBoardSettings } from './board-settings-ui.js';
+import { countAlerts, cycleTargets, nextTarget } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
 const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
@@ -61,7 +62,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   const send = (msg) => {
     if (!state.connected || ws?.readyState !== 1) {
-      if (!['resize', 'attach', 'ptyInput', 'setLang'].includes(msg.type)) toast(t('toast.waitConn'));
+      if (!['resize', 'attach', 'ptyInput', 'setLang', 'boardAttach', 'boardPtyInput', 'boardResize'].includes(msg.type)) toast(t('toast.waitConn'));
       return false;
     }
     try { ws.send(JSON.stringify(msg)); return true; }
@@ -82,6 +83,9 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
   }
 
+  const roomLabel = (id) => roomName(state.rooms.find((r) => r.id === id) || { id }) || id; // 방 id → 보일 이름 (모르는 방은 id)
+  const BOARD_PREFIX = 'board:'; // 게시판 담당 터미널 id (contracts 4절)
+  const boardRoomOf = (id) => (typeof id === 'string' && id.startsWith(BOARD_PREFIX) ? id.slice(BOARD_PREFIX.length) : null);
   function upsertById(list, item, key = 'id') {
     const i = list.findIndex((x) => x?.[key] === item[key]);
     if (i < 0) list.push(item); else list[i] = item;
@@ -89,7 +93,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   // 퀘스트·게시판 방송 뒤: 퀘스트 보기를 다시 그린다 (상단 숫자·배지는 다음 커밋에서 alerts.js로)
   function onQuestState() {
-    renderQuestBoard(); applyView();
+    renderStats(); renderQuestBoard(); applyView();
+    if ($('#reviews-dialog').open) renderReviews();
   }
 
   function onMessage(m) {
@@ -218,18 +223,22 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     map.render(); // 지도가 열려 있으면 동료 상태·소속을 바로 반영 (public/map.js)
   }
 
+  // 알림 집계(public/alerts.js). 기능이 꺼지면 퀘스트·게시판은 세지 않는다 → 옛 서버에서는 예전 숫자와 같다
+  const alertInput = () => {
+    const on = questsEnabled(state);
+    return { agents: state.agents, rooms: state.rooms, doneTasks: state.doneTasks, quests: on ? state.quests : [], boards: on ? state.boards : [] };
+  };
   function renderStats() {
-    const list = [...state.agents.values()];
+    const list = [...state.agents.values()]; // 게시판 담당은 동료 목록에 없다 → 작업 중 n/총원에 들지 않는다 (6.1)
     $('#stat-active').textContent = list.filter((a) => a.status === 'working').length;
     $('#stat-total').textContent = list.length;
     $('#stat-done').textContent = state.doneTasks.filter((t) => t.result === 'done').length;
-    const waiting = list.filter((a) => a.status === 'waiting');
-    const reviews = state.doneTasks.filter((t) => t.result === 'review' && state.agents.has(t.agentId));
-    $('#waiting-count').textContent = waiting.length;
-    $('#btn-waiting').disabled = !waiting.length;
-    $('#btn-waiting').classList.toggle('needs-attention', !!waiting.length);
-    $('#review-count').textContent = reviews.length;
-    $('#btn-reviews').disabled = !reviews.length;
+    const { needsYou, review } = countAlerts(alertInput());
+    $('#waiting-count').textContent = needsYou;
+    $('#btn-waiting').disabled = !needsYou;
+    $('#btn-waiting').classList.toggle('needs-attention', !!needsYou);
+    $('#review-count').textContent = review;
+    $('#btn-reviews').disabled = !review;
   }
 
   // ───────── 파티: 카드 ✏️(정보 수정) · 일괄 해고/퇴근 ─────────
@@ -693,14 +702,27 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다 (동료별로 묶음)
+  //  숫자와 같은 기준(alerts.js): 활성 퀘스트의 하위 과업은 퀘스트 한 장(📜 제목 · 하위 n건)으로 접는다 (6.1)
   function renderReviews() {
+    const { reviewTasks, reviewQuests } = countAlerts(alertInput());
     const groups = [...state.agents.values()]
-      .map((a) => ({ a, tasks: state.doneTasks.filter((d) => d.agentId === a.id && d.result === 'review') }))
+      .map((a) => ({ a, tasks: reviewTasks.filter((d) => d.agentId === a.id) }))
       .filter((g) => g.tasks.length);
-    const total = groups.reduce((n, g) => n + g.tasks.length, 0);
+    const total = groups.reduce((n, g) => n + g.tasks.length, 0) + reviewQuests.length;
     $('#reviews-count').textContent = total ? t('review.count', { count: total, agents: groups.length }) : '';
-    setHTML($('#reviews-body'), groups.length ? groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
+    const questCards = reviewQuests.map(({ quest, tasks }) => `<article class="task result-card review quest-fold"><div class="t-head"><strong>${esc(t('qb.shell.reviewQuest', { title: quest.title || quest.text || quest.id, count: tasks.length }))}</strong><span>${esc(roomLabel(quest.roomId))}</span></div><p class="hint">${esc(t('qb.shell.reviewQuestHint'))}</p><div class="row"><button class="btn primary small" data-act="openQuest" data-quest-id="${esc(quest.id)}">${esc(t('qb.shell.reviewOpen'))}</button></div></article>`).join('');
+    setHTML($('#reviews-body'), total ? questCards + groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
     renderConnection();
+  }
+
+  // 퀘스트·게시판으로 가기: 방 필터를 그 방으로 → 📜 퀘스트 보기 → 카드 강조 (확인 필요 순환 · 결과 검토 `열기`)
+  function goQuest(roomId, questId = null) {
+    if (!questsEnabled(state)) return false;
+    roomFilter.select(roomId);
+    state.panel = 'order'; state.orderView = 'quest';
+    renderQuestBoard(); applyView();
+    if (questId) { try { questUi.focusQuest?.(questId); } catch (e) { console.error('focusQuest', e); } }
+    return true;
   }
 
   function updateTimers() {
@@ -792,6 +814,11 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
+    if (btn.dataset.act === 'openQuest') { // 결과 검토 모달의 퀘스트 카드 `열기` → 퀘스트 보기에서 그 카드로
+      const q = state.quests.find((x) => x.id === btn.dataset.questId);
+      if (q && goQuest(q.roomId, q.id)) $('#reviews-dialog').close();
+      return;
+    }
     const id = btn.dataset.agentId || state.selected; // 결과 검토 팝업의 버튼은 카드 주인을 대상으로 한다
     const a = state.agents.get(id);
     if (!a) return;
@@ -841,11 +868,17 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     renderConnection();
   }
 
+  // 누를 때마다 다음 대상(alerts.js cycleTargets: 방 순서 → 동료 → 퀘스트 → 게시판). 마지막에 고른 대상 다음부터
+  let lastWaitTarget = null;
   $('#btn-waiting').onclick = () => {
-    const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
-    if (!waiting.length) return;
-    const index = waiting.findIndex((a) => a.id === state.selected);
-    const next = waiting[(index + 1) % waiting.length];
+    const targets = cycleTargets(alertInput());
+    if (!targets.length) return;
+    const cur = lastWaitTarget && targets.some((x) => x.kind === lastWaitTarget.kind && x.id === lastWaitTarget.id) ? lastWaitTarget
+      : state.agents.get(state.selected)?.status === 'waiting' ? { kind: 'agent', id: state.selected } : null;
+    const target = nextTarget(targets, cur);
+    lastWaitTarget = target;
+    if (target.kind !== 'agent') { goQuest(target.roomId, target.kind === 'quest' ? target.id : null); return; }
+    const next = state.agents.get(target.id);
     roomFilter.showAgent(next); // 전장·로그를 그 동료가 있는 방으로 (어느 방 동료인지 바로 보이게)
     state.panel = 'order'; state.orderView = 'order'; select(next.id);
     $(`#field-zone [data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -854,7 +887,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   };
   // 결과 검토: 모든 동료의 확인 대기 결과를 팝업 하나에 크게 모아 보여 준다
   $('#btn-reviews').onclick = () => {
-    if (!state.doneTasks.some((t) => t.result === 'review' && state.agents.has(t.agentId))) return;
+    if (!countAlerts(alertInput()).review) return;
     renderReviews();
     $('#reviews-dialog').showModal();
     $('#reviews-body').scrollTop = 0;
@@ -893,6 +926,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     logo.alt = loc(engine?.pack.ui?.logo?.alt) || t('app.logoAlt');
     const a = state.agents.get(term.id);
     if (a) $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
+    else if (boardRoomOf(term.id)) $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(boardRoomOf(term.id)) });
     else $('#term-title').textContent = t('term.title');
   }
   $('#btn-lang').onclick = () => {
@@ -1199,8 +1233,9 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     term.fit = new FitAddon.FitAddon();
     term.xt.loadAddon(term.fit);
     term.xt.open($('#term'));
-    term.xt.onData((d) => term.id && send({ type: 'ptyInput', id: term.id, data: d }));
-    term.xt.onResize(({ cols, rows }) => term.id && send({ type: 'resize', id: term.id, cols, rows }));
+    // 게시판 터미널(id 'board:<roomId>')은 동료 명령 대신 board* 명령으로 보낸다 (contracts 4절, 기획서 11.1 #3)
+    term.xt.onData((d) => term.id && send(boardRoomOf(term.id) ? { type: 'boardPtyInput', roomId: boardRoomOf(term.id), data: d } : { type: 'ptyInput', id: term.id, data: d }));
+    term.xt.onResize(({ cols, rows }) => term.id && send(boardRoomOf(term.id) ? { type: 'boardResize', roomId: boardRoomOf(term.id), cols, rows } : { type: 'resize', id: term.id, cols, rows }));
     window.addEventListener('resize', () => $('#term-dialog').open && term.fit.fit());
     // 복사·붙여넣기. 한글 입력 중에는 e.key가 'ㅊ'·'ㅍ'이 되므로 물리 키(e.code)로 본다
     //   Ctrl+C: 선택한 글이 있으면 복사, 없으면 지금처럼 중단(^C)   Ctrl+Shift+C: 복사 (Chrome 개발자 도구 단축키를 막는다)
@@ -1247,6 +1282,24 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
     term.xt.focus();
   }
+  // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기 — 고급). 서버→화면 pty·ptyReplay는 id 'board:<roomId>'로 온다.
+  //  옛 서버·게시판 없음이면 응답이 없거나 빈 ptyReplay → 안내 한 줄만 남고 창은 그대로 닫을 수 있다
+  function openBoardTerminal(roomId) {
+    if (!questsEnabled(state) || !roomId) return;
+    $('#term-dialog').classList.remove('big');
+    $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(roomId) });
+    $('#term-dialog').showModal();
+    ensureXterm();
+    term.id = BOARD_PREFIX + roomId;
+    term.xt.reset();
+    term.xt.write(`\x1b[2m${t('qb.shell.boardTermWaiting')}\x1b[0m\r\n`);
+    requestAnimationFrame(() => {
+      term.fit.fit();
+      send({ type: 'boardResize', roomId, cols: term.xt.cols, rows: term.xt.rows });
+      send({ type: 'boardAttach', roomId });
+      term.xt.focus();
+    });
+  }
   function openTerminal(id, { big = false } = {}) {
     const a = state.agents.get(id);
     if (!a) return;
@@ -1278,6 +1331,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       selectAgent: (id) => { if (!state.agents.has(id)) return; state.panel = 'order'; state.orderView = 'order'; select(id); },
       openHire: (roomId, { job, questId } = {}) => openHire(null, { roomId, job, questId }),
       openBoardSettings: () => openBoardSettings({ send, state }),
+      openBoardTerminal,
       confirm: (text) => window.confirm(text),
     });
   } catch (e) { console.error('mountQuestView', e); }

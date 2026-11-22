@@ -44,3 +44,38 @@ test('고용 창: 퀘스트 카드의 `고용하기 (직업)`은 직업을 미�
   assert.match(app, /type: 'hire',[^\n]*\.\.\.\(hire\.questId \? \{ questId: hire\.questId \} : \{\}\)/);
   assert.match(app, /openHire: \(roomId, \{ job, questId \} = \{\}\) => openHire\(null, \{ roomId, job, questId \}\)/);
 });
+
+test('상단 숫자·결과 검토 모달은 alerts.js 하나로 센다 (기능이 꺼지면 퀘스트·게시판을 넣지 않는다)', () => {
+  assert.match(app, /import \{ countAlerts, cycleTargets, nextTarget \} from '\.\/alerts\.js';/);
+  assert.match(app, /quests: on \? state\.quests : \[\], boards: on \? state\.boards : \[\]/);
+  const stats = app.match(/function renderStats\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(stats, /countAlerts\(alertInput\(\)\)/);
+  assert.doesNotMatch(stats, /result === 'review'/, '예전 직접 집계를 남기지 않는다');
+  const reviews = app.match(/function renderReviews\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(reviews, /reviewTasks, reviewQuests/);
+  assert.match(reviews, /qb\.shell\.reviewQuest/);
+  assert.match(reviews, /data-act="openQuest"/);
+});
+
+test('확인 필요 순환: cycleTargets 순서로 돌고, 퀘스트·게시판 차례면 방 필터 → 퀘스트 보기 → focusQuest', () => {
+  const btn = app.match(/\$\('#btn-waiting'\)\.onclick = \(\) => \{[\s\S]*?\n  \};/)[0];
+  assert.match(btn, /cycleTargets\(alertInput\(\)\)/);
+  assert.match(btn, /nextTarget\(targets, cur\)/);
+  assert.match(btn, /goQuest\(target\.roomId, target\.kind === 'quest' \? target\.id : null\)/);
+  const go = app.match(/function goQuest\(roomId, questId = null\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(go, /if \(!questsEnabled\(state\)\) return false;/);
+  assert.match(go, /roomFilter\.select\(roomId\)/);
+  assert.match(go, /state\.orderView = 'quest'/);
+  assert.match(go, /questUi\.focusQuest\?\.\(questId\)/);
+});
+
+test('게시판 터미널: id board:<roomId>, 입력·크기·붙기는 board* 명령 (contracts 4절)', () => {
+  assert.match(app, /const BOARD_PREFIX = 'board:';/);
+  assert.match(app, /type: 'boardPtyInput', roomId: boardRoomOf\(term\.id\), data: d/);
+  assert.match(app, /type: 'boardResize', roomId: boardRoomOf\(term\.id\), cols, rows/);
+  const fn = app.match(/function openBoardTerminal\(roomId\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(fn, /send\(\{ type: 'boardAttach', roomId \}\)/);
+  assert.doesNotMatch(fn, /type: 'attach'/, '동료 attach에 board id를 넣지 않는다');
+  assert.match(app, /openBoardTerminal,/, 'quest-ui deps로 넘긴다');
+  assert.match(app, /'boardAttach', 'boardPtyInput', 'boardResize'\]\.includes\(msg\.type\)/, '끊겼을 때 토스트 없이 무시');
+});

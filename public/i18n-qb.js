@@ -252,6 +252,10 @@ export const QB = {
     'qb.questUi.why.memberOfflineAlso': '출근하지 못한 동료 ({names})',
 
     // ── dev8 ── 화면 틀 · 알림 · 지도 · 게시판 설정 창 (public/app.js, alerts.js, map.js, room-ui.js, board-settings-ui.js)
+    // 결과 검토 모달: 퀘스트를 한 장으로 접기 (6.1)
+    'qb.shell.reviewQuest': '📜 {title} · 하위 {count}건', 'qb.shell.reviewQuestHint': '퀘스트 보기에서 결과를 확인해요', 'qb.shell.reviewOpen': '열기',
+    // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기)
+    'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
     // ── dev1 ── board launch args · MCP · prompt · paste sanitizing (server/board-prompt.js etc.)
@@ -498,5 +502,9 @@ export const QB = {
     'qb.questUi.why.memberOfflineAlso': 'Couldn\'t clock in ({names})',
 
     // ── dev8 ── shell · alerts · map · board settings window (public/app.js, alerts.js, map.js, room-ui.js, board-settings-ui.js)
+    // Results review dialog: fold each quest into one card (6.1)
+    'qb.shell.reviewQuest': '📜 {title} · {count, plural, one {1 sub-task} other {{count} sub-tasks}}', 'qb.shell.reviewQuestHint': 'Review the results in the quest view', 'qb.shell.reviewOpen': 'Open',
+    // Board clerk terminal (quest view ⚙ View terminal)
+    'qb.shell.boardTermTitle': '{room} board clerk terminal', 'qb.shell.boardTermWaiting': 'Loading the board clerk screen… (empty if the board has not started)',
   },
 };
