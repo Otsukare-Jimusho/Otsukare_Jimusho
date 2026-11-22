@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startServer } from './helpers/server-harness.js';
+import { BOARD_DENY_MCP } from '../server/summon-args.js';
 import { BOARD_SKIP, boardRuns, waitBoardRun, bootBoard, boardState, boardAfter, readMcpConfig, readBoardSecret, argAfter2 as arg } from './helpers/fake-board.js';
 
 const T = { timeout: 120000 };
@@ -22,7 +23,7 @@ async function restartBoard(h, roomId) {
   return waitBoardRun(h, roomId, { skip: before });
 }
 
-test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mcp__easel deny, 비밀값은 인자·mcp.json에 없다', T, async () => {
+test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 빌트인 MCP deny(BOARD_DENY_MCP), 비밀값은 인자·mcp.json에 없다', T, async () => {
   const data = { 'rooms.json': roomsJson(room('r_locked', '잠긴 방', { locks: { presets: ['noWeb'], rules: ['Bash(git push *)'] } })) };
   const h = await startServer({ boards: true, data, env: GAP });
   try {
@@ -35,7 +36,8 @@ test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mc
       assert.equal(arg(argv, '--permission-mode'), 'dontAsk', roomId);
       assert.equal(all(argv, '--settings').length, 1);
       const deny = settingsOf(run).permissions?.deny ?? [];
-      for (const r of [...wantLocks, 'mcp__easel']) assert.ok(deny.includes(r), `${roomId}: deny에 ${r}`);
+      assert.ok(BOARD_DENY_MCP.includes('mcp__easel'), 'D-P1 목록에 easel'); // 목록이 비어 검사가 무의미해지지 않게
+      for (const r of [...wantLocks, ...BOARD_DENY_MCP]) assert.ok(deny.includes(r), `${roomId}: deny에 ${r}`);
       assert.ok(settingsOf(run).hooks, 'hook 설정은 그대로 있다');
       assert.ok(arg(argv, '--append-system-prompt'), '게시판 프롬프트');
       assert.ok(arg(argv, '--session-id') || arg(argv, '--resume'));
