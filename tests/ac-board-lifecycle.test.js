@@ -64,6 +64,28 @@ test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않�
   } finally { await h.close(); }
 });
 
+test('AC1·A-13 연속 신뢰 화면(시작 폴더 → --add-dir): 화면마다 확인 필요(trust), 승인하면 커서를 Yes로 옮겨 Enter, 끝나면 idle', T, async () => {
+  const fx = (f) => new URL(`./fixtures/${f}`, import.meta.url).pathname;
+  // cursorDelayMs: 실제처럼 화면 글이 먼저, 커서는 0.6초 뒤(그 사이 앞 화면 커서로 Enter를 보내면 이 테스트가 잡는다)
+  const h = await fast({ fakeScreen: { files: [fx('trust-folder-2.1.330.txt'), fx('trust-adddir-2.1.330.txt')], cursorDelayMs: 600 } });
+  try {
+    const run = await waitBoardRun(h, 'lobby');
+    const k = (b) => b.waitingMessage?.k ?? b.waitingMessage;
+    await boardAfter(h, 'lobby', (b) => b.status === 'waiting' && b.waitingKind === 'trust' && k(b) === 'qb.board.trustFolder');
+    let from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', (b) => b.status === 'waiting' && b.waitingKind === 'trust' && k(b) === 'qb.board.trustAddDir', from);
+    from = h.messages.length;
+    h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
+    await boardAfter(h, 'lobby', (b) => b.status === 'booting', from);
+    const keys = (await h.fakeInput(run)).toString('latin1');
+    assert.equal(keys, '\x1b[B\r\x1b[B\r', '화면마다 ↓(No → Yes) 한 번, Enter 한 번 — 앞 화면의 커서로 일찍 Enter를 보내지 않는다');
+    const board = await connectBoard(h, 'lobby', { run });
+    await board.sessionStart();
+    await boardAfter(h, 'lobby', (b) => b.status === 'idle');
+  } finally { await h.close(); }
+});
+
 test('AC17 StopFailure model_not_found → down(model), outbox 유지. 모델을 바꾸면 새 대화로 출근해 같은 이벤트를 받는다', T, async () => {
   const h = await fast();
   try {
