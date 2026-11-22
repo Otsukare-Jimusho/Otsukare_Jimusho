@@ -512,6 +512,36 @@ test('AC13d·AC17: 일하는 중 모델 변경은 modelPending → 턴이 끝난
   } finally { ctx.cleanup(); }
 });
 
+test('6.8·6.6: modelSource(room|global), down(model)이면 prevModel = 마지막 정상 모델(재시작 뒤에도)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
+  try {
+    const a = setup({ dataDir });
+    await boot(a);
+    assert.deepEqual([a.boards.publicBoard('r1').modelSource, a.boards.publicBoard('r1').prevModel], ['global', null]);
+    send(a, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(a, 'r1'); // opus로 정상 턴
+    a.boards.flushNow();
+    assert.equal(JSON.parse(readFileSync(join(dataDir, 'boards.json'), 'utf8')).boards.r1.goodModel, 'opus');
+
+    const b = setup({ dataDir });
+    await boot(b);
+    b.boards.setModel('r1', 'claude-bogus-9');
+    await tick(); b.clock.advance(50);
+    b.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(b.boards.publicBoard('r1').modelSource, 'room');
+    assert.equal(b.boards.publicBoard('r1').prevModel, null, 'down(model)이 아니면 null');
+    send(b, 'r1', [{ type: 'quest.posted', questId: 'q2' }]);
+    b.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'model_not_found' });
+    await tick();
+    const pb = b.boards.publicBoard('r1');
+    assert.deepEqual([pb.status, pb.downReason, pb.prevModel], ['down', 'model', 'opus']);
+    b.boards.setModel('r1', pb.prevModel); // `이전 모델로`
+    b.clock.advance(50);
+    assert.equal(b.calls.spawn.at(-1).model, 'opus');
+    assert.equal(b.boards.publicBoard('r1').prevModel, null);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 test('전역 모델 변경(setModel(null))은 방별 값이 없는 게시판만 다시 출근, default면 model=default', async () => {
   const ctx = setup();
   try {
@@ -668,6 +698,84 @@ test('컨텍스트 정리: 활성 0 + 쉼 + outbox 빔 + 10분 → /clear, HP<30
   } finally { ctx.cleanup(); }
 });
 
+test('qa1 R1: /compact는 끝날 때까지 한 번만, 끝나면 hp를 비워 옛 값으로 다시 보내지 않는다', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    const compacts = () => ctx.calls.commands.filter((c) => c.cmd === '/compact').length;
+    ctx.boards.onContext('r1', { hp: 20 });
+    ctx.boards.onContext('r1', { hp: 18 });
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' }); // 명령 자체의 제출
+    ctx.boards.onContext('r1', { hp: 15 });
+    assert.equal(compacts(), 1, 'PreCompact 전 중복 없음');
+    ctx.boards.onHook('r1', { hook_event_name: 'PreCompact', trigger: 'manual' });
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'compact' });
+    ctx.boards.onHook('r1', { hook_event_name: 'PostCompact', trigger: 'manual' });
+    assert.equal(ctx.boards.publicBoard('r1').hp, null);
+    ctx.clock.advance(1000);
+    assert.equal(compacts(), 1, 'PostCompact 뒤 다시 보내지 않음');
+    ctx.boards.onContext('r1', { hp: 90 });
+    assert.equal(compacts(), 1);
+    ctx.boards.onContext('r1', { hp: 10 }); // 다시 낮아지면 다시 한 번
+    assert.equal(compacts(), 2);
+  } finally { ctx.cleanup(); }
+});
+
+test('qa1 R2: 서버 시작 직후 첫 출근에도 issueSecret 전에 revokeSecret(이전 실행의 secret-* 정리, 11.3 ⑤)', async () => {
+  const ctx = setup();
+  try {
+    const order = [];
+    const issue = ctx.deps.issueSecret;
+    ctx.deps.issueSecret = (roomId) => { order.push('issue'); return issue(roomId); };
+    ctx.deps.revokeSecret = (roomId) => { order.push('revoke:' + roomId); };
+    await boot(ctx);
+    assert.deepEqual(order, ['revoke:r1', 'issue']);
+  } finally { ctx.cleanup(); }
+});
+
+test('qa1 N1: turnsToday는 끝난 묶음 턴만 한 번씩 센다(만료 뒤 StopFailure·aborted 제외)', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.clock.advance(30 * 60_000 + 1); // 만료(되돌림)
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'server_error' });
+    assert.equal(ctx.boards.publicBoard('r1').turnsToday, 1);
+    ctx.clock.advance(31 * 60_000);
+    assert.ok(ctx.boards.inflight('r1'));
+    ctx.boards.onHook('r1', { hook_event_name: 'PostToolUseFailure', is_interrupt: true }); // aborted
+    assert.equal(ctx.boards.publicBoard('r1').turnsToday, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('qa1 N3: onDemand에서 예산 보류(D-Z4)될 이벤트만 들어오면 깨우지 않는다', async () => {
+  const ctx = setup({ settings: { mode: 'onDemand' } });
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'blocked', blockedReason: 'budget' });
+    ctx.boards.enqueue('r1', { type: 'sub.completed', origin: 'system', questId: 'q1' });
+    ctx.clock.advance(1000);
+    assert.equal(ctx.calls.spawn.length, 0);
+    ctx.boards.enqueue('r1', { type: 'quest.note', origin: 'human', questId: 'q1' });
+    ctx.clock.advance(1000);
+    assert.equal(ctx.calls.spawn.length, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('qa1 N4: purge는 방 id 형식이 아니면 아무것도 지우지 않는다', async () => {
+  const ctx = setup();
+  try {
+    const victim = join(ctx.dataDir, 'keep');
+    mkdirSync(victim, { recursive: true });
+    ctx.boards.purge('../keep');
+    ctx.boards.purge('');
+    ctx.boards.purge('..');
+    assert.equal(existsSync(victim), true);
+  } finally { ctx.cleanup(); }
+});
+
 test('인증: 출근마다 새 비밀값, 퇴근하면 무효. hello 뒤 비밀 파일 삭제', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'jimusho-boards-'));
   try {
@@ -703,7 +811,9 @@ test('방 삭제·영구 삭제: remove는 기록을 남기고, purge는 기록�
     const back = ctx.boards.ensure('r1', {});
     assert.equal(back.sessionId, sid, '복원하면 기록을 이어 쓴다');
     mkdirSync(join(ctx.dataDir, 'boards', 'r1'), { recursive: true });
+    ctx.calls.revoked.length = 0;
     ctx.boards.purge('r1');
+    assert.deepEqual(ctx.calls.revoked, ['r1'], 'purge도 비밀값 정리');
     assert.equal(existsSync(join(ctx.dataDir, 'boards', 'r1')), false);
     assert.equal(JSON.parse(readFileSync(join(ctx.dataDir, 'boards.json'), 'utf8')).boards.r1, undefined);
   } finally { ctx.cleanup(); }

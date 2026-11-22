@@ -45,7 +45,9 @@
 //     { roomId, status: 'offline'|'booting'|'idle'|'working'|'waiting'|'sleeping'|'down',
 //       waitingKind: null|'trust'|'permission'|…, waitingMessage,
 //       downReason: null|'crash'|'trust'|'model'|'user', transientUntil: number|null(ms epoch),
-//       model: string (해석된 값, 'default' 포함), modelPending: boolean, dirsPending: boolean,
+//       model: string (해석된 값, 'default' 포함), modelSource: 'room'|'global'(6.8 "이 방만 ○○"/"전역값 따름"),
+//       prevModel: string|null (down(model)일 때만: 마지막으로 정상 턴을 끝낸 모델. 지금 모델과 같거나 모르면 null
+//         → 화면의 `이전 모델로`는 boardSetModel{roomId, model: prevModel}), modelPending: boolean, dirsPending: boolean,
 //       readScopeLimited: boolean, turnsToday: number, hp: number|null }
 //   publicList() → PublicBoard[]        snapshot.boards
 //   startAll()                          서버 시작(listen 콜백 안): 차례 출근. stoppedByUser는 건너뛰고 down(user).
@@ -59,7 +61,8 @@
 //                                       · SessionEnd · Notification(notification_type) · PermissionRequest
 //                                       · PreCompact · PostCompact · PostToolUseFailure(is_interrupt)
 //   onExit(roomId, { code, byApp })     byApp: 앱이 kill한 종료. 아니면 크래시로 본다(코드 0 포함, E7)
-//   onTrust(roomId, accepted)           폴더 신뢰 응답. 거부면 바로 down(trust). 승인이면 booting
+//   onTrust(roomId, accepted)           폴더 신뢰 응답(WS boardTrust{roomId, accept}). 거부면 바로 down(trust)
+//                                       (PTY 정리는 boards가 kill로 한다). 승인이면 booting. PTY에 답을 쓰는 것은 dev4
 //   onWaiting(roomId, kind|null, msg)   폴더 신뢰 창 등 PTY 화면에서 알아낸 확인 대기(dev4). null이면 해제
 //   onInput(roomId)                     사람이 게시판 터미널에 직접 입력 → 다음 UserPromptSubmit은 '외부 입력' 턴
 //   onContext(roomId, { hp })           상태줄 컨텍스트 잔량(0~100). < 30이고 쉬면 /compact
@@ -120,7 +123,7 @@
 //     게시판과 동료(11.19 크래시 재출근)가 같은 규칙을 쓴다. 포기하면 scheduled:false + onGiveUp().
 //   resetBackoff(key): 정상 턴(Stop) 때 연속 카운터 초기화(10분 창 기록은 남는다).
 //
-// ─ 저장: data/boards.json  { version: 1, boards: { [roomId]: { sessionId, hasHistory, model?, stoppedByUser?,
+// ─ 저장: data/boards.json  { version: 1, boards: { [roomId]: { sessionId, hasHistory, model?, stoppedByUser?, goodModel?,
 //     recordedPrompt: { sessionId, model, promptRev, lang, at } | null } } }
 //   게시판 전용 정규화(11.1 #16): normalizeRecord(recorded-prompt.js)는 쓰지 않는다(normalizeBoardRecord).
 //   load() / flushNow()                 load는 createBoards 안에서 1번. 저장은 200ms 디바운스, 종료 때 flushNow.
@@ -154,6 +157,7 @@ const DOWN_KEYS = Object.freeze({
 });
 
 const MIN = 60_000;
+const ROOM_ID_RE = /^[A-Za-z0-9_-]{1,64}$/; // rooms.js: 'lobby' | 'r_<hex>'
 const m = (k, p) => (p ? { k, p } : { k });
 const hex = (n) => randomBytes(n).toString('hex');
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -184,6 +188,7 @@ export function normalizeBoardEntry(raw) {
   const e = { sessionId: raw.sessionId, hasHistory: raw.hasHistory === true };
   if (isValidModel(raw.model)) e.model = raw.model;
   if (raw.stoppedByUser === true) e.stoppedByUser = true;
+  if (isValidModel(raw.goodModel)) e.goodModel = raw.goodModel; // 마지막으로 정상 턴을 끝낸 모델(`이전 모델로`)
   e.recordedPrompt = normalizeBoardRecord(raw.recordedPrompt, raw.sessionId);
   if (!e.recordedPrompt) e.hasHistory = false; // 기록 없는 대화는 무엇으로 시작했는지 모른다 → 새 대화
   return e;
@@ -322,6 +327,7 @@ export function createBoards(deps = {}) {
     const e = { sessionId: b.sessionId, hasHistory: !!b.hasHistory };
     if (b.model) e.model = b.model;
     if (b.stoppedByUser) e.stoppedByUser = true;
+    if (b.goodModel) e.goodModel = b.goodModel;
     e.recordedPrompt = b.recordedPrompt || null;
     return e;
   }
@@ -359,6 +365,8 @@ export function createBoards(deps = {}) {
       downReason: b.status === 'down' ? b.downReason || null : null,
       transientUntil: transient,
       model: modelOf(b),
+      modelSource: b.model ? 'room' : 'global',
+      prevModel: b.status === 'down' && b.downReason === 'model' && b.goodModel && b.goodModel !== modelOf(b) ? b.goodModel : null,
       modelPending: !!b.modelPending,
       dirsPending: !!b.dirsPending,
       locksPending: !!b.locksPending,
@@ -431,6 +439,8 @@ export function createBoards(deps = {}) {
     b.rt.forceNew = false;
     b.modelPending = false;
     revoke(b);
+    // revoke()는 이번 실행에서 발급한 것만 안다. 이전 실행이 남긴 secret-* 파일도 지우도록 조건 없이 한 번 더 부른다
+    try { deps.revokeSecret?.(b.roomId); } catch { /* 지울 것이 없다 */ }
     let secret;
     try { secret = deps.issueSecret ? deps.issueSecret(b.roomId) : { secret: hex(32), file: null }; }
     catch (e) { secret = null; log(b, '⚠️', 'qb.boards.secretFail', { error: String(e?.message || e) }); }
@@ -440,6 +450,7 @@ export function createBoards(deps = {}) {
     b.rt.afterExit = null;
     b.rt.compacting = false;
     b.rt.external = false;
+    b.rt.maintenance = null;
     setStatus(b, 'booting');
     b.transientUntil = b.transientUntil && b.transientUntil > now() ? b.transientUntil : null;
     persist();
@@ -596,7 +607,7 @@ export function createBoards(deps = {}) {
     if (!b) return ev;
     if (b.stoppedByUser || b.status === 'down') return ev;
     if (!b.rt.running) {
-      if (b.status === 'sleeping' || settings().mode === 'onDemand') queueSummon(b);
+      if ((b.status === 'sleeping' || settings().mode === 'onDemand') && !holdForBudget(ev)) queueSummon(b);
       return ev;
     }
     clearTimers(b, 'idleTimer');
@@ -638,8 +649,10 @@ export function createBoards(deps = {}) {
       log(b, '⚠️', 'qb.boards.noCalls', { batchId: inf.batchId });
       reason = 'failure';
     }
-    bumpTurns(b);
+    if (reason !== 'aborted' && reason !== 'expired' && !inf.counted) { inf.counted = true; bumpTurns(b); }
     if (reason === 'stop') {
+      const used = b.recordedPrompt?.model;
+      if (used && used !== b.goodModel) { b.goodModel = used; persist(); }
       removeEvents(b, inf.eventIds);
       countTurns(b, inf.events);
       b.rt.needsDigest = false;
@@ -711,6 +724,7 @@ export function createBoards(deps = {}) {
     if (!b.rt.running || b.status !== 'idle') return;
     if (b.modelPending && !b.rt.inflight && !b.rt.expired) { renew(b); return; }
     if (pending(b).length) { scheduleFlush(b); return; }
+    if (b.rt.maintenance) return; // 정비 명령(/compact·/clear)이 끝날 때까지 다시 보내지 않는다
     if (typeof b.hp === 'number' && b.hp < HP_COMPACT && !b.rt.compacting) {
       b.rt.maintenance = '/compact';
       try { deps.writeCommand?.(b, '/compact'); } catch { /* 다음에 다시 */ }
@@ -730,7 +744,7 @@ export function createBoards(deps = {}) {
         b.rt.idleTimer = null;
         let still = 0;
         try { still = (store?.activeByRoom?.(b.roomId) || []).length; } catch { still = 0; }
-        if (b.status === 'idle' && !still && !pending(b).length && !b.rt.inflight) {
+        if (b.status === 'idle' && !still && !pending(b).length && !b.rt.inflight && !b.rt.maintenance) {
           b.rt.maintenance = '/clear';
           try { deps.writeCommand?.(b, '/clear'); } catch { /* 다음에 다시 */ }
         }
@@ -757,6 +771,7 @@ export function createBoards(deps = {}) {
         }
         if (ev.source === 'clear' || ev.source === 'compact') {
           b.rt.needsDigest = true;
+          b.hp = null; // 옛 잔량으로 다시 /compact하지 않게. 다음 상태줄이 다시 알려 준다
           b.rt.compacting = false;
           b.recordedPrompt = { sessionId: b.sessionId, ...launchTarget(b), at: now() };
           persist();
@@ -770,7 +785,7 @@ export function createBoards(deps = {}) {
       }
       case 'UserPromptSubmit': {
         if (!b.hasHistory) { b.hasHistory = true; persist(); }
-        if (b.rt.maintenance) { b.rt.maintenance = null; return; }
+        if (b.rt.maintenance) return; // 정비 명령 자체의 제출. 끝(SessionStart·PostCompact·Stop·idle_prompt)에서 푼다
         if (!b.rt.inflight) {
           // 서버 묶음이 아닌 턴 = 외부 입력(E21). 변경 도구는 board-api가 inflight로 거른다
           b.rt.external = true;
@@ -839,6 +854,7 @@ export function createBoards(deps = {}) {
           // hook 없이 끝난 턴(터미널에서 거절 등) → idle_prompt 정리 = aborted
           if (b.rt.inflight) settle(b, 'aborted');
           if (b.rt.expired) b.rt.expired = null;
+          b.rt.maintenance = null;
           if (b.status === 'working' || b.status === 'waiting') { setStatus(b, 'idle'); push(b); afterIdle(b); }
         }
         return;
@@ -857,6 +873,7 @@ export function createBoards(deps = {}) {
       case 'PostCompact': {
         b.rt.compacting = false;
         b.rt.needsDigest = true;
+        b.hp = null;
         b.rt.maintenance = null;
         if (b.status === 'working' && !b.rt.inflight) setStatus(b, 'idle');
         push(b);
@@ -938,6 +955,7 @@ export function createBoards(deps = {}) {
       hasHistory: !!e?.hasHistory,
       model: e?.model,
       stoppedByUser: !!e?.stoppedByUser,
+      goodModel: e?.goodModel || null,
       recordedPrompt: e?.recordedPrompt || null,
       status: e?.stoppedByUser ? 'down' : 'offline',
       downReason: e?.stoppedByUser ? 'user' : null,
@@ -979,7 +997,9 @@ export function createBoards(deps = {}) {
     writeNow();
   }
   function purge(roomId) {
+    if (!ROOM_ID_RE.test(String(roomId))) return; // 폴더를 지우므로 경로가 될 수 있는 값은 받지 않는다
     if (map.has(roomId)) remove(roomId);
+    try { deps.revokeSecret?.(roomId); } catch { /* 지울 것이 없다 */ }
     delete saved.boards[roomId];
     crashes.delete(boardIdOf(roomId));
     writeNow();
