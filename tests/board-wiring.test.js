@@ -341,3 +341,33 @@ test('Esc 뒤 Stop이 먼저 오면 정리 타이머를 끈다 — 이어서 시
     assert.equal(h.messages.slice(from).some((x) => x.type === 'log' && x.entry.text?.k === 'log.stopped'), false);
   } finally { await h.close(); }
 });
+
+// 11.9 재시작 대조: 큐에 남은 하위 의뢰는 그대로 두고(lost가 아님), 참여 동료를 출근시킨다
+test('P3: 재시작하면 큐에 있는 하위 의뢰는 그대로이고 그 동료는 questOnly로 출근한다 (11.9)', { timeout: 120000 }, async () => {
+  const { questServer, room, post, questAfter, statusIs, plan, assign, ok, queueItem } = await import('./helpers/quest-flow.js');
+  const { removeDir } = await import('./helpers/server-harness.js');
+  let h = await questServer();
+  let dir;
+  try {
+    const r = await room(h, '복구방', ['Ann']);
+    const a = await post(h, { roomId: r.roomId, participants: r.ids, planFirst: false });
+    await questAfter(h, a.questId, statusIs('planning'));
+    await plan(r.board, a.questId, [{ key: 'k1', title: '일', text: '일', assignee: r.ids[0], deps: [] }]);
+    // 큐에만 남게: Ann이 다른 일을 하는 중(작업 중이면 flushQueue가 꺼내지 않는다)
+    const { peer } = await import('./helpers/quest-flow.js');
+    await peer(h, r.ids[0]).prompt('하던 개인 일');
+    await h.agentAfter(r.ids[0], (x) => x.status === 'working');
+    const s1 = ok(await assign(r.board, a.questId, 'k1'));
+    await h.agentAfter(r.ids[0], (x) => (x.queue || []).some((it) => it.questRef?.subId === s1.subId));
+    dir = h.dir;
+    await h.close({ keepDir: true });
+    h = await startServer({ boards: true, reuseDir: dir });
+    const snap = await h.snapshot();
+    const q = snap.quests.find((x) => x.id === a.questId);
+    const sub = q.subs.find((x) => x.id === s1.subId);
+    assert.notEqual(sub.failCode, 'lost', '큐에 남은 하위 의뢰는 lost가 아니다');
+    assert.notEqual(sub.status, 'failed');
+    // 참여 동료는 퀘스트 항목만 처리하는 출근(questOnly)
+    await h.agentAfter(r.ids[0], (x) => x.status !== 'offline' && x.questOnly === true);
+  } finally { await h.close(); if (dir) await removeDir(dir); }
+});

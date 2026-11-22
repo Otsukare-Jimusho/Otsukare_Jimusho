@@ -220,7 +220,8 @@ function readProfile(msg) {
 function publicAgent(a) {
   // offered·launchPrompt·launchParts·injectedRecord·promptInjectedRecord·officeInjectedRecord는 서버 내부 값이라 내보내지 않는다 (업무 계약 3.5·5장)
   const { queue, orderReceipts, rewardedTasks, offered, launchPrompt, launchParts, injectedRecord, promptInjectedRecord, officeInjectedRecord, recordedPrompt, ...rest } = a;
-  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
+  // 하위 의뢰 항목은 어느 퀘스트·sub인지 보인다(화면 보류 표시·qa). 머리말 nonce는 위조 방지용이라 내보내지 않는다
+  return { ...rest, queue: queue.map((q) => ({ id: q.id, text: q.text, ...(q.questRef && { questRef: { questId: q.questRef.questId, subId: q.questRef.subId } }) })), roomId: a.roomId ?? LOBBY_ID, rulesPending: rulesPending(a, effectiveFor(a)),
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
     officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
@@ -517,6 +518,8 @@ function finishTask(a, result, { error = null } = {}) {
   if (isBoard(a)) { a.currentTask = null; return; }
   const { held, ...rest } = t;
   const done = { ...rest, cwd: a.cwd, agentId: a.id, endedAt: Date.now(), result };
+  // 실패 코드(StopFailure ev.error 원문)를 남긴다 — 재시작 대조(11.9)가 rate_limit 등 attempt 제외 코드를 알아보게(dev6)
+  if (result === 'failed' && error) done.failCode = error;
   // 다시 연 과업(reopenLastTask)이면 같은 id 항목을 최신 결과로 바꾼다 → 결과 검토에는 한 건만
   const prev = doneTasks.findIndex((x) => x.id === done.id);
   if (prev >= 0) doneTasks.splice(prev, 1);
@@ -1751,7 +1754,7 @@ function setupBoards(purgedRoomIds) {
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
   for (const roomId of purgedRoomIds || []) { boardsMod.purge(roomId); questStore.purgeRoom(roomId); }
   // 11.8 ② 재시작 대조(11.9): 남은 하위 의뢰를 큐·doneTasks와 맞춘다. 출근 effects는 listen 뒤에 실행한다
-  const rec = reconcileOnStart(questStore, [...agents.values()], doneTasks, {});
+  const rec = reconcileOnStart(questStore, agents, doneTasks, {}); // agents Map 그대로(dev6은 id로 찾는다)
   for (const ev of rec?.events || []) if (ev?.roomId) boardsMod.enqueue(ev.roomId, ev);
   for (const fx of rec?.effects || []) { if (fx?.t === 'summon') startupSummons.push(fx); else { try { runEffect(fx); } catch (e) { console.error(e); } } }
   watchdog = createWatchdog({ store: questStore, boards: boardsMod, agent: (id) => agents.get(id), emit: (r) => runQuest(r), env: process.env });
