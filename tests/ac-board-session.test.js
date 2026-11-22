@@ -33,6 +33,24 @@ test('AC1 방 N개 + 로비 → 서버 시작 때 게시판 N+1개 출근(동료
   } finally { await h.close(); }
 });
 
+test('AC1 서버가 뜬 뒤 만든 방·복원한 방의 게시판도 바로 출근한다. 지운 방의 게시판은 퇴근', { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'dev5 01c8d1d 병합 뒤 켠다(시작 뒤 만든 방 게시판 출근)' }, async () => {
+  const h = await startServer({ boards: true, env: { JIMUSHO_SUMMON_GAP_MS: '50' } });
+  try {
+    await bootBoard(h, 'lobby');
+    const from = h.send({ type: 'createRoom', name: '새 방' });
+    const roomId = (await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '새 방' && !r.deletedAt), from)).rooms.find((r) => r.name === '새 방').id;
+    const run = await waitBoardRun(h, roomId);
+    assert.equal(run.env.JIMUSHO_AGENT_ID, boardAgentId(roomId));
+    await bootBoard(h, roomId);
+    h.send({ type: 'deleteRoom', roomId });
+    await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.id === roomId && r.deletedAt));
+    const del = h.messages.length;
+    h.send({ type: 'restoreRoom', roomId });
+    await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.id === roomId && !r.deletedAt), del);
+    await waitBoardRun(h, roomId, { skip: 1 });
+  } finally { await h.close(); }
+});
+
 test('AC2 게시판은 방 인원 한도·동료 목록·XP·결과 목록에 들어가지 않는다 — 게시판 턴 40번에도 doneTasks 불변', T, async () => {
   const h = await startServer({ boards: true, data: { 'rooms.json': roomsJson(room('r_a', 'A팀')) } });
   try {
