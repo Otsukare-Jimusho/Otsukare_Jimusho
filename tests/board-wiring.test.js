@@ -624,7 +624,7 @@ test('맡은 동료가 해고돼도 퀘스트 완료는 그 과업을 done으로
 
 // D-B5 (9.3 결함): 게시판이 뜬 뒤 그 방에 동료를 고용하면 --add-dir이 바뀐다 → 쉬는 중이면 같은 대화로 다시 출근해 그 폴더를 넘긴다
 const hasLaunchChanged = await (async () => { try { const { createBoards } = await import('../server/boards.js'); return typeof createBoards({}).onLaunchChanged === 'function'; } catch { return false; } })();
-test('D-B5: 방 생성 → 게시판 출근(--add-dir 없음) → 동료 고용 → 게시판이 그 동료 폴더를 --add-dir로 다시 출근', { timeout: 60000, skip: !hasLaunchChanged && 'dev5 boards.onLaunchChanged 병합 전' }, async () => {
+test('D-B5: 방 생성 → 게시판 출근(--add-dir 없음, 턴 없음) → 동료 고용 → 그 동료 폴더를 --add-dir로 새 대화 출근', { timeout: 60000, skip: !hasLaunchChanged && 'dev5 boards.onLaunchChanged 병합 전' }, async () => {
   const { mkdirSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { bootBoard, waitBoardRun } = await import('./helpers/fake-board.js');
@@ -640,6 +640,33 @@ test('D-B5: 방 생성 → 게시판 출근(--add-dir 없음) → 동료 고용 
     const again = await waitBoardRun(h, roomId, { skip: 1, timeoutMs: 15000 });
     const i = again.argv.indexOf('--add-dir');
     assert.ok(i >= 0 && again.argv[i + 1] === cwd, `--add-dir ${cwd}: ${JSON.stringify(again.argv)}`);
-    // 같은 대화(--resume)로 이을지는 boards가 기록(hasHistory)으로 정한다 — 이 게시판은 아직 턴이 없어 새 대화일 수 있다
+    // 아직 턴이 없는 게시판(hasHistory false)은 이을 대화가 없어 새 대화로 뜬다 — 턴이 있으면 --resume(아래 테스트)
+    assert.equal(again.argv.includes('--resume'), false, '턴 없음 → 새 대화');
+  } finally { await h.close(); }
+});
+
+test('D-B5: 턴을 한 번 한 게시판은 동료 고용 뒤 곧바로 같은 대화(--resume 같은 sid)로 다시 출근하고 --add-dir에 그 동료 cwd', { timeout: 60000, skip: !hasLaunchChanged && 'dev5 boards.onLaunchChanged 병합 전' }, async () => {
+  const { mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { bootBoard, waitBoardRun, boardAfter } = await import('./helpers/fake-board.js');
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const f = h.send({ type: 'createRoom', name: '이어가기' });
+    const roomId = (await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '이어가기'), f)).rooms.find((r) => r.name === '이어가기').id;
+    const board = await bootBoard(h, roomId);
+    // 외부 입력 턴 한 번(대화 기록이 생긴다) → 쉬는 중으로
+    let from = h.messages.length;
+    await board.promptSubmit('안녕');
+    await board.questList();
+    await board.stop();
+    await boardAfter(h, roomId, (b) => b.status === 'idle', from);
+    const cwd = join(h.dir, 'workspace', 'proj', 'next'); mkdirSync(cwd, { recursive: true });
+    await h.hire({ name: '이어동료', roomId, cwd });
+    const again = await waitBoardRun(h, roomId, { skip: 1, timeoutMs: 15000 });
+    const i = again.argv.indexOf('--add-dir');
+    assert.ok(i >= 0 && again.argv[i + 1] === cwd, `--add-dir ${cwd}: ${JSON.stringify(again.argv)}`);
+    const r = again.argv.indexOf('--resume');
+    assert.ok(r >= 0 && again.argv[r + 1] === board.sid, `같은 sid로 --resume: ${JSON.stringify(again.argv)}`);
   } finally { await h.close(); }
 });
