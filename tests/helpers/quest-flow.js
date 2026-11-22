@@ -14,8 +14,8 @@
 import { startServer, RUN_MS } from './server-harness.js';
 import { connectBoard, peer } from './fake-board.js';
 
-// W2 연결(dev4 ②③) 전에는 통합 수락 테스트를 건너뛴다. 연결되면 QA_QUEST_LIVE=1로 돌려 보고, 통과하면 이 줄을 false로 바꾼다
-export const SKIP = process.env.QA_QUEST_LIVE === '1' ? false : '서버 연결(W2) 전 — QA_QUEST_LIVE=1로 실행';
+// 서버 연결(dev4 P2·P3, 99776db) 뒤 기본으로 켠다. 문제 해결 때만 QA_QUEST_LIVE=0으로 건너뛴다
+export const SKIP = process.env.QA_QUEST_LIVE === '0' ? 'QA_QUEST_LIVE=0' : false;
 export const T = { timeout: 120000 };
 
 export async function questServer(opts = {}) {
