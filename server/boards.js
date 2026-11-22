@@ -737,26 +737,24 @@ export function createBoards(deps = {}) {
       try { deps.writeCommand?.(b, '/compact'); } catch { /* 다음에 다시 */ }
       return;
     }
+    armTidy(b);
+  }
+  // 쉬는 동안의 정리(11.8): 활성 퀘스트가 없을 때 onDemand면 절전, 아니면 /clear.
+  // 퀘스트가 게시판 턴 없이 끝날 수 있으므로(사람의 confirmQuest 등) 활성이 있어도 타이머를 걸고, 울릴 때 다시 본다
+  function armTidy(b) {
     clearTimers(b, 'idleTimer');
-    let active = 0;
-    try { active = (store?.activeByRoom?.(b.roomId) || []).length; } catch { active = 0; }
     const onDemand = settings().mode === 'onDemand';
-    if (onDemand && active === 0) {
-      b.rt.idleTimer = setT(() => {
-        b.rt.idleTimer = null;
-        if (b.status === 'idle' && !pending(b).length && !b.rt.inflight) sleep(b);
-      }, SLEEP_AFTER);
-    } else if (active === 0 && b.hasHistory) {
-      b.rt.idleTimer = setT(() => {
-        b.rt.idleTimer = null;
-        let still = 0;
-        try { still = (store?.activeByRoom?.(b.roomId) || []).length; } catch { still = 0; }
-        if (b.status === 'idle' && !still && !pending(b).length && !b.rt.inflight && !b.rt.maintenance) {
-          b.rt.maintenance = '/clear';
-          try { deps.writeCommand?.(b, '/clear'); } catch { /* 다음에 다시 */ }
-        }
-      }, CLEAR_AFTER);
-    }
+    b.rt.idleTimer = setT(() => {
+      b.rt.idleTimer = null;
+      if (!b.rt.running || b.status !== 'idle' || pending(b).length || b.rt.inflight || b.rt.expired || b.rt.maintenance) return;
+      let active = 0;
+      try { active = (store?.activeByRoom?.(b.roomId) || []).length; } catch { active = 0; }
+      if (active > 0) { armTidy(b); return; }
+      if (settings().mode === 'onDemand') { sleep(b); return; }
+      if (!b.hasHistory) return; // 비어 있는 대화는 정리할 것이 없다
+      b.rt.maintenance = '/clear';
+      try { deps.writeCommand?.(b, '/clear'); } catch { b.rt.maintenance = null; }
+    }, onDemand ? SLEEP_AFTER : CLEAR_AFTER);
   }
   function sleep(b) {
     log(b, '💤', 'qb.boards.sleep', { room: b.room?.name || b.roomId });

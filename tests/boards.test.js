@@ -722,6 +722,44 @@ test('컨텍스트 정리: 활성 0 + 쉼 + outbox 빔 + 10분 → /clear, HP<30
   } finally { ctx.cleanup(); }
 });
 
+test('11.8: 마지막 턴 때 활성 퀘스트가 있었어도, 게시판 턴 없이 끝나면(사람 확인) 10분 뒤 /clear', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'reviewing' });
+    send(ctx, 'r1', [{ type: 'sub.completed', questId: 'q1' }]);
+    stopOk(ctx, 'r1');
+    ctx.clock.advance(10 * 60_000 + 1);
+    assert.equal(ctx.calls.commands.length, 0, '활성이 있으면 정리하지 않는다');
+    ctx.store.quests.get('q1').status = 'done'; // 사람이 confirmQuest — 게시판 턴 없음
+    ctx.clock.advance(10 * 60_000 + 1);
+    assert.deepEqual(ctx.calls.commands.map((c) => c.cmd), ['/clear']);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'clear', session_id: 'sid-2' });
+    ctx.clock.advance(60 * 60_000);
+    assert.equal(ctx.calls.commands.length, 1, '빈 대화는 다시 정리하지 않는다');
+  } finally { ctx.cleanup(); }
+});
+
+test('11.8 onDemand: 활성이 남아 있던 게시판도 퀘스트가 끝나면 절전', async () => {
+  const ctx = setup({ settings: { mode: 'onDemand' }, env: { JIMUSHO_BOARD_SLEEP_MS: '60000' } });
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'reviewing' });
+    ctx.boards.enqueue('r1', { type: 'sub.completed', questId: 'q1' });
+    ctx.clock.advance(50);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.clock.advance(400);
+    stopOk(ctx, 'r1');
+    ctx.clock.advance(60_001);
+    assert.equal(ctx.boards.publicBoard('r1').status, 'idle');
+    ctx.store.quests.get('q1').status = 'done';
+    ctx.clock.advance(60_001);
+    await tick();
+    assert.equal(ctx.boards.publicBoard('r1').status, 'sleeping');
+  } finally { ctx.cleanup(); }
+});
+
 test('qa1 R1: /compact는 끝날 때까지 한 번만, 끝나면 hp를 비워 옛 값으로 다시 보내지 않는다', async () => {
   const ctx = setup();
   try {
