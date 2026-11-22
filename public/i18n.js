@@ -4,6 +4,8 @@
 //  - 값(p) 안에 메시지 객체가 있으면 그것도 번역한다 (예: 직업 이름, 실패 이유)
 //  - 에셋 팩의 이름 같은 값은 문자열 또는 { ko, en } 객체로 줄 수 있다 → loc()
 
+import { QB } from './i18n-qb.js'; // 퀘스트·게시판 문구(qb.*)는 담당별 구역으로 나눈 별도 파일 — 아래에서 사전에 합친다
+
 export const LANGS = ['ko', 'en'];
 export const LANG_NAMES = { ko: '한국어', en: 'English' };
 export const LOCALES = { ko: 'ko-KR', en: 'en-US' };
@@ -1115,6 +1117,8 @@ const DICT = {
     'prompt.overlay.noAckBoth': "The notices above are not visible to the user. Do not mention in your reply that you received them or what changed; just respond to the user's request.",
   },
 };
+
+for (const lang of LANGS) Object.assign(DICT[lang], QB[lang]); // qb.* 키 합치기 (겹침 검사는 tests/i18n.test.js)
 
 let current = 'en';
 

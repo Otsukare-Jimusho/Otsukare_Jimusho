@@ -33,7 +33,11 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], mapLayout: 'grid', officePos: null, logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
-    quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
+    quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches),
+    // 퀘스트 게시판 (기획서 11.13, contracts 1.3). 옛 서버·JIMUSHO_BOARDS=0이면 빈 값 → 퀘스트 기능을 숨긴다
+    //  quests: PublicQuest[] · boards: PublicBoard[] · features: { boards: boolean } · boardSettings: 게시판 설정(없으면 null)
+    //  quest-ui.js(dev7)·alerts.js·board-settings-ui.js가 이 객체를 그대로 읽는다
+    quests: [], boards: [], features: {}, boardSettings: null };
   function persistDrafts() {
     try {
       localStorage.setItem('jimusho.drafts', JSON.stringify(state.drafts));
@@ -74,6 +78,11 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
   }
 
+  function upsertById(list, item, key = 'id') {
+    const i = list.findIndex((x) => x?.[key] === item[key]);
+    if (i < 0) list.push(item); else list[i] = item;
+  }
+
   function onMessage(m) {
     switch (m.type) {
       case 'snapshot':
@@ -85,6 +94,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
         state.rooms = m.rooms || []; // 방 목록(삭제된 방 포함). 서버에 방 기능이 없으면 로비만 있다
         state.office = m.office ?? null; state.roomTemplates = m.roomTemplates || []; // 2단계: 사무소 규칙 · 사용자 방 템플릿
         state.mapLayout = m.mapLayout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; // 3단계: 지도 자유 배치 (모든 탭 공유)
+        state.features = m.features && typeof m.features === 'object' ? m.features : {}; // 퀘스트 게시판 (옛 서버면 빈 값)
+        state.quests = Array.isArray(m.quests) ? m.quests : []; state.boards = Array.isArray(m.boards) ? m.boards : []; state.boardSettings = m.boardSettings ?? null;
         state.bundles = m.bundles || []; state.limits = m.limits || {}; // 3단계: 규칙 묶음 · 서버 한도(effectiveTotal 등) — public/room-ui.js·bundle-ui.js
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
@@ -136,6 +147,11 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
       case 'bundles': state.bundles = m.bundles || []; renderParty(); refreshRoomUI(); break; // 방 설정 묶음 목록 · 묶음 관리 창 (public/bundle-ui.js)
       case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
       case 'mapLayout': state.mapLayout = m.layout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; map.render(); break; // 지도 자유 배치·사무소 카드 자리
+      // 퀘스트 게시판 방송 (기획서 11.13). W0: 상태만 갱신 — 화면 연결은 W1(dev7 renderQuests, dev8 알림)
+      case 'quest': if (m.quest?.id) upsertById(state.quests, m.quest); break;
+      case 'questRemoved': state.quests = state.quests.filter((q) => q.id !== m.id); break;
+      case 'board': if (m.board?.roomId) upsertById(state.boards, m.board, 'roomId'); break;
+      case 'boardSettings': state.boardSettings = m.settings ?? null; break;
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
