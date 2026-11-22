@@ -32,7 +32,8 @@
 //  → store (아래 메서드). 오류는 던지지 않는다(파일 손상은 로그용 deps.log?.(…) 후 빈 저장소로 시작, 원본은 .bad로 남긴다).
 //
 //  수명·저장
-//    load()                          → void. quests.json·outbox 읽기. 7일 지난 종결 퀘스트를 아카이브로 옮긴다
+//    load()                          → string[] 아카이브로 옮긴 id. quests.json·outbox 읽기. 퀘스트마다 normalizeQuest로 빠진 필드를
+//                                      채우고, id·roomId·status를 읽을 수 없는 항목은 버리고 로그를 남긴다(D-S1). 7일 지난 종결은 아카이브
 //    flushNow()                      → void. 디바운스 중인 저장을 즉시 쓴다(SIGTERM·테스트)
 //    touch(immediate = false)        → void. 바깥(dev5 outbox)에서 바꾼 뒤 저장 예약
 //    archive()                       → string[] 옮긴 questId(→ dev4가 questRemoved 방송). load()와 dev4의 주기 호출(1시간)
@@ -250,6 +251,74 @@ const toolFail = (code, extra) => ({ ok: false, error: { code, ...extra }, event
 // 사람 행동에서 나온 이벤트 (D-Z12)
 const HUMAN_EVENTS = new Set(['quest.note', 'quest.answer', 'plan.edited', 'plan.approved', 'plan.replan', 'sub.retry', 'sub.skipped',
   'budget.continued', 'nudge', 'roster.changed', 'quest.reopened', 'quest.retry', 'quest.edited']);
+
+// ── 저장 파일 정규화 (D-S1): 빠진 필드는 기본값으로 채우고, id·roomId·status를 읽을 수 없으면 버린다(null) ──
+const str = (v, d = '') => (typeof v === 'string' ? v : d);
+const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+function normalizeBudget(b, round) {
+  b = obj(b) || {};
+  return {
+    round: num(b.round, round), planItemsMax: num(b.planItemsMax), extensions: num(b.extensions),
+    assign: { used: num(obj(b.assign)?.used) }, plan: { used: num(obj(b.plan)?.used) },
+    turns: { used: num(obj(b.turns)?.used), human: num(obj(b.turns)?.human) },
+  };
+}
+function normalizeItem(it) {
+  it = obj(it);
+  if (!it || typeof it.key !== 'string' || !it.key) return null;
+  return { key: it.key, title: str(it.title), text: str(it.text), assignee: typeof it.assignee === 'string' ? it.assignee : null,
+    deps: strs(it.deps), abandoned: !!it.abandoned, depFailed: !!it.depFailed };
+}
+const SUB_STORED = ['queued', 'reported', 'failed', 'cancelled', 'done'];
+function normalizeSub(s, round) {
+  s = obj(s);
+  if (!s || typeof s.id !== 'string' || !s.id) return null;
+  const out = { ...s, planKey: str(s.planKey), round: num(s.round, round), agentId: typeof s.agentId === 'string' ? s.agentId : null,
+    text: str(s.text), nonce: typeof s.nonce === 'string' ? s.nonce : null, status: SUB_STORED.includes(s.status) ? s.status : 'failed',
+    dispatchedAt: typeof s.dispatchedAt === 'number' ? s.dispatchedAt : null, taskId: typeof s.taskId === 'string' ? s.taskId : null,
+    taskRev: num(s.taskRev), failCode: typeof s.failCode === 'string' ? s.failCode : null,
+    cancelReason: typeof s.cancelReason === 'string' ? s.cancelReason : null, summary: str(s.summary), files: strs(s.files),
+    cwd: typeof s.cwd === 'string' ? s.cwd : null, branch: typeof s.branch === 'string' ? s.branch : null,
+    createdAt: num(s.createdAt), endedAt: typeof s.endedAt === 'number' ? s.endedAt : null };
+  if (!SUB_STORED.includes(s.status)) out.failCode = out.failCode || 'lost'; // 모르는 상태는 lost 실패로 본다
+  return out;
+}
+export function normalizeQuest(q) {
+  q = obj(q);
+  if (!q || typeof q.id !== 'string' || !q.id || typeof q.roomId !== 'string' || !q.roomId || !QUEST_STATUSES.includes(q.status)) return null;
+  const round = Math.max(1, num(q.round, 1));
+  const plan = obj(q.plan) || {};
+  const items = (Array.isArray(plan.items) ? plan.items : []).map(normalizeItem).filter(Boolean);
+  const createdAt = num(q.createdAt);
+  const out = {
+    ...q,
+    title: str(q.title), titleBy: q.titleBy === 'human' || q.titleBy === 'board' ? q.titleBy : null, text: str(q.text),
+    bodyRev: num(q.bodyRev, 1), round, planFirst: q.planFirst !== false, participants: strs(q.participants),
+    blockedReason: BLOCK_REASONS.includes(q.blockedReason) ? q.blockedReason : null,
+    blockedFrom: typeof q.blockedFrom === 'string' && q.blockedFrom !== 'blocked' ? q.blockedFrom : null,
+    blockedInfo: obj(q.blockedInfo),
+    plan: { items, approved: !!plan.approved, rev: num(plan.rev), changed: strs(plan.changed) },
+    planSaved: typeof q.planSaved === 'boolean' ? q.planSaved : items.length > 0,
+    history: Array.isArray(q.history) ? q.history.filter(obj).slice(-HISTORY_MAX) : [],
+    subs: (Array.isArray(q.subs) ? q.subs : []).map((s) => normalizeSub(s, round)).filter(Boolean),
+    budget: normalizeBudget(q.budget, round),
+    failures: Object.fromEntries(Object.entries(obj(q.failures) || {}).filter(([, v]) => obj(v)).map(([k, v]) => [k, { attempts: num(v.attempts), total: num(v.total) }])),
+    timeline: Array.isArray(q.timeline) ? q.timeline.filter(obj).slice(-TIMELINE_MAX) : [],
+    result: obj(q.result) ? { markdown: str(q.result.markdown), files: (Array.isArray(q.result.files) ? q.result.files : []).filter((f) => obj(f) && typeof f.subId === 'string' && typeof f.path === 'string') } : null,
+    suggestJobs: strs(q.suggestJobs), suggestParticipants: strs(q.suggestParticipants),
+    cancelReason: q.cancelReason === 'user' || q.cancelReason === 'roomDeleted' ? q.cancelReason : null,
+    slotHeld: !!q.slotHeld, queuedAt: num(q.queuedAt, createdAt), planningAt: typeof q.planningAt === 'number' ? q.planningAt : null,
+    rev: num(q.rev), createdAt, updatedAt: num(q.updatedAt, createdAt), endedAt: typeof q.endedAt === 'number' ? q.endedAt : null,
+  };
+  // blocked인데 사유가 없으면 쓸 수 없는 상태 → 사람이 보도록 question으로 둔다
+  if (out.status === 'blocked' && !out.blockedReason) { out.blockedReason = 'question'; out.blockedInfo = { question: '' }; }
+  if (out.status === 'blocked' && !out.blockedFrom) out.blockedFrom = items.length ? 'in_progress' : 'planning';
+  if (out.status !== 'blocked') { out.blockedReason = null; out.blockedFrom = null; out.blockedInfo = null; }
+  if (TERMINAL_STATUSES.includes(out.status) && out.endedAt == null) out.endedAt = out.updatedAt;
+  return out;
+}
 
 export function createQuestStore(deps = {}) {
   const now = deps.now || Date.now;
@@ -535,6 +604,11 @@ export function createQuestStore(deps = {}) {
   }
 
   // ── 아카이브 (11.11) ──
+  function readArchive() {
+    const arc = readJson(archiveFile, null);
+    const quests = Array.isArray(arc?.quests) ? arc.quests.filter((x) => x && typeof x === 'object' && typeof x.roomId === 'string') : [];
+    return { version: 1, quests };
+  }
   function archive() {
     const t = now();
     const moved = [];
@@ -543,7 +617,7 @@ export function createQuestStore(deps = {}) {
       ended.forEach((q, i) => { if (i >= RECENT_ENDED_PER_ROOM || t - q.endedAt >= ARCHIVE_AFTER_MS) moved.push(q); });
     }
     if (!moved.length) return [];
-    const arc = readJson(archiveFile, { version: 1, quests: [] });
+    const arc = readArchive();
     arc.quests.push(...moved);
     for (const roomId of new Set(moved.map((q) => q.roomId))) {
       const list = arc.quests.filter((q) => q.roomId === roomId).sort((a, b) => b.endedAt - a.endedAt);
@@ -1062,7 +1136,7 @@ export function createQuestStore(deps = {}) {
     state.quests = state.quests.filter((q) => q.roomId !== roomId);
     delete state.outbox[roomId];
     if (archiveFile && existsSync(archiveFile)) {
-      const arc = readJson(archiveFile, { version: 1, quests: [] });
+      const arc = readArchive();
       const before = arc.quests.length;
       arc.quests = arc.quests.filter((q) => q.roomId !== roomId);
       if (arc.quests.length !== before) try { writeFileAtomic(archiveFile, JSON.stringify(arc)); } catch (e) { log('quests archive failed: ' + e.message); }
@@ -1074,7 +1148,20 @@ export function createQuestStore(deps = {}) {
   return {
     load() {
       const d = readJson(file, null);
-      if (d && Array.isArray(d.quests)) state = { version: 1, quests: d.quests, outbox: d.outbox || {}, receipts: d.receipts || [] };
+      if (d && typeof d === 'object') {
+        const quests = [];
+        for (const raw of Array.isArray(d.quests) ? d.quests : []) {
+          const x = normalizeQuest(raw);
+          if (x) quests.push(x);
+          else log(`quests: 읽을 수 없는 퀘스트를 버렸습니다: ${clipText(JSON.stringify(raw) ?? String(raw), 200)}`);
+        }
+        const outbox = {};
+        if (d.outbox && typeof d.outbox === 'object') for (const [roomId, list] of Object.entries(d.outbox)) {
+          if (Array.isArray(list)) outbox[roomId] = list.filter((e) => e && typeof e === 'object' && typeof e.type === 'string');
+        }
+        const receipts = Array.isArray(d.receipts) ? d.receipts.filter((r) => r && typeof r.key === 'string' && r.ack && typeof r.ack === 'object') : [];
+        state = { version: 1, quests, outbox, receipts };
+      }
       return archive();
     },
     flushNow: writeNow,

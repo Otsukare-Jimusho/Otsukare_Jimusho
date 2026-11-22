@@ -875,3 +875,56 @@ test('world가 없으면 경고 로그를 한 번 남긴다', () => {
   createQuestStore({ log: (s) => logs.push(s) });
   assert.equal(logs.length, 1); assert.match(logs[0], /roomMembers/);
 });
+
+// ── D-S1 저장 파일 정규화 ──
+test('D-S1 필드가 빠진 quests.json도 시작이 죽지 않고 기본값으로 채운다, 읽을 수 없는 항목은 버리고 로그', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'quests-'));
+  try {
+    writeFileSync(join(dir, 'quests.json'), JSON.stringify({
+      quests: [
+        { id: 'q_min', roomId: 'R', status: 'in_progress' }, // budget·plan·subs·timeline 전부 없음
+        { id: 'q_part', roomId: 'R', status: 'blocked', budget: { assign: {} }, plan: { items: [{ key: 'k1', title: 't' }, { title: '키 없음' }, null] },
+          subs: [{ id: 's1', planKey: 'k1', status: 'weird' }, { planKey: '아이디 없음' }, 7], timeline: 'x', participants: ['a', 3] },
+        null, 42, 'str', { roomId: 'R', status: 'posted' }, { id: 'q_bad', roomId: 'R', status: 'nope' }, { id: 'q_noroom', status: 'posted' },
+      ],
+      outbox: { R: [{ type: 'quest.note', id: 'e1' }, null, 'x'], R2: 'not-array' },
+      receipts: [{ key: 'k', ack: { ok: true } }, null, { key: 1 }],
+    }));
+    writeFileSync(join(dir, 'quests-archive.json'), JSON.stringify({ quests: [null, 5, { id: 'old', roomId: 'R' }] }));
+    const logs = [];
+    const store = createQuestStore({ dataDir: dir, now: () => 1, log: (m) => logs.push(m),
+      world: { roomExists: () => true, roomMembers: () => ['a'], agent: () => null } });
+    store.load();
+    assert.deepEqual(store.publicList().map((x) => x.id).sort(), ['q_min', 'q_part']);
+    assert.equal(logs.filter((m) => m.includes('버렸습니다')).length, 6);
+    const min = store.get('q_min');
+    assert.deepEqual(min.budget, { round: 1, planItemsMax: 0, extensions: 0, assign: { used: 0 }, plan: { used: 0 }, turns: { used: 0, human: 0 } });
+    assert.deepEqual(min.plan, { items: [], approved: false, rev: 0, changed: [] });
+    assert.deepEqual([min.subs, min.timeline, min.participants], [[], [], []]);
+    const part = store.get('q_part');
+    assert.deepEqual(part.plan.items.map((x) => x.key), ['k1']);
+    assert.deepEqual(part.subs.map((x) => [x.id, x.status, x.failCode]), [['s1', 'failed', 'lost']]);
+    assert.deepEqual(part.participants, ['a']);
+    assert.equal(part.blockedReason, 'question'); // 사유 없는 blocked → 사람이 보게
+    assert.deepEqual(store.outboxOf('R').map((e) => e.id), ['e1']);
+    assert.deepEqual(store.outboxOf('R2'), []);
+    // 정규화 뒤 명령·전이·영구 삭제(손상 아카이브 포함)가 동작한다
+    assert.equal(store.command('addQuestNote', { questId: 'q_min', text: '메모', requestId: 'm' }).ok, true);
+    assert.equal(store.countTurn('R', { q_min: 'system' }).ok, true);
+    assert.equal(store.get('q_min').budget.turns.used, 1);
+    assert.deepEqual(store.purgeRoom('R').sort(), ['q_min', 'q_part']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('D-S1 quests.json이 JSON이지만 모양이 다르면(배열·quests 없음) 빈 상태', async () => {
+  const { writeFileSync } = await import('node:fs');
+  for (const body of ['[]', '{}', '{"quests":"x"}', 'null']) {
+    const dir = mkdtempSync(join(tmpdir(), 'quests-'));
+    try {
+      writeFileSync(join(dir, 'quests.json'), body);
+      const store = createQuestStore({ dataDir: dir, log: () => {}, world: { roomMembers: () => [] } });
+      store.load();
+      assert.deepEqual(store.publicList(), [], body);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
