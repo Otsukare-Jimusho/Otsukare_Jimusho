@@ -35,7 +35,6 @@ function setup({ quests = [], agents = { r_a: [], lobby: [] }, inflight = true, 
       return { ok: true, quest: bump(q), sub: s, events: [], effects: [{ t: 'enqueue', agentId: opts.agentId, subId: s.id }] };
     },
     cancelSub(id, subId, opts) { calls.push(['cancelSub', id, subId, opts]); return { ok: true, quest: bump(qs.get(id)), events: [], effects: [] }; },
-    abandonItem(id, planKey, opts) { calls.push(['abandonItem', id, planKey, opts]); return { ok: true, quest: bump(qs.get(id)), events: [], effects: [] }; },
     boardUpdate(id, patch, opts) { calls.push(['boardUpdate', id, patch, opts]); return { ok: true, quest: bump(qs.get(id)), events: [], effects: [] }; },
   };
   const boards = {
@@ -231,7 +230,8 @@ test('AC18-20 cancel_sub abandon: 없음·queued·failed·cancelled만 받고 wo
     const { call, calls } = setup({ quests: [q] });
     const r = call('cancel_sub', { questId: 'q1', rev: 1, planKey: 'k1', abandon: true });
     assert.equal(r.body.ok, want, JSON.stringify(subs));
-    if (want) assert.deepEqual(calls.find((c) => c[0] === 'abandonItem'), ['abandonItem', 'q1', 'k1', { rev: 1 }]);
+    const queued = subs.findIndex((s) => s.status === 'queued');
+    if (want) assert.deepEqual(calls.find((c) => c[0] === 'cancelSub'), ['cancelSub', 'q1', queued >= 0 ? `s${queued}` : null, { rev: 1, abandon: true, planKey: 'k1' }]);
     else assert.equal(err(r), 'subStarted');
   }
   const { call } = setup({ quests: [baseQuest()] });
@@ -253,7 +253,7 @@ test('AC6-01·AC6-02·AC6-03 quest_update reviewing: 살아 있는 sub 0일 때�
   assert.equal(err(call('quest_update', { questId: 'q1', rev: 1, status: 'reviewing', result: { markdown: 'x', files: ['zzz.md'] } })), 'badResultFile');
   const r = call('quest_update', { questId: 'q1', rev: 1, status: 'reviewing', result: { markdown: '결과', files: ['a.md', 'old.md', 'a.md'] } });
   assert.equal(r.body.ok, true, '지난 차수 working sub는 판정에 넣지 않는다');
-  assert.deepEqual(calls.find((c) => c[0] === 'boardUpdate')[2], { status: 'reviewing', result: { markdown: '결과', files: ['a.md', 'old.md'] } });
+  assert.deepEqual(calls.find((c) => c[0] === 'boardUpdate')[2], { status: 'reviewing', result: { markdown: '결과', files: [{ subId: 's1', path: 'a.md' }, { subId: 's0', path: 'old.md' }] } });
 
   const alive = setup({ quests: [baseQuest({ subs: [{ id: 's1', planKey: 'k1', round: 1, status: 'queued' }] })] });
   assert.equal(err(alive.call('quest_update', { questId: 'q1', rev: 1, status: 'reviewing', result: { markdown: 'x' } })), 'subsAlive');

@@ -178,7 +178,7 @@ test('AC18-20b 일반 failed·removed·moved·fired는 재배정 대기: depFail
 });
 
 test('AC18-20 abandon된 항목에 의존하는 뒤 항목(연쇄)은 depFailed 대상 (D-Z19)', () => {
-  const q = quest({ plan: { ...quest().plan, abandoned: ['k1'] } });
+  const q = quest({ plan: { ...quest().plan, items: quest().plan.items.map((x) => (x.key === 'k1' ? { ...x, abandoned: true } : x)) } });
   assert.deepEqual(depBlockers(q, 'k3'), ['k1']);
   assert.deepEqual(depFailedKeys(q), ['k2', 'k3']);
   assert.equal(code(assignCheck(q, 'k2', null, { bodyRev: 0 })), 'depAbandoned');

@@ -18,7 +18,7 @@
 // TOOL_SCHEMAS: { [tool]: { description, inputSchema } } — MCP tools/list용 인자 이름·필수 여부의 단일 출처(dev1이 import, 파일 끝)
 //
 // createBoardApi({ store, boards, rosterOf, now, settings }) → { handle }
-//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, abandonItem, boardUpdate
+//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, boardUpdate
 //   boards   : dev5 createBoards — authenticate(secret) → roomId|null, inflight(roomId) → rt.inflight|null,
 //              noteCall(roomId), onHello(roomId), humanOnly(roomId, questId) → boolean
 //   rosterOf : (roomId) → 방 소속 동료(roomIdOf 기준) [{ id, name, job, status, queue, queuePaused, hp, cwd, branch }]
@@ -50,13 +50,13 @@
 //     → store.cancelSub(questId, subId, { rev })
 //   cancel_sub({ questId, planKey, abandon: true, rev }) → { budgetLeft }   그 항목을 지금 차수에서 접는다(D-Z19·D-Z19b)
 //     지금 차수 그 항목 sub가 없음·queued·failed·cancelled일 때만. working·waiting·reported면 'subStarted'
-//     → store.abandonItem(questId, planKey, { rev })  (queued sub를 빼고 quest.plan.abandoned에 넣고 뒤 항목 depFailed — dev2)
+//     → store.cancelSub(questId, queuedSubId|null, { rev, abandon: true, planKey })  (queued sub를 빼고 항목 abandoned, 뒤 항목 depFailed — dev2)
 //   quest_update({ questId, rev, status?, reason?, question?, result?, suggestJobs?, suggestParticipants?, note?, title?, error? })
 //     → { rev, budgetLeft }
 //     status ∈ 'reviewing' | 'blocked' | 'failed'. done·cancelled 등 그 밖은 'badStatus'(AC12-2)
 //     blocked의 reason ∈ 'question' | 'noAdventurer'. noAdventurer는 info.byBoard=true로 건다(D-Z3)
 //     reviewing은 지금 차수에 살아 있는 sub(queued·working·waiting)가 0일 때만('subsAlive', D-Z6)
-//     result.files는 이 퀘스트 하위 보고 파일 중에서만('badResultFile')
+//     result.files(경로 문자열)는 이 퀘스트 하위 보고 파일 중에서만('badResultFile'). store에는 [{ subId, path }]로 넘긴다
 //     suggestParticipants에서 같은 방 비참여 동료가 아닌 id는 조용히 뺀다(AC12-7)
 //
 // 오류 code (quest-plan.js PLAN_ERRORS·ASSIGN_ERRORS 외)
@@ -209,7 +209,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     const item = q.plan.items.find((it) => it.key === args.planKey);
     const text = args.text?.trim() || item.text || item.title;
     const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
-    return fromStore(r, q.id, { subId: r?.sub?.id ?? null, existing: false });
+    return fromStore(r, q.id, { subId: r?.subId ?? r?.sub?.id ?? null, existing: false });
   }
 
   function cancelSub(roomId, q, args) {
@@ -219,7 +219,8 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
       const subs = (q.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(q) && s.planKey === args.planKey);
       // D-Z19b: 없음·queued·failed·cancelled만. working·waiting(시작됨)·reported·done은 거부
       if (subs.some((s) => (isLiveSub(s) && isStartedSub(s)) || s.status === 'reported' || s.status === 'done')) return fail('subStarted', { key: args.planKey });
-      return fromStore(store.abandonItem(q.id, args.planKey, { rev: args.rev }), q.id);
+      const queued = subs.find((s) => isLiveSub(s) && !isStartedSub(s));
+      return fromStore(store.cancelSub(q.id, queued?.id ?? null, { rev: args.rev, abandon: true, planKey: args.planKey }), q.id);
     }
     if (args.abandon !== undefined && args.abandon !== false) return fail('badArgs', { detail: 'abandon' });
     const sub = isStr(args.subId) ? (q.subs ?? []).find((s) => s.id === args.subId) : null;
@@ -251,10 +252,12 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
       if (alive.length) return fail('subsAlive', { detail: alive.map((s) => s.id) });
       const r = args.result;
       if (!isObj(r) || (r.markdown != null && !isStr(r.markdown)) || (r.files != null && !(Array.isArray(r.files) && r.files.every(isStr)))) return fail('badArgs', { detail: 'result' });
-      const known = new Set((q.subs ?? []).flatMap((s) => (Array.isArray(s.files) ? s.files : [])));
-      const bad = (r.files ?? []).filter((f) => !known.has(f));
+      // 같은 경로를 여러 sub가 보고했으면 나중 sub(지금 차수 우선)를 쓴다
+      const owner = new Map();
+      for (const s of q.subs ?? []) for (const f of Array.isArray(s.files) ? s.files : []) owner.set(f, s.id);
+      const bad = (r.files ?? []).filter((f) => !owner.has(f));
       if (bad.length) return fail('badResultFile', { detail: bad });
-      patch.result = { markdown: r.markdown ?? '', files: [...new Set(r.files ?? [])] };
+      patch.result = { markdown: r.markdown ?? '', files: [...new Set(r.files ?? [])].map((path) => ({ subId: owner.get(path), path })) };
     } else if (args.result !== undefined) return fail('badArgs', { detail: 'result' });
     if (patch.status === 'failed' && args.error !== undefined) {
       if (!isStr(args.error)) return fail('badArgs', { detail: 'error' });

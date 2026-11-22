@@ -47,7 +47,7 @@
 // 의존 판정 (D-Z5·D-Z19). "지금 차수" sub만 본다. 저장 sub 상태: reported·done·failed·cancelled는 종결, 그 밖은 살아 있음
 // depsSatisfied(quest, planKey) → { ok, pending: key[] }   dep마다 지금 차수 sub 중 reported·done 또는 (cancelled && skipped)가 있으면 충족.
 //   일반 failed·removed·moved·fired는 "아직 안 끝남"(재배정 대기)
-// abandonedKeys(quest) → string[]   quest.plan.abandoned(지금 차수에 cancel_sub abandon으로 접은 key, dev2 저장)
+// abandonedKeys(quest) → string[]   plan.items[].abandoned === true인 key(지금 차수에 cancel_sub abandon으로 접음, dev2 저장)
 // depBlockers(quest, planKey) → key[]   이 항목이 의존하는(연쇄 포함) key 중 abandon된 것. 비어 있지 않으면 depFailed 대상
 // depFailedKeys(quest) → key[]   abandon된 key에 의존하는(연쇄) 모든 항목 key. abandon된 key 자신은 빼고 정렬 (dev2가 depFailed 전이에 쓴다)
 // holdsKey(sub): 멱등 판정의 "살아 있는" sub = failed·cancelled가 아님(reported·done 포함)
@@ -209,7 +209,9 @@ export function depsSatisfied(quest, planKey) {
 }
 
 export function abandonedKeys(quest) {
-  return Array.isArray(quest?.plan?.abandoned) ? [...quest.plan.abandoned] : [];
+  const keys = new Set(itemsOf(quest).filter((it) => it?.abandoned === true).map((it) => it.key));
+  if (Array.isArray(quest?.plan?.abandoned)) for (const k of quest.plan.abandoned) keys.add(k);
+  return [...keys].sort();
 }
 
 // key가 (연쇄로) 의존하는 모든 key
