@@ -605,3 +605,19 @@ test('결과 탭에서 먼저 확인한 하위 과업(E12)은 퀘스트 완료 �
     assert.equal(doneOf(h, taskId).result, 'done');
   } finally { await h.close(); }
 });
+
+test('맡은 동료가 해고돼도 퀘스트 완료는 그 과업을 done으로 닫는다(XP만 건너뜀)', { timeout: 120000 }, async () => {
+  const { questServer, cmd, questAfter, statusIs } = await import('./helpers/quest-flow.js');
+  const h = await questServer();
+  try {
+    const { questId, taskId, ann } = await reviewedQuest(h);
+    let from = h.send({ type: 'fire', id: ann });
+    await h.wait((x) => x.type === 'agentRemoved' && x.id === ann, from);
+    from = h.messages.length;
+    const ack = await cmd(h, 'confirmQuest', { questId });
+    assert.equal(ack.ok, true, JSON.stringify(ack));
+    await questAfter(h, questId, statusIs('done'), from);
+    await h.wait((x) => x.type === 'doneTasks' && x.doneTasks.find((t) => t.id === taskId)?.result === 'done', from);
+    assert.equal((await h.readData('tasks.json')).find((t) => t.id === taskId).result, 'done');
+  } finally { await h.close(); }
+});
