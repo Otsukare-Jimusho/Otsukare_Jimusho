@@ -45,7 +45,7 @@
 //     예산(D-Z25): humanOnly가 아닌 턴에서 plan.used ≥ 상한이면 'budgetPlan' + store.budgetBlock(questId, 'plan')
 //     validatePlan → store.applyPlan(questId, items, { rev, humanTurn }). humanTurn = boards.humanOnly(roomId, questId)
 //   assign({ questId, planKey, text?, bodyRev, rev, agentId? }) → { subId, existing, budgetLeft }
-//     예산(D-Z25): assignCheck가 budgetAssign이고 아직 blocked가 아니면 store.budgetBlock(questId, 'assign'). 응답은 거부 + 그 events·effects
+//     예산(D-Z25): assignCheck가 budgetAssign이고 아직 blocked(budget)이 아니면 store.budgetBlock(questId, 'assign'). 응답은 거부 + 그 events·effects
 //     assignCheck → 기존 sub면 existing:true(변경 없음, rev 검사 전에 판정: 같은 묶음 재전송 AC11a)
 //     아니면 rev 검사 → store.createSub(questId, { planKey, agentId, text, rev }). text가 없으면 항목 text(그것도 없으면 title)
 //   cancel_sub({ questId, subId, rev }) → { budgetLeft }   미시작 건만('subStarted', 종결이면 'subClosed')
@@ -152,9 +152,10 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return ok({ ...result, rev: q?.rev, budgetLeft: left(q) }, r);
   }
 
-  // D-Z25: 예산 소진으로 거부할 때 blocked(budget)으로 바꾼다. 이미 blocked면 store를 부르지 않는다(D-Z7은 store도 지킨다)
+  // D-Z25: 예산 소진으로 거부할 때 blocked(budget)으로 바꾼다. 이미 blocked(budget)이면 부르지 않는다.
+  // 다른 사유로 blocked면 store가 지금 사유를 유지한다(D-Z7) — 거부만으로 시도는 멈춘다
   function budgetBlocked(q, kind, res) {
-    if (q.status === 'blocked' || !store.budgetBlock) return res;
+    if ((q.status === 'blocked' && q.blockedReason === 'budget') || !store.budgetBlock) return res;
     const r = store.budgetBlock(q.id, kind);
     return { ...res, ...(r?.events?.length ? { events: r.events } : {}), ...(r?.effects?.length ? { effects: r.effects } : {}) };
   }

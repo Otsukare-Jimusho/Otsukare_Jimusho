@@ -372,8 +372,8 @@ test('D-Z23 assign: blocked(repeatedFailure) 항목은 needsDecision, 다른 항
   assert.equal(call('assign', { questId: 'q1', planKey: 'k3', bodyRev: 0, rev: 1 }).body.ok, true);
 });
 
-test('D-Z25 assign: 배정 예산 소진 시도 → budgetAssign 거부 + store.budgetBlock(assign), 이미 blocked면 부르지 않는다', () => {
-  for (const [status, blockedReason, want] of [['in_progress', null, 1], ['blocked', 'budget', 0]]) {
+test('D-Z25 assign: 배정 예산 소진 시도 → budgetAssign 거부 + store.budgetBlock(assign), 이미 blocked(budget)이면 부르지 않는다', () => {
+  for (const [status, blockedReason, want] of [['in_progress', null, 1], ['blocked', 'memberOffline', 1], ['blocked', 'budget', 0]]) {
     const calls = [];
     const q = baseQuest({ status, blockedReason, budget: { ...newBudget(1), assign: { used: 20 } } });
     const store = { get: () => q, budgetBlock: (id, kind) => { calls.push([id, kind]); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId: id }] }; } };
