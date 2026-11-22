@@ -188,3 +188,6 @@ test.todo('AC7-02 결과 탭에서 먼저 확인한 과업은 XP를 다시 주�
 test.todo('AC9b-04·07·09·11 빼기·다시 계획·diff 표시, deps를 깨는 빼기는 거부 (D-Z16)');
 test.todo('AC12-1c·6b 로비↔방 교차 assign, 다른 방 비밀값으로 이 방 퀘스트 조작 거부');
 test.todo('AC12-3 planFirst 승인 전 assign 거부 (AC9b-02와 같은 경로를 음성 목록으로 따로 확인)');
+test.todo('AC4-08·09·10·11 재배정: 살아 있는 sub가 없으면 agentId로 담당 덮어쓰기, plan.edited 없음 (D-Z22)');
+test.todo('AC4-12 blocked(repeatedFailure) 중 그 항목 assign은 needsDecision, 다른 항목은 허용 (D-Z23)');
+test.todo('AC12-2b quest_update failed는 planning·in_progress·blocked에서만 (D-Z24)');
