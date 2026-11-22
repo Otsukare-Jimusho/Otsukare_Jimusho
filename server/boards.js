@@ -574,8 +574,9 @@ export function createBoards(deps = {}) {
       text = typeof deps.batchPrompt === 'function' ? deps.batchPrompt(header, events, deps.t) : fallback();
       if (typeof text !== 'string' || !text.trim()) text = fallback(); // 빈 프롬프트는 턴이 되지 않는다
     } catch (e) {
+      // 던져도 이벤트가 멈추지 않게 기본 형식으로 보낸다(다음 enqueue까지 기다리지 않는다)
       log(b, '⚠️', 'qb.boards.promptFail', { error: String(e?.message || e) });
-      return false;
+      text = fallback();
     }
     if (b.rt.needsDigest) text = digestText(b) + '\n\n' + text;
     b.rt.inflight = { batchId, eventIds: events.map((e) => e.id), events: events.slice(), count: events.length, startedAt: now(), calls: 0 };

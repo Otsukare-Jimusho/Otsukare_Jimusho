@@ -323,6 +323,19 @@ test('batchPrompt가 빈 글을 돌려주면 기본 형식으로 보낸다', asy
   } finally { ctx.cleanup(); }
 });
 
+test('batchPrompt가 던져도 기본 형식으로 보내고 로그를 남긴다(이벤트가 멈추지 않음)', async () => {
+  const ctx = setup();
+  try {
+    ctx.deps.batchPrompt = () => { throw new Error('boom'); };
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    assert.equal(ctx.calls.prompts.length, 1);
+    assert.match(ctx.calls.prompts[0].text, /^\[batch b_[0-9a-f]{8}\]\nquest\.posted q1$/);
+    assert.ok(ctx.boards.inflight('r1'), '묶음 턴으로 잡힌다');
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.promptFail' && l.p.error === 'boom'));
+  } finally { ctx.cleanup(); }
+});
+
 test('외부 입력 턴: 묶음 없이 온 UserPromptSubmit은 inflight 없음(변경 도구 거부의 근거)', async () => {
   const ctx = setup();
   try {
