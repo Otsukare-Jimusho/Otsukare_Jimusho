@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   mountQuestView, renderQuests, focusQuest, openPost, onQuestAck, questsEnabled, questViewModel, questViewHTML,
-  participantDefaults, postCheck, renameMessage, MODEL_RE, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
+  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
@@ -310,13 +310,10 @@ test('문구: 쓰는 키가 ko·en 사전에 모두 있고 두 언어 키·치�
 
 test('QA 반려 수정: 제목 바꾸기(renameQuest, 종결 제외), 모델 id 검사 11.15, failed 기본 펼침', () => {
   assert.deepEqual(renameMessage(quest(), '  새 제목 '), { type: 'renameQuest', questId: 'q1', rev: 5, title: '새 제목' });
-  for (const status of ['posted', 'planning', 'in_progress', 'blocked', 'reviewing', 'failed']) {
-    const html = questViewHTML(questViewModel(stateOf([quest({ status, blockedReason: status === 'blocked' ? 'budget' : null })]), 'r1'), tKo);
+  // D-U5: 모든 상태(done·cancelled 포함)에서 제목을 바꿀 수 있다
+  for (const status of ['posted', 'planning', 'in_progress', 'blocked', 'reviewing', 'failed', 'done', 'cancelled']) {
+    const html = questViewHTML(questViewModel(stateOf([quest({ status, blockedReason: status === 'blocked' ? 'budget' : null })]), 'r1', { ended: true, expanded: new Map([['q1', true]]) }), tKo);
     assert.match(html, /data-q-act="renameStart"/, status);
-  }
-  for (const status of ['done', 'cancelled']) {
-    const html = questViewHTML(questViewModel(stateOf([quest({ status })]), 'r1', { ended: true }), tKo);
-    assert.ok(!html.includes('renameStart'), status);
   }
   const editing = questViewHTML(questViewModel(stateOf([quest()]), 'r1', { renaming: { q1: '<b>' } }), tKo);
   assert.match(editing, /<input data-q-rename maxlength="80" value="&lt;b&gt;"/);
@@ -345,6 +342,30 @@ test('PM 결정: D-U2 게시판 확인 대기(trust 밖)는 `터미널 보기`, 
   const html = questViewHTML(questViewModel(stateOf([q]), 'r1'), tKo);
   assert.match(html, /하위 보고 \(3\)/);
   assert.equal((html.match(/qv-closed">종결</g) || []).length, 2);
+});
+
+test('같은 항목 접기: 제목·내용·의존이 같은 항목 2개 이상은 `전원 동일 ×n` 한 줄, 펼치면 줄마다 (A-2)', () => {
+  const items = [
+    { key: 'a', title: '자기소개 써 오기', text: '3줄', assignee: 'ann', deps: [] },
+    { key: 'b', title: '자기소개 써 오기', text: '3줄', assignee: 'bo', deps: [] },
+    { key: 'c', title: '모아서 정리', text: '', assignee: 'cy', deps: ['a', 'b', 'd'] },
+    { key: 'd', title: '자기소개 써 오기', text: '3줄', assignee: 'cy', deps: [] },
+    { key: 'e', title: '자기소개 써 오기', text: '다른 내용', assignee: 'cy', deps: [] },
+  ];
+  const q = quest({ status: 'blocked', blockedReason: 'planApproval', plan: { rev: 1, approved: false, items },
+    subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'reported' }] });
+  const groups = planGroups(planRows(q, { agents: [agent('ann'), agent('bo'), agent('cy')] }));
+  assert.deepEqual(groups.map((g) => (g.kind === 'row' ? g.row.key : `${g.id}×${g.count}`)), ['a×3', 'c', 'e']);
+  assert.equal(groups[0].nums, '①②④');
+  assert.deepEqual(groups[0].names, ['ANN', 'BO', 'CY']);
+  assert.equal(groups[0].reported, 1);
+  const folded = questViewHTML(questViewModel(stateOf([q]), 'r1'), tKo);
+  assert.match(folded, /①②④<\/span> <span class="qv-item-title" title="3줄">자기소개 써 오기<\/span> <span class="qv-same">전원 동일 ×3<\/span> <small>ANN, BO, CY<\/small> <span class="qv-sub st-reported">보고 1\/3/);
+  assert.ok(!folded.includes('data-plan-key="a"'));
+  const open = questViewHTML(questViewModel(stateOf([q]), 'r1', { planOpen: new Set(['q1:a']) }), tKo);
+  for (const k of ['a', 'b', 'd']) assert.match(open, new RegExp(`data-plan-key="${k}" class="qv-grouped"`));
+  assert.match(open, /data-q-assign="b"/); // 펼치면 담당 바꾸기·빼기
+  assert.match(questViewHTML(questViewModel(stateOf([q]), 'r1'), tEn), /same for all ×3/);
 });
 
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {

@@ -90,3 +90,7 @@ body[data-order-view="quest"] .results-body { display: none; }
   .qv-title { min-width: 100%; }
   .qv-gear { margin-left: 0; }
 }
+
+/* 같은 항목 접기 (A-2) */
+.qv-plan .qv-group .qv-same { font-size: 11px; color: var(--accent-2); }
+.qv-plan .qv-grouped { padding-left: 1.6em; }

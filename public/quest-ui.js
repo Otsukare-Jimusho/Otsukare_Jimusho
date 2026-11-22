@@ -359,7 +359,7 @@ export function actionMessages(q, act, { text = '', roomId } = {}) {
   }
 }
 
-// 제목 바꾸기 (renameQuest, 종결 제외 언제든). 빈 제목이면 게시판 담당의 제안에 맡긴다
+// 제목 바꾸기 (renameQuest, 모든 상태 D-U5). 빈 제목이면 게시판 담당의 제안에 맡긴다
 export const renameMessage = (q, title) => ({ type: 'renameQuest', questId: q.id, rev: q.rev, title: String(title ?? '').trim() });
 
 // 말하기 입력이 가능한가 (D-Z11: done·cancelled 거부, failed 받음)
@@ -380,11 +380,34 @@ export function planRows(q, { agents = [] } = {}) {
     return {
       key: it.key, num: numOf(i), title: it.title || '', text: it.text || '',
       assignee: sub?.agentId || it.assignee || null, assigneeName: nameOf(agents, sub?.agentId || it.assignee),
-      changed: !!it.changed, waitDeps: wait, editable,
+      changed: !!it.changed, waitDeps: wait, editable, deps: it.deps || [],
       removable: editable && !dependents.length, removeBlockedBy: dependents,
       sub: sub ? { id: sub.id, status: sub.status, failCode: sub.failCode || null, cancelReason: sub.cancelReason || null } : null,
     };
   });
+}
+
+// ── 같은 항목 접기 (A-2, `전원 동일 ×n`) ──
+// 제목·내용·의존이 같은 항목이 2개 이상이면 첫 항목 자리에 한 묶음으로 보인다. 펼치면 줄마다 담당 바꾸기·빼기
+export function planGroups(rows) {
+  const sig = (r) => JSON.stringify([r.title, r.text, [...(r.deps || [])].sort()]);
+  const by = new Map();
+  for (const r of rows) { const k = sig(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  const out = [], seen = new Set();
+  for (const r of rows) {
+    const k = sig(r);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const list = by.get(k);
+    if (list.length < 2) { out.push({ kind: 'row', row: r }); continue; }
+    out.push({
+      kind: 'group', id: list[0].key, title: r.title, text: r.text, rows: list, count: list.length,
+      nums: list.map((x) => x.num).join(''), names: list.map((x) => x.assigneeName).filter(Boolean),
+      reported: list.filter((x) => ['reported', 'done'].includes(x.sub?.status)).length,
+      changed: list.some((x) => x.changed), waitDeps: list[0].waitDeps,
+    });
+  }
+  return out;
 }
 
 // ── 게시판 담당 줄 (6.2, AC15) ──
@@ -444,6 +467,7 @@ export function questViewModel(state, roomId, ui = {}) {
       noteAllowed: noteAllowed(q), note: ui.notes?.[q.id] || '',
       noteIsAnswer: q.status === 'blocked' && q.blockedReason === 'question',
       plan: planRows(q, { agents }),
+      planOpen: ui.planOpen || null,
       planRev: q.plan?.rev ?? null, newMember: !!q.blockedInfo?.newMember,
       participants: (q.participants || []).map((id) => ({ id, name: nameOf(agents, id) })),
       subs: (q.subs || []).map((s) => subView(s, agents)),
@@ -455,7 +479,7 @@ export function questViewModel(state, roomId, ui = {}) {
       timelineOpen: !!ui.timeline?.has(q.id),
       editing: ui.editing?.[q.id] ?? null,
       renaming: ui.renaming?.[q.id] ?? null,
-      renamable: q.status !== 'done' && q.status !== 'cancelled',
+      renamable: true, // D-U5: 모든 상태에서 제목을 바꿀 수 있다
       error: ui.errors?.[q.id] || null,
       ended: ENDED.includes(q.status),
     };
@@ -611,11 +635,10 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
   if (card.newMember) h.push(`<p class="qv-badge">${T('qb.questUi.newMember')}</p>`);
   for (const a of card.alerts) h.push(`<p class="qv-line alert">❗ ${T(K(`alert.${a.kind}`), { name: a.name })}</p>`);
 
-  // 계획 (항목)
+  // 계획 (항목) — 같은 항목은 `전원 동일 ×n`으로 접는다(A-2)
   if (card.plan.length) {
-    h.push('<ol class="qv-plan">');
-    for (const r of card.plan) {
-      h.push(`<li data-plan-key="${esc(r.key)}"><span class="qv-num">${r.num}</span> <span class="qv-item-title" title="${esc(r.text)}">${esc(r.title)}</span> `);
+    const rowHTML = (r, inGroup = false) => {
+      h.push(`<li data-plan-key="${esc(r.key)}"${inGroup ? ' class="qv-grouped"' : ''}><span class="qv-num">${r.num}</span> <span class="qv-item-title" title="${esc(r.text)}">${esc(r.title)}</span> `);
       if (r.editable) {
         h.push(`<select data-q-assign="${esc(r.key)}" aria-label="${T('qb.questUi.plan.assign')}"><option value=""${r.assignee ? '' : ' selected'}>${T('qb.questUi.plan.unassigned')}</option>${card.participants.map((m) => `<option value="${esc(m.id)}"${m.id === r.assignee ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
           + ` <button class="btn small" data-q-act="removeItem" data-key="${esc(r.key)}"${r.removable ? '' : ` disabled title="${T('qb.questUi.plan.cantRemove', { items: r.removeBlockedBy.join('') })}"`}>${T('qb.questUi.plan.remove')}</button>`
@@ -627,6 +650,19 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
       if (r.changed) h.push(` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>`);
       if (r.waitDeps.length && !r.sub) h.push(` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: r.waitDeps.join('') })}</span>`);
       h.push('</li>');
+    };
+    h.push('<ol class="qv-plan">');
+    for (const g of planGroups(card.plan)) {
+      if (g.kind === 'row') { rowHTML(g.row); continue; }
+      const open = !!card.planOpen?.has(`${card.id}:${g.id}`);
+      h.push(`<li class="qv-group" data-plan-group="${esc(g.id)}"><button class="linklike" data-q-act="planGroup" data-group="${esc(g.id)}" aria-expanded="${open}">${open ? '▾' : '▸'}</button> <span class="qv-num">${g.nums}</span> <span class="qv-item-title" title="${esc(g.text)}">${esc(g.title)}</span>`
+        + ` <span class="qv-same">${T('qb.questUi.plan.same', { count: g.count })}</span>`
+        + (g.names.length ? ` <small>${esc(g.names.join(', '))}</small>` : '')
+        + (g.reported ? ` <span class="qv-sub st-reported">${T('qb.questUi.plan.sameReported', { done: g.reported, count: g.count })}</span>` : '')
+        + (g.changed ? ` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>` : '')
+        + (g.waitDeps.length && !g.reported ? ` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: g.waitDeps.join('') })}</span>` : '')
+        + '</li>');
+      if (open) for (const r of g.rows) rowHTML(r, true);
     }
     h.push('</ol>');
   }
@@ -707,7 +743,7 @@ export function mountQuestView(root, deps = {}) {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   const view = {
     root, deps, state: deps.state,
-    ui: { expanded: new Map(), timeline: new Set(), ended: false, notes: {}, editing: {}, renaming: {}, errors: {}, menu: null, posts: {} },
+    ui: { expanded: new Map(), timeline: new Set(), planOpen: new Set(), ended: false, notes: {}, editing: {}, renaming: {}, errors: {}, menu: null, posts: {} },
     storage, lastRoom: null,
     render() { renderQuests(view.state); },
     composing: false, pendingRender: false,
@@ -751,7 +787,7 @@ function uiFor(view, roomId) {
   return {
     t: view.deps.t, tx: view.deps.tx, now: (view.deps.now || Date.now)(),
     expanded: view.ui.expanded,
-    timeline: view.ui.timeline, ended: view.ui.ended, notes: view.ui.notes, editing: view.ui.editing, renaming: view.ui.renaming, errors: view.ui.errors, menu: view.ui.menu,
+    timeline: view.ui.timeline, planOpen: view.ui.planOpen, ended: view.ui.ended, notes: view.ui.notes, editing: view.ui.editing, renaming: view.ui.renaming, errors: view.ui.errors, menu: view.ui.menu,
     post: p, memory: readJSON(view.storage, STORE.picks, {})[roomId],
   };
 }
@@ -890,6 +926,7 @@ function handleClick(view, e) {
     case 'pickAll': { const p = postUI(view, roomId); p.checked = new Set(membersIn(view, roomId).filter((a) => !a.dismissedByUser).map((a) => a.id)); break; }
     case 'toggleEnded': view.ui.ended = !view.ui.ended; break;
     case 'fold': if (q) view.ui.expanded.set(q.id, btn.getAttribute('aria-expanded') !== 'true'); break;
+    case 'planGroup': if (q) { const k = `${q.id}:${btn.dataset.group}`; if (view.ui.planOpen.has(k)) view.ui.planOpen.delete(k); else view.ui.planOpen.add(k); } break;
     case 'timeline': if (q) { if (view.ui.timeline.has(q.id)) view.ui.timeline.delete(q.id); else view.ui.timeline.add(q.id); } break;
     case 'menuBoard': view.ui.menu = view.ui.menu === 'board' ? null : 'board'; break;
     case 'menuParticipants': view.ui.menu = view.ui.menu === `p:${q?.id}` ? null : `p:${q?.id}`; break;
