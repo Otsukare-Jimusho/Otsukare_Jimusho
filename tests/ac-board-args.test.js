@@ -22,7 +22,7 @@ async function restartBoard(h, roomId) {
   return waitBoardRun(h, roomId, { skip: before });
 }
 
-test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mcp__easel deny, 비밀값은 인자·mcp.json에 없다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mcp__easel deny, 비밀값은 인자·mcp.json에 없다', T, async () => {
   const data = { 'rooms.json': roomsJson(room('r_locked', '잠긴 방', { locks: { presets: ['noWeb'], rules: ['Bash(git push *)'] } })) };
   const h = await startServer({ boards: true, data, env: GAP });
   try {
