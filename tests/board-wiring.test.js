@@ -238,3 +238,23 @@ test('P2 꺼짐: 퀘스트 명령은 무시된다 (questAck 없음)', { timeout:
     assert.equal(h.messages.filter((x) => x.type === 'questAck' || x.type === 'quest').length, 0);
   } finally { await h.close(); }
 });
+
+test('P2 켜짐: 방을 지우면 그 방 활성 퀘스트가 cancelled(roomDeleted), 동료 이동은 참여자에서 뺀다 (11.1 #11)', { timeout: 60000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    let from = h.send({ type: 'createRoom', name: '정리팀' });
+    const roomId = (await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '정리팀'), from)).rooms.find((r) => r.name === '정리팀').id;
+    const { id } = await h.hire({ name: '정리원', roomId });
+    from = h.send({ type: 'postQuest', roomId, text: '문서 정리', planFirst: true, participants: [id], requestId: 'q1' });
+    const ack = await h.wait((x) => x.type === 'questAck' && x.requestId === 'q1', from);
+    assert.equal(ack.ok, true, JSON.stringify(ack));
+    // 동료를 로비로 옮기면 참여자에서 빠진다
+    from = h.send({ type: 'moveAgent', id, roomId: 'lobby' });
+    const moved = await h.wait((x) => x.type === 'quest' && x.quest.id === ack.questId && !x.quest.participants.includes(id), from);
+    assert.deepEqual(moved.quest.participants, []);
+    from = h.send({ type: 'deleteRoom', roomId });
+    const gone = await h.wait((x) => x.type === 'quest' && x.quest.id === ack.questId && x.quest.status === 'cancelled', from);
+    assert.equal(gone.quest.cancelReason, 'roomDeleted');
+  } finally { await h.close(); }
+});

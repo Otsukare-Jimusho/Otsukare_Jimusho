@@ -34,7 +34,7 @@ import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
 import { makeStoreHooks } from './quest-observe.js';
-import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch } from './quest-runtime.js';
+import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
@@ -1065,6 +1065,7 @@ function cleanupWorktree(name, wt, retry = true) {
 
 function fireAgent(a, cleanup) {
   const rt = runtime.get(a.id);
+  const beforeRooms = roomsOfAgents([a.id]);
   const wt = cleanup ? a.worktree : null;
   if (rt) {
     rt.dismissed = true; rt.fired = true;
@@ -1078,6 +1079,7 @@ function fireAgent(a, cleanup) {
   broadcast({ type: 'agentRemoved', id: a.id });
   log(null, '👋', m('log.fired', { name: a.name }));
   if (wt && !rt) cleanupWorktree(a.name, wt);
+  membershipChanged([a.id], beforeRooms, 'fire');
 }
 
 // 병합 결과 이유 코드 → 화면 문장
@@ -1345,6 +1347,16 @@ function runEffect(fx) {
     }
   }
 }
+// 방 소속 동료 id (roomIdOf 기준, 게시판 제외)
+function roomMembersOf(roomId) { return [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).map((x) => x.id); }
+// 소속 변경 (11.1 #11): 사건 전후의 roomIdOf를 dev6 onMembershipChange에 넘긴다. 해고된 동료의 after는 null
+const roomsOfAgents = (ids) => new Map(ids.map((id) => [id, agents.has(id) ? roomIdOf(agents.get(id), rooms) : null]));
+function membershipChanged(ids, before, cause, roomId) {
+  if (!questStore) return;
+  runQuest(onMembershipChange(ids, before, roomsOfAgents(ids), questStore, {
+    agent: (id) => agents.get(id) ?? null, scheduled: (id) => !!boardsMod?.scheduler.has(id), roomMembers: roomMembersOf, cause, roomId,
+  }));
+}
 // 퀘스트가 시킨 출근 (11.19): 그 세션은 퀘스트 항목만 꺼낸다(questOnly). 차례가 왔을 때 다시 확인한다
 function summonForQuest(a) {
   if (!agents.has(a.id) || runtime.get(a.id)) return;
@@ -1551,7 +1563,6 @@ function setupBoards(purgedRoomIds) {
   const ensured = ensureBoardModelKey(readSettings());
   if (ensured.changed) writeSettings(ensured.settings);
   // 퀘스트 저장소 (dev2). 바깥 세상은 world로, 파생 상태·막힘 재판정·❗는 dev6 makeStoreHooks로 준다
-  const roomMembersOf = (roomId) => [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).map((x) => x.id);
   const world = {
     lobbyId: LOBBY_ID,
     roomExists: (roomId) => roomId === LOBBY_ID || (!!rooms.get(roomId) && !rooms.get(roomId).deletedAt),
@@ -1579,7 +1590,7 @@ function setupBoards(purgedRoomIds) {
     env: process.env,
   });
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
-  for (const roomId of purgedRoomIds || []) boardsMod.purge(roomId);
+  for (const roomId of purgedRoomIds || []) { boardsMod.purge(roomId); questStore.purgeRoom(roomId); }
   // 7일 지난 종결 퀘스트는 아카이브로 (1시간마다, load 때 1번은 저장소가 한다) → 화면에서 뺀다
   setInterval(() => { for (const id of questStore.archive()) broadcast({ type: 'questRemoved', id }); }, 60 * 60 * 1000).unref();
   syncBoards();
@@ -1741,11 +1752,15 @@ function handle(ws, msg) {
       templateChange(err, () => rooms.removeTemplate(String(msg.templateId)));
       break;
     case 'deleteRoom':
-      roomChange(err, () => rooms.remove(String(msg.roomId)), String(msg.roomId));
+    case 'restoreRoom': {
+      // 소속 동료가 로비로(삭제)·다시 그 방으로(복원) 바뀐다 → 퀘스트 정리 (11.1 #11, E13·D-Z14)
+      const roomId = String(msg.roomId);
+      const ids = [...agents.keys()];
+      const beforeRooms = roomsOfAgents(ids);
+      const res = roomChange(err, () => (msg.type === 'deleteRoom' ? rooms.remove(roomId) : rooms.restore(roomId)), roomId);
+      if (res) membershipChanged(ids, beforeRooms, msg.type === 'deleteRoom' ? 'deleteRoom' : 'restore', roomId);
       break;
-    case 'restoreRoom':
-      roomChange(err, () => rooms.restore(String(msg.roomId)), String(msg.roomId));
-      break;
+    }
     case 'moveAgent': {
       if (!a) return err(m('err.agentNotFoundDraft'));
       const roomId = liveRoomId(msg.roomId);
@@ -1753,9 +1768,11 @@ function handle(ws, msg) {
       if ((a.roomId ?? LOBBY_ID) === roomId) return;
       if (roomFull(roomId, agents.values(), rooms, a)) return err(m('room.err.full', { max: ROOM_AGENTS_MAX }));
       const before = a.roomId;
+      const beforeRooms = roomsOfAgents([a.id]);
       a.roomId = roomId;
       if (!persist(a)) { a.roomId = before; return err(m('err.saveFailed')); }
       push(a);
+      membershipChanged([a.id], beforeRooms, 'move');
       break;
     }
     case 'deleteJob': {
