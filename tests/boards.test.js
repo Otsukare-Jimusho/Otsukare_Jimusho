@@ -908,14 +908,54 @@ test('방 삭제·영구 삭제: remove는 기록을 남기고, purge는 기록�
   } finally { ctx.cleanup(); }
 });
 
-test('상주 권장 기준을 넘으면 한 번만 안내', async () => {
-  const ctx = setup({ settings: { maxResident: 1 } });
+test('D-B2 R-1·R-2: 상주 권장 기준을 넘으면 boardNotice 1번(+로그), 나중에 방이 늘어도 다시 안 함', async () => {
+  const ctx = setup({ settings: { maxResident: 2 } });
   try {
+    const notices = [];
+    ctx.deps.notice = (n) => notices.push(n);
+    for (const r of ['r1', 'r2', 'r3']) ctx.boards.ensure(r, {});
+    ctx.boards.startAll();
+    ctx.boards.startAll();
+    ctx.clock.advance(100);
+    assert.equal(ctx.calls.spawn.length, 3, '자동으로 줄이지 않는다');
+    assert.deepEqual(notices, [{ kind: 'residentOver', count: 3, max: 2 }]);
+    assert.equal(ctx.calls.logs.filter((l) => l.k === 'qb.boards.residentOver').length, 1);
+    ctx.boards.ensure('r4', {});
+    ctx.boards.startAll();
+    ctx.clock.advance(100);
+    assert.equal(notices.length, 1);
+  } finally { ctx.cleanup(); }
+});
+
+test('D-B2: 시작 뒤 방이 늘어 기준을 넘으면 그 출근 때 1번 안내', async () => {
+  const ctx = setup({ settings: { maxResident: 2 } });
+  try {
+    const notices = [];
+    ctx.deps.notice = (n) => notices.push(n);
     ctx.boards.ensure('r1', {}); ctx.boards.ensure('r2', {});
     ctx.boards.startAll();
-    ctx.boards.startAll();
-    assert.equal(ctx.calls.logs.filter((l) => l.k === 'qb.boards.residentOver').length, 1);
+    ctx.clock.advance(100);
+    assert.equal(notices.length, 0);
+    ctx.boards.ensure('r3', {});
+    ctx.boards.control('r3', 'start');
+    ctx.clock.advance(100);
+    assert.deepEqual(notices, [{ kind: 'residentOver', count: 3, max: 2 }]);
   } finally { ctx.cleanup(); }
+});
+
+test('D-B2 R-3·R-4·R-5: 기준 없음·정지한 게시판 제외·onDemand면 안내 없음', async () => {
+  for (const [opts, stopOne] of [[{}, false], [{ maxResident: 2 }, true], [{ maxResident: 1, mode: 'onDemand' }, false]]) {
+    const ctx = setup({ settings: opts });
+    try {
+      const notices = [];
+      ctx.deps.notice = (n) => notices.push(n);
+      for (const r of ['r1', 'r2', 'r3']) ctx.boards.ensure(r, {});
+      if (stopOne) ctx.boards.control('r3', 'stop');
+      ctx.boards.startAll();
+      ctx.clock.advance(100);
+      assert.equal(notices.length, 0, JSON.stringify(opts));
+    } finally { ctx.cleanup(); }
+  }
 });
 
 test('시작 안 됨(spawn이 던짐) → 크래시 백오프', async () => {

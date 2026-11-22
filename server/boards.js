@@ -27,6 +27,9 @@
 //     now, setTimeout, clearTimeout,          // 가짜 시계 주입용
 //     log(icon, msg, extra),                  // 로그 한 줄. msg는 m('qb.boards.…') 객체, extra.roomId
 //     broadcast(publicBoard),                 // {type:'board', board} 방송(dev4가 감싼다)
+//     notice({ kind, … }),                    // {type:'boardNotice', kind, …} 방송(dev4가 감싼다, D-B2). snapshot에는 싣지 않는다
+//                                             //   kind 'residentOver': { kind, count, max } — dev8 토스트 + [필요할 때만으로 바꾸기]
+//                                             //   (= setBoardSettings{patch:{mode:'onDemand'}}). 방별 mode는 없다
 //     env = process.env,                      // 아래 환경 변수
 //   }
 //   환경 변수: JIMUSHO_BOARD_BACKOFF_MS="5000,30000,120000"(크래시 백오프), JIMUSHO_SUMMON_GAP_MS(700, 차례 출근 간격),
@@ -52,7 +55,9 @@
 //   publicList() → PublicBoard[]        snapshot.boards
 //   startAll()                          서버 시작(listen 콜백 안): 차례 출근. stoppedByUser는 건너뛰고 down(user).
 //                                       mode='onDemand'면 outbox가 빈 게시판은 sleeping으로 둔다.
-//                                       상주 수가 maxResident를 넘으면 log 1번(qb.boards.residentOver).
+//                                       상주 수가 maxResident를 넘으면 서버 프로세스당 1번 notice(residentOver) + log(D-B2).
+//                                       시작 뒤 방이 늘어 넘을 때도 출근 시점에 같은 규칙으로 1번(이미 안내했으면 다시 안 함).
+//                                       상주 = down·sleeping이 아닌 게시판(정지한 게시판은 세지 않는다)
 //   watchable(roomId) → boolean         정체 감시 대상인지(dev6): down·sleeping·transient 대기면 false(11.4, AC16)
 //
 // ─ 수명 (dev4가 hook·PTY 사건을 그대로 넘긴다)
@@ -277,6 +282,16 @@ export function createBoards(deps = {}) {
   let saved = { version: 1, boards: {} }; // boards.json 내용(지워진 방의 기록 포함)
   let saveTimer = null;
   let residentNoticed = false;
+  function checkResident() {
+    if (residentNoticed) return;
+    const s = settings();
+    if (typeof s.maxResident !== 'number' || s.mode === 'onDemand') return;
+    const count = [...map.values()].filter((b) => b.status !== 'down' && b.status !== 'sleeping' && !b.stoppedByUser).length;
+    if (count <= s.maxResident) return;
+    residentNoticed = true;
+    logFn('ℹ️', m('qb.boards.residentOver', { count, max: s.maxResident }), { notice: 'residentOver' });
+    try { deps.notice?.({ kind: 'residentOver', count, max: s.maxResident }); } catch { /* 방송 실패는 무시 */ }
+  }
 
   const log = (b, icon, k, p, extra = {}) => logFn(icon, m(k, p), { roomId: b?.roomId, ...extra });
   const outbox = (roomId) => (store?.outboxOf ? store.outboxOf(roomId) : []) || [];
@@ -472,6 +487,7 @@ export function createBoards(deps = {}) {
     }
     log(b, '📜', resume ? 'qb.boards.summonResume' : 'qb.boards.summonNew', { room: b.room?.name || b.roomId });
     push(b);
+    checkResident();
     return true;
   }
   function queueSummon(b, opts) {
@@ -1013,18 +1029,13 @@ export function createBoards(deps = {}) {
 
   function startAll() {
     const s = settings();
-    let resident = 0;
     for (const b of map.values()) {
       if (b.stoppedByUser) { if (b.status !== 'down') down(b, 'user'); else push(b); continue; }
       if (b.status === 'down') continue;
       if (s.mode === 'onDemand' && !pending(b).length) { setStatus(b, 'sleeping'); push(b); continue; }
-      resident++;
       queueSummon(b);
     }
-    if (!residentNoticed && typeof s.maxResident === 'number' && resident > s.maxResident) {
-      residentNoticed = true;
-      logFn('ℹ️', m('qb.boards.residentOver', { count: resident, max: s.maxResident }), { notice: 'residentOver' });
-    }
+    checkResident();
   }
 
   // ── 인증
