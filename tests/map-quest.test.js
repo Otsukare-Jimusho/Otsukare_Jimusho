@@ -57,3 +57,15 @@ test('방 만들기 안내(A-17)·방 지우기 확인의 활성 퀘스트 수(E
   assert.match(map, /renderAskBoard\(spec, r\);/);
   assert.match(app, /activeQuests: \(roomId\) => state\.quests\.filter\(\(q\) => q\.roomId === roomId && ACTIVE_QUEST\.has\(q\.status\)\)\.length/);
 });
+
+test('📜는 퀘스트에만: 방 규칙 표시는 📏, 받는 지시 보기는 📄 (qa3 권고 b)', async () => {
+  const roomUi = await readFile(resolve(root, 'public/room-ui.js'), 'utf8');
+  const { t } = await import('../public/i18n.js');
+  assert.match(map, /aria-label="\$\{esc\(t\('map\.rulesBadge'\)\)\}">📏<\/span>/);
+  assert.match(map, /\$\{hasRules\(r\) \? '📏 ' : ''\}/, '방 옮기기 메뉴');
+  assert.match(roomUi, /\$\{r\.rules \? ' 📏' : ''\}/, '고용 창 방 목록');
+  for (const lang of ['ko', 'en']) {
+    assert.ok(t('map.viewRules', {}, lang).startsWith('📏'), lang);
+    assert.ok(!t('prompt.view.title', { name: 'x' }, lang).includes('📜'), lang);
+  }
+});

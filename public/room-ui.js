@@ -468,7 +468,7 @@ function renderHireRoomSelect() {
   const want = rooms.some((r) => r.id === ctx.hire.roomId) ? ctx.hire.roomId : LOBBY_ID;
   const html = rooms.map((r) => {
     const full = roomIsFull(r.id, ctx.state.rooms, ctx.state.agents.values(), { max });
-    return `<option value="${esc(r.id)}"${full && r.id !== want ? ' disabled' : ''}>${esc(roomName(r))}${r.rules ? ' 📜' : ''}${full ? ` · ${esc(t('map.roomFull', { max }))}` : ''}</option>`;
+    return `<option value="${esc(r.id)}"${full && r.id !== want ? ' disabled' : ''}>${esc(roomName(r))}${r.rules ? ' 📏' : ''}${full ? ` · ${esc(t('map.roomFull', { max }))}` : ''}</option>`;
   }).join('');
   if (sel.renderedHTML !== html) { sel.innerHTML = html; sel.renderedHTML = html; }
   sel.value = want;

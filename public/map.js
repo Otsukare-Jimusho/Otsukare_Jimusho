@@ -326,7 +326,7 @@ export function createMap(deps) {
       return `<section class="room-card${lobby ? ' lobby' : ''}" data-room="${esc(r.id)}" aria-label="${esc(name)}" title="${esc(t('map.goRoomHint', { name }))}"${posStyle(r.id)}>
         <header class="room-head">
           ${grip}<h3 class="room-name">${esc(name)}</h3>
-          ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📜</span>` : ''}
+          ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📏</span>` : ''}
           ${locks ? `<span class="room-locks" title="${lockLabel}" aria-label="${lockLabel}">🔒${locks}</span>` : ''}
           ${working ? `<span class="room-working" title="${workingLabel}" aria-label="${workingLabel}">⚔️${working}</span>` : ''}
           ${questBadges(r.id)}
@@ -456,7 +456,7 @@ export function createMap(deps) {
         const here = roomIdOf(a, all) === r.id;
         const full = !here && roomUI.roomIsFull(r.id, all, deps.getAgents().values());
         return `<button type="button" role="menuitem" class="map-menu-item move${here ? ' here' : ''}" data-map-move="${esc(r.id)}"${here ? ' disabled aria-current="true"' : full ? ' disabled' : ''}>`
-          + `<span class="move-name">${hasRules(r) ? '📜 ' : ''}${esc(roomName(r))}</span><small class="move-preview">${esc(full ? t('map.roomFull', { max: roomUI.ROOM_AGENTS_MAX }) : movePreviewText(a, r, all))}</small></button>`;
+          + `<span class="move-name">${hasRules(r) ? '📏 ' : ''}${esc(roomName(r))}</span><small class="move-preview">${esc(full ? t('map.roomFull', { max: roomUI.ROOM_AGENTS_MAX }) : movePreviewText(a, r, all))}</small></button>`;
       }).join('')
         + `<hr class="map-menu-sep"><button type="button" role="menuitem" class="map-menu-item" data-map-prompt="${esc(a.id)}">${esc(t('map.viewPrompt'))}</button>`;
     }

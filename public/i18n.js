@@ -48,7 +48,7 @@ const DICT = {
     'map.deleteConfirmMove': "'{name}' 방을 지울까요? {who} 로비로 가요. 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleteConfirmEmpty': "'{name}' 방을 지울까요? 지운 뒤에도 30일 동안 되돌릴 수 있어요.",
     'map.deleted': "'{name}' 방을 지웠어요.", 'map.undo': '되돌리기', 'map.viewPrompt': '📄 받는 지시 보기',
-    'map.dragHint': '방 카드 위에 놓으세요', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': '{count}명을 옮겼어요: {list}', 'map.viewRules': '📜 규칙 보기',
+    'map.dragHint': '방 카드 위에 놓으세요', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': '{count}명을 옮겼어요: {list}', 'map.viewRules': '📏 규칙 보기',
     // 빈 지도 템플릿 (public/map-templates.js)
     'map.template.label': '템플릿으로 시작:', 'map.template.aria': '{names} 방을 한 번에 만들기',
     'map.template.devTeam': '개발팀', 'map.template.contentTeam': '콘텐츠팀',
@@ -144,7 +144,7 @@ const DICT = {
     'party.roomChipPending': '↻ 새 규칙 대기', 'party.roomChipRelease': '↻ 규칙 해제 대기', 'party.roomChipReleaseTip': '다음 의뢰부터 방 규칙 없이 일해요. 따로 할 일은 없어요', 'party.roomChipTip': '다음 의뢰부터 자동으로 적용돼요. 따로 할 일은 없어요',
     'party.roomChipOpen': '{name}이(가) 받는 지시 보기',
     // 받는 지시 보기
-    'prompt.view.title': '📜 {name}이(가) 받는 지시', 'prompt.view.hint': '읽기 전용 · 지금 방: {room}',
+    'prompt.view.title': '📄 {name}이(가) 받는 지시', 'prompt.view.hint': '읽기 전용 · 지금 방: {room}',
     'prompt.view.job': '직업·추가 지시',
     'prompt.view.stale': '⚠ 이 대화에는 시작할 때 받은 직업·추가 지시가 기록돼 있어요. 그 뒤에 바꾼 내용은 대화에 덧붙여 알려 줘요.',
     'prompt.view.unknown': '이 대화는 이 기능 이전에 시작돼 실제로 받은 지시를 알 수 없어요. 아래는 지금 저장된 값이에요.',
@@ -607,7 +607,7 @@ const DICT = {
     'map.deleteConfirmMove': "Delete the room '{name}'? {who} will move to the Lobby. You can restore it for 30 days.",
     'map.deleteConfirmEmpty': "Delete the room '{name}'? You can restore it for 30 days.",
     'map.deleted': "Deleted the room '{name}'.", 'map.undo': 'Undo', 'map.viewPrompt': '📄 View instructions',
-    'map.dragHint': 'Drop on a room card', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': 'Moved {count} teammates: {list}', 'map.viewRules': '📜 View rules',
+    'map.dragHint': 'Drop on a room card', 'map.movedOne': '{name} → {room} · {preview}', 'map.movedMany': 'Moved {count} teammates: {list}', 'map.viewRules': '📏 View rules',
     'map.template.label': 'Start from a template:', 'map.template.aria': 'Create the rooms {names} at once',
     'map.template.devTeam': 'Dev team', 'map.template.contentTeam': 'Content team',
     'map.template.plan': 'Planning', 'map.template.dev': 'Dev', 'map.template.qa': 'QA',
@@ -699,7 +699,7 @@ const DICT = {
     'party.roomChipPending': '↻ new rules pending', 'party.roomChipRelease': '↻ rules removal pending', 'party.roomChipReleaseTip': 'From the next task this teammate works without room rules. Nothing to do', 'party.roomChipTip': 'Applied automatically from the next task. Nothing to do',
     'party.roomChipOpen': 'See the instructions {name} receives',
     // Instructions view
-    'prompt.view.title': '📜 Instructions {name} receives', 'prompt.view.hint': 'Read-only · Room: {room}',
+    'prompt.view.title': '📄 Instructions {name} receives', 'prompt.view.hint': 'Read-only · Room: {room}',
     'prompt.view.job': 'Job & extra instructions',
     'prompt.view.stale': '⚠ This conversation recorded the job and extra instructions it started with. Changes made since then are added to the conversation.',
     'prompt.view.unknown': 'This conversation started before this feature, so the instructions it actually received are unknown. Below are the currently saved values.',

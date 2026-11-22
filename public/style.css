@@ -830,7 +830,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-canvas > .room-card:focus-within, .map-canvas > .office-card:focus-within { z-index: 3; }
 .map-canvas > .moving { z-index: 6; opacity: .92; box-shadow: 0 0 0 3px #e9c46a, 0 12px 26px #000b; }
 .map-free .room-grip { cursor: move; }
-/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📜·🔒·인원·⋯ (이름이 잘리지 않게) */
+/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📏·🔒·인원·⋯ (이름이 잘리지 않게) */
 .map-canvas .room-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 10px 6px 16px; }
 .map-canvas .room-name { flex: 1 0 calc(100% - 32px); font-size: 14px; }
 .map-canvas .room-more { margin-right: 0; }
