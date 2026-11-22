@@ -3,7 +3,7 @@
 //  정비 명령(/clear·/compact)은 가짜 claude가 받은 PTY 바이트에서 본다
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, sleep } from './helpers/server-harness.js';
+import { startServer, sleep, WAIT_MS } from './helpers/server-harness.js';
 import { bootBoard, boardState, boardAfter, waitBatch } from './helpers/fake-board.js';
 import { post, cmd, quest, SKIP } from './helpers/quest-flow.js';
 
@@ -41,7 +41,7 @@ async function postAndTurn(h, board, opts = {}) {
   await okTurn(h, board, from);
   return ack.questId;
 }
-const waitFor = async (pred, ms = 10000, what = 'condition') => {
+const waitFor = async (pred, ms = WAIT_MS, what = 'condition') => {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (await pred()) return; await sleep(30); }
   throw new Error(`timeout: ${what}`);
@@ -55,7 +55,7 @@ test('C-1·C-2: 활성 퀘스트가 없어지고 쉬면 /clear 1번 → SessionS
     assert.equal(count(await inputText(h, board), '/clear'), 0, '활성 퀘스트가 있는 동안은 정리하지 않는다');
     const c = await cmd(h, 'cancelQuest', { questId: qid });
     assert.equal(c.ok, true, JSON.stringify(c));
-    await waitFor(async () => count(await inputText(h, board), '/clear') === 1, 10000, '/clear');
+    await waitFor(async () => count(await inputText(h, board), '/clear') === 1, WAIT_MS, '/clear');
     await sleep(900);
     assert.equal(count(await inputText(h, board), '/clear'), 1, '한 번만');
     await board.hook({ hook_event_name: 'SessionStart', session_id: 'sid-after-clear', source: 'clear' });
@@ -83,7 +83,7 @@ test('C-3: 마지막 턴 때 reviewing이던 퀘스트를 사람이 확인으로
     assert.equal(count(await inputText(h, board), '/clear'), 0, 'reviewing은 활성');
     const cf = await cmd(h, 'confirmQuest', { questId: ack.questId });
     assert.equal(cf.ok, true, JSON.stringify(cf));
-    await waitFor(async () => count(await inputText(h, board), '/clear') === 1, 10000, '/clear after confirm');
+    await waitFor(async () => count(await inputText(h, board), '/clear') === 1, WAIT_MS, '/clear after confirm');
   } finally { await h.close(); }
 });
 
@@ -95,7 +95,7 @@ test('C-5·C-6: 컨텍스트가 줄면 /compact 1번만, 압축이 끝나면 hp�
     await boardAfter(h, 'lobby', (b) => b.hp === 25);
     await status(h, board, 78);
     await status(h, board, 80);
-    await waitFor(async () => count(await inputText(h, board), '/compact') === 1, 10000, '/compact');
+    await waitFor(async () => count(await inputText(h, board), '/compact') === 1, WAIT_MS, '/compact');
     await sleep(300);
     assert.equal(count(await inputText(h, board), '/compact'), 1, 'PreCompact 전 중복 없음');
     await board.hook({ hook_event_name: 'PreCompact', trigger: 'manual' });
@@ -105,7 +105,7 @@ test('C-5·C-6: 컨텍스트가 줄면 /compact 1번만, 압축이 끝나면 hp�
     await sleep(200);
     assert.equal(count(await inputText(h, board), '/compact'), 1, '압축 뒤 옛 잔량으로 다시 보내지 않음');
     await status(h, board, 75);
-    await waitFor(async () => count(await inputText(h, board), '/compact') === 2, 10000, 'second /compact');
+    await waitFor(async () => count(await inputText(h, board), '/compact') === 2, WAIT_MS, 'second /compact');
   } finally { await h.close(); }
 });
 
@@ -123,7 +123,7 @@ test('C-7: 일하는 중에는 /compact를 보내지 않고, 턴이 끝나 쉬�
     assert.equal(count(await inputText(h, board), '/compact'), 0);
     await board.questList();
     await board.stop();
-    await waitFor(async () => count(await inputText(h, board), '/compact') === 1, 10000, '/compact after Stop');
+    await waitFor(async () => count(await inputText(h, board), '/compact') === 1, WAIT_MS, '/compact after Stop');
   } finally { await h.close(); }
 });
 
