@@ -11,6 +11,7 @@ const T = { timeout: 120000 };
 const FAST = {
   JIMUSHO_BOARD_DEBOUNCE_MS: '20', JIMUSHO_SUMMON_GAP_MS: '20', JIMUSHO_BOARD_BACKOFF_MS: '50,50,50',
   JIMUSHO_BOARD_CLEAR_MS: '300', JIMUSHO_BOARD_SLEEP_MS: '300',
+  JIMUSHO_BOARD_CLEAR_QUICK_MS: '100', // D-B4: A·B 정리 대기이자 활성 퀘스트 재확인 간격(기본 1분)
 };
 const fast = (opts = {}) => startServer({ boards: true, ...opts, env: { ...FAST, ...(opts.env || {}) } });
 
@@ -82,6 +83,29 @@ test('C-3: 마지막 턴 때 reviewing이던 퀘스트를 사람이 확인으로
     const cf = await cmd(h, 'confirmQuest', { questId: ack.questId });
     assert.equal(cf.ok, true, JSON.stringify(cf));
     await waitFor(async () => count(await inputText(h, board), '/clear') === 1, WAIT_MS, '/clear after confirm');
+  } finally { await h.close(); }
+});
+
+test('C-11 (D-B4 A): 퀘스트가 연달아 와 10분 쉼이 없어도, 정리 뒤 끝난 퀘스트 clearAfterQuests건 + 활성 0이면 /clear', T, async () => {
+  const h = await fast({
+    data: { 'settings.json': JSON.stringify({ boards: { model: 'opus', mode: 'always', clearAfterQuests: 2 } }) },
+    env: { JIMUSHO_BOARD_CLEAR_MS: '600000', JIMUSHO_BOARD_CLEAR_QUICK_MS: '300' }, // 10분 규칙은 이 테스트 안에 오지 않는다
+  });
+  try {
+    const board = await bootBoard(h, 'lobby');
+    const q1 = await postAndTurn(h, board, { text: '첫 번째' });
+    assert.equal((await cmd(h, 'cancelQuest', { questId: q1 })).ok, true);
+    await sleep(700);
+    assert.equal(count(await inputText(h, board), '/clear'), 0, '1건뿐이면 정리 안 함');
+    const q2 = await postAndTurn(h, board, { text: '두 번째' });
+    assert.equal((await cmd(h, 'cancelQuest', { questId: q2 })).ok, true);
+    await waitFor(async () => count(await inputText(h, board), '/clear') === 1, WAIT_MS, '/clear after 2 quests');
+    await h.wait((m) => m.type === 'log' && m.entry?.text?.k === 'qb.boards.tidyClear', 0);
+    // 정리 뒤 다시 센다: clear 세션 시작 → 다음 묶음에 digest
+    await board.hook({ hook_event_name: 'SessionStart', session_id: 'sid-c11', source: 'clear' });
+    const from = (await h.fakeInput(board.run)).length;
+    assert.equal((await post(h, { roomId: 'lobby', planFirst: false, text: '세 번째' })).ok, true);
+    assert.match(await waitBatch(h, board, { from }), /게시판 상태 요약/);
   } finally { await h.close(); }
 });
 

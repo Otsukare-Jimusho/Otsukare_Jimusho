@@ -46,7 +46,7 @@ function fakeStore() {
     countTurn(roomId, m) { this.turns.push({ roomId, m }); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId: Object.keys(m)[0] }] }; },
     block(questId, reason, info) { this.blocks.push({ questId, reason, info }); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId }] }; },
     get(id) { return quests.get(id); },
-    activeByRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId && q.status !== 'done' && q.status !== 'cancelled'); },
+    activeByRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId && !['done', 'cancelled', 'failed'].includes(q.status)); }, // dev2 계약
     byRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId); },
   };
 }
@@ -917,7 +917,7 @@ test('11.8: 마지막 턴 때 활성 퀘스트가 있었어도, 게시판 턴 �
     ctx.clock.advance(10 * 60_000 + 1);
     assert.equal(ctx.calls.commands.length, 0, '활성이 있으면 정리하지 않는다');
     ctx.store.quests.get('q1').status = 'done'; // 사람이 confirmQuest — 게시판 턴 없음
-    ctx.clock.advance(10 * 60_000 + 1);
+    ctx.clock.advance(11 * 60_000 + 1); // 활성 확인(1분 간격) 뒤 10분
     assert.deepEqual(ctx.calls.commands.map((c) => c.cmd), ['/clear']);
     ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'clear', session_id: 'sid-2' });
     ctx.clock.advance(60 * 60_000);
@@ -939,9 +939,76 @@ test('11.8 onDemand: 활성이 남아 있던 게시판도 퀘스트가 끝나면
     ctx.clock.advance(60_001);
     assert.equal(ctx.boards.publicBoard('r1').status, 'idle');
     ctx.store.quests.get('q1').status = 'done';
-    ctx.clock.advance(60_001);
+    ctx.clock.advance(120_001); // 활성 확인(1분) 뒤 절전 대기(1분)
     await tick();
     assert.equal(ctx.boards.publicBoard('r1').status, 'sleeping');
+  } finally { ctx.cleanup(); }
+});
+
+// D-B4: 퀘스트 하나를 묶음 턴 n번으로 처리하고 끝낸다(사람 confirm, 게시판 턴 없음)
+function runQuest(ctx, qid, turns = 1, status = 'done') {
+  ctx.store.quests.set(qid, { id: qid, roomId: 'r1', status: 'in_progress' });
+  for (let i = 0; i < turns; i++) { send(ctx, 'r1', [{ type: i ? 'sub.completed' : 'quest.posted', questId: qid }]); stopOk(ctx, 'r1'); }
+  ctx.store.quests.get(qid).status = status;
+}
+const clears = (ctx) => ctx.calls.commands.filter((c) => c.cmd === '/clear').length;
+
+test('D-B4 A: 퀘스트가 연달아 와도(10분 쉼 없음) 끝난 퀘스트 3건 + 활성 0이면 1분 뒤 /clear + digest', async () => {
+  const ctx = setup();
+  try {
+    await boot(ctx);
+    runQuest(ctx, 'q1'); ctx.clock.advance(30_000);
+    runQuest(ctx, 'q2', 1, 'cancelled'); ctx.clock.advance(30_000);
+    assert.equal(clears(ctx), 0, '2건까지는 10분 규칙만');
+    runQuest(ctx, 'q3', 1, 'failed');
+    ctx.store.quests.set('q4', { id: 'q4', roomId: 'r1', status: 'in_progress' }); // 활성이 있으면 A는 아님
+    ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 0);
+    ctx.store.quests.get('q4').status = 'done';
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 1, '활성 0이 되면 1분 뒤');
+    assert.deepEqual(ctx.calls.logs.filter((l) => l.k === 'qb.boards.tidyClear').map((l) => l.p), [{ why: 'quests', count: 3 }], 'q4는 묶음에 나온 적이 없어 세지 않음');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'clear', session_id: 'sid-2' });
+    runQuest(ctx, 'q5');
+    assert.match(ctx.calls.prompts.at(-1).text, /게시판 상태 요약/, 'clear 뒤 digest');
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 1, '정리 뒤 다시 센다(1건뿐)');
+  } finally { ctx.cleanup(); }
+});
+
+test('D-B4 B: 정리 뒤 묶음 턴 ≥ clearAfterTurns면 활성이 있어도 쉬는 시점 1분 뒤 /clear, planning이 있으면 미룸', async () => {
+  const ctx = setup({ settings: { clearAfterTurns: 5 } });
+  try {
+    await boot(ctx);
+    ctx.store.quests.set('qa', { id: 'qa', roomId: 'r1', status: 'planning' });
+    for (let i = 0; i < 5; i++) { send(ctx, 'r1', [{ type: 'sub.completed', questId: 'qa' }]); stopOk(ctx, 'r1'); }
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 0, 'planning 중에는 미룸');
+    ctx.store.quests.get('qa').status = 'in_progress';
+    ctx.boards.onHook('r1', { hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+    ctx.clock.advance(10 * 60_000);
+    assert.equal(clears(ctx), 1, '활성 in_progress여도 정리');
+    assert.deepEqual(ctx.calls.logs.filter((l) => l.k === 'qb.boards.tidyClear').map((l) => l.p), [{ why: 'turns', count: 5 }]);
+  } finally { ctx.cleanup(); }
+});
+
+test('D-B4: onDemand여도 A가 맞으면 절전 전에 /clear(절전은 같은 대화를 이어 띄운다)', async () => {
+  const ctx = setup({ settings: { mode: 'onDemand', clearAfterQuests: 1 }, env: { JIMUSHO_BOARD_SLEEP_MS: '600000' } });
+  try {
+    ctx.boards.ensure('r1', {});
+    ctx.boards.startAll();
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'in_progress' });
+    ctx.boards.enqueue('r1', { type: 'quest.posted', questId: 'q1' });
+    ctx.clock.advance(50);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.clock.advance(400);
+    stopOk(ctx, 'r1');
+    ctx.store.quests.get('q1').status = 'done';
+    ctx.boards.onHook('r1', { hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 1);
+    assert.equal(ctx.boards.publicBoard('r1').status, 'idle', '아직 절전 전');
   } finally { ctx.cleanup(); }
 });
 
@@ -1170,10 +1237,12 @@ test('시작 안 됨(spawn이 던짐) → 크래시 백오프', async () => {
 // ───────────────────────── board-settings (11.20 · 11.15)
 
 test('board-settings: 기본값 채우기·잘못된 값 무시', () => {
-  assert.deepEqual(readBoardSettings({}), { ...BOARD_DEFAULTS, budget: { ...BOARD_DEFAULTS.budget } });
+  assert.deepEqual(readBoardSettings({}), { ...BOARD_DEFAULTS, clearAfterQuests: 3, clearAfterTurns: 40, budget: { ...BOARD_DEFAULTS.budget } });
   assert.deepEqual(readBoardSettings(null).budget, { ...BOARD_DEFAULTS.budget });
   const s = readBoardSettings({ boards: { model: 'default', mode: 'onDemand', maxResident: 4, budget: { assignMin: 30, ratio: 'x', step: 0.25 } } });
-  assert.deepEqual(s, { model: 'default', mode: 'onDemand', maxResident: 4, budget: { assignMin: 30, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.25 } });
+  assert.deepEqual(s, { model: 'default', mode: 'onDemand', maxResident: 4, clearAfterQuests: 3, clearAfterTurns: 40, budget: { assignMin: 30, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.25 } });
+  const c = readBoardSettings({ boards: { clearAfterQuests: 5, clearAfterTurns: 2 } });
+  assert.deepEqual([c.clearAfterQuests, c.clearAfterTurns], [5, 40], 'D-B4 범위 밖은 기본값');
   assert.equal(readBoardSettings({ boards: { model: 'has space', mode: 'x', maxResident: 0 } }).model, 'opus');
 });
 
@@ -1205,6 +1274,9 @@ test('board-settings: validatePatch·applyPatch·isValidModel', () => {
   assert.deepEqual(validatePatch({ budget: { foo: 1 } }), { ok: false, error: 'qb.boardSettings.unknownKey', field: 'budget.foo' });
   assert.equal(validatePatch({ enabled: false }).error, 'qb.boardSettings.unknownKey');
   assert.equal(validatePatch('x').error, 'qb.boardSettings.badPatch');
+  assert.deepEqual(validatePatch({ clearAfterQuests: 2, clearAfterTurns: 60 }), { ok: true, patch: { clearAfterQuests: 2, clearAfterTurns: 60 } });
+  assert.deepEqual(validatePatch({ clearAfterQuests: 0 }), { ok: false, error: 'qb.boardSettings.badNumber', field: 'clearAfterQuests' });
+  assert.equal(validatePatch({ clearAfterTurns: 4.5 }).error, 'qb.boardSettings.badNumber');
   const next = applyPatch({ lang: 'ko', boards: { model: 'opus', budget: { assignMin: 25 } } }, { mode: 'onDemand', budget: { step: 1 } });
   assert.deepEqual(next, { lang: 'ko', boards: { model: 'opus', mode: 'onDemand', budget: { assignMin: 25, step: 1 } } });
 });

@@ -11,7 +11,8 @@
 //                                 budget:{ assignMin:20, planMax:3, turnMin:40, ratio:1.5, step:0.5 } }
 // export const BUDGET_RANGES = { 키: [최소, 최대, 정수만?] }
 //
-// readBoardSettings(settingsJson) → { model, mode, maxResident, budget:{…} }
+// readBoardSettings(settingsJson) → { model, mode, maxResident, clearAfterQuests, clearAfterTurns, budget:{…} }
+//   clearAfterQuests(1..100, 기본 3)·clearAfterTurns(5..1000, 기본 40): D-B4 컨텍스트 정리 기준. 화면에 노출하지 않는다(settings.json 고급)
 //   settingsJson: settings.json 전체 객체(없거나 깨졌으면 {}). 빠지거나 잘못된 값은 기본값으로 채운다. 던지지 않는다.
 //   model: 저장값 그대로(별칭·'default'·형식이 맞는 id). 키가 없거나 형식이 틀리면 'opus'.
 //
@@ -43,6 +44,10 @@ export const BOARD_DEFAULTS = Object.freeze({
   maxResident: null,
   budget: Object.freeze({ assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 }),
 });
+// D-B4 컨텍스트 정리 기준(고급, settings.json에서만). 화면 기본값(BOARD_DEFAULTS, dev8 board-settings-ui와 같아야 함)과 따로 둔다
+//   clearAfterQuests: 정리 뒤 끝난 퀘스트 n건 + 활성 0이면 /clear · clearAfterTurns: 정리 뒤 묶음 턴 n번이면 /clear
+export const CLEAR_DEFAULTS = Object.freeze({ clearAfterQuests: 3, clearAfterTurns: 40 });
+export const CLEAR_RANGES = Object.freeze({ clearAfterQuests: [1, 100, true], clearAfterTurns: [5, 1000, true] });
 // [최소, 최대, 정수만]
 export const BUDGET_RANGES = Object.freeze({
   assignMin: [1, 500, true],
@@ -76,6 +81,8 @@ export function readBoardSettings(settingsJson) {
     model: isValidModel(raw.model) ? raw.model : BOARD_DEFAULTS.model,
     mode: BOARD_MODES.includes(raw.mode) ? raw.mode : BOARD_DEFAULTS.mode,
     maxResident: residentOk(raw.maxResident) ? raw.maxResident : BOARD_DEFAULTS.maxResident,
+    clearAfterQuests: numberOk(raw.clearAfterQuests, CLEAR_RANGES.clearAfterQuests) ? raw.clearAfterQuests : CLEAR_DEFAULTS.clearAfterQuests,
+    clearAfterTurns: numberOk(raw.clearAfterTurns, CLEAR_RANGES.clearAfterTurns) ? raw.clearAfterTurns : CLEAR_DEFAULTS.clearAfterTurns,
     budget,
   };
 }
@@ -105,6 +112,9 @@ export function validatePatch(patch) {
     } else if (k === 'maxResident') {
       if (!residentOk(v)) return fail('badNumber', 'maxResident');
       out.maxResident = v;
+    } else if (k in CLEAR_RANGES) {
+      if (!numberOk(v, CLEAR_RANGES[k])) return fail('badNumber', k);
+      out[k] = v;
     } else if (k === 'budget') {
       if (!isObj(v)) return fail('badNumber', 'budget');
       const b = {};

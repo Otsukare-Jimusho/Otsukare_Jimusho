@@ -143,6 +143,12 @@
 //   던지지 않으므로 파일이 손상돼도 서버는 뜬다.
 //
 // ─ 컨텍스트 정리(11.8): 활성 퀘스트 0 + idle + outbox 빔 + 10분 → writeCommand('/clear').
+//   D-B4: 퀘스트가 연달아 오면 위 10분이 오지 않으므로 두 기준을 더한다(정리 = /clear 뒤 새 세션 또는 새 대화 출근부터 센다)
+//     A settings.clearAfterQuests(기본 3): 정리 뒤 끝난 퀘스트(묶음에서 본 퀘스트 중 활성에서 빠진 것) ≥ A
+//       + 활성 0 + 쉬는 중 + outbox 빔 → JIMUSHO_BOARD_CLEAR_QUICK_MS(1분) 뒤 /clear
+//     B settings.clearAfterTurns(기본 40): 정리 뒤 묶음 턴 ≥ B → 다음 쉬는 시점 1분 뒤 /clear(활성이 있어도, planning이 있으면 미룸)
+//     onDemand여도 A·B가 맞으면 절전 전에 /clear한다(절전은 같은 대화를 이어 띄우므로 컨텍스트가 줄지 않는다)
+//     둘 다 다음 묶음 맨 앞에 digest. 로그 qb.boards.tidyClear { why:'quests'|'turns', count }. 세는 값은 저장하지 않는다(재시작하면 0)
 //   HP < 30% + idle → writeCommand('/compact'). compact·clear 뒤 needsDigest.
 //
 // 오류: 모르는 roomId → 조용히 무시(undefined/null/{ok:false,error:'qb.boards.noBoard'}). 던지지 않는다.
@@ -284,6 +290,7 @@ export function createBoards(deps = {}) {
   const INFLIGHT_MAX = msOne(env.JIMUSHO_BOARD_INFLIGHT_MS, 30 * MIN);
   const CLEAR_AFTER = msOne(env.JIMUSHO_BOARD_CLEAR_MS, 10 * MIN);
   const SLEEP_AFTER = msOne(env.JIMUSHO_BOARD_SLEEP_MS, 10 * MIN);
+  const CLEAR_QUICK = msOne(env.JIMUSHO_BOARD_CLEAR_QUICK_MS, MIN);
   const CRASH_WINDOW = msOne(env.JIMUSHO_BOARD_CRASH_WINDOW_MS, 10 * MIN);
 
   const scheduler = createScheduler({ now, setTimeout: setT, clearTimeout: clearT, env, log: logFn });
@@ -486,6 +493,7 @@ export function createBoards(deps = {}) {
       b.hasHistory = false;
       if (hadConversation || b.rt.forceNew) b.rt.needsDigest = true;
       b.recordedPrompt = { sessionId: b.sessionId, ...cur, at: now() };
+      resetTidy(b);
     }
     b.rt.forceNew = false;
     b.modelPending = false;
@@ -683,6 +691,7 @@ export function createBoards(deps = {}) {
     }
   }
   function bumpTurns(b) {
+    b.rt.turnsSinceClear = (b.rt.turnsSinceClear || 0) + 1;
     const day = new Date(now()).toDateString();
     b.turns = b.turns?.day === day ? { day, n: b.turns.n + 1 } : { day, n: 1 };
   }
@@ -708,6 +717,7 @@ export function createBoards(deps = {}) {
       log(b, '🧾', 'qb.boards.turnEnd', { reason, calls: inf.calls, batchId: inf.batchId, events: inf.count ?? inf.eventIds.length });
     }
     if (reason !== 'aborted' && reason !== 'expired' && !inf.counted) { inf.counted = true; bumpTurns(b); }
+    for (const e of inf.events) if (e.questId) (b.rt.seenQuests ||= new Set()).add(e.questId); // D-B4 A
     if (reason === 'stop') {
       const used = b.recordedPrompt?.model;
       if (used && used !== b.goodModel) { b.goodModel = used; persist(); }
@@ -790,22 +800,60 @@ export function createBoards(deps = {}) {
     }
     armTidy(b);
   }
-  // 쉬는 동안의 정리(11.8): 활성 퀘스트가 없을 때 onDemand면 절전, 아니면 /clear.
-  // 퀘스트가 게시판 턴 없이 끝날 수 있으므로(사람의 confirmQuest 등) 활성이 있어도 타이머를 걸고, 울릴 때 다시 본다
+  function resetTidy(b) {
+    b.rt.turnsSinceClear = 0;
+    b.rt.seenQuests = new Set();
+  }
+  const ENDED = new Set(['done', 'cancelled', 'failed']);
+  // D-B4 A·B 중 지금 맞는 기준 → 'quests' | 'turns' | null
+  function quickTidy(b, active) {
+    if (!b.hasHistory) return null;
+    const s = settings();
+    const needQuests = Number.isInteger(s.clearAfterQuests) ? s.clearAfterQuests : 3;
+    const needTurns = Number.isInteger(s.clearAfterTurns) ? s.clearAfterTurns : 40;
+    if (active.length === 0) {
+      let ended = 0;
+      for (const qid of b.rt.seenQuests || []) {
+        let q = null;
+        try { q = store?.get?.(qid) ?? null; } catch { q = null; }
+        if (!q || ENDED.has(q.status)) ended++;
+      }
+      if (ended >= needQuests) return { why: 'quests', count: ended };
+    }
+    if ((b.rt.turnsSinceClear || 0) >= needTurns && !active.some((q) => q.status === 'planning')) {
+      return { why: 'turns', count: b.rt.turnsSinceClear };
+    }
+    return null;
+  }
+  function activeOf(b) {
+    try { return store?.activeByRoom?.(b.roomId) || []; } catch { return []; }
+  }
+  function sendClear(b, quick) {
+    if (quick) log(b, '🧹', 'qb.boards.tidyClear', quick);
+    b.rt.maintenance = '/clear';
+    try { deps.writeCommand?.(b, '/clear'); } catch { b.rt.maintenance = null; }
+  }
+  // 쉬는 동안의 정리(11.8, D-B4): 활성 퀘스트가 없을 때 onDemand면 절전, 아니면 /clear. A·B 기준이 맞으면 1분 뒤 /clear.
+  // 퀘스트가 게시판 턴 없이 끝날 수 있으므로(사람의 confirmQuest 등) 활성이 있으면 1분마다 다시 보고, 활성이 0이 된 때부터 10분(onDemand면 절전 대기)을 잰다
   function armTidy(b) {
     clearTimers(b, 'idleTimer');
     const onDemand = settings().mode === 'onDemand';
+    const activeNow = activeOf(b);
+    const quickNow = quickTidy(b, activeNow);
+    // 활성이 있는 동안은 1분마다 다시 본다(퀘스트가 게시판 턴 없이 끝나도 A·10분 규칙이 제때 시작되게)
+    const poll = !quickNow && activeNow.length > 0;
     b.rt.idleTimer = setT(() => {
       b.rt.idleTimer = null;
       if (!b.rt.running || b.status !== 'idle' || pending(b).length || b.rt.inflight || b.rt.expired || b.rt.maintenance) return;
-      let active = 0;
-      try { active = (store?.activeByRoom?.(b.roomId) || []).length; } catch { active = 0; }
-      if (active > 0) { armTidy(b); return; }
+      const active = activeOf(b);
+      const quick = quickTidy(b, active);
+      if (quick) { sendClear(b, quick); return; }
+      if (quickNow || poll) { armTidy(b); return; } // 짧은 타이머였는데 기준이 풀렸거나 활성 확인 → 다시 판단
+      if (active.length > 0) { armTidy(b); return; }
       if (settings().mode === 'onDemand') { sleep(b); return; }
       if (!b.hasHistory) return; // 비어 있는 대화는 정리할 것이 없다
-      b.rt.maintenance = '/clear';
-      try { deps.writeCommand?.(b, '/clear'); } catch { b.rt.maintenance = null; }
-    }, onDemand ? SLEEP_AFTER : CLEAR_AFTER);
+      sendClear(b, null);
+    }, quickNow || poll ? CLEAR_QUICK : onDemand ? SLEEP_AFTER : CLEAR_AFTER);
   }
   function sleep(b) {
     log(b, '💤', 'qb.boards.sleep', { room: b.room?.name || b.roomId });
@@ -825,6 +873,7 @@ export function createBoards(deps = {}) {
           if (ev.source === 'clear') b.hasHistory = false;
           persist();
         }
+        if (ev.source === 'clear') resetTidy(b);
         if (ev.source === 'clear' || ev.source === 'compact') {
           b.rt.needsDigest = true;
           b.hp = null; // 옛 잔량으로 다시 /compact하지 않게. 다음 상태줄이 다시 알려 준다
