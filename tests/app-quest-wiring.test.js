@@ -109,3 +109,12 @@ test('방 필터 표시·동료 카드 퀘스트로 출근·길드 게시판 오
   // 게시판 담당은 동료 목록(state.agents)에 없다 → 작업 중 n/총원·로그 동료 필터에 들지 않는다 (6.1)
   assert.doesNotMatch(app, /state\.agents\.set\([^)]*board/);
 });
+
+test('D-U7: 길드 게시판 오브젝트에 그 방 퀘스트 표시(❗ 결정 필요·카드 ❗ / ▤ 검토 대기) — 로비뿐이라 방 필터가 숨어도 보인다', () => {
+  const npc = app.match(/function renderBoardNpc\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(npc, /const q = countAlerts\(alertInput\(\)\)\.byRoom\[roomId\];/);
+  assert.match(npc, /q\.questBlocked \+ q\.questWarn/);
+  assert.match(npc, /q\.questReview/);
+  assert.match(npc, /board-npc-marks/);
+  assert.match(npc, /\[label, \.\.\.marks\.map\(\(m\) => m\[2\]\)\]\.join\(' · '\)/, '읽는 이름에도 들어간다');
+});

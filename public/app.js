@@ -648,9 +648,15 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     const [kind, key] = c.alert ? ['alert', 'qb.shell.npcNeedsYou'] : c.stopped ? ['stopped', 'qb.shell.npcStopped'] : BOARD_NPC_STATE[b.status] || ['idle', 'qb.shell.npcIdle'];
     const label = t('qb.shell.npcLabel', { room: roomLabel(roomId), state: t(key) });
     const bubble = kind === 'alert' ? '❗' : kind === 'stopped' ? '🔴' : kind === 'sleep' ? '💤' : kind === 'thinking' ? t(key) : '';
-    setHTML(el, `<span class="board-npc-sign" aria-hidden="true">📜</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`);
+    // 그 방 퀘스트 표시(D-U7): 방이 로비뿐이면 방 필터가 숨겨져 📜❗·📜▤를 볼 곳이 여기뿐이다 (게시판 상태는 말풍선이 보인다)
+    const q = countAlerts(alertInput()).byRoom[roomId];
+    const need = q ? q.questBlocked + q.questWarn : 0, review = q ? q.questReview : 0;
+    const marks = [need && ['blocked', '❗', t('qb.shell.badgeBlocked', { count: need })], review && ['review', '▤', t('qb.shell.badgeReview', { count: review })]].filter(Boolean);
+    setHTML(el, `<span class="board-npc-sign" aria-hidden="true">📜</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`
+      + (marks.length ? `<span class="board-npc-marks" aria-hidden="true">${marks.map(([c, m]) => `<i class="${c}">${m}</i>`).join('')}</span>` : ''));
     el.dataset.roomId = roomId; el.dataset.kind = kind;
-    el.setAttribute('aria-label', label); el.title = label;
+    const full = [label, ...marks.map((m) => m[2])].join(' · ');
+    el.setAttribute('aria-label', full); el.title = full;
   }
 
   function renderSelection() {

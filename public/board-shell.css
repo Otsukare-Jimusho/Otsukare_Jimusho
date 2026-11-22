@@ -55,3 +55,8 @@
 .board-npc-bubble.alert { border-radius: 50%; animation: bob .8s steps(2) infinite; }
 .board-npc-bubble.thinking { animation: bob 1.6s steps(2) infinite; }
 .quiet-motion .board-npc-bubble { animation: none; }
+/* 게시판 오브젝트의 그 방 퀘스트 표시 (D-U7): ❗ 결정 필요·카드 ❗ / ▤ 검토 대기 */
+.board-npc-marks { position: absolute; top: 100%; left: 50%; transform: translate(-50%, 3px); display: flex; gap: 2px; pointer-events: none; }
+.board-npc-marks i { font-style: normal; font-weight: 800; font-size: max(10px, calc(.8 * var(--u))); line-height: 1; padding: 1px 4px; border-radius: 6px; border: 1px solid #000; color: #000; }
+.board-npc-marks i.blocked { background: #ff9b9b; }
+.board-npc-marks i.review { background: #a9d4ff; }
