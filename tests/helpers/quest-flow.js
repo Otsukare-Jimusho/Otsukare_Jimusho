@@ -188,4 +188,21 @@ export async function pauseByFailure(h, agentId) {
   await peer(h, agentId).stopFailure('tool_error');
   return h.agentAfter(agentId, (a) => !!a.queuePaused);
 }
+// 화면이 보는 상태를 방송에서 다시 만든다(app.js와 같은 방식: snapshot 뒤 agent·quest·board·doneTasks·rooms 방송을 차례로 반영)
+export function screenState(h) {
+  const st = { agents: new Map(), quests: new Map(), boards: new Map(), doneTasks: [], rooms: [] };
+  for (const m of h.messages) {
+    if (m.type === 'snapshot') {
+      st.agents = new Map((m.agents || []).map((a) => [a.id, a])); st.quests = new Map((m.quests || []).map((q) => [q.id, q]));
+      st.boards = new Map((m.boards || []).map((b) => [b.roomId, b])); st.doneTasks = m.doneTasks || []; st.rooms = m.rooms || [];
+    } else if (m.type === 'agent') st.agents.set(m.agent.id, m.agent);
+    else if (m.type === 'agentRemoved') st.agents.delete(m.id);
+    else if (m.type === 'quest') st.quests.set(m.quest.id, m.quest);
+    else if (m.type === 'questRemoved') st.quests.delete(m.id);
+    else if (m.type === 'board') st.boards.set(m.board.roomId, m.board);
+    else if (m.type === 'doneTasks') st.doneTasks = m.doneTasks;
+    else if (m.type === 'rooms') st.rooms = m.rooms;
+  }
+  return { agents: [...st.agents.values()], quests: [...st.quests.values()], boards: [...st.boards.values()], doneTasks: st.doneTasks, rooms: st.rooms };
+}
 export { peer };

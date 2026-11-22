@@ -1,8 +1,9 @@
 // AC4 assign · AC5 투영 · AC6 결과 · AC7 완료 · AC9b 계획 확인 · AC12 음성 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer, subPrompt, endTurn } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer, subPrompt, endTurn, screenState } from './helpers/quest-flow.js';
 import { callBoardApi } from './helpers/fake-board.js';
+import { countAlerts } from '../public/alerts.js';
 
 // 방 + 승인된 2항목 계획까지
 async function approved(h, { planFirst = true, members = ['Ann', 'Bo'] } = {}) {
@@ -128,7 +129,10 @@ test('AC6-01·02·03 reviewing: 살아 있는 sub가 있으면 거부, 결과 �
   } finally { await h.close(); }
 });
 
-test('AC7-01·03 퀘스트 완료: reported만 done + XP, reviewing 아닐 때는 거부', { ...T, skip: SKIP }, async () => {
+// 9.3 시연에서 찾은 AC7 결함(doneTasks result가 review로 남음, dev4 배정)이 고쳐질 때까지 todo로 돈다(실패해도 전체를 깨지 않음).
+// dev4 수정이 병합되면 이 줄을 지운다
+const AC7_DONE_TASKS_TODO = 'dev4: 퀘스트 완료 뒤 doneTasks result done 처리 대기 (9.3 시연)';
+test('AC7-01·03 퀘스트 완료: reported만 done + XP + doneTasks result done + 결과 검토 0, reviewing 아닐 때는 거부', { ...T, skip: SKIP, todo: AC7_DONE_TASKS_TODO }, async () => {
   const h = await questServer();
   try {
     const r = await approved(h, { members: ['Ann'] });
@@ -139,12 +143,22 @@ test('AC7-01·03 퀘스트 완료: reported만 done + XP, reviewing 아닐 때�
     // k2는 빼고 진행 대신 계획에서 접어 둔다(abandon) → cancelled
     await boardTurn(r.board, async (b) => ok(await b.cancelSub({ questId: r.questId, planKey: 'k2', abandon: true, rev: ok(await b.questGet(r.questId)).quest.rev })));
     await boardTurn(r.board, async (b) => ok(await b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).quest.rev })));
-    await questAfter(h, r.questId, statusIs('reviewing'));
+    const rq = await questAfter(h, r.questId, statusIs('reviewing'));
+    const taskId = rq.subs.find((x) => x.id === s1.subId).taskId;
+    assert.ok(taskId, '보고된 하위 과업은 doneTasks 과업과 연결돼 있다');
+    // 검토 대기 동안: 상단 결과 검토는 퀘스트 1건(하위 review 과업은 따로 세지 않음, 6.1)
+    assert.equal(countAlerts(screenState(h)).review, 1, '검토 대기 퀘스트 1건');
     const xp0 = h.agent(r.ids[0]).xp ?? 0;
-    assert.equal((await cmd(h, 'confirmQuest', { questId: r.questId })).ok, true);
+    const c = await cmd(h, 'confirmQuest', { questId: r.questId });
+    assert.equal(c.ok, true);
     const q = await questAfter(h, r.questId, statusIs('done'));
     assert.equal(q.subs.find((s) => s.id === s1.subId).status, 'done');
     await h.agentAfter(r.ids[0], (a) => (a.xp ?? 0) === xp0 + 5);
+    // 9.3 시연 결함(PM): XP만 주고 doneTasks 결과가 review로 남으면 결과 검토에 개인 과업으로 다시 나타난다
+    const dt = await h.wait((m) => m.type === 'doneTasks' && m.doneTasks.find((t) => t.id === taskId)?.result === 'done', c.from, 5000)
+      .catch(() => assert.fail(`퀘스트 완료 뒤 doneTasks의 그 과업 result가 'done'이어야 한다 (지금: ${screenState(h).doneTasks.find((t) => t.id === taskId)?.result})`));
+    assert.ok(dt);
+    assert.equal(countAlerts(screenState(h)).review, 0, '퀘스트 완료 뒤 상단 결과 검토 0');
   } finally { await h.close(); }
 });
 
