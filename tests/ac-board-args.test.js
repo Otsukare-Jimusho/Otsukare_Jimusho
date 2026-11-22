@@ -50,7 +50,7 @@ test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mc
   } finally { await h.close(); }
 });
 
-test('AC13f 경로 잠금(Read(…) 등)이 있는 방의 게시판에는 --add-dir이 없고 readScopeLimited. 없는 방은 소속 동료 cwd를 --add-dir', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC13f 경로 잠금(Read(…) 등)이 있는 방의 게시판에는 --add-dir이 없고 readScopeLimited. 없는 방은 소속 동료 cwd를 --add-dir', T, async () => {
   const data = { 'rooms.json': roomsJson(
     room('r_path', '경로 잠금 방', { locks: { presets: [], rules: ['Read(./secret/**)'] } }),
     room('r_open', '열린 방', { order: 2 }),
@@ -71,7 +71,7 @@ test('AC13f 경로 잠금(Read(…) 등)이 있는 방의 게시판에는 --add-
   } finally { await h.close(); }
 });
 
-test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. 동료에는 붙지 않는다. 쉬는 중 변경은 바로 새 대화로', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. 동료에는 붙지 않는다. 쉬는 중 변경은 바로 새 대화로', T, async () => {
   const data = {
     'rooms.json': roomsJson(room('r_a', 'A팀'), room('r_def', '기본값 방', { order: 2 })),
     'settings.json': { boards: { model: 'sonnet' } },

@@ -123,7 +123,7 @@ test('AC17 인증 호출 0건으로 Stop한 묶음 턴은 failure(tries+1), 3번
   } finally { await h.close(); }
 });
 
-test('AC17 /board/api 인증: 비밀값 없음·틀림·HOOK 토큰만 → 403. 다시 출근하면 옛 비밀값은 무효', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 /board/api 인증: 비밀값 없음·틀림·HOOK 토큰만 → 403. 다시 출근하면 옛 비밀값은 무효', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');

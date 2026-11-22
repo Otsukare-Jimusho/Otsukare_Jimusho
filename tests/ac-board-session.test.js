@@ -10,7 +10,7 @@ const T = { timeout: 120000 };
 const room = (id, name, extra = {}) => ({ id, name, rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null, ...extra });
 const roomsJson = (...rooms) => ({ officeRules: null, mapLayout: 'grid', bundles: [], templates: [], rooms: [{ id: 'lobby', name: null, order: 0 }, ...rooms] });
 
-test('AC1 방 N개 + 로비 → 서버 시작 때 게시판 N+1개 출근(동료 0명이어도), SessionStart 뒤 idle. 정지한 게시판은 빠지고 down(user)', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC1 방 N개 + 로비 → 서버 시작 때 게시판 N+1개 출근(동료 0명이어도), SessionStart 뒤 idle. 정지한 게시판은 빠지고 down(user)', T, async () => {
   const data = {
     'rooms.json': roomsJson(room('r_a', 'A팀'), room('r_b', 'B팀', { order: 2 }), room('r_c', 'C팀', { order: 3 })),
     'boards.json': { version: 1, boards: { r_c: { sessionId: 'c0ffee00-0000-4000-8000-000000000000', hasHistory: false, stoppedByUser: true, recordedPrompt: null } } },
@@ -33,7 +33,7 @@ test('AC1 방 N개 + 로비 → 서버 시작 때 게시판 N+1개 출근(동료
   } finally { await h.close(); }
 });
 
-test('AC2 게시판은 방 인원 한도·동료 목록·XP·결과 목록에 들어가지 않는다 — 게시판 턴 40번에도 doneTasks 불변', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC2 게시판은 방 인원 한도·동료 목록·XP·결과 목록에 들어가지 않는다 — 게시판 턴 40번에도 doneTasks 불변', T, async () => {
   const h = await startServer({ boards: true, data: { 'rooms.json': roomsJson(room('r_a', 'A팀')) } });
   try {
     const board = await bootBoard(h, 'r_a');
