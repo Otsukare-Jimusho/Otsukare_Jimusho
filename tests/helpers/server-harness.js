@@ -42,6 +42,10 @@ export function serverEnv({ boards = false, times = {}, env = {} } = {}, base = 
   }
   return { ...inheritedEnv(base), ...HARNESS_ENV, ...(boards ? { JIMUSHO_BOARDS: '1' } : {}), ...timeEnv, ...env };
 }
+// 조건 대기의 기본 상한 (qa1 W0): 11명이 동시에 테스트를 돌리면 출근이 10초를 넘을 때가 있다(기준선 간헐 실패).
+// 조건이 맞으면 바로 돌아오므로 상한을 넉넉히 둬도 정상 시간은 늘지 않는다. 호출자가 timeoutMs를 주면 그 값을 쓴다
+export const WAIT_MS = 15000; // wait()/agentAfter() 기본
+export const RUN_MS = 30000; // hire()/summon()이 가짜 claude 출근 기록을 기다리는 상한
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Windows에서 테스트가 몰릴 때 프로세스 띄우기가 잠깐 EPERM·EBUSY로 실패한다(제품 문제 아님, PM 11-20).
@@ -139,7 +143,7 @@ export async function freePort() {
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
 // reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
 // boards: true면 JIMUSHO_BOARDS=1 (퀘스트·게시판 테스트만). times: TIME_ENV 키로 시간 env를 줄인다. env가 가장 우선한다
-export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, startTimeoutMs = 15000, reuseDir = null } = {}) {
+export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, startTimeoutMs = 30000, reuseDir = null } = {}) {
   const baseEnv = serverEnv({ boards, times, env });
   // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
   const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
@@ -204,7 +208,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
   ws.on('message', (raw) => messages.push(JSON.parse(raw)));
   await once(ws, 'open');
 
-  const wait = async (pred, from = 0, timeoutMs = 5000) => {
+  const wait = async (pred, from = 0, timeoutMs = WAIT_MS) => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       const found = messages.slice(from).find(pred);
@@ -245,7 +249,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
     const skip = (await fakeRuns()).length;
     const from = send({ type: 'hire', name, job, hero, cwd, ...rest });
     const agent = (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
-    const run = await waitRun(agent.id, skip, 10000);
+    const run = await waitRun(agent.id, skip, RUN_MS);
     if (!run) throw new Error(`fake claude did not start after hire ${agent.id}. stderr: ${io.stderr}`);
     if (offline) { await dismiss(agent.id); return h.agent(agent.id); }
     return { ...agent, run };
@@ -253,7 +257,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
 
   // 출근: 가짜 claude가 실제로 떠서 기록을 남길 때까지 기다린다 → 그 실행의 기록을 돌려준다
   // 이미 출근 중이면(서버도 다시 띄우지 않는다) 지금 실행의 기록을 돌려준다
-  async function summon(id, timeoutMs = 10000) {
+  async function summon(id, timeoutMs = RUN_MS) {
     if (live.has(id)) return live.get(id);
     const skip = (await fakeRuns()).length;
     send({ type: 'summon', id });
