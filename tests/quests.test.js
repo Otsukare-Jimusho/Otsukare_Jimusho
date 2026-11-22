@@ -12,8 +12,10 @@ function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = nul
   const timers = [];
   const agents = {};
   for (const ids of Object.values(rooms)) for (const id of ids) agents[id] = { id, name: id.toUpperCase(), job: 'dev', status: 'idle', queuePaused: false, dismissedByUser: false };
+  const board = { ready: true };
   const world = {
     lobbyId: 'lobby',
+    boardReady: () => board.ready,
     roomExists: (id) => id in rooms,
     roomName: (id) => `room-${id}`,
     roomMembers: (id) => rooms[id] || [],
@@ -28,7 +30,7 @@ function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = nul
     deriveSub: deriveSubFn ? (sub, q) => deriveSubFn(sub, q) : undefined,
   });
   const tick = (ms) => { t += ms; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.fn(); } };
-  return { store, rooms, agents, world, tick, advance: (ms) => { t += ms; }, timers };
+  return { store, rooms, agents, world, board, tick, advance: (ms) => { t += ms; }, timers };
 }
 let reqN = 0;
 function post(env, extra = {}) {
@@ -844,4 +846,32 @@ test('D-E1 이벤트 data 필드', () => {
   assert.deepEqual(r.events[0].data, { add: [], remove: ['c'] });
   const n = env.store.command('addQuestNote', { questId: id, text: '메모', requestId: 'de1' });
   assert.deepEqual(n.events[0].data, { text: '메모' });
+});
+
+// ── D-C7 · AC12-7 ──
+test('AC3-09·D-C7 게시판이 down이면 posted로 대기, 다시 출근해 promote하면 planning', () => {
+  const env = setup();
+  env.board.ready = false;
+  const r = post(env);
+  assert.equal(q(env, r.questId).status, 'posted');
+  assert.deepEqual(types(r), ['quest.posted:system']); // 이벤트는 outbox에 남는다
+  assert.equal(env.store.publicQuest(q(env, r.questId)).queuePos, 1);
+  env.store.promote('R'); // 아직 down
+  assert.equal(q(env, r.questId).status, 'posted');
+  env.board.ready = true;
+  const p = env.store.promote('R');
+  assert.equal(q(env, r.questId).status, 'planning');
+  assert.deepEqual(types(p), ['quest.promoted:system']);
+});
+test('AC12-7 suggestParticipants: 같은 방 비참여 동료는 남고, 참여자·다른 방·없는 id는 빠진다', () => {
+  const env = setup();
+  const id = post(env, { participants: ['a'] }).questId;
+  env.store.boardUpdate(id, { suggestParticipants: ['b', 'c', 'a', 'x', 'nobody', 'b'] }, { rev: rev(env, id) });
+  assert.deepEqual(q(env, id).suggestParticipants, ['b', 'c']);
+  assert.deepEqual(env.store.publicQuest(q(env, id)).suggestParticipants, ['b', 'c']);
+});
+test('world가 없으면 경고 로그를 한 번 남긴다', () => {
+  const logs = [];
+  createQuestStore({ log: (s) => logs.push(s) });
+  assert.equal(logs.length, 1); assert.match(logs[0], /roomMembers/);
 });

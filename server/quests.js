@@ -19,7 +19,8 @@
 //      lobbyId,                     // 'lobby'
 //      roomExists(roomId) → boolean,          // 삭제되지 않은 방(로비 포함)
 //      roomName(roomId) → string,             // 머리말·로그용 표시 이름
-//      roomMembers(roomId) → agentId[],       // roomIdOf 기준 실제 소속 동료(게시판 제외)
+//      roomMembers(roomId) → agentId[],       // roomIdOf 기준 실제 소속 동료(게시판 제외). 없으면 0명으로 본다(경고 로그)
+//      boardReady?(roomId) → boolean,         // D-C7: 게시판이 down·offline이면 false → promote 안 함. 없으면 true
 //      agent(id) → { id, name, job, status, queuePaused, dismissedByUser } | null,
 //    },
 //    deriveSub?: (sub, quest) → 'queued'|'working'|'waiting'|null,  // dev6 투영. 저장 안 하는 파생 상태(5.3). 저장값이 reported여도
@@ -76,7 +77,8 @@
 //                info?: { byBoard }, note?, title? }   (done·cancelled 불가, suggestParticipants는 같은 방 비참여 동료만 남긴다)
 //
 //  서버 전이 (dev5·dev6·dev4가 부른다)
-//    promote(roomId) → Result              posted → planning. 진행 슬롯(D-Z9, 방당 D-Z21) = planning·in_progress·blocked·reviewing 3건 미만,
+//    promote(roomId) → Result              posted → planning. world.boardReady(roomId)가 false면 아무것도 안 한다(D-C7, AC3-09).
+//                                          게시판이 다시 출근하면 dev4가 부른다. 진행 슬롯(D-Z9, 방당 D-Z21) = planning·in_progress·blocked·reviewing 3건 미만,
 //                                          계획 자리 = planning 1건. 대기열 맨 앞(D-Z10 재계획분) 먼저. 대기하던 퀘스트가 올라가면
 //                                          quest.promoted(system) 이벤트(게시 즉시 올라간 것은 quest.posted 하나로 충분)
 //                                          (게시·종결·계획 저장 등 자리가 바뀌는 처리 안에서 저장소가 스스로도 부른다)
@@ -257,7 +259,10 @@ export function createQuestStore(deps = {}) {
   const file = deps.dataDir ? join(deps.dataDir, QUESTS_FILE) : null;
   const archiveFile = deps.dataDir ? join(deps.dataDir, ARCHIVE_FILE) : null;
   const cfg = () => deps.settings?.()?.budget;
-  const worldOf = (ctx) => ({ lobbyId: 'lobby', roomExists: () => true, roomName: (id) => id, roomMembers: () => [], agent: () => null, ...(deps.world || {}), ...(ctx || {}) });
+  // world가 없으면 방 동료가 0명으로 보인다(참여자 검증·nonParticipants·suggestParticipants가 전부 빈다) → 한 번 경고
+  if (!deps.world?.roomMembers) log('quests: deps.world.roomMembers가 없습니다. 방 동료가 0명으로 보입니다(index.js 연결 확인)');
+  const worldOf = (ctx) => ({ lobbyId: 'lobby', roomExists: () => true, roomName: (id) => id, roomMembers: () => [], agent: () => null,
+    boardReady: () => true, ...(deps.world || {}), ...(ctx || {}) });
 
   let state = { version: 1, quests: [], outbox: {}, receipts: [] };
   const recentCmds = new Map(); // `${questId}|${type}|${rev}` → ack (E22, 메모리만)
@@ -354,6 +359,7 @@ export function createQuestStore(deps = {}) {
     }
   }
   function promoteInto(tx, roomId) {
+    if (!worldOf().boardReady(roomId)) return; // D-C7: 게시판이 down·offline이면 올리지 않는다. 다시 출근하면 dev4가 promote(roomId)
     for (;;) {
       if (planningCount(roomId) > 0) return;
       const next = waitingList(roomId)[0];
