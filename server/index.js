@@ -34,7 +34,7 @@ import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
 import { makeStoreHooks } from './quest-observe.js';
-import { summonAllowed, heldPersonal } from './quest-runtime.js';
+import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
@@ -464,10 +464,16 @@ const START_HOOKS = new Set(['UserPromptSubmit', 'PreCompact', 'SessionEnd', 'Se
 function flushQueue(a) {
   const rt = runtime.get(a.id);
   if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !rt) return;
-  const next = a.queue.shift();
+  // 11.1 #12: 취소 중단 대기(rt.cancelSub)면 보류, questOnly 세션은 첫 퀘스트 항목만 (큐 순서는 그대로, dev6 pickQueueIndex)
+  const i = pickQueueIndex(a, rt);
+  if (i < 0) return;
+  const [next] = a.queue.splice(i, 1);
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
   persist(a);
+  // 하위 의뢰: 넣기 전에 dispatchedAt을 즉시 저장(11.9). UserPromptSubmit 머리말 연결용으로 기억해 둔다(P3 linkFromPrompt)
+  rt.pendingQuestRef = next.questRef ?? null;
+  if (next.questRef) questStore?.markDispatched(next.questRef.subId);
   writePrompt(a, next.text, { quest: !!next.questRef });
   push(a);
   clearTimeout(rt.startTimer);
@@ -642,12 +648,22 @@ function pauseQueue(a, reason) {
 
 // 사람이 멈췄거나(Esc·중단 버튼·거절) 턴이 hook 없이 끝났을 때 과업을 중단으로 정리한다
 function endInterrupted(a, icon, text) {
+  const rt = runtime.get(a.id);
+  // 11.7: 퀘스트 취소로 보낸 Esc인가 — 지금 과업이 취소 대상일 때만(currentTask.id === taskId). finishTask 전에 본다
+  const c = cancelMatch(a, rt);
+  if (rt) rt.cancelSub = null;
   finishTask(a, 'interrupted');
-  clearSpawns(runtime.get(a.id));
+  clearSpawns(rt);
   a.status = 'idle'; a.action = null; a.monster = null;
   a.waitingKind = null; a.waitingMessage = null;
   a.subagents = []; a.compacting = false;
   log(a.id, icon, text, 'warn');
+  if (c?.match) {
+    // 일치: 대기열을 멈추지 않고 그 하위 의뢰를 cancelled(quest)로 → 다음 의뢰로 (hook 처리를 마친 뒤)
+    runQuest(questStore?.subTerminal(c.subId, { status: 'cancelled', cancelReason: 'quest' }));
+    setImmediate(() => { if (alive(a)) flushQueue(a); });
+    return;
+  }
   pauseQueue(a, m('pause.interrupted'));
 }
 
@@ -677,7 +693,11 @@ const SESSION_END_REASONS = ['clear', 'resume', 'logout', 'prompt_input_exit', '
 function onHook(a, ev) {
   const name = ev.hook_event_name;
   const rt = runtime.get(a.id);
-  if (rt && PROGRESS_HOOKS.has(name)) rt.progressSeq++;
+  if (rt && PROGRESS_HOOKS.has(name)) {
+    rt.progressSeq++;
+    // 11.7: 취소 Esc 뒤에도 진행 hook이 오면(승인 대기 거절 뒤 계속 등) 한 번 더 보낸다. 최대 2회
+    if (rt.cancelSub && rt.cancelSub.escs < 2 && a.currentTask?.id === rt.cancelSub.taskId) { rt.cancelSub.escs++; rt.pty.write('\x1b'); }
+  }
   if (rt && START_HOOKS.has(name)) { clearTimeout(rt.startTimer); rt.startTimer = null; }
   if (PASSIVE_HOOKS.includes(name)) {
     // 받기만 하는 이벤트: 상태·로그는 그대로 두고 연출 신호만 보낸다
@@ -952,6 +972,8 @@ function onHook(a, ev) {
     }
     case 'Stop': {
       clearSpawns(rt);
+      // 11.7: Esc가 늦어 정상 Stop으로 끝났다 → 취소 플래그만 지운다(그 sub는 11.6 '취소된 퀘스트' 규칙, P3 observe)
+      if (rt) rt.cancelSub = null;
       // 포그라운드로 띄운 소환수가 아직 남아 있으면 SubagentStop을 놓친 것이다 → 정리 (남겨 두면 다음 과업들이 붙잡힌다)
       if (a.subagents?.some((s) => s.bg === false)) a.subagents = a.subagents.filter((s) => s.bg !== false);
       // 메인 턴은 끝났지만 백그라운드 소환수가 아직 일하는 중 → 과업을 닫지 않고 작업 중으로 둔다
@@ -1312,7 +1334,15 @@ function runEffect(fx) {
     case 'broadcastQuestRemoved':
       broadcast({ type: 'questRemoved', id: fx.questId });
       return;
-    // cancelRunning(11.7 취소 중단)은 P2-2에서
+    case 'cancelRunning': {
+      // 11.7: 진행 중 하위 의뢰를 멈춘다. 플래그를 세우고 Esc — 판정은 endInterrupted(cancelMatch)가 한다
+      const rt = a ? runtime.get(a.id) : null;
+      if (!rt || !a.currentTask || a.currentTask.id !== fx.taskId) return; // 이미 끝났거나 다른 과업 — observe가 처리한다
+      rt.cancelSub = { subId: fx.subId, taskId: fx.taskId, escs: 1 };
+      rt.pty.write('\x1b');
+      escSent(a, a.status === 'waiting');
+      return;
+    }
   }
 }
 // 퀘스트가 시킨 출근 (11.19): 그 세션은 퀘스트 항목만 꺼낸다(questOnly). 차례가 왔을 때 다시 확인한다
