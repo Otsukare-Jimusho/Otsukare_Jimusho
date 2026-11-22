@@ -504,7 +504,7 @@ export const QB = {
     // ── dev8 ── shell · alerts · map · board settings window (public/app.js, alerts.js, map.js, room-ui.js, board-settings-ui.js)
     // Results review dialog: fold each quest into one card (6.1)
     'qb.shell.reviewQuest': '📜 {title} · {count, plural, one {1 sub-task} other {{count} sub-tasks}}', 'qb.shell.reviewQuestHint': 'Review the results in the quest view', 'qb.shell.reviewOpen': 'Open',
-    // Board clerk terminal (quest view ⚙ View terminal)
-    'qb.shell.boardTermTitle': '{room} board clerk terminal', 'qb.shell.boardTermWaiting': 'Loading the board clerk screen… (empty if the board has not started)',
+    // Board keeper terminal (quest view ⚙ View terminal)
+    'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };
