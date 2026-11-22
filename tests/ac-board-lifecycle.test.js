@@ -106,7 +106,7 @@ test('AC17 모델을 바꾸면 새 대화 + 상태 요약(digest)이 다음 묶�
   } finally { await h.close(); }
 });
 
-test('AC17 인증 호출 0건으로 Stop한 묶음 턴은 failure(tries+1), 3번이면 blocked(boardStalled)', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC17 인증 호출 0건으로 Stop한 묶음 턴은 failure(tries+1), 3번이면 blocked(boardStalled)', T, async () => {
   const h = await fast();
   try {
     const board = await bootBoard(h, 'lobby');
@@ -207,7 +207,7 @@ test('AC11(a2) aborted(SessionEnd·idle_prompt)는 tries 변화 없이 다시 �
   } finally { await h.close(); }
 });
 
-test('AC16 계획 시간 초과 → blocked(question), 늦게 온 계획은 받아들인다', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC16 계획 시간 초과 → blocked(question), 늦게 온 계획은 받아들인다', T, async () => {
   const h = await fast({ times: { planMs: 300 } });
   try {
     const board = await bootBoard(h, 'lobby');
@@ -224,7 +224,7 @@ test('AC16 계획 시간 초과 → blocked(question), 늦게 온 계획은 받�
   } finally { await h.close(); }
 });
 
-test('AC16 게시판 확인 대기(권한 창)가 길어지면 boardWaiting', { ...T, skip: BOARD_SKIP }, async () => {
+test('AC16 게시판 확인 대기(권한 창)가 길어지면 boardWaiting', T, async () => {
   const h = await fast({ times: { boardWaitMs: 300 } });
   try {
     const board = await bootBoard(h, 'lobby');
