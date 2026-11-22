@@ -33,7 +33,7 @@
 //  - 출근 기록의 roomId: env.JIMUSHO_BOARD_ROOM → agentId 'board:<roomId>' → mcp.json 경로 data/boards/<roomId>/ 순으로 찾는다
 import { readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
-import { sleep } from './server-harness.js';
+import { sleep, RUN_MS } from './server-harness.js';
 
 // 실제 claude 2.1.330의 UserPromptSubmit prompt 모양 (PM D-P5, dev1 실측 p0-report "(추가) 붙여 넣기 감싸기"):
 //  붙여 넣은 글에 줄바꿈(\n)이 3개 이상이거나 800자를 넘으면
@@ -71,7 +71,8 @@ export async function boardRuns(h, roomId) {
   return (await h.fakeRuns()).filter((r) => isBoardRun(r) && (roomId == null || runRoomId(r) === roomId));
 }
 
-export async function waitBoardRun(h, roomId, { skip = 0, timeoutMs = 10000 } = {}) {
+// 상한은 동료 출근 대기와 같은 RUN_MS(30초): 게시판은 차례 출근(간격 × 방 수) 뒤에 뜨고, 부하 때 기동이 10초를 넘는다(PM 11-22 AC13f 간헐)
+export async function waitBoardRun(h, roomId, { skip = 0, timeoutMs = RUN_MS } = {}) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const run = (await boardRuns(h, roomId)).slice(skip)[0];
@@ -108,7 +109,7 @@ export async function callBoardApi(h, secret, tool, args = {}, { headers = {} } 
   return { status: res.status, body, text };
 }
 
-export async function connectBoard(h, roomId, { run = null, skip = 0, timeoutMs = 10000, hello = true } = {}) {
+export async function connectBoard(h, roomId, { run = null, skip = 0, timeoutMs = RUN_MS, hello = true } = {}) {
   run ??= await waitBoardRun(h, roomId, { skip, timeoutMs });
   const secret = await readBoardSecret(run);
   const agentId = run.env?.JIMUSHO_AGENT_ID || boardAgentId(roomId);
@@ -174,7 +175,7 @@ export async function bootBoard(h, roomId, { skip = 0, timeoutMs } = {}) {
   const from = h.messages.length;
   const board = await connectBoard(h, roomId, { skip, timeoutMs });
   await board.sessionStart();
-  if (boardState(h, roomId)?.status !== 'idle') await boardAfter(h, roomId, (b) => b.status === 'idle', from);
+  if (boardState(h, roomId)?.status !== 'idle') await boardAfter(h, roomId, (b) => b.status === 'idle', from, timeoutMs);
   return board;
 }
 export const boardInput = (h, who) => h.fakeInput(who?.run ?? who);

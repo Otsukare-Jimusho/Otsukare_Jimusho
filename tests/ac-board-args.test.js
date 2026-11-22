@@ -7,13 +7,16 @@ import { startServer } from './helpers/server-harness.js';
 import { BOARD_SKIP, boardRuns, waitBoardRun, bootBoard, boardState, boardAfter, readMcpConfig, readBoardSecret, argAfter2 as arg } from './helpers/fake-board.js';
 
 const T = { timeout: 120000 };
+const GAP = { JIMUSHO_SUMMON_GAP_MS: '50' }; // 차례 출근 간격(기본 700ms × 방 수)을 줄인다
 const room = (id, name, extra = {}) => ({ id, name, rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null, ...extra });
 const roomsJson = (...rooms) => ({ officeRules: null, mapLayout: 'grid', bundles: [], templates: [], rooms: [{ id: 'lobby', name: null, order: 0 }, ...rooms] });
 const settingsOf = (run) => JSON.parse(arg(run.argv, '--settings'));
 const all = (argv, flag) => argv.flatMap((x, i) => (x === flag ? [argv[i + 1]] : []));
 
 // 게시판을 다시 출근시키고 새 출근 기록을 받는다
+//  첫 출근(차례 출근)을 먼저 기다린다 → 첫 출근과 다시 출근이 겹쳐 어느 기록이 "새 출근"인지 흐려지지 않게
 async function restartBoard(h, roomId) {
+  await waitBoardRun(h, roomId);
   const before = (await boardRuns(h, roomId)).length;
   h.send({ type: 'boardControl', roomId, action: 'restart' });
   return waitBoardRun(h, roomId, { skip: before });
@@ -21,7 +24,7 @@ async function restartBoard(h, roomId) {
 
 test('AC13b 허용 목록·strict MCP·dontAsk·방 잠금 deny 합산 + D-P1 mcp__easel deny, 비밀값은 인자·mcp.json에 없다', { ...T, skip: BOARD_SKIP }, async () => {
   const data = { 'rooms.json': roomsJson(room('r_locked', '잠긴 방', { locks: { presets: ['noWeb'], rules: ['Bash(git push *)'] } })) };
-  const h = await startServer({ boards: true, data });
+  const h = await startServer({ boards: true, data, env: GAP });
   try {
     for (const [roomId, wantLocks] of [['r_locked', ['Bash(git push *)', 'WebFetch', 'WebSearch']], ['lobby', []]]) {
       const run = await waitBoardRun(h, roomId);
@@ -55,7 +58,7 @@ test('AC13f 경로 잠금(Read(…) 등)이 있는 방의 게시판에는 --add-
     room('r_path', '경로 잠금 방', { locks: { presets: [], rules: ['Read(./secret/**)'] } }),
     room('r_open', '열린 방', { order: 2 }),
   ) };
-  const h = await startServer({ boards: true, data });
+  const h = await startServer({ boards: true, data, env: GAP });
   try {
     const deep = (n) => join(h.dir, 'workspace', n, 'proj');
     for (const [n, roomId] of [['p', 'r_path'], ['o', 'r_open']]) {
@@ -77,7 +80,7 @@ test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. �
     'settings.json': { boards: { model: 'sonnet' } },
     'boards.json': { version: 1, boards: { r_def: { sessionId: 'd0d0d0d0-0000-4000-8000-000000000000', hasHistory: false, model: 'default', recordedPrompt: null } } },
   };
-  const h = await startServer({ boards: true, data });
+  const h = await startServer({ boards: true, data, env: GAP });
   try {
     const a = await waitBoardRun(h, 'r_a');
     assert.equal(arg(a.argv, '--model'), 'sonnet', '전역 모델');
