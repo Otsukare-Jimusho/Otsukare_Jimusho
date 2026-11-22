@@ -1,96 +1,519 @@
 // 퀘스트 하위 의뢰 투영·감시·재시작 복구 (기획서 5.2·5.3·11.6·11.9·11.19, 담당 dev6)
 // index.js를 import하지 않는다. 필요한 것은 인자로 받고, 부작용은 { events, effects }로 돌려준다(contracts.md 원칙).
-// W0 뼈대: 시그니처만 확정하고 아무 일도 하지 않는다. 본 구현은 W1.
+// 저장(퀘스트 상태 변경)은 dev2 store의 서버 전이 함수(subTerminal·block·unblock·linkTask)로만 한다.
+// PM 결정(decisions.md): D-Z1·Z2·Z3·Z7·Z8·Z14·Z17·Z19·Z20·W1.
 //
 // ───────────────────────── export ─────────────────────────
 // QUEST_HEADER_RE                  머리말 정규식. `[퀘스트 q_xxx · s_yyy · n_<8hex> · '<방>' 게시판]` (11.6)
 // formatQuestHeader({ questId, subId, nonce, roomName }) → string
-//     하위 의뢰 본문 맨 앞에 붙일 머리말 한 줄(파싱과 같은 모양을 한 곳에서 지키려고 함께 둔다. 계약 추가)
 // parseQuestHeader(prompt) → { questId, subId, nonce } | null
-//     UserPromptSubmit의 prompt 첫 줄에서 머리말을 읽는다. 형식이 다르면 null. 오류를 던지지 않는다.
+//     UserPromptSubmit의 prompt 맨 앞(앞쪽 공백·줄바꿈은 건너뜀)에서 머리말을 읽는다. 형식이 다르면 null. 던지지 않는다.
 // matchPending(header, pending) → boolean
 //     (subId, nonce)가 pending(flushQueue가 꺼낸 큐 항목의 questRef = { questId, subId, nonce })과 같을 때만 true(11.6)
+// linkFromPrompt(prompt, pending, store, { taskId, cwd, branch }) → Result | null
+//     parseQuestHeader + matchPending이 맞으면 store.linkTask(subId, …) 결과, 아니면 null(아무것도 바꾸지 않음, AC4-07)
 // NO_ATTEMPT_CODES: Set           attempt에서 빼는 failCode: rate_limit·overloaded·server_error·interrupted·notStarted·lost·shutdown
 // FAIL_ATTEMPT_MAX = 2, FAIL_TOTAL_MAX = 3   (E17, AC9)
+// failLimitReached({ attempts, total }) → boolean
 // countFailures(quest, planKey) → { attempts, total }
-//     D-Z2: (round, planKey) 단위. 지금 차수·같은 planKey의 failed sub 중 sub.failReset이 없는 것만 센다
-//     (retrySub가 그 key의 failed sub에 failReset:true를 세워 0으로 되돌린다 — dev2 요청)
+//     D-Z2: 지금 차수의 (round, planKey) 단위. store.failCounts가 없을 때 쓰는 대체 계산(sub.failReset이 있는 것은 뺀다).
 // deriveSubStatus(sub, agent) → 'queued' | 'working' | 'waiting' | null
-//     저장하지 않는 파생 상태(5.3). 종결 상태(reported·failed·cancelled·done)면 null(저장된 값을 쓴다).
-//     held(소환수 대기)는 working, agent.status==='waiting'(승인 대기)은 waiting, 큐에 questRef가 있으면 queued.
+//     저장하지 않는 파생 상태(5.3). 저장값이 'queued'(종결 전)일 때만 파생한다. 종결(reported·failed·cancelled·done)이면 null.
+//     단, reported인데 같은 과업이 다시 열려 돌고 있으면 working/waiting(5.3 "다시 열리면 working").
+//     동료가 지금 그 sub를 처리 중(currentTask.questRef.subId 또는 currentTask.id === sub.taskId)이면 승인 대기면 waiting, 아니면 working.
+//     held(소환수 대기)도 working. 보냈지만(dispatchedAt) 아직 연결 전이면 working. 그 밖엔 queued.
 // observe(agent, store, ctx) → { events, effects }
-//     동료 상태가 바뀔 때마다 index.js가 부른다. 그 동료가 맡은 sub의 종결 전이(11.6 표)를 store.subTerminal로 반영하고,
-//     실패 횟수 규칙 → store.block(repeatedFailure), 취소된 퀘스트의 늦은 보고(R2-3-09, outbox에 안 넣음),
-//     그 동료가 속한 퀘스트들의 deriveBlocked 진입·해제까지 한 번에 처리한다.
-//     D-Z19: sub가 failed·removed·moved·fired로 끝나도 뒤 항목을 depFailed로 만들지 않는다(재배정 대기, depFailed는 dev2 cancel_sub{abandon}).
+//     동료 상태가 바뀔 때마다(hook 처리·finishTask·출근·퇴근 뒤) index.js가 부른다.
+//     ① ctx.finished/notStarted가 있으면 그 sub의 종결 전이(11.6 표)를 store.subTerminal로 반영
+//        review → reported(sub.completed), 이미 reported면 sub.updated(taskRev+1), failed → failed(failCode=ev.error 원문),
+//        interrupted·replaced → failed(interrupted), notStarted → failed(notStarted)
+//        퀘스트가 cancelled면 보고·파일만 저장하고 이벤트를 outbox에 넣지 않는다(R2-3-09, AC10d)
+//        실패 뒤 store.failCounts가 한도면 store.block(repeatedFailure)
+//        D-Z19: 실패·취소로 뒤 항목을 depFailed로 만들지 않는다
+//     ② 그 동료와 관련된 활성 퀘스트(큐·현재 과업의 questRef, 같은 방 참여 퀘스트)마다 syncBlocked
+//     ③ 파생 상태가 바뀐 퀘스트는 effects broadcastQuest
 //     ctx = {
-//       finished?: { taskId, result: 'review'|'failed'|'interrupted'|'replaced', error?, summary?, files?, held? },
-//                  // 방금 finishTask한 과업. result==='failed'면 error = StopFailure ev.error 원문(failCode로 그대로 감)
-//       reopened?: { taskId },      // reopenLastTask로 같은 과업이 다시 열림 → 다음 review는 sub.updated(taskRev+1)
-//       notStarted?: { subId },     // flushQueue 시작 시간 초과(시작 안 됨) → failed(notStarted)
+//       finished?: { taskId, result: 'review'|'failed'|'interrupted'|'replaced', error?, summary?, files?, held?, questRef? },
+//                  // 방금 finishTask한 과업. questRef가 없으면 agent.currentTask?.questRef를 본다
+//       notStarted?: { subId },     // flushQueue 시작 시간 초과 → failed(notStarted)
 //       agent(id) → Agent | undefined,
-//       scheduled(agentId) → boolean,   // boards.scheduler.has(동료 키: 출근·backoff에 쓰는 키와 같게, dev4). 크래시 백오프 대기 중도 참(D-Z17) — memberOffline 판정
-//       now() → number,
+//       scheduled(agentId) → boolean,   // boards.scheduler.has(동료 키). 크래시 백오프 대기 중도 참(D-Z17)
+//       roomOf?(agent) → roomId,        // roomIdOf. 없으면 agent.roomId ?? lobbyId
+//       lobbyId?: 'lobby',
 //     }
-// deriveBlocked(quest, ctx) → { want: null | 'memberPaused' | 'memberOffline' | 'noAdventurer', info, alerts }
-//     순수 함수. want는 지금 있어야 할 서버 판정 사유(없으면 null).
-//     D-Z8: 남은 sub 전부가 움직이지 못하면(일시정지 또는 출근 못 함) blocked, 하나라도 일시정지면 memberPaused, 아니면 memberOffline.
-//     info = { paused: [{ agentId, name }], offline: [{ agentId, name, why }] } (두 그룹을 다 싣는다).
-//     noAdventurer: 참여 0명 + 계획 저장 뒤(D-Z1), 진행 중 sub가 남아 있으면 그것이 끝난 뒤. info.byBoard(D-Z3)는 자동 해제하지 않는다.
-//     alerts = 카드 ❗ 목록 [{ kind: 'memberOffline'|'memberPaused'|'memberWaiting', agentId, name }, …]
-//     (D-W1: 문구 대신 객체. dev2가 publicQuest.warnings로 싣고 화면이 번역한다. 전부 승인 대기여도 in_progress 유지, E5)
-//     ctx = { agent(id), scheduled(agentId) }
+// deriveBlocked(quest, ctx) → { want, info, alerts, holds }
+//     holds = { repeatedFailure, noAdventurer, memberPaused, memberOffline } 각 사유가 지금 성립하는지
+//     순수 함수. want = 지금 있어야 할 서버 판정 사유 또는 null. 우선순위 repeatedFailure > noAdventurer > memberPaused > memberOffline.
+//     - repeatedFailure: 지금 차수의 계획 항목 중 살아 있는 sub·skipped·abandoned가 없고 실패 한도(attempts≥2 또는 total≥3)인 것.
+//                        info = { subId, planKey, count }
+//     - noAdventurer: 참여 0명 + 계획 저장됨(plan.items ≥ 1) + working·waiting sub 없음(D-Z1, E1). info = { suggestJobs, nonParticipants }
+//                     (게시판이 건 byBoard 사유는 여기서 만들지도 풀지도 않는다, D-Z3)
+//     - memberPaused / memberOffline (D-Z8): 지금 차수의 남은 sub(저장 'queued')가 1건 이상이고 전부 움직이지 못함.
+//         움직이지 못함 = 파생 queued이면서 동료 대기열 일시정지(paused) 또는 퇴근 상태 + scheduled 아님(offline).
+//         일시정지면 퇴근 상태여도 paused로만 센다(AC19-17). 하나라도 paused면 memberPaused.
+//         info = { paused: agentId[], offline: [{ id, why: 'dismissed'|'crash'|'idle'|null }] }
+//         why: dismissedByUser → dismissed, 아니면 agent.offlineReason(dev4: 백오프 소진 'crash', 유휴 퇴근 'idle', 출근하면 지움)
+//     alerts(D-W1) = [{ kind: 'memberPaused'|'memberOffline'|'memberWaiting', agentId, name }] 카드 ❗.
+//         want가 memberPaused·memberOffline이면 그 동료들은 blockedInfo로 가므로 alerts에서 뺀다(중복 없음).
+//         전부 승인 대기여도 blocked로 만들지 않는다(E5, memberWaiting만).
+//     ctx = { agent(id), scheduled(agentId), failCounts?(questId, planKey), roomMembers?(roomId) }
+// DERIVED_REASONS = ['noAdventurer', 'memberPaused', 'memberOffline']
 // syncBlocked(quest, store, ctx) → { events, effects }
-//     deriveBlocked 결과와 quest.blockedReason을 비교해 store.block/unblock을 부른다(서버 판정 사유만 건드린다).
-//     D-Z7: 다른 사유로 blocked 중이면 지금 사유를 유지한다. 해제될 때 dev2가 이 판정을 다시 불러 남은 파생 사유로 바로 옮긴다.
+//     in_progress이고 want가 있으면 store.block(want, info).
+//     blocked이고 지금 사유가 서버 파생 사유(byBoard noAdventurer 제외)인데 그 사유가 더는 성립하지 않으면(holds) store.unblock(지금 사유)
+//     (다른 사유가 새로 생겨도 지금 사유가 성립하는 동안은 그대로 둔다, D-Z7)
+//     → 저장소가 재판정해 새 사유로 옮기거나 blockedFrom으로 돌린다(D-Z7·Z20). 다른 사유로 blocked면 아무것도 하지 않는다.
+// makeStoreHooks({ agent, scheduled, failCounts, roomMembers }) → { deriveSub(sub, quest), deriveBlocked(quest), deriveWarnings(quest) }
+//     dev2 createQuestStore deps에 그대로 넣는 어댑터. deriveBlocked는 { reason, info } | null.
 // createWatchdog({ store, boards, agent, emit, now, setInterval, clearInterval, env }) → { start(), stop(), tick(), planArrived(questId) }
-//     store: dev2 퀘스트 저장소, boards: dev5 createBoards 결과, agent(id) → Agent, emit({ events, effects }) → index.js가 실행.
-//     env: JIMUSHO_QUEST_PLAN_MS(10분)·JIMUSHO_QUEST_STALL_MS(5분)·JIMUSHO_BOARD_WAIT_MS(10분). 간격은 min(위 값들)/4, 최소 50ms.
-//     tick(): 계획 시간 초과 → block(question) / 정체 재촉 1회(nudge, system) → 5분 더 → block(boardStalled)
-//             (게시판 down·sleeping·transient면 감시 멈춤) / 게시판 waiting N분 → block(boardWaiting), 풀리면 unblock.
-//             D-Z8: blocked 퀘스트는 정체 감시에서 세지 않는다.
-//     planArrived(questId): 시간 초과 뒤 늦게 온 계획을 받았을 때 dev3이 부른다 → question 카드 닫기(A-11)
+//     store: dev2 저장소, boards: dev5 createBoards 결과(list·publicBoard·inflight), agent(id) → Agent,
+//     emit({ events, effects }) → index.js가 실행. env: JIMUSHO_QUEST_PLAN_MS(10분)·JIMUSHO_QUEST_STALL_MS(5분)·JIMUSHO_BOARD_WAIT_MS(10분).
+//     간격은 min(세 값)/4 (50ms~5초). tick()은 테스트에서 직접 부른다.
+//     - 계획 시간 초과: planning이 planningAt부터 PLAN_MS → block(question, { question:null, planTimeout:true }) (E8)
+//     - 정체(5.2·E8b): 게시판이 idle(down·sleeping·waiting·transient·working이면 멈추고 초기화)이고, outbox·inflight가 비었고,
+//       in_progress 퀘스트(blocked는 세지 않음, D-Z8) 중 움직이는 sub가 없는 것이 있으면 STALL_MS 뒤 nudge 1회(system),
+//       그 뒤 STALL_MS 더 → 그 퀘스트들 block(boardStalled). 움직이는 = 파생 working·waiting, 출근 중 동료 큐의 queued.
+//     - boardWaiting(E8c): 게시판 status 'waiting'이 WAIT_MS 이어지면 planning·in_progress 퀘스트 block(boardWaiting).
+//       waiting이 풀리면 boardWaiting 퀘스트 unblock.
+//     planArrived(questId): 시간 초과 뒤 늦게 온 계획을 받았을 때 dev3이 부른다(A-11) → blocked(question, planTimeout)이면 unblock.
+//       반환 { events, effects }(emit하지 않는다. 부른 쪽이 실행).
 // reconcileOnStart(store, agents, doneTasks, ctx) → { events, effects }
-//     11.9 대조. agents: Map<id, Agent>(로드 직후, 전부 offline), doneTasks: 로드한 결과 목록.
-//     큐에 questRef 있음 → queued 그대로 / doneTasks에 sub.taskId 결과 → 그 결과로 종결 / dispatchedAt만 → failed(lost)
-//     effects에 출근 대상 { t:'summon', agentId, questOnly:true } (quest-runtime summonAllowed 조건, 동료당 1번).
-//     ctx = { now() }
+//     11.9 대조(로드 직후, 출근 전). 활성 퀘스트의 저장 'queued' sub마다:
+//       동료 큐에 그 questRef → 그대로 / doneTasks에 그 과업(id === sub.taskId 또는 questRef.subId === sub.id) → 그 결과로 종결 /
+//       그 밖(dispatchedAt만 있거나 흔적 없음) → failed(lost)(attempt 제외, AC11c)
+//     그다음 queued sub가 남은 참여 동료 중 summonAllowed인 동료마다 effects { t:'summon', agentId, questId, questOnly:true } (동료당 1번)
+//     blocked 판정은 하지 않는다(이 시점엔 모두 퇴근 상태라 memberOffline으로 잘못 간다). 출근 예약 뒤 observe가 한다.
+//     ctx = { roomIds?: string[] } — 없으면 store.publicList()의 id로 퀘스트를 찾는다
 //
 // ───────── 읽는 동료(Agent) 필드 — dev4가 맞춰 준다 ─────────
 //   id, name, roomId, status('offline'|'booting'|'idle'|'working'|'waiting'), waitingKind,
-//   queue[] (항목 { id, text, questRef?: { questId, subId, nonce } }), queuePaused, dismissedByUser,
-//   currentTask { id, held?, questRef?: { questId, subId } }  ← 연결된 sub를 알 수 있게 UserPromptSubmit 연결 때 dev4가 붙인다
+//   queue[] (항목 { id, text, questRef?: { questId, subId, nonce } }), queuePaused, dismissedByUser, offlineReason?('crash'|'idle'),
+//   currentTask { id, held?, questRef?: { questId, subId } }
 // ───────── 읽는 퀘스트 필드 (dev2) ─────────
-//   Quest: id, roomId, status, blockedReason, blockedFrom, round, participants[], planningAt(planning 진입 시각), subs[]
-//   Sub: id, questId, round, planKey, agentId, status, nonce, dispatchedAt, taskId, taskRev, failCode, failReset, cancelReason
+//   Quest: id, roomId, status, blockedReason, blockedInfo, round, participants[], planningAt, suggestJobs, plan.items[{ key, abandoned }], subs[]
+//   Sub: id, round, planKey, agentId, status('queued'|'reported'|'failed'|'cancelled'|'done'), dispatchedAt, taskId, taskRev,
+//        failCode, failReset, skipped, cancelReason
 // ───────── 부르는 store API (dev2) ─────────
-//   store.get(id), store.findSub(subId), store.activeByRoom(roomId), store.list?() 또는 publicList 대신 활성 전체 순회,
-//   store.subTerminal(subId, { status, failCode, summary, files, taskRev, attempt }), store.block(questId, reason, info),
-//   store.unblock(questId, reason) — 셋 다 { events, effects }를 돌려준다고 가정
-// ───────── 부르는 boards API (dev5) ─────────
-//   boards.list(), boards.publicBoard(roomId) → { status, waitingKind, transientUntil }, boards.inflight(roomId),
-//   store.outboxOf(roomId).length, boards.scheduler.has(key)
-//
-// 이벤트는 { type, origin, questId, subId?, taskRev?, data? }까지만 채운다. id·at·tries는 boards.enqueue(dev5)가 붙인다.
+//   get, findSub, activeByRoom, publicList, linkTask, subTerminal, failCounts, block, unblock — 변경 함수는 { events, effects }
+// 이벤트는 { type, origin, roomId, questId, subId?, taskRev?, data? }. id·at·tries는 boards.enqueue(dev5)가 붙인다.
 
-const EMPTY = () => ({ events: [], effects: [] });
+import { summonAllowed } from './quest-runtime.js';
 
 export const QUEST_HEADER_RE = /^\[퀘스트 (q_[A-Za-z0-9_-]+) · (s_[A-Za-z0-9_-]+) · (n_[0-9a-f]{8}) · '([^\n]*)' 게시판\]/;
 export const NO_ATTEMPT_CODES = new Set(['rate_limit', 'overloaded', 'server_error', 'interrupted', 'notStarted', 'lost', 'shutdown']);
 export const FAIL_ATTEMPT_MAX = 2;
 export const FAIL_TOTAL_MAX = 3;
+export const DERIVED_REASONS = ['noAdventurer', 'memberPaused', 'memberOffline'];
 
+const TERMINAL_SUB = new Set(['reported', 'failed', 'cancelled', 'done']);
+const MOVING = new Set(['working', 'waiting']);
+const EMPTY = () => ({ events: [], effects: [] });
+const isOffline = (a) => !a || !a.status || a.status === 'offline';
+// 퇴근 원인(화면 문구용, dev7): 직접 퇴근 > dev4가 붙인 agent.offlineReason('crash' 백오프 소진 | 'idle' questOnly 유휴 퇴근)
+const offlineWhy = (a) => (a?.dismissedByUser ? 'dismissed' : a?.offlineReason === 'crash' || a?.offlineReason === 'idle' ? a.offlineReason : null);
+
+// r(Result 또는 { events, effects })를 acc에 합친다
+function absorb(acc, r) {
+  if (!r) return acc;
+  if (Array.isArray(r.events)) acc.events.push(...r.events);
+  if (Array.isArray(r.effects)) acc.effects.push(...r.effects);
+  return acc;
+}
+// 저장소가 같은 이벤트를 이미 만들었으면 다시 넣지 않는다(누가 만들든 한 건)
+function ensureEvent(acc, ev) {
+  if (!acc.events.some((e) => e.type === ev.type && e.questId === ev.questId && (e.subId ?? null) === (ev.subId ?? null))) acc.events.push(ev);
+}
+function ensureBroadcast(acc, questId) {
+  if (!acc.effects.some((f) => f.t === 'broadcastQuest' && f.questId === questId)) acc.effects.push({ t: 'broadcastQuest', questId });
+}
+
+// ───────── 머리말 ─────────
 export function formatQuestHeader({ questId, subId, nonce, roomName }) {
-  return `[퀘스트 ${questId} · ${subId} · ${nonce} · '${roomName}' 게시판]`;
+  return `[퀘스트 ${questId} · ${subId} · ${nonce} · '${String(roomName ?? '').replace(/[\r\n]/g, ' ')}' 게시판]`;
 }
-export function parseQuestHeader(_prompt) { return null; }
-export function matchPending(_header, _pending) { return false; }
-export function countFailures(_quest, _planKey) { return { attempts: 0, total: 0 }; }
-export function deriveSubStatus(_sub, _agent) { return null; }
-export function observe(_agent, _store, _ctx) { return EMPTY(); }
-export function deriveBlocked(_quest, _ctx) { return { want: null, info: null, alerts: [] }; }
-export function syncBlocked(_quest, _store, _ctx) { return EMPTY(); }
-export function createWatchdog(_deps) {
-  return { start() {}, stop() {}, tick() {}, planArrived() {} };
+export function parseQuestHeader(prompt) {
+  if (typeof prompt !== 'string') return null;
+  const m = QUEST_HEADER_RE.exec(prompt.replace(/^\s+/, ''));
+  return m ? { questId: m[1], subId: m[2], nonce: m[3] } : null;
 }
-export function reconcileOnStart(_store, _agents, _doneTasks, _ctx) { return EMPTY(); }
+export function matchPending(header, pending) {
+  if (!header || !pending || !pending.subId || !pending.nonce) return false;
+  if (header.subId !== pending.subId || header.nonce !== pending.nonce) return false;
+  return !pending.questId || pending.questId === header.questId;
+}
+export function linkFromPrompt(prompt, pending, store, task = {}) {
+  const h = parseQuestHeader(prompt);
+  if (!matchPending(h, pending)) return null;
+  return store.linkTask(h.subId, { taskId: task.taskId, cwd: task.cwd, branch: task.branch });
+}
+
+// ───────── 실패 횟수 ─────────
+export function failLimitReached(c) {
+  return !!c && ((c.attempts || 0) >= FAIL_ATTEMPT_MAX || (c.total || 0) >= FAIL_TOTAL_MAX);
+}
+export function countFailures(quest, planKey) {
+  let attempts = 0, total = 0;
+  for (const s of quest?.subs || []) {
+    if (s.round !== quest.round || s.planKey !== planKey || s.status !== 'failed' || s.failReset) continue;
+    total++;
+    if (!NO_ATTEMPT_CODES.has(s.failCode)) attempts++;
+  }
+  return { attempts, total };
+}
+const countsOf = (quest, key, failCounts) => (failCounts ? failCounts(quest.id, key) : countFailures(quest, key));
+
+// ───────── 파생 상태 ─────────
+function runningThis(sub, agent) {
+  const t = agent?.currentTask;
+  if (!t) return false;
+  if (t.questRef?.subId) return t.questRef.subId === sub.id;
+  return !!sub.taskId && t.id === sub.taskId;
+}
+export function deriveSubStatus(sub, agent) {
+  if (!sub) return null;
+  const live = runningThis(sub, agent) && !isOffline(agent);
+  if (sub.status === 'reported') return live ? (agent.status === 'waiting' ? 'waiting' : 'working') : null;
+  if (TERMINAL_SUB.has(sub.status)) return null;
+  if (live) return agent.status === 'waiting' ? 'waiting' : 'working';
+  if (sub.dispatchedAt && !sub.taskId && !isOffline(agent)) return 'working'; // 보낸 순간부터 working(5.3). 퇴근했으면 대조 전 queued로 본다
+  return 'queued';
+}
+
+// 지금 차수의 남은 sub(저장 'queued')
+const remainingSubs = (q) => (q.subs || []).filter((s) => s.round === q.round && s.status === 'queued');
+
+// ───────── blocked 판정 ─────────
+export function deriveBlocked(quest, ctx = {}) {
+  const out = { want: null, info: null, alerts: [], holds: {} };
+  if (!quest) return out;
+  const agentOf = (id) => ctx.agent?.(id);
+  const scheduled = (id) => !!ctx.scheduled?.(id);
+  const subs = quest.subs || [];
+  const cur = subs.filter((s) => s.round === quest.round);
+  const remaining = remainingSubs(quest);
+  const derived = new Map(remaining.map((s) => [s.id, deriveSubStatus(s, agentOf(s.agentId))]));
+  const anyMoving = cur.some((s) => MOVING.has(s.status === 'queued' ? derived.get(s.id) : deriveSubStatus(s, agentOf(s.agentId))));
+
+  // 카드 ❗ 후보와 움직이지 못하는 동료
+  const paused = [], offline = [], seen = new Set();
+  let stuckAll = remaining.length > 0;
+  for (const s of remaining) {
+    const a = agentOf(s.agentId);
+    const d = derived.get(s.id);
+    let kind = null;
+    if (d === 'waiting') kind = 'memberWaiting';
+    else if (d === 'queued' && a?.queuePaused) kind = 'memberPaused';
+    else if (d === 'queued' && a && isOffline(a) && !scheduled(a.id)) kind = 'memberOffline';
+    if (kind !== 'memberPaused' && kind !== 'memberOffline') stuckAll = false;
+    if (!kind) continue;
+    if (kind === 'memberPaused' && !paused.includes(s.agentId)) paused.push(s.agentId);
+    if (kind === 'memberOffline' && !offline.some((o) => o.id === s.agentId)) offline.push({ id: s.agentId, why: offlineWhy(a) });
+    const k = kind + ':' + s.agentId;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.alerts.push({ kind, agentId: s.agentId, name: a?.name ?? null });
+  }
+
+  // 각 사유가 지금 성립하는지(holds) — syncBlocked는 지금 사유가 더는 성립하지 않을 때만 푼다(D-Z7: 사유 유지)
+  const holds = { repeatedFailure: false, noAdventurer: false, memberPaused: false, memberOffline: false };
+  let rf = null;
+  // 1) repeatedFailure
+  for (const item of quest.plan?.items || []) {
+    if (item.abandoned || item.depFailed) continue;
+    const mine = cur.filter((s) => s.planKey === item.key);
+    if (mine.some((s) => s.skipped || (s.status !== 'failed' && s.status !== 'cancelled'))) continue;
+    const c = countsOf(quest, item.key, ctx.failCounts);
+    if (!failLimitReached(c)) continue;
+    const lastFailed = mine.filter((s) => s.status === 'failed').at(-1);
+    rf = { subId: lastFailed?.id ?? null, planKey: item.key, count: c.total };
+    holds.repeatedFailure = true;
+    break;
+  }
+  // 2) noAdventurer (D-Z1: 계획 저장 뒤, E1: 진행 중 sub가 끝난 뒤)
+  holds.noAdventurer = !(quest.participants || []).length && (quest.plan?.items || []).length > 0 && !anyMoving;
+  // 3·4) memberPaused / memberOffline (D-Z8)
+  holds.memberPaused = stuckAll && paused.length > 0;
+  holds.memberOffline = stuckAll && paused.length === 0;
+  out.holds = holds;
+
+  if (holds.repeatedFailure) { out.want = 'repeatedFailure'; out.info = rf; }
+  else if (holds.noAdventurer) {
+    const members = ctx.roomMembers?.(quest.roomId) || [];
+    out.want = 'noAdventurer';
+    out.info = { suggestJobs: quest.suggestJobs || [], nonParticipants: members.filter((id) => !(quest.participants || []).includes(id)) };
+  } else if (stuckAll) {
+    out.want = paused.length ? 'memberPaused' : 'memberOffline';
+    out.info = { paused, offline };
+  }
+  if (stuckAll) out.alerts = out.alerts.filter((x) => x.kind === 'memberWaiting'); // blockedInfo로 가는 동료는 빼고
+  return out;
+}
+
+export function syncBlocked(quest, store, ctx = {}) {
+  const acc = EMPTY();
+  if (!quest) return acc;
+  const c = { ...ctx, failCounts: ctx.failCounts ?? (store.failCounts ? (id, k) => store.failCounts(id, k) : undefined) };
+  const d = deriveBlocked(quest, c);
+  if (quest.status === 'in_progress') {
+    if (d.want) absorb(acc, store.block(quest.id, d.want, d.info));
+  } else if (quest.status === 'blocked') {
+    const r = quest.blockedReason;
+    const mine = DERIVED_REASONS.includes(r) && !(r === 'noAdventurer' && quest.blockedInfo?.byBoard);
+    if (mine && !d.holds[r]) absorb(acc, store.unblock(quest.id, r)); // 지금 사유가 더는 성립하지 않을 때만(D-Z7)
+  }
+  return acc;
+}
+
+export function makeStoreHooks({ agent, scheduled, failCounts, roomMembers } = {}) {
+  const ctx = { agent, scheduled, failCounts, roomMembers };
+  return {
+    deriveSub: (sub) => deriveSubStatus(sub, agent?.(sub?.agentId)),
+    deriveBlocked: (quest) => {
+      const d = deriveBlocked(quest, ctx);
+      return d.want ? { reason: d.want, info: d.info } : null;
+    },
+    deriveWarnings: (quest) => deriveBlocked(quest, ctx).alerts,
+  };
+}
+
+// ───────── 종결 전이 (11.6) ─────────
+const lastDerived = new Map(); // subId → 마지막으로 방송한 파생 상태 (화면 갱신용, 저장하지 않음)
+
+function terminal(acc, store, quest, sub, patch, ctx) {
+  const cancelled = quest.status === 'cancelled';
+  const r = store.subTerminal(sub.id, patch) || {};
+  lastDerived.delete(sub.id);
+  if (cancelled) {
+    // R2-3-09·AC10d: 보고·파일만 저장. outbox에는 넣지 않는다
+    absorb(acc, { events: [], effects: r.effects });
+    ensureBroadcast(acc, quest.id);
+    return;
+  }
+  absorb(acc, r);
+  const base = { origin: 'system', roomId: quest.roomId, questId: quest.id, subId: sub.id };
+  if (patch.status === 'reported') {
+    ensureEvent(acc, { ...base, type: patch.updated ? 'sub.updated' : 'sub.completed', taskRev: patch.taskRev, data: { planKey: sub.planKey, agentId: sub.agentId } });
+  } else if (patch.status === 'failed') {
+    ensureEvent(acc, { ...base, type: 'sub.failed', taskRev: sub.taskRev, data: { planKey: sub.planKey, agentId: sub.agentId, failCode: patch.failCode } });
+    const q = store.get(quest.id) || quest;
+    if (q.round === sub.round && q.status !== 'cancelled') {
+      const c = countsOf(q, sub.planKey, store.failCounts ? (id, k) => store.failCounts(id, k) : null);
+      if (failLimitReached(c)) absorb(acc, store.block(q.id, 'repeatedFailure', { subId: sub.id, planKey: sub.planKey, count: c.total }));
+    }
+  }
+  ensureBroadcast(acc, quest.id);
+  void ctx;
+}
+
+function finishSub(acc, store, f, agent, ctx) {
+  const ref = f.questRef || agent?.currentTask?.questRef;
+  const found = ref?.subId ? store.findSub(ref.subId) : null;
+  if (!found) return null;
+  const { quest, sub } = found;
+  if (sub.taskId && f.taskId && sub.taskId !== f.taskId) return quest; // 다른 과업(늦게 온 이전 결과)
+  const keep = { summary: f.summary, files: f.files, taskId: f.taskId ?? sub.taskId };
+  if (f.result === 'review') {
+    if (f.held) return quest; // 소환수 대기: working 유지
+    if (sub.status === 'reported') {
+      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: (sub.taskRev || 1) + 1, updated: true }, ctx);
+    } else if (sub.status === 'queued' || (sub.status === 'cancelled' && quest.status === 'cancelled')) {
+      terminal(acc, store, quest, sub, { status: 'reported', ...keep, taskRev: sub.taskRev || 1 }, ctx);
+    }
+    return quest;
+  }
+  if (sub.status !== 'queued' && !(sub.status === 'cancelled' && quest.status === 'cancelled')) return quest; // 이미 종결(다시 연 보고의 실패 등)
+  const failCode = f.result === 'failed' ? String(f.error || 'unknown') : 'interrupted';
+  terminal(acc, store, quest, sub, { status: 'failed', failCode, attempt: !NO_ATTEMPT_CODES.has(failCode), ...keep }, ctx);
+  return quest;
+}
+
+export function observe(agent, store, ctx = {}) {
+  const acc = EMPTY();
+  if (!agent || !store) return acc;
+  const touched = new Set();
+  if (ctx.finished) {
+    const q = finishSub(acc, store, ctx.finished, agent, ctx);
+    if (q) touched.add(q.id);
+  }
+  if (ctx.notStarted?.subId) {
+    const found = store.findSub(ctx.notStarted.subId);
+    if (found && found.sub.status === 'queued') {
+      terminal(acc, store, found.quest, found.sub, { status: 'failed', failCode: 'notStarted', attempt: false }, ctx);
+      touched.add(found.quest.id);
+    }
+  }
+  // 관련 퀘스트: 큐·현재 과업의 questRef + 같은 방의 참여 퀘스트
+  for (const it of agent.queue || []) if (it.questRef?.questId) touched.add(it.questRef.questId);
+  if (agent.currentTask?.questRef?.questId) touched.add(agent.currentTask.questRef.questId);
+  const roomId = ctx.roomOf ? ctx.roomOf(agent) : (agent.roomId ?? ctx.lobbyId ?? 'lobby');
+  for (const q of store.activeByRoom?.(roomId) || []) {
+    if ((q.participants || []).includes(agent.id) || (q.subs || []).some((s) => s.agentId === agent.id)) touched.add(q.id);
+  }
+  const sctx = { agent: ctx.agent || ((id) => (id === agent.id ? agent : undefined)), scheduled: ctx.scheduled, roomMembers: ctx.roomMembers };
+  for (const id of touched) {
+    const q = store.get(id);
+    if (!q || q.status === 'done' || q.status === 'cancelled') continue;
+    absorb(acc, syncBlocked(q, store, sctx));
+    // 파생 상태가 바뀐 sub가 있으면 화면 갱신
+    for (const s of q.subs || []) {
+      if (s.agentId !== agent.id) continue;
+      const d = deriveSubStatus(s, agent);
+      if (d == null) { lastDerived.delete(s.id); continue; }
+      if (lastDerived.get(s.id) !== d) { lastDerived.set(s.id, d); ensureBroadcast(acc, q.id); }
+    }
+  }
+  return acc;
+}
+
+// ───────── 감시 (5.2 타이머) ─────────
+const envMs = (env, key, dflt) => {
+  const n = Number(env?.[key]);
+  return Number.isFinite(n) && n > 0 ? n : dflt;
+};
+
+export function createWatchdog(deps = {}) {
+  const { store, boards, emit = () => {}, env = {} } = deps;
+  const now = deps.now || Date.now;
+  const agentOf = (id) => deps.agent?.(id);
+  const PLAN_MS = envMs(env, 'JIMUSHO_QUEST_PLAN_MS', 10 * 60 * 1000);
+  const STALL_MS = envMs(env, 'JIMUSHO_QUEST_STALL_MS', 5 * 60 * 1000);
+  const WAIT_MS = envMs(env, 'JIMUSHO_BOARD_WAIT_MS', 10 * 60 * 1000);
+  const INTERVAL = Math.min(5000, Math.max(50, Math.floor(Math.min(PLAN_MS, STALL_MS, WAIT_MS) / 4)));
+  const rooms = new Map(); // roomId → { stallSince, nudgedAt, waitSince, waitBlocked }
+  const planTimedOut = new Set(); // questId:planningAt
+  let timer = null;
+
+  const stateOf = (roomId) => {
+    let s = rooms.get(roomId);
+    if (!s) rooms.set(roomId, (s = { stallSince: null, nudgedAt: null, waitSince: null }));
+    return s;
+  };
+  const roomIds = () => (boards?.list?.() || []).map((b) => b?.roomId ?? b?.id).filter(Boolean);
+
+  // 움직이는 sub: 파생 working·waiting, 또는 출근 중인 동료 큐의 queued
+  function hasMoving(q) {
+    return remainingSubs(q).some((s) => {
+      const a = agentOf(s.agentId);
+      const d = deriveSubStatus(s, a);
+      if (MOVING.has(d)) return true;
+      return d === 'queued' && !!a && !isOffline(a) && !a.queuePaused;
+    });
+  }
+
+  function tick() {
+    const acc = EMPTY();
+    const t = now();
+    for (const roomId of roomIds()) {
+      const st = stateOf(roomId);
+      const pb = boards.publicBoard?.(roomId) || {};
+      const quests = store.activeByRoom?.(roomId) || [];
+
+      // 계획 시간 초과 (E8, AC16)
+      for (const q of quests) {
+        if (q.status !== 'planning' || !q.planningAt) continue;
+        const k = q.id + ':' + q.planningAt;
+        if (planTimedOut.has(k) || t - q.planningAt < PLAN_MS) continue;
+        planTimedOut.add(k);
+        absorb(acc, store.block(q.id, 'question', { question: null, planTimeout: true }));
+      }
+
+      // 게시판 확인 대기 (E8c)
+      if (pb.status === 'waiting') {
+        st.waitSince ??= t;
+        if (t - st.waitSince >= WAIT_MS) {
+          for (const q of quests) if (q.status === 'planning' || q.status === 'in_progress') absorb(acc, store.block(q.id, 'boardWaiting'));
+        }
+      } else if (st.waitSince != null) {
+        st.waitSince = null;
+        for (const q of store.activeByRoom?.(roomId) || []) if (q.status === 'blocked' && q.blockedReason === 'boardWaiting') absorb(acc, store.unblock(q.id, 'boardWaiting'));
+      }
+
+      // 정체 (5.2, E8b) — 게시판이 쉬는 중일 때만
+      // 감시 예외(down·sleeping·transient)는 dev5 boards.watchable. 그 위에 "쉬는 중"(idle)이어야 정체로 본다
+      const watchable = boards.watchable ? boards.watchable(roomId) : !(pb.status === 'down' || pb.status === 'sleeping' || (pb.transientUntil && pb.transientUntil > t));
+      const resting = watchable && pb.status === 'idle';
+      const pending = (store.outboxOf?.(roomId)?.length || 0) > 0 || !!boards.inflight?.(roomId);
+      const stalled = resting && !pending
+        ? (store.activeByRoom?.(roomId) || []).filter((q) => q.status === 'in_progress' && !hasMoving(q))
+        : [];
+      if (!stalled.length) { st.stallSince = null; st.nudgedAt = null; continue; }
+      st.stallSince ??= t;
+      if (st.nudgedAt == null) {
+        if (t - st.stallSince >= STALL_MS) {
+          st.nudgedAt = t;
+          acc.events.push({ type: 'nudge', origin: 'system', roomId, data: { questIds: stalled.map((q) => q.id) } });
+        }
+      } else if (t - st.nudgedAt >= STALL_MS) {
+        for (const q of stalled) absorb(acc, store.block(q.id, 'boardStalled'));
+        st.stallSince = null; st.nudgedAt = null;
+      }
+    }
+    if (acc.events.length || acc.effects.length) emit(acc);
+    return acc;
+  }
+
+  function planArrived(questId) {
+    const q = store.get?.(questId);
+    if (q?.status === 'blocked' && q.blockedReason === 'question' && q.blockedInfo?.planTimeout) return absorb(EMPTY(), store.unblock(questId, 'question'));
+    return EMPTY();
+  }
+
+  return {
+    start() {
+      if (timer) return;
+      timer = (deps.setInterval || setInterval)(tick, INTERVAL);
+      timer?.unref?.();
+    },
+    stop() {
+      if (!timer) return;
+      (deps.clearInterval || clearInterval)(timer);
+      timer = null;
+    },
+    tick,
+    planArrived,
+    intervalMs: INTERVAL,
+  };
+}
+
+// ───────── 재시작 대조 (11.9) ─────────
+function questsForReconcile(store, ctx) {
+  const ids = new Set();
+  const out = [];
+  const add = (q) => { if (q && !ids.has(q.id)) { ids.add(q.id); out.push(q); } };
+  if (Array.isArray(ctx?.roomIds)) for (const r of ctx.roomIds) for (const q of store.activeByRoom?.(r) || []) add(q);
+  else for (const p of store.publicList?.() || []) add(store.get(p.id));
+  return out.filter((q) => !['done', 'cancelled', 'failed'].includes(q.status));
+}
+
+export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
+  const acc = EMPTY();
+  const agentOf = (id) => (agents?.get ? agents.get(id) : agents?.[id]);
+  const done = Array.isArray(doneTasks) ? doneTasks : [];
+  const qs = questsForReconcile(store, ctx);
+  for (const q of qs) {
+    for (const s of (q.subs || []).filter((x) => x.status === 'queued')) {
+      const a = agentOf(s.agentId);
+      if (a?.queue?.some((it) => it.questRef?.subId === s.id)) continue; // 대기 중 → queued 그대로
+      const rec = done.find((d) => (s.taskId && d.id === s.taskId) || d.questRef?.subId === s.id);
+      if (rec) {
+        finishSub(acc, store, { taskId: rec.id, result: rec.result, error: rec.failCode ?? rec.error, summary: rec.summary, files: rec.files, questRef: { questId: q.id, subId: s.id } }, null, ctx);
+      } else {
+        terminal(acc, store, q, s, { status: 'failed', failCode: 'lost', attempt: false }, ctx); // AC11(c)
+      }
+    }
+  }
+  // 출근 대상: queued sub가 남은 참여 동료 (11.9 끝, 11.19 조건)
+  const summoned = new Set();
+  for (const q0 of qs) {
+    const q = store.get(q0.id) || q0;
+    if (['done', 'cancelled', 'failed'].includes(q.status)) continue;
+    for (const s of remainingSubs(q)) {
+      const a = agentOf(s.agentId);
+      if (!a || summoned.has(a.id) || !summonAllowed(a, q)) continue;
+      if (!a.queue?.some((it) => it.questRef?.subId === s.id)) continue;
+      summoned.add(a.id);
+      acc.effects.push({ t: 'summon', agentId: a.id, questId: q.id, questOnly: true });
+    }
+  }
+  return acc;
+}
