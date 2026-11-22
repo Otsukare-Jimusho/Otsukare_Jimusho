@@ -496,7 +496,7 @@ function flushQueue(a) {
     log(a.id, '⚠️', m(slash ? 'log.commandNoTurn' : 'log.notStarted', { name: a.name, text: clip(next.text, 40) }), 'warn');
     // 슬래시 명령은 터미널에서 처리가 끝난 것이므로 다음 의뢰로 넘어간다. 일반 의뢰는 무슨 일인지 사람이 확인한 뒤 재개한다
     // 하위 의뢰는 failed(notStarted)로 게시판에 돌려보내고(E4, AC5-11) 대기열은 멈추지 않는다
-    if (next.questRef) { rt.pendingQuestRef = null; observeLater(a, { notStarted: { subId: next.questRef.subId } }); }
+    if (next.questRef) { rt.pendingQuestRef = null; if (rt.cancelSub && !rt.cancelSub.taskId) rt.cancelSub = null; observeLater(a, { notStarted: { subId: next.questRef.subId } }); }
     else if (!slash) pauseQueue(a, m('pause.notStarted'));
     push(a);
     flushQueue(a);
@@ -1350,8 +1350,15 @@ function linkQuestTask(a, rt, rawPrompt) {
   if (r) {
     a.currentTask.questRef = { questId: pending.questId, subId: pending.subId };
     runQuest(r);
+    // 연결 전에 취소됐다(cancelRunning) → 이제 과업이 생겼으니 Esc (11.7)
+    if (rt?.cancelSub?.subId === pending.subId && !rt.cancelSub.taskId) {
+      rt.cancelSub.taskId = a.currentTask.id; rt.cancelSub.escs = 1;
+      rt.pty.write('\x1b');
+      escSent(a, false);
+    }
     return;
   }
+  if (rt?.cancelSub && !rt.cancelSub.taskId) rt.cancelSub = null; // 연결 실패 → 기다릴 과업이 없다
   observeLater(a, { finished: { taskId: null, result: 'interrupted', error: null, summary: '', files: [], held: false, questRef: { questId: pending.questId, subId: pending.subId } } });
 }
 function runEffect(fx) {
@@ -1409,10 +1416,17 @@ function runEffect(fx) {
     case 'cancelRunning': {
       // 11.7: 진행 중 하위 의뢰를 멈춘다. 플래그를 세우고 Esc — 판정은 endInterrupted(cancelMatch)가 한다
       const rt = a ? runtime.get(a.id) : null;
-      if (!rt || !a.currentTask || a.currentTask.id !== fx.taskId) return; // 이미 끝났거나 다른 과업 — observe가 처리한다
-      rt.cancelSub = { subId: fx.subId, taskId: fx.taskId, escs: 1 };
-      rt.pty.write('\x1b');
-      escSent(a, a.status === 'waiting');
+      if (!rt) return; // 퇴근 중 — observe가 처리한다
+      // 과업 id로 맞춘다. 저장소에 taskId가 아직 없으면(붙여 넣은 직후·연결 전) 지금 과업의 questRef로 맞춘다(qa2 ①)
+      const taskId = fx.taskId ?? (a.currentTask?.questRef?.subId === fx.subId ? a.currentTask.id : null);
+      if (taskId && a.currentTask?.id === taskId) {
+        rt.cancelSub = { subId: fx.subId, taskId, escs: 1 };
+        rt.pty.write('\x1b');
+        escSent(a, a.status === 'waiting');
+        return;
+      }
+      // 보냈지만 아직 UserPromptSubmit 전: 연결되는 순간 Esc를 보낸다(linkQuestTask). 그동안 다음 의뢰는 보류(pickQueueIndex)
+      if (rt.pendingQuestRef?.subId === fx.subId) rt.cancelSub = { subId: fx.subId, taskId: null, escs: 0 };
       return;
     }
   }
