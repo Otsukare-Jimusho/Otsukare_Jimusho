@@ -17,7 +17,7 @@
 // LOBBY_ROSTER_MAX = 30
 //
 // createBoardApi({ store, boards, rosterOf, now, settings }) → { handle }
-//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, boardUpdate
+//   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, abandonItem, boardUpdate
 //   boards   : dev5 createBoards — authenticate(secret) → roomId|null, inflight(roomId) → rt.inflight|null,
 //              noteCall(roomId), onHello(roomId), humanOnly(roomId, questId) → boolean
 //   rosterOf : (roomId) → 방 소속 동료(roomIdOf 기준) [{ id, name, job, status, queue, queuePaused, hp, cwd, branch }]
@@ -42,9 +42,14 @@
 //   quest_plan({ questId, rev, items }) → { rev, changed: key[], budgetLeft }
 //     받는 상태: planning · blocked(question|planApproval|noAdventurer)만(D-Z15, 아니면 'badStatus')
 //     validatePlan → store.applyPlan(questId, items, { rev, humanTurn }). humanTurn = boards.humanOnly(roomId, questId)
-//   assign({ questId, planKey, text, bodyRev, rev, agentId? }) → { subId, existing, budgetLeft }
-//     assignCheck → 기존 sub면 existing:true(변경 없음) / 아니면 store.createSub(questId, { planKey, agentId, text, rev })
-//   cancel_sub({ questId, subId, rev }) → { budgetLeft }   미시작 건만('subStarted')
+//   assign({ questId, planKey, text?, bodyRev, rev, agentId? }) → { subId, existing, budgetLeft }
+//     assignCheck → 기존 sub면 existing:true(변경 없음, rev 검사 전에 판정: 같은 묶음 재전송 AC11a)
+//     아니면 rev 검사 → store.createSub(questId, { planKey, agentId, text, rev }). text가 없으면 항목 text(그것도 없으면 title)
+//   cancel_sub({ questId, subId, rev }) → { budgetLeft }   미시작 건만('subStarted', 종결이면 'subClosed')
+//     → store.cancelSub(questId, subId, { rev })
+//   cancel_sub({ questId, planKey, abandon: true, rev }) → { budgetLeft }   그 항목을 지금 차수에서 접는다(D-Z19·D-Z19b)
+//     지금 차수 그 항목 sub가 없음·queued·failed·cancelled일 때만. working·waiting·reported면 'subStarted'
+//     → store.abandonItem(questId, planKey, { rev })  (queued sub를 빼고 quest.plan.abandoned에 넣고 뒤 항목 depFailed — dev2)
 //   quest_update({ questId, rev, status?, reason?, question?, result?, suggestJobs?, suggestParticipants?, note?, title?, error? })
 //     → { rev, budgetLeft }
 //     status ∈ 'reviewing' | 'blocked' | 'failed'. done·cancelled 등 그 밖은 'badStatus'(AC12-2)
@@ -55,8 +60,10 @@
 //
 // 오류 code (quest-plan.js PLAN_ERRORS·ASSIGN_ERRORS 외)
 //   'auth' | 'unknownTool' | 'badArgs' | 'notBatchTurn' | 'noSuchQuest' | 'staleRev' | 'noSuchSub' | 'subStarted'
-//   | 'badStatus' | 'badReason' | 'badResultFile' | 'subsAlive' | store가 돌려준 code
+//   | 'badStatus' | 'badReason' | 'badResultFile' | 'subsAlive' | 'subClosed' | store가 돌려준 code
 // ──────────────────────────────────────────────────────────────────────────────────
+
+import { validatePlan, diffPlan, budgetLeft, assignCheck, isLiveSub, isStartedSub } from './quest-plan.js';
 
 export const BOARD_API_PATH = '/board/api';
 export const BOARD_SECRET_HEADER = 'x-jimusho-board-secret';
@@ -64,14 +71,243 @@ export const READ_TOOLS = Object.freeze(['roster', 'quest_list', 'quest_get']);
 export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update']);
 export const HELLO_TOOL = 'hello';
 export const LOBBY_ROSTER_MAX = 30;
-export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive']);
+export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed']);
 
-// W0 뼈대: 인증 실패만 흉내 내고 나머지는 아직 처리하지 않는다 (W1에서 구현)
-export function createBoardApi({ store, boards, rosterOf, now = Date.now, settings = () => ({}) } = {}) {
-  function handle({ secret, tool, args } = {}) {
-    const roomId = boards?.authenticate ? boards.authenticate(secret) : null;
-    if (!roomId) return { status: 403, body: { ok: false, error: { code: 'auth', message: 'board secret rejected' } } };
-    return { status: 200, body: { ok: false, error: { code: 'unknownTool', message: 'not implemented' } } };
+export const QUEST_TITLE_MAX = 80;
+export const NOTE_MAX = 4000;
+export const SUGGEST_JOBS_MAX = 5;
+const PLAN_STATES_BLOCKED = ['question', 'planApproval', 'noAdventurer']; // D-Z15
+const BOARD_STATUSES = ['reviewing', 'blocked', 'failed']; // AC12-2: done·cancelled 불가
+const BOARD_REASONS = ['question', 'noAdventurer'];
+const ENDED = ['done', 'cancelled'];
+const RECENT_ENDED = 5;
+
+// 게시판 LLM이 읽는 짧은 영문 (사람 화면 문구가 아니다)
+const MESSAGES = {
+  auth: 'board secret rejected',
+  unknownTool: 'unknown tool',
+  badArgs: 'invalid arguments',
+  notBatchTurn: 'write tools are only allowed while handling a server event batch (external input turn: read-only)',
+  noSuchQuest: 'no such quest on this board',
+  staleRev: 'quest changed; call quest_get and retry with the new rev',
+  noSuchSub: 'no such sub',
+  subStarted: 'sub already started; only unstarted subs can be cancelled',
+  subClosed: 'sub already finished',
+  badStatus: 'status not allowed here',
+  badReason: 'blocked reason must be question or noAdventurer',
+  badResultFile: 'result.files must come from sub reports of this quest',
+  subsAlive: 'subs of this round are still queued or running',
+  planNotArray: 'items must be an array',
+  planEmpty: 'plan has no items',
+  planTooLarge: 'plan has more than 20 items',
+  planBadItem: 'plan item is malformed',
+  planBadKey: 'plan key must match [A-Za-z0-9_-]{1,40}',
+  planDupKey: 'duplicate plan key',
+  planUnknownDep: 'dependency refers to an unknown key',
+  planCycle: 'dependencies form a cycle',
+  planBadAssignee: 'assignee must be a participant or null',
+  questClosed: 'quest is not accepting assignments in its current status',
+  noSuchItem: 'no such plan item',
+  notApproved: 'plan is waiting for user approval',
+  bodyRevMismatch: 'quest text changed; call quest_get and use the new bodyRev',
+  noAssignee: 'plan item has no assignee',
+  assigneeMismatch: 'agentId differs from the plan item assignee; change it with quest_plan',
+  notParticipant: 'agent is not a participant of this quest',
+  depsNotReported: 'dependencies are not reported yet in this round',
+  depAbandoned: 'a dependency was abandoned in this round',
+  itemAbandoned: 'this plan item was abandoned in this round',
+  budgetAssign: 'assignment budget of this round is used up',
+};
+
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const isStr = (v) => typeof v === 'string';
+const ok = (result, extra) => ({ status: 200, body: { ok: true, result }, ...(extra?.events?.length ? { events: extra.events } : {}), ...(extra?.effects?.length ? { effects: extra.effects } : {}) });
+const fail = (code, extra) => ({ status: 200, body: { ok: false, error: { code, message: MESSAGES[code] ?? code, ...extra } } });
+const failErr = (e) => {
+  const o = isObj(e) ? e : { code: isStr(e) ? e : 'badArgs' };
+  const { code, ...rest } = o;
+  return fail(code, rest);
+};
+
+export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.now, settings = () => ({}) } = {}) {
+  const cfg = () => settings()?.budget;
+  const left = (q) => budgetLeft(q?.budget, cfg());
+  const roundOf = (q) => q.round ?? 1;
+
+  function questOf(roomId, questId) {
+    if (!isStr(questId)) return null;
+    const q = store.get(questId);
+    return q && q.roomId === roomId ? q : null;
   }
+
+  // store 변경 결과 → 응답. 성공이면 최신 quest의 rev·budgetLeft를 싣는다
+  function fromStore(r, questId, result = {}) {
+    if (!r || r.ok === false) return failErr(r?.error ?? 'badArgs');
+    const q = r.quest ?? store.get(questId);
+    return ok({ ...result, rev: q?.rev, budgetLeft: left(q) }, r);
+  }
+
+  function roster(roomId, args) {
+    let participants;
+    if (args.questId !== undefined) {
+      const q = questOf(roomId, args.questId);
+      if (!q) return fail('noSuchQuest');
+      participants = new Set(q.participants ?? []);
+    } else {
+      participants = new Set((store.activeByRoom(roomId) ?? []).flatMap((q) => q.participants ?? []));
+    }
+    const all = (rosterOf(roomId) ?? []).filter((a) => a && isStr(a.id));
+    // 로비 30명 상한(부록 A-3): 참여 동료 → 출근 중 → 나머지, 같은 묶음 안에서는 원래 순서
+    const rank = (a) => (participants.has(a.id) ? 0 : 2) + (a.status && a.status !== 'offline' ? 0 : 1);
+    const picked = all.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).slice(0, LOBBY_ROSTER_MAX).sort((x, y) => x.i - y.i).map((x) => x.a);
+    const agents = [];
+    const nonParticipants = [];
+    for (const a of picked) {
+      if (participants.has(a.id)) {
+        const queue = Array.isArray(a.queue) ? a.queue : [];
+        const queueQuest = queue.filter((it) => it?.questRef).length;
+        agents.push({ id: a.id, name: a.name, job: a.job, status: a.status, queueQuest, queueOther: queue.length - queueQuest, queuePaused: !!a.queuePaused, hp: a.hp ?? null, cwd: a.cwd ?? null, branch: a.branch ?? null });
+      } else {
+        nonParticipants.push({ id: a.id, name: a.name, job: a.job });
+      }
+    }
+    return ok({ agents, nonParticipants, total: all.length, shown: picked.length });
+  }
+
+  function questList(roomId) {
+    const list = store.byRoom(roomId) ?? [];
+    const active = list.filter((q) => !ENDED.includes(q.status));
+    const ended = list.filter((q) => ENDED.includes(q.status)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, RECENT_ENDED);
+    const quests = [...active, ...ended].map((q) => ({ id: q.id, title: q.title, status: q.status, blockedReason: q.blockedReason ?? null, round: roundOf(q), planFirst: !!q.planFirst, approved: !!q.plan?.approved, rev: q.rev, bodyRev: q.bodyRev ?? 0, budgetLeft: left(q) }));
+    return ok({ quests });
+  }
+
+  function questGet(roomId, args) {
+    const q = questOf(roomId, args.questId);
+    if (!q) return fail('noSuchQuest');
+    return ok({ quest: store.publicQuest(q) });
+  }
+
+  function questPlan(roomId, q, args) {
+    if (!(q.status === 'planning' || (q.status === 'blocked' && PLAN_STATES_BLOCKED.includes(q.blockedReason)))) return fail('badStatus', { detail: q.status === 'blocked' ? `blocked(${q.blockedReason})` : q.status });
+    const v = validatePlan(args.items, { participants: q.participants ?? [] });
+    if (!v.ok) return failErr(v.error);
+    const prev = q.plan?.items?.length ? q.plan.items : null;
+    const changed = diffPlan(prev, v.items);
+    const humanTurn = !!boards.humanOnly?.(roomId, q.id);
+    return fromStore(store.applyPlan(q.id, v.items, { rev: args.rev, humanTurn }), q.id, { changed });
+  }
+
+  function assign(roomId, q, args) {
+    if (!isStr(args.planKey)) return fail('badArgs', { detail: 'planKey' });
+    if (args.text != null && !isStr(args.text)) return fail('badArgs', { detail: 'text' });
+    const ac = assignCheck(q, args.planKey, args.agentId ?? null, { bodyRev: args.bodyRev, cfg: cfg() });
+    if (!ac.ok) return failErr(ac.error);
+    if (ac.existingSubId) return ok({ subId: ac.existingSubId, existing: true, rev: q.rev, budgetLeft: left(q) });
+    if (args.rev !== q.rev) return fail('staleRev', { detail: { rev: q.rev } });
+    const item = q.plan.items.find((it) => it.key === args.planKey);
+    const text = args.text?.trim() || item.text || item.title;
+    const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
+    return fromStore(r, q.id, { subId: r?.sub?.id ?? null, existing: false });
+  }
+
+  function cancelSub(roomId, q, args) {
+    if (args.abandon === true) {
+      if (!isStr(args.planKey)) return fail('badArgs', { detail: 'planKey' });
+      if (!(q.plan?.items ?? []).some((it) => it.key === args.planKey)) return fail('noSuchItem', { key: args.planKey });
+      const subs = (q.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(q) && s.planKey === args.planKey);
+      // D-Z19b: 없음·queued·failed·cancelled만. working·waiting(시작됨)·reported·done은 거부
+      if (subs.some((s) => (isLiveSub(s) && isStartedSub(s)) || s.status === 'reported' || s.status === 'done')) return fail('subStarted', { key: args.planKey });
+      return fromStore(store.abandonItem(q.id, args.planKey, { rev: args.rev }), q.id);
+    }
+    if (args.abandon !== undefined && args.abandon !== false) return fail('badArgs', { detail: 'abandon' });
+    const sub = isStr(args.subId) ? (q.subs ?? []).find((s) => s.id === args.subId) : null;
+    if (!sub) return fail('noSuchSub');
+    if (!isLiveSub(sub)) return fail('subClosed');
+    if (isStartedSub(sub)) return fail('subStarted');
+    return fromStore(store.cancelSub(q.id, sub.id, { rev: args.rev }), q.id);
+  }
+
+  function questUpdate(roomId, q, args) {
+    if (ENDED.includes(q.status)) return fail('questClosed', { detail: q.status });
+    const patch = {};
+    if (args.status !== undefined) {
+      if (!BOARD_STATUSES.includes(args.status)) return fail('badStatus', { detail: args.status });
+      patch.status = args.status;
+    }
+    if (patch.status === 'blocked') {
+      if (!BOARD_REASONS.includes(args.reason)) return fail('badReason');
+      patch.reason = args.reason;
+      if (args.reason === 'question') {
+        if (!isStr(args.question) || !args.question.trim()) return fail('badArgs', { detail: 'question' });
+        patch.question = args.question.trim().slice(0, NOTE_MAX);
+      } else {
+        patch.info = { byBoard: true }; // D-Z3: 참여 동료 ≥1 자동 해제를 하지 않는다
+      }
+    } else if (args.reason !== undefined) return fail('badReason');
+    if (patch.status === 'reviewing') {
+      const alive = (q.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(q) && isLiveSub(s));
+      if (alive.length) return fail('subsAlive', { detail: alive.map((s) => s.id) });
+      const r = args.result;
+      if (!isObj(r) || (r.markdown != null && !isStr(r.markdown)) || (r.files != null && !(Array.isArray(r.files) && r.files.every(isStr)))) return fail('badArgs', { detail: 'result' });
+      const known = new Set((q.subs ?? []).flatMap((s) => (Array.isArray(s.files) ? s.files : [])));
+      const bad = (r.files ?? []).filter((f) => !known.has(f));
+      if (bad.length) return fail('badResultFile', { detail: bad });
+      patch.result = { markdown: r.markdown ?? '', files: [...new Set(r.files ?? [])] };
+    } else if (args.result !== undefined) return fail('badArgs', { detail: 'result' });
+    if (patch.status === 'failed' && args.error !== undefined) {
+      if (!isStr(args.error)) return fail('badArgs', { detail: 'error' });
+      patch.error = args.error.trim().slice(0, NOTE_MAX);
+    }
+    if (args.suggestJobs !== undefined) {
+      if (!Array.isArray(args.suggestJobs) || !args.suggestJobs.every(isStr)) return fail('badArgs', { detail: 'suggestJobs' });
+      patch.suggestJobs = [...new Set(args.suggestJobs.map((j) => j.trim()).filter(Boolean))].slice(0, SUGGEST_JOBS_MAX);
+    }
+    if (args.suggestParticipants !== undefined) {
+      // AC12-7: 같은 방 비참여 동료가 아닌 id는 오류 없이 뺀다
+      const room = new Set((rosterOf(roomId) ?? []).map((a) => a?.id));
+      const part = new Set(q.participants ?? []);
+      const ids = Array.isArray(args.suggestParticipants) ? args.suggestParticipants : [];
+      patch.suggestParticipants = [...new Set(ids.filter((id) => isStr(id) && room.has(id) && !part.has(id)))];
+    }
+    if (args.note !== undefined) {
+      if (!isStr(args.note) || !args.note.trim()) return fail('badArgs', { detail: 'note' });
+      patch.note = args.note.trim().slice(0, NOTE_MAX);
+    }
+    if (args.title !== undefined) {
+      if (!isStr(args.title) || !args.title.trim() || args.title.trim().length > QUEST_TITLE_MAX) return fail('badArgs', { detail: 'title' });
+      patch.title = args.title.trim();
+    }
+    if (!Object.keys(patch).length) return fail('badArgs', { detail: 'empty update' });
+    return fromStore(store.boardUpdate(q.id, patch, { rev: args.rev }), q.id);
+  }
+
+  const WRITE = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate };
+
+  function handle({ secret, tool, args } = {}) {
+    const roomId = isStr(secret) && secret ? boards.authenticate(secret) : null;
+    if (!roomId) return { status: 403, body: { ok: false, error: { code: 'auth', message: MESSAGES.auth } } };
+    if (tool === HELLO_TOOL) {
+      boards.onHello?.(roomId);
+      return ok({ roomId });
+    }
+    boards.noteCall?.(roomId);
+    const a = args ?? {};
+    if (!isObj(a)) return fail('badArgs');
+    if (tool === 'roster') return roster(roomId, a);
+    if (tool === 'quest_list') return questList(roomId);
+    if (tool === 'quest_get') return questGet(roomId, a);
+    const fn = WRITE[tool];
+    if (!fn) return fail('unknownTool', { detail: tool });
+    if (!boards.inflight(roomId)) return fail('notBatchTurn'); // E21
+    const q = questOf(roomId, a.questId);
+    if (!q) return fail('noSuchQuest');
+    if (tool !== 'assign' && a.rev !== q.rev) return fail('staleRev', { detail: { rev: q.rev } });
+    return fn(roomId, q, a);
+  }
+
   return { handle };
 }
+
+export const ERROR_MESSAGES = MESSAGES;
+
