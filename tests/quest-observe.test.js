@@ -55,6 +55,11 @@ test('AC5-01·03·04·05 파생: 큐 queued, 실행 중 working, 승인 대기 w
   a.status = 'working'; a.waitingKind = null; a.currentTask.held = true;
   assert.equal(deriveSubStatus(s, a), 'working', 'AC5-05 held');
   for (const st of ['reported', 'failed', 'cancelled', 'done']) assert.equal(deriveSubStatus({ ...s, status: st }, makeAgent('a')), null, st);
+  // dev2 publicQuest 전제: failed·cancelled·done은 그 과업이 아직 돌고 있어도 늘 null(저장값을 쓴다). reported만 다시 열리면 파생한다
+  const busy = makeAgent('a', { status: 'waiting' });
+  busy.currentTask = running(s);
+  for (const st of ['failed', 'cancelled', 'done']) assert.equal(deriveSubStatus({ ...s, status: st }, busy), null, st + ' (과업 실행 중)');
+  assert.equal(deriveSubStatus({ ...s, status: 'reported' }, busy), 'waiting', 'reported만 다시 열리면 파생');
   assert.equal(deriveSubStatus({ ...s, taskId: null, currentTask: null }, makeAgent('a', { status: 'offline' })), 'queued', '보냈지만 퇴근 → queued(대조 전)');
 });
 
