@@ -225,9 +225,10 @@ test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·�
   assert.equal(f.value(), 'r_dev');
   assert.equal(draws, 1);
 
+  // '전체'는 고를 수 없다(feat/map 정책): 방이 둘 이상이면 로비로 거른다
   assert.equal(f.select(ALL), true);
-  assert.equal(select.value, ALL);
-  assert.ok(!cls.has('on'));
+  assert.equal(select.value, 'lobby');
+  assert.ok(cls.has('on'), '로비로 거르는 중이라 켜짐 표시가 남는다');
 });
 
 test('지도: 방 카드 더블클릭이 deps.goRoom(방 필터 select)으로 이어지고 카드 안 버튼은 제외한다', async () => {
