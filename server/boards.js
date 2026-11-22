@@ -948,6 +948,8 @@ export function createBoards(deps = {}) {
       if (b.status !== 'down' && b.status !== 'sleeping') setStatus(b, 'offline');
       push(b);
       if (after) after();
+      // down(model) 뒤 퇴근이 끝나기 전에 모델을 바꿨으면(requestRenew가 running이라 modelPending만 켰다) 여기서 다시 출근(qa1 경합)
+      if (!b.rt.running && b.status === 'down' && b.downReason === 'model' && b.modelPending) renew(b);
       return;
     }
     if (!wasRunning && b.status === 'down') return;

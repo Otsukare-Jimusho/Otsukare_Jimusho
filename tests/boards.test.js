@@ -604,6 +604,27 @@ test('AC17: StopFailure model_not_found → down(model), outbox 유지. 이전 �
   } finally { ctx.cleanup(); }
 });
 
+test('qa1 경합: down(model) 뒤 퇴근이 끝나기 전에 모델을 바꿔도, 퇴근이 끝나면 새 대화로 다시 출근', async () => {
+  const ctx = setup({ autoExit: false });
+  try {
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+    ctx.boards.onHook('r1', { hook_event_name: 'StopFailure', error: 'model_not_found' });
+    assert.deepEqual(ctx.calls.kill, ['r1'], 'down(model)이 퇴근시킴(아직 onExit 전)');
+    ctx.boards.setModel('r1', 'default');
+    ctx.boards.onExit('r1', { byApp: true });
+    ctx.clock.advance(60_000);
+    const pb = ctx.boards.publicBoard('r1');
+    assert.equal(ctx.calls.spawn.length, 2, '다시 출근');
+    assert.deepEqual([ctx.calls.spawn[1].model, ctx.calls.spawn[1].resume], ['default', false]);
+    assert.deepEqual([pb.status, pb.modelPending], ['booting', false]);
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'startup' });
+    ctx.clock.advance(400);
+    assert.ok(ctx.boards.inflight('r1')?.events.some((e) => e.type === 'quest.posted'), '같은 이벤트를 받는다');
+  } finally { ctx.cleanup(); }
+});
+
 test('AC13d·AC17: 일하는 중 모델 변경은 modelPending → 턴이 끝난 뒤 새 대화 + digest', async () => {
   const ctx = setup();
   try {
