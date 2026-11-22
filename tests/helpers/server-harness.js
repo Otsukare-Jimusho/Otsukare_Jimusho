@@ -70,10 +70,17 @@ export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn
   }
 }
 
-const FAKE_CLAUDE = `// 가짜 claude: 인자와 JIMUSHO_* 환경을 기록하고, 퇴근(pty kill)될 때까지 기다린다
+// 가짜 claude: 인자와 JIMUSHO_* 환경을 기록하고, 퇴근(pty kill)될 때까지 기다린다
+//  받은 PTY 입력(stdin) 바이트는 <FAKE_CLAUDE_LOG>.stdin에 {pid, at, b64} 줄로 덧붙인다(qa2 요청, AC13c 바이트 검사).
+//  실제 claude처럼 raw 모드로 읽는다 → 터미널 줄 규칙이 \r을 \n으로 바꾸거나 줄 단위로 묶지 않고, 서버가 쓴 바이트 그대로 남는다
+const FAKE_CLAUDE = `// 가짜 claude
 import { appendFileSync } from 'node:fs';
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
 appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ at: Date.now(), pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2), env }) + '\\n');
+if (process.stdin.isTTY) { try { process.stdin.setRawMode(true); } catch {} }
+process.stdin.on('data', (d) => {
+  try { appendFileSync(process.env.FAKE_CLAUDE_LOG + '.stdin', JSON.stringify({ pid: process.pid, at: Date.now(), b64: Buffer.from(d).toString('base64') }) + '\\n'); } catch {}
+});
 process.stdout.write('fake claude ready\\r\\n');
 process.stdin.resume();
 setInterval(() => {}, 1 << 30);
@@ -230,6 +237,31 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
   };
   const agentAfter = (id, pred, from = 0, timeoutMs) => wait((m) => m.type === 'agent' && m.agent.id === id && pred(m.agent), from, timeoutMs).then((m) => m.agent);
 
+  // 가짜 claude가 받은 PTY 입력 바이트 (qa2 요청). who: pid(숫자) | agentId(그 동료·게시판의 모든 출근) | run 기록 | 생략(전부)
+  //  → Buffer (받은 순서대로 이어 붙임). 실제 claude가 받는 붙여 넣기(\x1b[200~…\x1b[201~)와 Enter(\r)가 그대로 들어 있다
+  const fakeInput = async (who) => {
+    const file = fakeLog + '.stdin';
+    if (!existsSync(file)) return Buffer.alloc(0);
+    let pids = null;
+    if (typeof who === 'number') pids = new Set([who]);
+    else if (who && typeof who === 'object') pids = new Set([who.pid]);
+    else if (typeof who === 'string') pids = new Set((await fakeRuns()).filter((r) => r.env?.JIMUSHO_AGENT_ID === who).map((r) => r.pid));
+    const rows = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    return Buffer.concat(rows.filter((r) => !pids || pids.has(r.pid)).map((r) => Buffer.from(r.b64, 'base64')));
+  };
+  // 입력이 조건을 만족할 때까지 기다린다. pred(buf, text) → boolean. 돌려주는 값: 그때의 Buffer
+  //  from: 이 바이트 수 뒤로 새로 들어온 부분만 pred에 넘긴다(앞서 fakeInput(who).length를 재 두면 된다)
+  const waitInput = async (who, pred, { from = 0, timeoutMs = WAIT_MS } = {}) => {
+    const end = Date.now() + timeoutMs;
+    let buf = Buffer.alloc(0);
+    while (Date.now() < end) {
+      buf = (await fakeInput(who)).subarray(from);
+      if (pred(buf, buf.toString('utf8'))) return buf;
+      await sleep(20);
+    }
+    throw new Error(`fake claude input missing for ${JSON.stringify(who)}. got: ${JSON.stringify(buf.toString('utf8').slice(-500))}\nstderr: ${io.stderr}`);
+  };
+
   const fakeRuns = async () => (existsSync(fakeLog) ? (await readFile(fakeLog, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
   // 출근 중인 동료 → 그 출근의 가짜 claude 기록. 고용하면 서버가 바로 출근시키므로(hire → summon) 그것도 여기 잡는다
@@ -322,7 +354,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
     if (!keepDir) await removeDir(dir);
   }
 
-  const h = { dir, port, base, token, ws, fakeLog, env: baseEnv, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, readData, close, get stderr() { return io.stderr; },
+  const h = { dir, port, base, token, ws, fakeLog, env: baseEnv, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, fakeInput, waitInput, readData, close, get stderr() { return io.stderr; },
     // 서버가 남긴 진짜 오류만: node 자체 경고(ExperimentalWarning 등)와
     // Windows node-pty가 pty를 끌 때 내는 알려진 소음(conpty_console_list_agent "AttachConsole failed" 스택)은 뺀다
     get errors() { return stripNoise(io.stderr); } };

@@ -126,3 +126,26 @@ test('fake-board: --mcp-config의 --secret-file에서 비밀값을 읽고 방 id
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// 가짜 claude stdin 기록 (qa2 요청, AC13c): 서버가 PTY에 쓴 바이트를 raw 그대로 본다
+import { startServer } from './helpers/server-harness.js';
+
+test('fakeInput/waitInput: 의뢰 붙여 넣기 바이트(\\x1b[200~…\\x1b[201~ + \\r)를 동료별로 그대로 받는다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    const a = await h.hire({ name: '입력확인' });
+    const b = await h.hire({ name: '다른동료' });
+    // 서버는 SessionStart(쉬는 중)를 받은 뒤 의뢰를 붙여 넣는다
+    const sid = a.run.argv[a.run.argv.indexOf('--session-id') + 1] ?? a.run.argv[a.run.argv.indexOf('--resume') + 1];
+    await h.postHook(a.id, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
+    const text = '줄1\n\t탭 · 한글 🙂';
+    const from = (await h.fakeInput(a.id)).length;
+    h.send({ type: 'order', id: a.id, text, requestId: 'in1' });
+    const got = await h.waitInput(a.id, (buf) => buf.includes(Buffer.from('\x1b[201~\r')), { from });
+    const s = got.toString('utf8');
+    assert.ok(s.includes(`\x1b[200~${text}\x1b[201~`), JSON.stringify(s));
+    assert.ok(!s.replace(`\x1b[200~${text}\x1b[201~`, '').includes('\n'), 'raw 모드: \\r이 \\n으로 바뀌지 않는다');
+    assert.equal((await h.fakeInput(b.id)).length, 0, '다른 동료의 입력은 섞이지 않는다');
+    assert.ok((await h.fakeInput(a.run.pid)).equals(await h.fakeInput(a.id)), 'pid로도 같은 바이트');
+  } finally { await h.close(); }
+});
