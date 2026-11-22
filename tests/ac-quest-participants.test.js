@@ -1,7 +1,7 @@
 // AC19 참여 동료 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, questAfter, statusIs, plan, assign, ok, rejected, cmd, queueItem, boardTurn, peer, subPrompt, trackBoard, quest, makeBusy } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, questAfter, statusIs, plan, assign, ok, rejected, cmd, queueItem, boardTurn, peer, subPrompt, trackBoard, quest, makeBusy, runSub } from './helpers/quest-flow.js';
 
 async function planned(h, { members, participants, offline = [] }) {
   const r = await room(h, '블로그팀', members, { offline });
@@ -100,5 +100,56 @@ test('AC19-13 참여에서 빼기 → 미시작 sub는 cancelled(removed), 진�
   } finally { await h.close(); }
 });
 
-test.todo('AC19-10·11 questOnly 동료에게 resolveConflicts·order·resumeQueue·summon·newConversation → 보류 해제');
 test.todo('AC19-18 memberOffline에서 출근시키기 → dismissedByUser 해제, questOnly 없음, blocked 해제');
+
+// questOnly로 출근해 하위 의뢰를 끝낸 동료(개인 의뢰 P 보류 중)를 만든다 — AC19-02와 같은 재시작 방법
+async function heldColleague() {
+  const { boardRuns, connectBoard } = await import('./helpers/fake-board.js');
+  const h0 = await questServer();
+  const r0 = await room(h0, '블로그팀', []);
+  const cy = (await h0.hire({ name: 'Cy', roomId: r0.roomId })).id;
+  h0.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-held' });
+  await h0.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
+  const before = (await boardRuns(h0, r0.roomId)).length;
+  await h0.close({ keepDir: true });
+  const h = await questServer({ reuseDir: h0.dir });
+  await h.snapshot();
+  const board = await trackBoard(h, await connectBoard(h, r0.roomId, { skip: before }));
+  await board.sessionStart();
+  const a0 = await post(h, { roomId: r0.roomId, participants: [cy], planFirst: false });
+  await questAfter(h, a0.questId, statusIs('planning'));
+  await plan(board, a0.questId, [{ key: 'k1', title: '일', text: '일', assignee: cy, deps: [] }]);
+  const s = ok(await assign(board, a0.questId, 'k1'));
+  await h.agentAfter(cy, (x) => x.status !== 'offline' && x.questOnly);
+  await peer(h, cy).raw({ hook_event_name: 'SessionStart', source: 'startup' });
+  await runSub(h, cy, null, { subId: s.subId });
+  await questAfter(h, a0.questId, (q) => q.subs.find((x) => x.id === s.subId)?.status === 'reported');
+  const a = await h.agentAfter(cy, (x) => x.status === 'idle');
+  assert.equal(a.questOnly, true, '퀘스트로 출근한 세션');
+  assert.equal(a.heldPersonal, 1, '개인 의뢰 1건 보류');
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(!(await h.fakeInput(cy)).toString('utf8').includes('개인 의뢰 P'), '보류 중에는 P를 붙여 넣지 않는다');
+  return { h, cy };
+}
+
+// newConversation은 출근 중이면 거부된다(agent.err.freshOnline) → questOnly 세션(늘 출근 중)에는 해당하지 않는다
+// summon: 출근 중 questOnly 세션에서 보류는 풀지만 방송·flushQueue를 하지 않는다(qa2 발견, dev4) → 고칠 때까지 todo
+const SUMMON_RELEASE_TODO = 'dev4: 출근 중 questOnly 세션에 summon(= 카드 [보류 풀기]) → push·flushQueue 없음';
+for (const [action, msg, todo] of [
+  ['order', (id) => ({ type: 'order', id, text: '새 개인 의뢰 Q', requestId: 'q-1' })],
+  ['summon', (id) => ({ type: 'summon', id }), SUMMON_RELEASE_TODO], // 카드의 [보류 풀기]도 summon을 보낸다(A-12)
+]) {
+  test(`AC19-10·11 questOnly 동료에게 사용자 ${action} → 보류가 풀려(questOnly false·heldPersonal 0) 큐 순서대로 개인 의뢰 P가 시작된다 (11.19)`, { ...T, skip: SKIP, ...(todo ? { todo } : {}) }, async () => {
+    const { h, cy } = await heldColleague();
+    try {
+      const seen = (await h.fakeInput(cy)).length;
+      const from = h.send(msg(cy));
+      const a = await h.agentAfter(cy, (x) => x.questOnly === false, from, 5000)
+        .catch(() => assert.fail(`${action} 뒤 questOnly:false가 방송되어야 한다(화면의 '개인 의뢰 n건 보류'가 사라지게)`));
+      assert.equal(a.heldPersonal, 0);
+      await h.waitInput(cy, (_b, t) => t.includes('개인 의뢰 P'), { from: seen, timeoutMs: 10000 })
+        .catch(() => assert.fail(`${action} 뒤 보류됐던 개인 의뢰 P를 큐 순서대로 붙여 넣어야 한다`));
+    } finally { await h.close(); }
+  });
+}
+test.todo('AC19-10 resolveConflicts·resumeQueue로 보류 해제 — resolveConflicts는 워크트리 동료, resumeQueue는 일시정지가 있어야 해서 위와 같은 clearUserHold 경로만 공유(코드 확인). resumeQueue는 push·flushQueue를 하므로 summon 같은 문제는 없음');

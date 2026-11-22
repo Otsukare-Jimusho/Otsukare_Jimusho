@@ -1,7 +1,7 @@
 // AC8 noAdventurer · AC9 실패 횟수 · AC9a memberPaused · AC18 예산·depFailed (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, pauseByFailure, peer } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, pauseByFailure, peer, endTurn, rid } from './helpers/quest-flow.js';
 
 async function inProgress(h, { members = ['Ann', 'Bo'], items } = {}) {
   const r = await room(h, '블로그팀', members);
@@ -147,6 +147,77 @@ test('AC18-20·20e cancel_sub abandon(미배정 항목) → 뒤 항목 depFailed
   } finally { await h.close(); }
 });
 
-test.todo('AC18-08b 30/30에서 더 배정할 게 없으면 blocked 없이 reviewing까지 간다 (D-Z25)');
 test.todo('AC18-20c·d·e·f·g abandon은 지금 차수만, 퀘스트 취소는 depFailed 0, cancel_sub 받는 상태 (D-Z19b)');
-test.todo('AC18-24·25·26 blocked(budget) 중 system 이벤트는 전달 보류, human은 전달, 계속 뒤 전달 (D-Z4)');
+
+// 작은 배정 예산: assignMin 1·ratio 1 → 항목 n개면 배정 상한 n
+async function smallBudget(h) {
+  const from = h.send({ type: 'setBoardSettings', patch: { budget: { assignMin: 1, ratio: 1 } }, requestId: rid('bs') });
+  await h.wait((m) => m.type === 'boardSettings' || m.type === 'boardSettingsAck', from);
+}
+const batchHas = (text, ...parts) => parts.every((x) => text.includes(x));
+
+test('AC18-08b 배정이 상한에 딱 닿은(2/2) 뒤 남은 하위 의뢰가 끝나면 게시판이 보고를 받고 사람 개입 없이 reviewing까지 간다 (D-Z25·D-Z4)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    await smallBudget(h);
+    const r = await inProgress(h, { items: (ids) => [
+      { key: 'k0', title: '0', text: '0', assignee: ids[0], deps: [] },
+      { key: 'k1', title: '1', text: '1', assignee: ids[1], deps: [] }] });
+    const s0 = ok(await assign(r.board, r.questId, 'k0'));
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    assert.equal(quest(h, r.questId).budgetLeft.assign, 0);
+    await endTurn(r.board);
+    const from = h.messages.length;
+    await runSub(h, r.ids[0], null, { subId: s0.subId });
+    await runSub(h, r.ids[1], null, { subId: s1.subId });
+    await questAfter(h, r.questId, (q) => q.subs.filter((x) => x.status === 'reported').length === 2, from);
+    // 게시판이 두 보고를 받는다(묶음에 sub.completed 두 줄) → 결과 정리
+    const res = await boardTurn(r.board, async (b, batch) => {
+      assert.ok(batch, '보고 묶음이 게시판에 전달된다(예산 소진이 아니므로 보류하지 않는다)');
+      assert.ok(batchHas(batch, 'sub.completed', `sub ${s0.subId}`) && batch.includes(`sub ${s1.subId}`), '두 보고가 묶음에 있다');
+      return b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).quest.rev });
+    }, { waitMs: 10000 });
+    assert.equal(res.body?.ok, true, JSON.stringify(res.body));
+    await questAfter(h, r.questId, statusIs('reviewing'), from);
+    assert.ok(!h.messages.slice(from).some((m) => m.type === 'quest' && m.quest.id === r.questId && m.quest.blockedReason === 'budget'), '그 사이 blocked(budget)이 되지 않는다');
+  } finally { await h.close(); }
+});
+
+test('AC18-24·25·26 blocked(budget) 중 system 보고는 게시판에 보류, `계속`을 누르면 다음 묶음으로 전달된다 (D-Z4)', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    await smallBudget(h);
+    const r = await inProgress(h, { items: (ids) => [
+      { key: 'k0', title: '0', text: '0', assignee: ids[0], deps: [] },
+      { key: 'k1', title: '1', text: '1', assignee: ids[1], deps: [] },
+      { key: 'k2', title: '2', text: '2', assignee: ids[1], deps: [] }] });
+    // 3항목 → 상한 3. 3건 다 배정한 뒤(3/3) k0 재배정 시도 = 넘는 시도 → blocked(budget)
+    const s0 = ok(await assign(r.board, r.questId, 'k0'));
+    ok(await assign(r.board, r.questId, 'k1'));
+    ok(await assign(r.board, r.questId, 'k2'));
+    await runSub(h, r.ids[0], null, { subId: s0.subId, fail: 'rate_limit' });
+    await questAfter(h, r.questId, (q) => q.subs.find((x) => x.id === s0.subId)?.status === 'failed');
+    assert.ok(rejected(await assign(r.board, r.questId, 'k0', '다시', { agentId: r.ids[0] })));
+    await questAfter(h, r.questId, statusIs('blocked', 'budget'));
+    await endTurn(r.board);
+    // 보류 중: Bo의 k1 보고(system) → 게시판에 묶음이 가지 않는다 (AC18-24)
+    const st = { seen: (await h.fakeInput(r.board.run)).length };
+    const k1 = quest(h, r.questId).subs.find((x) => x.planKey === 'k1');
+    await runSub(h, r.ids[1], null, { subId: k1.id });
+    await questAfter(h, r.questId, (q) => q.subs.find((x) => x.id === k1.id)?.status === 'reported');
+    await new Promise((res) => setTimeout(res, 1500));
+    const held = (await h.fakeInput(r.board.run)).subarray(st.seen).toString('utf8');
+    assert.ok(!held.includes(`sub ${k1.id}`), 'blocked(budget) 동안 system 보고는 보류된다');
+    // 사람 행동(말하기)은 보류 중에도 전달된다 (AC18-25)
+    await cmd(h, 'addQuestNote', { questId: r.questId, text: '천천히 해도 돼요', rev: undefined });
+    await h.waitInput(r.board.run, (_b, t) => t.includes('quest.note'), { from: st.seen, timeoutMs: 10000 });
+    const afterNote = (await h.fakeInput(r.board.run)).length;
+    assert.ok(!(await h.fakeInput(r.board.run)).subarray(st.seen).toString('utf8').includes(`sub ${k1.id}`), '말하기 묶음에도 보류된 보고는 섞이지 않는다');
+    await boardTurn(r.board, async () => {});
+    await endTurn(r.board);
+    // `계속` → 보류됐던 보고가 다음 묶음으로 전달 (AC18-26)
+    assert.equal((await cmd(h, 'continueBudget', { questId: r.questId })).ok, true);
+    await h.waitInput(r.board.run, (_b, t) => t.includes(`sub ${k1.id}`), { from: afterNote, timeoutMs: 10000 })
+      .catch(() => assert.fail('계속 뒤 보류됐던 sub.completed가 게시판에 전달되어야 한다'));
+  } finally { await h.close(); }
+});
