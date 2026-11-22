@@ -365,7 +365,7 @@ function summon(a, { fresh = false } = {}) {
   a.waitingMessage = null;
   persist(a);
   push(a);
-  // 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
+  // 따를 방 규칙이 있으면 "📏 '블로그팀' 규칙(v2)과 함께 출근" (실제 주입은 SessionStart가 한다)
   const arrival = arrivalLog(a, effectiveFor(a), { fresh });
   log(a.id, arrival.icon, m(arrival.key, arrival.params));
   // "🔒 잠금 N개와 함께 출근" — N은 화면 기준(프리셋 수 + 직접 쓴 규칙 수). 잠금 없으면 줄 없음
@@ -778,7 +778,7 @@ function onHook(a, ev) {
       a.action = { kind: 'think', icon: '💭', text: m('action.planning') };
       if (rt) rt.dialogHookSeen = false;
       if (!a.hasHistory) { a.hasHistory = true; persist(a); }
-      if (human && !isBoard(a)) log(a.id, '📜', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
+      if (human && !isBoard(a)) log(a.id, '📮', m('log.taskReceived', { name: a.name, prompt: clip(text, 50) }));
       break;
     }
     case 'PreToolUse': {
@@ -1163,11 +1163,11 @@ function roomChange(err, op, roomId) {
   syncBoards();
   return res;
 }
-// 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…' (entry.roomId = 그 방)
+// 규칙이 실제로 바뀌었으면 로그: 📏 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…' (entry.roomId = 그 방)
 function logRules(room) {
   const extra = { roomId: room.id };
-  if (room.rules) log(null, '📜', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }), 'info', extra);
-  else log(null, '📜', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }), 'info', extra);
+  if (room.rules) log(null, '📏', m('log.roomRules', { room: room.name, rev: room.rulesRev, rules: clip(room.rules, 40) }), 'info', extra);
+  else log(null, '📏', m('log.roomRulesCleared', { room: room.name, rev: room.rulesRev }), 'info', extra);
 }
 // 붙은 묶음이 바뀌었으면: 🧩 '결제 모듈' 방 묶음을 바꿨어요(v4): 보안 · 테스트
 function logBundles(room) {
