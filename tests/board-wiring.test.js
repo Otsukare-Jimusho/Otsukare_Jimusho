@@ -288,3 +288,34 @@ test('D-P5: <pasted_content>로 감싼 긴 의뢰는 한 겹 벗긴 본문이 �
     assert.equal(a.currentTask.text, body);
   } finally { await h.close(); }
 });
+
+// dev3 지적: 본문 조각 경계에서 UTF-8 멀티바이트 글자가 깨지지 않는다 (/hook·/hook-ack·/status·/board/api 공통 setEncoding)
+test('HTTP 본문: 한국어 글자가 조각 경계에서 잘려 와도 깨지지 않는다', { timeout: 60000 }, async () => {
+  const { request } = await import('node:http');
+  const h = await startServer({});
+  try {
+    const { id } = await h.hire({ name: '조각' });
+    const prompt = '가'.repeat(5) + '나다라';
+    const body = Buffer.from(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }));
+    const cut = body.indexOf(Buffer.from('나')) + 1; // '나'(3바이트)의 가운데에서 자른다
+    const from = h.messages.length;
+    await new Promise((ok, fail) => {
+      const req = request(`${h.base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': h.token, 'x-agent-id': id, 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', ok); });
+      req.on('error', fail);
+      req.write(body.subarray(0, cut));
+      setTimeout(() => req.end(body.subarray(cut)), 50);
+    });
+    const a = await h.agentAfter(id, (x) => !!x.currentTask, from);
+    assert.equal(a.currentTask.text, prompt);
+  } finally { await h.close(); }
+});
+
+test('P2: /quest-artifacts — 없는 퀘스트·sub·경로는 404 (꺼짐에서도 404)', { timeout: 30000 }, async () => {
+  for (const boards of [false, true]) {
+    const h = await startServer({ boards });
+    try {
+      await h.snapshot();
+      assert.equal((await fetch(`${h.base}/quest-artifacts/q_nope?sub=s_x&path=a.md`)).status, 404);
+    } finally { await h.close(); }
+  }
+});

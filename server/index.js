@@ -2052,6 +2052,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     let body = '';
+    req.setEncoding('utf8'); // 조각 경계에서 UTF-8 멀티바이트 글자가 깨지지 않게 (StringDecoder)
     req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
     req.on('end', () => {
       const a = hookTarget(req.headers['x-agent-id']);
@@ -2106,6 +2107,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     let body = '';
+    req.setEncoding('utf8'); // 조각 경계에서 UTF-8 멀티바이트 글자가 깨지지 않게 (StringDecoder)
     req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
     // 갱신·저장·push를 끝낸 뒤 204 (emit.js가 0.5초에서 끊거나 응답 쓰기가 실패해도 반영은 이미 끝나 있다)
     req.on('end', () => {
@@ -2125,6 +2127,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     let body = '';
+    req.setEncoding('utf8'); // 조각 경계에서 UTF-8 멀티바이트 글자가 깨지지 않게 (StringDecoder)
     req.on('data', (c) => { body += c; if (body.length > 1e5) req.destroy(); });
     req.on('end', () => {
       res.writeHead(204).end();
@@ -2139,9 +2142,25 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === BOARD_API_PATH) {
     if (!boardApi) return res.writeHead(404).end();
     let body = '';
+    req.setEncoding('utf8'); // 조각 경계에서 UTF-8 멀티바이트 글자가 깨지지 않게 (StringDecoder)
     req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
     req.on('end', () => boardApiRequest(req, res, body));
     return;
+  }
+
+  // 퀘스트 결과·하위 보고 파일 받기 (11.13): sub.files에 있는 경로만, sub.cwd 기준 realpath 검사 (/artifacts와 같은 규칙)
+  if (req.method === 'GET' && url.pathname.startsWith('/quest-artifacts/')) {
+    const q = questStore?.get(decodeURIComponent(url.pathname.slice('/quest-artifacts/'.length)));
+    const sub = q?.subs?.find((x) => x.id === url.searchParams.get('sub'));
+    const file = url.searchParams.get('path');
+    if (!sub || !file || !sub.cwd || !sub.files?.includes(file)) return res.writeHead(404).end();
+    try {
+      const root = realpathSync(sub.cwd);
+      const target = realpathSync(resolve(root, file));
+      if (!target.startsWith(root + sep) || !statSync(target).isFile()) return res.writeHead(403).end();
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(basename(file))}`, 'cache-control': 'no-store' });
+      return res.end(readFileSync(target));
+    } catch { return res.writeHead(404).end(); }
   }
 
   if (req.method === 'GET' && url.pathname.startsWith('/artifacts/')) {
