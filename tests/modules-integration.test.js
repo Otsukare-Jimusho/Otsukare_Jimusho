@@ -79,6 +79,7 @@ function makeWorld() {
     revokeSecret: () => {},
     log: (icon, msg, extra) => rec.logs.push({ icon, msg, extra }),
     broadcast: () => {},
+    onDomain: (r) => run(r), // D-C6: boards가 부른 store 변경(countTurn·block)의 Result도 같은 run으로
   });
   const api = createBoardApi({
     store, boards, now: clock.now, settings,
@@ -293,6 +294,7 @@ test('통합: 인증 호출 0건 Stop 3번 → 실제 store가 blocked(boardStal
     }
     const q = w.store.get(qid);
     assert.deepEqual([q.status, q.blockedReason, q.blockedFrom], ['blocked', 'boardStalled', 'planning']);
+    assert.ok(w.rec.effects.some((e) => e.t === 'broadcastQuest' && e.questId === qid), 'D-C6: boardStalled 전이가 방송으로 이어진다');
     assert.equal(w.store.outboxOf('r1').length, 0, '버린 이벤트는 outbox에서 빠짐');
     const nd = w.run(w.store.command('nudgeBoard', { questId: qid, rev: q.rev }));
     assert.equal(nd.ok, true, JSON.stringify(nd.error));

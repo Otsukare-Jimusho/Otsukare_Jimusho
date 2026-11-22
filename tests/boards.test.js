@@ -43,8 +43,8 @@ function fakeStore() {
     boxes, quests, touches: 0, turns: [], blocks: [],
     outboxOf(roomId) { if (!boxes.has(roomId)) boxes.set(roomId, []); return boxes.get(roomId); },
     touch() { this.touches++; },
-    countTurn(roomId, m) { this.turns.push({ roomId, m }); },
-    block(questId, reason, info) { this.blocks.push({ questId, reason, info }); },
+    countTurn(roomId, m) { this.turns.push({ roomId, m }); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId: Object.keys(m)[0] }] }; },
+    block(questId, reason, info) { this.blocks.push({ questId, reason, info }); return { ok: true, events: [], effects: [{ t: 'broadcastQuest', questId }] }; },
     get(id) { return quests.get(id); },
     activeByRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId && q.status !== 'done' && q.status !== 'cancelled'); },
     byRoom(roomId) { return [...quests.values()].filter((q) => q.roomId === roomId); },
@@ -262,6 +262,31 @@ test('AC17: 인증 호출 0건 Stop = failure(tries+1), 3번이면 이벤트를 
     assert.deepEqual(ctx.store.blocks.map((b) => [b.questId, b.reason]), [['q1', 'boardStalled']]);
     assert.deepEqual(ctx.store.blocks[0].info, { events: ['quest.posted'] }, 'byBoard는 noAdventurer 전용(D-Z3)');
     assert.equal(ctx.store.turns.length, 0);
+  } finally { ctx.cleanup(); }
+});
+
+test('D-C6: store 변경 Result(countTurn·block boardStalled)를 onDomain으로 넘긴다', async () => {
+  const ctx = setup();
+  try {
+    const got = [];
+    ctx.deps.onDomain = (r) => got.push(r);
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(ctx, 'r1');
+    assert.deepEqual(got.map((r) => r.effects[0]), [{ t: 'broadcastQuest', questId: 'q1' }], 'countTurn');
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q2' }]);
+    for (let i = 0; i < 3; i++) {
+      ctx.boards.onHook('r1', { hook_event_name: 'UserPromptSubmit' });
+      ctx.boards.onHook('r1', { hook_event_name: 'Stop' });
+      ctx.clock.advance(200_000);
+    }
+    assert.deepEqual(got.at(-1).effects, [{ t: 'broadcastQuest', questId: 'q2' }], 'block(boardStalled)');
+    // onDomain이 던져도 boards는 계속 간다
+    ctx.deps.onDomain = () => { throw new Error('x'); };
+    send(ctx, 'r1', [{ type: 'nudge', questId: 'q3' }]);
+    stopOk(ctx, 'r1');
+    assert.equal(ctx.store.outboxOf('r1').length, 0);
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.domainFail'));
   } finally { ctx.cleanup(); }
 });
 

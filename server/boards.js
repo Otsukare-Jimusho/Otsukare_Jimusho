@@ -27,6 +27,8 @@
 //     now, setTimeout, clearTimeout,          // 가짜 시계 주입용
 //     log(icon, msg, extra),                  // 로그 한 줄. msg는 m('qb.boards.…') 객체, extra.roomId
 //     broadcast(publicBoard),                 // {type:'board', board} 방송(dev4가 감싼다)
+//     onDomain(result),                       // store 변경 함수(countTurn·block)가 돌려준 Result({ ok, events, effects })를
+//                                             //   그대로 넘긴다(D-C6). dev4가 runQuest로 events → enqueue, effects → 실행(broadcastQuest 등)
 //     notice({ kind, … }),                    // {type:'boardNotice', kind, …} 방송(dev4가 감싼다, D-B2). snapshot에는 싣지 않는다
 //                                             //   kind 'residentOver': { kind, count, max } — dev8 토스트 + [필요할 때만으로 바꾸기]
 //                                             //   (= setBoardSettings{patch:{mode:'onDemand'}}). 방별 mode는 없다
@@ -296,6 +298,12 @@ export function createBoards(deps = {}) {
     try { deps.notice?.({ kind: 'residentOver', count, max: s.maxResident }); } catch { /* 방송 실패는 무시 */ }
   }
 
+  // store 변경 Result를 dev4에게 넘긴다(D-C6). 넘기는 쪽의 오류는 boards 흐름을 끊지 않는다
+  const domain = (r) => {
+    if (!r || typeof deps.onDomain !== 'function') return r;
+    try { deps.onDomain(r); } catch (e) { logFn('⚠️', m('qb.boards.domainFail', { error: String(e?.message || e) }), {}); }
+    return r;
+  };
   const log = (b, icon, k, p, extra = {}) => logFn(icon, m(k, p), { roomId: b?.roomId, ...extra });
   const outbox = (roomId) => (store?.outboxOf ? store.outboxOf(roomId) : []) || [];
   const touch = () => { try { store?.touch?.(); } catch { /* 저장 실패는 store가 기록한다 */ } };
@@ -657,7 +665,7 @@ export function createBoards(deps = {}) {
       byQuest.set(e.questId, prev === 'system' ? 'system' : e.origin === 'human' ? 'human' : 'system');
     }
     if (!byQuest.size || !store?.countTurn) return;
-    try { store.countTurn(b.roomId, Object.fromEntries(byQuest)); } catch (e) {
+    try { domain(store.countTurn(b.roomId, Object.fromEntries(byQuest))); } catch (e) {
       log(b, '⚠️', 'qb.boards.countFail', { error: String(e?.message || e) });
     }
   }
@@ -730,7 +738,7 @@ export function createBoards(deps = {}) {
         removeEvents(b, dropped.map((e) => e.id));
         const quests = [...new Set(dropped.map((e) => e.questId).filter(Boolean))];
         for (const qid of quests) {
-          try { store?.block?.(qid, 'boardStalled', { events: dropped.filter((e) => e.questId === qid).map((e) => e.type) }); }
+          try { domain(store?.block?.(qid, 'boardStalled', { events: dropped.filter((e) => e.questId === qid).map((e) => e.type) })); }
           catch (e) { log(b, '⚠️', 'qb.boards.blockFail', { error: String(e?.message || e) }); }
         }
         log(b, '🛑', 'qb.boards.dropped', { count: dropped.length });
