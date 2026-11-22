@@ -1,5 +1,5 @@
 // 퀘스트 저장소·상태 기계 (dev2 소유). 기획서 5장, 11.10(상태 전이·예산 상태), 11.11, 11.13 WS 명령의 도메인 처리, 11.19 참여자 검증.
-// PM 결정(workspace/pm-quest/decisions.md, 기획서보다 우선): D-Z1·2·3·4·5·7·9·10·11·12·14·16·18·19·19b·20·21, D-W1 을 따른다(해당 줄에 표시).
+// PM 결정(workspace/pm-quest/decisions.md, 기획서보다 우선): D-Z1~Z27, D-U3~U5, D-W1, D-C3, D-E1 을 따른다(해당 줄에 표시).
 //
 // ── 원칙 ──────────────────────────────────────────────────────────────────────────────────────
 //  - index.js를 import하지 않는다. 바깥 세상은 deps.world로만 본다(아래). 시계·타이머도 deps로 받는다.
@@ -86,7 +86,9 @@
 //    unblock(questId, reason) → Result              지금 사유가 reason일 때만. 풀 때 재판정(D-Z7·D-Z20): 참여 0명(noAdventurer)
 //                                                   → 예산 소진(budget) → 실패 한도 planKey(repeatedFailure) → deriveBlocked 파생 사유
 //                                                   순으로 보고, 남은 것이 있으면 그 사유로 바로 옮기고, 없으면 blockedFrom으로
-//    countTurn(roomId, { [questId]: 'human'|'system' }) → Result   턴 예산(11.10), 초과면 blocked(budget)
+//    countTurn(roomId, { [questId]: 'human'|'system' }) → Result   턴 예산(11.10). 증가 직후 used ≥ 상한이면 blocked(budget)
+//    budgetBlock(questId, 'assign'|'plan') → Result  D-Z25: 배정·계획은 상한을 **넘는 시도**에서 막는다. dev3 board-api가 예산 거부
+//                                                   (budgetAssign·계획 예산 초과) 때 부른다. 상한에 닿는 순간에는 막지 않는다
 //    markDispatched(subId) → void                   dispatchedAt 기록 + 즉시 저장(11.9, writePrompt 전에)
 //    linkTask(subId, { taskId, cwd, branch }) → Result      머리말 연결(dev6 parseQuestHeader 뒤)
 //    subTerminal(subId, { status:'reported'|'failed'|'cancelled', failCode?, cancelReason?, summary?, files?, taskRev?, taskId? }) → Result
@@ -108,6 +110,11 @@
 //              nudge · roster.changed · quest.reopened · quest.retry · quest.edited(본문 수정) (외부 입력 external은 dev5)
 //      system: quest.posted · quest.promoted(대기 → planning) · sub.completed · sub.updated · sub.failed · sub.cancelled
 //    sub.* 이벤트는 subTerminal·cancelSub·dropMember가 만든다(dev6 observe는 subTerminal을 부르고 이벤트를 따로 만들지 않는다)
+//    data (D-E1, 글은 EVENT_TEXT_MAX=300자 발췌):
+//      quest.posted{title, text} · quest.promoted{title} · quest.note/answer, plan.replan, quest.reopened/retry/edited{text}
+//      plan.approved{rev} · plan.edited{key, change:'assignee'|'remove', assignee?} · roster.changed{add[], remove[]}
+//      sub.completed/updated{planKey, round, agentId, summary, files:개수} · sub.failed{planKey, round, agentId, failCode}
+//      sub.cancelled{planKey, reason} · sub.skipped/sub.retry{planKey} · budget.continued·nudge는 data 없음
 //
 //  Effect (dev4가 실행, contracts 1.2):
 //    { t:'enqueue', agentId, questId, subId, nonce, text, requestId }
@@ -145,7 +152,7 @@
 //      timeline: TimelineEntry[] (최근 100), result: { markdown, files:[{subId,path}] } | null,
 //      suggestJobs: string[], suggestParticipants: agentId[], cancelReason: null|'user'|'roomDeleted',
 //      rev, bodyRev, createdAt, updatedAt, endedAt }
-//    blockedInfo 예: question → { question }, budget → { used, limits }, repeatedFailure → { planKey, subId, count? } (D-U3),
+//    blockedInfo 예: question → { question }, budget → { kind:'assign'|'plan'|'turns', used, limits }, repeatedFailure → { planKey, subId, count? } (D-U3),
 //                    memberPaused/memberOffline → { paused: agentId[], offline: [{ id, why:'dismissed'|'crash'|'idle'|null }] } (D-Z8, dev6),
 //                    noAdventurer → { suggestJobs, nonParticipants: agentId[], byBoard?: true } (byBoard는 add·고용 자동 추가로만 해제, D-Z3)
 //    TimelineEntry = { at, kind, by:'human'|'board'|'system', msg?: m(…), text?, subId?, agentId? }
@@ -164,21 +171,24 @@
 //  answerQuest      { questId, text, rev }              blocked(question) → blockedFrom
 //  requestReplan    { questId, text, rev }              blocked(planApproval) → planning (글 필수)
 //  reopenQuest      { questId, text, rev }              reviewing → planning, round+1 (글 필수)
-//                   (requestReplan·reopenQuest·retryQuest: 게시판에 다른 planning이 있으면 posted로 대기열 맨 앞, 슬롯은 유지 D-Z10)
-//  approvePlan      { questId, rev }                    blocked(planApproval) → in_progress
+//                   (requestReplan·reopenQuest: 게시판에 다른 planning이 있으면 posted로 대기열 맨 앞, 슬롯은 유지 D-Z10)
+//  approvePlan      { questId, rev }                    blocked(planApproval) → in_progress, 이어서 남은 사유 재판정(D-Z20)
 //  editPlanItem     { questId, rev, key, assignee?: agentId|null, remove?: true }   계획 반영 + DAG 재검사 + plan.edited
+//                   (plan.items[].changed는 다음 quest_plan까지 누적 D-Z27)
 //                   (빼기로 다른 항목 deps가 깨지면 planInvalid로 거부 D-Z16)
 //  setQuestParticipants { questId, rev, add: agentId[], remove: agentId[] }   roster.changed, noAdventurer 해제
 //  continueBudget   { questId, rev }                    blocked(budget) → blockedFrom, extensions+1
 //  retrySub         { questId, rev, subId? , planKey? }             blocked(repeatedFailure) → blockedFrom, 실패 횟수 0, abandon 해제 +
 //                                                       뒤 depFailed를 미배정으로(연쇄, plan.used 불변, D-Z19)
-//  skipSub          { questId, rev, subId? , planKey? }             그 sub cancelled(removed) + skipped:true(뒤 항목 의존 충족 D-Z5) → blockedFrom
+//  skipSub          { questId, rev, subId? , planKey? }             그 sub cancelled(removed) + skipped:true(뒤 항목 의존 충족 D-Z5) → blockedFrom.
+//                                                       이미 reported인 항목은 거부(D-Z27)
 //  nudgeBoard       { questId, rev }                    blocked(boardStalled) → blockedFrom, nudge 이벤트
 //  editQuest        { questId, rev, text }              posted·planning + 배정 0건만, bodyRev+1
 //  renameQuest      { questId, rev, title }             언제든(done·cancelled 포함, D-U5)
 //  cancelQuest      { questId, rev }                    done·cancelled 제외(failed 포함 D-Z18) → cancelled(user). dequeue / cancelRunning
 //  confirmQuest     { questId, rev }                    reviewing → done. reported sub만 done + grantXp (AC7)
-//  retryQuest       { questId, rev, text? }             failed → planning, round+1
+//  retryQuest       { questId, rev, text? }             failed → planning, round+1. 계획 자리·진행 슬롯이 없으면 일반 대기
+//                                                       (holdsSlot 없음, D-Z26)
 //  (모두 requestId를 실을 수 있다)
 import { readFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -204,6 +214,7 @@ export const TEXT_MAX = 20000;
 export const PARTICIPANTS_MAX = 8;
 export const PARTICIPANTS_MAX_LOBBY = 30;
 export const RECEIPTS_MAX = 200;
+export const EVENT_TEXT_MAX = 300; // 이벤트 data의 글 발췌(D-E1)
 
 export const QUEST_STATUSES = ['posted', 'planning', 'in_progress', 'blocked', 'reviewing', 'done', 'failed', 'cancelled'];
 export const TERMINAL_STATUSES = ['done', 'cancelled'];
@@ -326,8 +337,14 @@ export function createQuestStore(deps = {}) {
     touchQ(tx, q);
   }
   // planning으로 보낸다. 같은 게시판에 다른 planning이 있으면 posted 대기열 맨 앞, 슬롯 유지(D-Z10)
-  function toPlanning(tx, q) {
+  //  fresh: 슬롯을 쥐지 않은 상태에서 다시 들어온다(retryQuest, D-Z26) → 계획 자리나 진행 슬롯이 없으면 일반 대기
+  function toPlanning(tx, q, { fresh = false } = {}) {
     q.blockedReason = null; q.blockedFrom = null; q.blockedInfo = null;
+    if (fresh && (planningCount(q.roomId) > 0 || runningCount(q.roomId) >= MAX_RUNNING)) {
+      q.slotHeld = false; q.queuedAt = now();
+      setStatus(tx, q, 'posted');
+      return;
+    }
     if (inRoom(q.roomId).some((x) => x !== q && x.status === 'planning')) {
       q.slotHeld = true; q.queuedAt = now();
       setStatus(tx, q, 'posted');
@@ -345,7 +362,7 @@ export function createQuestStore(deps = {}) {
       const wasWaiting = next.postedTx !== tx; // 이번 처리에서 게시된 것은 quest.posted 하나로 충분
       next.slotHeld = false;
       setStatus(tx, next, 'planning');
-      if (wasWaiting) event(tx, next, 'quest.promoted');
+      if (wasWaiting) event(tx, next, 'quest.promoted', { data: { title: next.title } });
     }
   }
   function block(tx, q, reason, info = null) {
@@ -358,12 +375,19 @@ export function createQuestStore(deps = {}) {
     logLine(tx, q, 'qb.quests.log.blocked');
     return true;
   }
-  // 해제 뒤 남은 사유 재판정 (D-Z7·D-Z20): 예산 → dev6 파생(repeatedFailure·noAdventurer·memberPaused·memberOffline)
+  // 방 동료 중 참여자가 아닌 동료 (noAdventurer blockedInfo.nonParticipants, dev6 deriveBlocked와 같은 정의)
+  const nonParticipantsOf = (q, w = worldOf()) => (w.roomMembers(q.roomId) || []).filter((id) => !q.participants.includes(id));
+  const noAdvInfo = (q, extra = {}) => ({ ...extra, suggestJobs: [...q.suggestJobs], nonParticipants: nonParticipantsOf(q) });
+  // 참여 0명 + 계획 저장됨 + 진행 중 sub 없음 → noAdventurer (D-Z1·D-C3)
+  const noAdventurerNow = (q) => !q.participants.length && q.planSaved && !q.subs.some(started);
+  // 해제 뒤 남은 사유 재판정 (D-Z7·D-Z20): 참여 0명 → 턴 예산 → dev6 파생(repeatedFailure·noAdventurer·memberPaused·memberOffline)
+  //  배정·계획 예산은 상한을 넘는 시도에서만 막으므로(D-Z25, budgetBlock) 여기서는 턴만 본다
   function residual(q) {
-    const ex = budgetExhausted(q.budget, cfg());
-    if (ex.length) return { reason: 'budget', info: budgetInfo(q) };
+    if (noAdventurerNow(q)) return { reason: 'noAdventurer', info: noAdvInfo(q) };
+    if (turnsExhausted(q)) return { reason: 'budget', info: budgetInfo(q, 'turns') };
     return deps.deriveBlocked?.(q) || null;
   }
+  const turnsExhausted = (q) => budgetExhausted(q.budget, cfg()).includes('turns');
   function unblock(tx, q, reason) {
     if (q.status !== 'blocked' || q.blockedReason !== reason) return false;
     const next = residual(q);
@@ -381,12 +405,13 @@ export function createQuestStore(deps = {}) {
     else setStatus(tx, q, from);
     return true;
   }
-  function budgetInfo(q) {
+  function budgetInfo(q, kind) {
     const limits = budgetLimits(q.budget, cfg());
-    return { used: { assign: q.budget.assign.used, plan: q.budget.plan.used, turns: q.budget.turns.used }, limits };
+    return { kind, used: { assign: q.budget.assign.used, plan: q.budget.plan.used, turns: q.budget.turns.used }, limits };
   }
-  function checkBudget(tx, q) {
-    if (budgetExhausted(q.budget, cfg()).length) block(tx, q, 'budget', budgetInfo(q));
+  // 턴 예산: 증가 직후 used ≥ 상한이면 blocked(budget) (D-Z4). 배정·계획은 budgetBlock(D-Z25)
+  function checkTurns(tx, q) {
+    if (turnsExhausted(q)) block(tx, q, 'budget', budgetInfo(q, 'turns'));
   }
   function newRound(tx, q) {
     for (const s of curSubs(q)) if (unstarted(s)) cancelSubRec(tx, q, s, 'removed');
@@ -446,8 +471,8 @@ export function createQuestStore(deps = {}) {
     timeline(q, { kind: 'participants', by: 'human', remove: removed });
     touchQ(tx, q);
     // 참여 0명 + 진행 중 sub 없음 → noAdventurer (E1·E27). 진행 중 sub가 있으면 끝난 뒤 dev6이 판정
-    if (!q.participants.length && ['in_progress', 'planning'].includes(q.status) && !q.subs.some(started) && q.planSaved) {
-      block(tx, q, 'noAdventurer', { suggestJobs: q.suggestJobs, nonParticipants: [] });
+    if (['in_progress', 'planning'].includes(q.status) && noAdventurerNow(q)) {
+      block(tx, q, 'noAdventurer', noAdvInfo(q));
     }
     return removed;
   }
@@ -561,7 +586,7 @@ export function createQuestStore(deps = {}) {
       state.quests.push(q);
       timeline(q, { kind: 'posted', by: 'human' });
       touchQ(tx, q);
-      event(tx, q, 'quest.posted');
+      event(tx, q, 'quest.posted', { data: { title: q.title, text: clipText(q.text, EVENT_TEXT_MAX) } });
       for (const id of v.list) if (w.agent(id)?.dismissedByUser) tx.effects.push({ t: 'clearDismissed', agentId: id });
       logLine(tx, q, 'qb.quests.log.posted');
       const r = finish(tx, { questId: q.id });
@@ -576,7 +601,7 @@ export function createQuestStore(deps = {}) {
       const tx = begin();
       timeline(q, { kind: 'note', by: 'human', text });
       touchQ(tx, q, { bump: false });
-      event(tx, q, 'quest.note', { data: { text } });
+      event(tx, q, 'quest.note', { data: { text: clipText(text, EVENT_TEXT_MAX) } });
       return finish(tx);
     },
     answerQuest(msg, w, q) {
@@ -584,7 +609,7 @@ export function createQuestStore(deps = {}) {
       const text = needText(msg); if (!text) return fail('textRequired');
       const tx = begin();
       timeline(q, { kind: 'answer', by: 'human', text });
-      event(tx, q, 'quest.answer', { data: { text } });
+      event(tx, q, 'quest.answer', { data: { text: clipText(text, EVENT_TEXT_MAX) } });
       unblock(tx, q, 'question');
       return finish(tx);
     },
@@ -594,7 +619,7 @@ export function createQuestStore(deps = {}) {
       const tx = begin();
       q.plan.approved = false;
       timeline(q, { kind: 'note', by: 'human', text });
-      event(tx, q, 'plan.replan', { data: { text } });
+      event(tx, q, 'plan.replan', { data: { text: clipText(text, EVENT_TEXT_MAX) } });
       toPlanning(tx, q);
       return finish(tx);
     },
@@ -604,7 +629,7 @@ export function createQuestStore(deps = {}) {
       const tx = begin();
       newRound(tx, q);
       timeline(q, { kind: 'note', by: 'human', text, round: q.round });
-      event(tx, q, 'quest.reopened', { data: { text, round: q.round } });
+      event(tx, q, 'quest.reopened', { data: { text: clipText(text, EVENT_TEXT_MAX) } });
       toPlanning(tx, q);
       return finish(tx);
     },
@@ -614,8 +639,10 @@ export function createQuestStore(deps = {}) {
       q.plan.approved = true;
       q.blockedReason = null; q.blockedFrom = null; q.blockedInfo = null;
       timeline(q, { kind: 'plan', by: 'human', approved: true });
-      event(tx, q, 'plan.approved');
+      event(tx, q, 'plan.approved', { data: { rev: q.plan.rev } });
       setStatus(tx, q, 'in_progress');
+      const left = residual(q); // D-Z20: 승인 뒤에도 남은 사유(참여 0명·턴 예산·파생) 재판정
+      if (left?.reason) block(tx, q, left.reason, left.info ?? null);
       return finish(tx);
     },
     editPlanItem(msg, w, q) {
@@ -636,13 +663,13 @@ export function createQuestStore(deps = {}) {
       const tx = begin();
       const keep = new Map(q.plan.items.map((x) => [x.key, x]));
       pushHistory(q);
-      q.plan.changed = diffPlan(q.plan.items, v.items);
+      q.plan.changed = [...new Set([...q.plan.changed, ...diffPlan(q.plan.items, v.items)])].filter((k) => v.items.some((x) => x.key === k)); // D-Z27: 다음 quest_plan까지 누적
       q.plan.items = v.items.map((x) => ({ ...x, abandoned: !!keep.get(x.key)?.abandoned, depFailed: !!keep.get(x.key)?.depFailed }));
       q.plan.rev++;
       q.budget = bumpPlanItems(q.budget, q.plan.items.length);
       timeline(q, { kind: 'edit', by: 'human', key: it.key, remove: !!msg.remove, assignee: msg.remove ? undefined : msg.assignee });
       touchQ(tx, q);
-      event(tx, q, 'plan.edited', { data: { key: it.key, remove: !!msg.remove, assignee: msg.remove ? undefined : msg.assignee } });
+      event(tx, q, 'plan.edited', { data: msg.remove ? { key: it.key, change: 'remove' } : { key: it.key, change: 'assignee', assignee: msg.assignee } });
       return finish(tx);
     },
     setQuestParticipants(msg, w, q) {
@@ -666,7 +693,7 @@ export function createQuestStore(deps = {}) {
       q.budget = { ...q.budget, extensions: q.budget.extensions + 1 };
       timeline(q, { kind: 'budget', by: 'human', extensions: q.budget.extensions, turns: q.budget.turns.used });
       touchQ(tx, q);
-      event(tx, q, 'budget.continued', { data: { extensions: q.budget.extensions } });
+      event(tx, q, 'budget.continued');
       unblock(tx, q, 'budget');
       return finish(tx);
     },
@@ -689,6 +716,7 @@ export function createQuestStore(deps = {}) {
       if (isClosed(q)) return fail('badState');
       const subs = curSubs(q).filter((s) => s.planKey === key);
       if (subs.some(started)) return fail('started');
+      if (subs.some((s) => s.status === 'reported' || s.status === 'done')) return fail('badState'); // D-Z27
       const tx = begin();
       let last = subs[subs.length - 1];
       for (const s of subs) if (s.status === OPEN_SUB) cancelSubRec(tx, q, s, 'removed');
@@ -718,7 +746,7 @@ export function createQuestStore(deps = {}) {
       q.text = text; q.bodyRev++;
       timeline(q, { kind: 'edit', by: 'human' });
       touchQ(tx, q);
-      event(tx, q, 'quest.edited', { data: { bodyRev: q.bodyRev } });
+      event(tx, q, 'quest.edited', { data: { text: clipText(q.text, EVENT_TEXT_MAX) } });
       return finish(tx);
     },
     renameQuest(msg, w, q) { // D-U5: 모든 상태(done·cancelled 포함)
@@ -761,8 +789,8 @@ export function createQuestStore(deps = {}) {
       const tx = begin();
       newRound(tx, q);
       if (text) timeline(q, { kind: 'note', by: 'human', text, round: q.round });
-      event(tx, q, 'quest.retry', { data: { text, round: q.round } });
-      toPlanning(tx, q);
+      event(tx, q, 'quest.retry', { data: { text: clipText(text, EVENT_TEXT_MAX) } });
+      toPlanning(tx, q, { fresh: true });
       return finish(tx);
     },
   };
@@ -840,7 +868,7 @@ export function createQuestStore(deps = {}) {
     if (q.status !== 'planning') q.status = 'planning';
     touchQ(tx, q);
     if (!q.participants.length) {
-      block(tx, q, 'noAdventurer', { suggestJobs: q.suggestJobs, nonParticipants: (worldOf().roomMembers(q.roomId) || []) }); // D-Z1
+      block(tx, q, 'noAdventurer', noAdvInfo(q)); // D-Z1
       q.blockedFrom = 'planning';
     } else if (q.planFirst) {
       block(tx, q, 'planApproval', { items: q.plan.items.length });
@@ -848,7 +876,6 @@ export function createQuestStore(deps = {}) {
     } else {
       setStatus(tx, q, 'in_progress');
     }
-    if (q.status !== 'blocked') checkBudget(tx, q); // blocked 중이면 해제 때 재판정(D-Z20)
     return finish(tx, { budgetLeft: calcLeft(q.budget, cfg()) });
   }
   function createSub(questId, { planKey, agentId, text, rev } = {}, ctx) {
@@ -866,7 +893,7 @@ export function createQuestStore(deps = {}) {
     if (reassign) { // history에 남기고 plan.edited는 보내지 않는다(게시판이 한 일)
       pushHistory(q);
       const from = it.assignee;
-      it.assignee = agentId; q.plan.rev++; q.plan.changed = [planKey];
+      it.assignee = agentId; q.plan.rev++; if (!q.plan.changed.includes(planKey)) q.plan.changed.push(planKey); // D-Z27
       timeline(q, { kind: 'edit', by: 'board', key: planKey, assignee: agentId, from });
     }
     const sub = { id: 's_' + hex(4), planKey, round: q.round, agentId: chk.agentId, text: String(text ?? ''), nonce: 'n_' + hex(4),
@@ -879,8 +906,7 @@ export function createQuestStore(deps = {}) {
     tx.effects.push({ t: 'summon', agentId: sub.agentId, questId: q.id, questOnly: true });
     timeline(q, { kind: 'assign', by: 'board', subId: sub.id, agentId: sub.agentId, key: planKey });
     if (q.status === 'planning') setStatus(tx, q, 'in_progress');
-    touchQ(tx, q);
-    checkBudget(tx, q);
+    touchQ(tx, q); // 배정 예산이 상한에 닿아도 여기서는 막지 않는다(D-Z25: 넘는 시도에서 budgetBlock)
     return finish(tx, { subId: sub.id, existing: false, budgetLeft: calcLeft(q.budget, cfg()) });
   }
   function cancelSub(questId, subId, { planKey, abandon, rev } = {}) {
@@ -934,7 +960,7 @@ export function createQuestStore(deps = {}) {
         if (question) timeline(q, { kind: 'question', by: 'board', text: question });
         block(tx, q, 'question', { question });
       } else if (patch.reason === 'noAdventurer') {
-        block(tx, q, 'noAdventurer', { ...(patch.info && typeof patch.info === 'object' ? patch.info : {}), suggestJobs: q.suggestJobs, nonParticipants: q.suggestParticipants, byBoard: true }); // D-Z3
+        block(tx, q, 'noAdventurer', noAdvInfo(q, { ...(patch.info && typeof patch.info === 'object' ? patch.info : {}), byBoard: true })); // D-Z3
       } else return toolFail('badReason');
     } else if (patch.status === 'failed') {
       if (!['planning', 'in_progress', 'blocked'].includes(q.status)) return toolFail('badState', { status: q.status });
@@ -974,7 +1000,8 @@ export function createQuestStore(deps = {}) {
       s.status = 'reported'; s.endedAt = now();
       if (typeof taskRev === 'number') s.taskRev = taskRev;
       timeline(q, { kind: 'report', by: 'system', subId: s.id, agentId: s.agentId });
-      event(tx, q, wasReported ? 'sub.updated' : 'sub.completed', { subId: s.id, taskRev: s.taskRev, data: { planKey: s.planKey, round: s.round } });
+      event(tx, q, wasReported ? 'sub.updated' : 'sub.completed', { subId: s.id, taskRev: s.taskRev,
+        data: { planKey: s.planKey, round: s.round, agentId: s.agentId, summary: clipText(s.summary, EVENT_TEXT_MAX), files: (s.files || []).length } });
     } else if (status === 'failed') {
       if (s.status !== OPEN_SUB) { touchQ(tx, q, { bump: false }); return finish(tx); }
       s.status = 'failed'; s.failCode = failCode ?? null; s.endedAt = now();
@@ -982,11 +1009,11 @@ export function createQuestStore(deps = {}) {
         const c = q.failures[s.planKey] || { attempts: 0, total: 0 };
         q.failures[s.planKey] = { attempts: c.attempts + (ATTEMPT_EXEMPT.includes(failCode) ? 0 : 1), total: c.total + 1 };
       }
-      event(tx, q, 'sub.failed', { subId: s.id, data: { planKey: s.planKey, failCode: s.failCode, round: s.round } });
+      event(tx, q, 'sub.failed', { subId: s.id, data: { planKey: s.planKey, round: s.round, agentId: s.agentId, failCode: s.failCode } });
     } else if (status === 'cancelled') {
       if (s.status !== OPEN_SUB) { touchQ(tx, q, { bump: false }); return finish(tx); }
       cancelSubRec(tx, q, s, cancelReason || 'removed', { dequeue: false });
-      event(tx, q, 'sub.cancelled', { subId: s.id, data: { planKey: s.planKey, reason: s.cancelReason, round: s.round } });
+      event(tx, q, 'sub.cancelled', { subId: s.id, data: { planKey: s.planKey, reason: s.cancelReason } });
     } else return fail('invalid');
     touchQ(tx, q);
     return finish(tx);
@@ -998,7 +1025,7 @@ export function createQuestStore(deps = {}) {
       const target = questId ? q.id === questId : q.status === 'blocked' && q.blockedReason === 'noAdventurer';
       if (!target) continue;
       addParticipants(tx, q, [agentId]);
-      event(tx, q, 'roster.changed', { data: { add: [agentId], remove: [], hired: true } });
+      event(tx, q, 'roster.changed', { data: { add: [agentId], remove: [] } });
     }
     return finish(tx);
   }
@@ -1007,7 +1034,7 @@ export function createQuestStore(deps = {}) {
     for (const q of inRoom(roomId)) {
       if (isClosed(q) || !q.participants.includes(agentId)) continue;
       removeParticipants(tx, q, [agentId], cancelReason);
-      event(tx, q, 'roster.changed', { data: { add: [], remove: [agentId], reason: cancelReason } });
+      event(tx, q, 'roster.changed', { data: { add: [], remove: [agentId] } });
     }
     return finish(tx);
   }
@@ -1072,6 +1099,11 @@ export function createQuestStore(deps = {}) {
       return withQuest(questId, (tx, q) => block(tx, q, reason, info ?? null));
     },
     unblock(questId, reason) { return withQuest(questId, (tx, q) => unblock(tx, q, reason)); },
+    // D-Z25: 배정·계획 예산을 넘는 시도가 거부됐을 때 dev3 board-api가 부른다 → blocked(budget). 이미 blocked면 사유 유지(D-Z7)
+    budgetBlock(questId, kind) {
+      if (kind !== 'assign' && kind !== 'plan') return fail('invalid');
+      return withQuest(questId, (tx, q) => block(tx, q, 'budget', budgetInfo(q, kind)));
+    },
     countTurn(roomId, map = {}) {
       const tx = begin();
       for (const [questId, kind] of Object.entries(map)) {
@@ -1080,7 +1112,7 @@ export function createQuestStore(deps = {}) {
         const t = q.budget.turns;
         q.budget = { ...q.budget, turns: kind === 'human' ? { ...t, human: t.human + 1 } : { ...t, used: t.used + 1 } };
         touchQ(tx, q, { bump: false });
-        if (kind !== 'human') checkBudget(tx, q);
+        if (kind !== 'human') checkTurns(tx, q);
       }
       return finish(tx);
     },

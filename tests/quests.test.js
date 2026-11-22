@@ -317,11 +317,15 @@ test('AC9a-10 question에 답했는데 참여 0명 → 바로 noAdventurer', () 
   assert.deepEqual(types(r), ['quest.answer:human']);
   assert.equal(q(env, id).blockedReason, 'noAdventurer');
 });
-test('AC9a-11 memberPaused 중 배정 예산 도달 → 해제 때 바로 budget', () => {
+test('AC9a-11 memberPaused 중 턴 예산 도달 → 해제 때 바로 budget (배정은 D-Z25로 넘는 시도에서만)', () => {
   const env = setup();
   const id = running(env);
   env.store.block(id, 'memberPaused', {});
-  q(env, id).budget.assign.used = 20;
+  q(env, id).budget.assign.used = 20; // 배정 상한에 닿기만 한 것은 막지 않는다
+  env.store.unblock(id, 'memberPaused');
+  assert.equal(q(env, id).status, 'in_progress');
+  env.store.block(id, 'memberPaused', {});
+  for (let i = 0; i < 40; i++) env.store.countTurn('R', { [id]: 'system' });
   env.store.unblock(id, 'memberPaused');
   assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(q(env, id).blockedFrom, 'in_progress');
 });
@@ -468,14 +472,22 @@ test('AC18-05·07 planFirst=false 20항목 → 배정 상한 30, budgetLeft', ()
   assert.deepEqual(env.store.publicQuest(q(env, id)).budgetLeft, r.budgetLeft);
   assert.equal(env.store.publicQuest(q(env, id)).budget.limits.assign, 30);
 });
-test('AC18-08 배정이 상한에 닿으면 blocked(budget), info used/limits', () => {
+test('AC18-08·D-Z25 배정 예산: 상한에 닿아도 그대로, 넘는 시도는 거부 + budgetBlock → blocked(budget)', () => {
   const env = setup();
   const id = post(env, { planFirst: false, participants: ['a'] }).questId;
   plan(env, id, Array.from({ length: 20 }, (_, i) => ({ key: 'k' + i, title: 't', assignee: 'a' })));
   q(env, id).budget.assign.used = 29;
-  assign(env, id, 'k0');
+  assert.equal(assign(env, id, 'k0').ok, true);
+  assert.equal(q(env, id).status, 'in_progress'); // 30/30 닿기만 함
+  const over = assign(env, id, 'k1');
+  assert.equal(over.ok, false); assert.equal(over.error.code, 'budgetAssign');
+  env.store.budgetBlock(id, 'assign'); // dev3 board-api가 거부 때 부른다
   assert.equal(q(env, id).blockedReason, 'budget');
-  assert.deepEqual(q(env, id).blockedInfo.used.assign, 30); assert.equal(q(env, id).blockedInfo.limits.assign, 30);
+  assert.equal(q(env, id).blockedInfo.kind, 'assign');
+  assert.equal(q(env, id).blockedInfo.used.assign, 30); assert.equal(q(env, id).blockedInfo.limits.assign, 30);
+  cmd(env, 'continueBudget', id);
+  assert.equal(q(env, id).status, 'in_progress'); // 상한 45로 늘어 재판정에 안 걸림
+  assert.equal(assign(env, id, 'k1').ok, true);
 });
 test('AC18-10·11 continueBudget: extensions+1, 선형 +50%, 횟수 제한 없음, budget.continued(human)', () => {
   const env = setup();
@@ -740,4 +752,96 @@ test('AC5 다시 열려 도는 reported sub는 deriveSub 값(working)으로 보�
   reopened = true; assert.equal(st(), 'working');
   reopened = false; env.store.subTerminal(s, { status: 'failed', failCode: 'x' }); // reported는 failed로 안 바뀜(저장값 유지)
   assert.equal(st(), 'reported');
+});
+
+// ── qa2 반려 수정 + D-Z25·Z26·Z27·D-E1 ──
+test('반려1 noAdventurer nonParticipants = 방 동료 − 참여자 (remove·dropMember·board)', () => {
+  const env = setup({ rooms: { R: ['a', 'b'] } });
+  const id = post(env, { participants: ['a'] }).questId;
+  plan(env, id, [{ key: 'k1', title: '1', assignee: 'a' }]); approve(env, id);
+  cmd(env, 'setQuestParticipants', id, { remove: ['a'] });
+  assert.equal(q(env, id).blockedReason, 'noAdventurer');
+  assert.deepEqual(q(env, id).blockedInfo.nonParticipants, ['a', 'b']);
+  const id2 = post(env, { participants: ['a'] }).questId;
+  plan(env, id2, [{ key: 'k1', title: '1', assignee: 'a' }]); approve(env, id2);
+  env.rooms.R.splice(0, 1); // a가 방을 떠남
+  env.store.dropMember('a', 'R', 'moved');
+  assert.deepEqual(q(env, id2).blockedInfo.nonParticipants, ['b']);
+  const id3 = post(env, { participants: ['b'] }).questId;
+  plan(env, id3, [{ key: 'k1', title: '1', assignee: 'b' }]); approve(env, id3);
+  env.store.boardUpdate(id3, { status: 'blocked', reason: 'noAdventurer', suggestJobs: ['개발자'], suggestParticipants: ['b'], info: { byBoard: true } }, { rev: rev(env, id3) });
+  assert.deepEqual(q(env, id3).blockedInfo.nonParticipants, []);
+  assert.equal(q(env, id3).blockedInfo.byBoard, true);
+});
+test('반려2 approvePlan 뒤 재판정: 계획 확인 중 참여자를 모두 빼고 승인 → noAdventurer', () => {
+  const env = setup();
+  const id = post(env).questId; plan(env, id);
+  cmd(env, 'setQuestParticipants', id, { remove: ['a', 'b', 'c'] });
+  assert.equal(q(env, id).blockedReason, 'planApproval'); // 이미 blocked라 사유 유지(D-Z7)
+  approve(env, id);
+  assert.equal(q(env, id).blockedReason, 'noAdventurer'); assert.equal(q(env, id).blockedFrom, 'in_progress');
+  assert.deepEqual(q(env, id).blockedInfo.nonParticipants, ['a', 'b', 'c']);
+});
+test('D-Z20 approvePlan 뒤 턴 예산 소진이면 budget', () => {
+  const env = setup();
+  const id = post(env).questId; plan(env, id);
+  for (let i = 0; i < 40; i++) env.store.countTurn('R', { [id]: 'system' }); // blocked 중이라 사유 유지
+  assert.equal(q(env, id).blockedReason, 'planApproval');
+  approve(env, id);
+  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(q(env, id).blockedInfo.kind, 'turns');
+});
+test('D-Z25 계획 예산: budgetBlock(plan) → blocked(budget, kind plan)', () => {
+  const env = setup();
+  const id = post(env).questId;
+  env.store.budgetBlock(id, 'plan');
+  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(q(env, id).blockedInfo.kind, 'plan');
+  assert.equal(env.store.budgetBlock(id, 'turns').ok, false);
+});
+test('D-Z26 retryQuest: 계획 자리가 없으면 일반 대기(holdsSlot 없음), 진행 슬롯이 꽉 차도 대기', () => {
+  const env = setup();
+  const F = running(env); env.store.boardUpdate(F, { status: 'failed' }, { rev: rev(env, F) });
+  const P = post(env).questId; assert.equal(q(env, P).status, 'planning');
+  cmd(env, 'retryQuest', F);
+  assert.equal(q(env, F).status, 'posted'); assert.equal(env.store.publicQuest(q(env, F)).holdsSlot, false);
+  plan(env, P);
+  assert.equal(q(env, F).status, 'planning');
+  // 진행 슬롯 3 꽉 참
+  const env2 = setup();
+  const G = running(env2); env2.store.boardUpdate(G, { status: 'failed' }, { rev: env2.store.get(G).rev });
+  for (let i = 0; i < 3; i++) { const id = post(env2).questId; plan(env2, id); }
+  cmd(env2, 'retryQuest', G);
+  assert.equal(env2.store.get(G).status, 'posted'); assert.equal(env2.store.get(G).slotHeld, false);
+});
+test('D-Z27 plan.changed는 다음 quest_plan까지 누적, reported 항목 skipSub 거부', () => {
+  const env = setup();
+  const id = post(env, { participants: ['a', 'b'] }).questId;
+  plan(env, id, [{ key: 'k1', title: '1', assignee: 'a' }, { key: 'k2', title: '2', assignee: 'a' }]);
+  cmd(env, 'editPlanItem', id, { key: 'k1', assignee: 'b' });
+  cmd(env, 'editPlanItem', id, { key: 'k2', assignee: 'b' });
+  assert.deepEqual([...q(env, id).plan.changed].sort(), ['k1', 'k2']);
+  plan(env, id, [{ key: 'k1', title: '1', assignee: 'b' }, { key: 'k2', title: '2', assignee: 'b' }]);
+  assert.deepEqual(q(env, id).plan.changed, []);
+  approve(env, id);
+  const s = assign(env, id, 'k1').subId; env.store.markDispatched(s);
+  env.store.subTerminal(s, { status: 'reported', taskRev: 1 });
+  assert.equal(cmd(env, 'skipSub', id, { planKey: 'k1' }).error.k, 'qb.quests.err.badState');
+});
+test('D-E1 이벤트 data 필드', () => {
+  const env = setup();
+  const p = post(env, { title: '제목', text: '가'.repeat(400) });
+  assert.deepEqual(p.events[0].data, { title: '제목', text: '가'.repeat(300) });
+  const id = p.questId; plan(env, id);
+  const ed = cmd(env, 'editPlanItem', id, { key: 'k3', assignee: 'a' });
+  assert.deepEqual(ed.events[0].data, { key: 'k3', change: 'assignee', assignee: 'a' });
+  approve(env, id);
+  const s = assign(env, id, 'k1').subId; env.store.markDispatched(s);
+  const c = env.store.subTerminal(s, { status: 'reported', summary: 'x'.repeat(500), files: ['a', 'b'], taskRev: 1 });
+  assert.deepEqual(c.events[0].data, { planKey: 'k1', round: 1, agentId: 'a', summary: 'x'.repeat(300), files: 2 });
+  const s2 = assign(env, id, 'k2').subId; env.store.markDispatched(s2);
+  const f = env.store.subTerminal(s2, { status: 'failed', failCode: 'boom' });
+  assert.deepEqual(f.events[0].data, { planKey: 'k2', round: 1, agentId: 'b', failCode: 'boom' });
+  const r = cmd(env, 'setQuestParticipants', id, { add: [], remove: ['c'] });
+  assert.deepEqual(r.events[0].data, { add: [], remove: ['c'] });
+  const n = env.store.command('addQuestNote', { questId: id, text: '메모', requestId: 'de1' });
+  assert.deepEqual(n.events[0].data, { text: '메모' });
 });
