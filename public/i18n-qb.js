@@ -43,6 +43,9 @@ export const QB = {
 
     // ── dev4 ── index.js 연결 · 로그 (server/index.js)
     'qb.board.turnLog': "'{room}' 게시판: 이벤트 {count}건 처리",
+    'qb.board.ptyName': '{room} 게시판',
+    'qb.board.trustFolder': '퀘스트 게시판 담당이 이 폴더의 파일을 읽기만 하려고 해요. 신뢰할까요? ({cwd})',
+    'qb.board.trustManual': "'{room}' 게시판의 폴더 신뢰 선택지를 읽지 못했어요. 터미널에서 직접 골라 주세요",
 
     // ── dev5 ── 게시판 세션 · outbox · 설정 (server/boards.js, server/board-settings.js)
     'qb.boards.summonNew': "'{room}' 게시판 담당이 새 대화로 출근했어요",
@@ -329,6 +332,9 @@ export const QB = {
 
     // ── dev4 ── index.js wiring · logs (server/index.js)
     'qb.board.turnLog': "'{room}' board: handled {count} events",
+    'qb.board.ptyName': '{room} board',
+    'qb.board.trustFolder': 'The quest board wants to read files in this folder (read-only). Trust it? ({cwd})',
+    'qb.board.trustManual': "Couldn't read the folder trust options for the '{room}' board. Please choose in the terminal",
 
     // ── dev5 ── board session · outbox · settings (server/boards.js, server/board-settings.js)
     'qb.boards.summonNew': "The '{room}' board keeper started a new conversation",

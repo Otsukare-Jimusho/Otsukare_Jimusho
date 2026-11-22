@@ -85,3 +85,84 @@ test('writePrompt: 개인 의뢰의 ESC·C0·C1·DEL은 지우고 \\r은 \\n으�
     assert.equal(pasted, 'A[31mBCDE\nF\nG\n/help');
   } finally { await h.close(); }
 });
+
+// ── P1 게시판 세션 연결 (11.1·11.3·11.8·11.13·11.20)
+test('P1 꺼짐(기본): snapshot에 boards 없음, boardAttach는 빈 화면, 게시판 명령은 무시', { timeout: 30000 }, async () => {
+  const h = await startServer({});
+  try {
+    const snap = await h.snapshot();
+    assert.equal('boards' in snap, false);
+    const from = h.send({ type: 'boardAttach', roomId: 'lobby' });
+    const r = await h.wait((x) => x.type === 'ptyReplay' && x.id === 'board:lobby', from);
+    assert.equal(r.data, '');
+    h.send({ type: 'boardControl', roomId: 'lobby', action: 'stop' });
+    h.send({ type: 'getBoardSettings' });
+    const f2 = h.send({ type: 'boardAttach', roomId: 'lobby' });
+    await h.wait((x) => x.type === 'ptyReplay', f2);
+    assert.equal(h.messages.filter((x) => x.type === 'boardSettings' || x.type === 'board' || x.type === 'error').length, 0);
+  } finally { await h.close(); }
+});
+
+test('P1 켜짐: 로비 게시판이 snapshot에 있고, settings.json에 boards.model=opus를 1회 기록한다', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    const snap = await h.snapshot();
+    assert.deepEqual(snap.features, { boards: true });
+    assert.ok(Array.isArray(snap.boards) && snap.boards.some((b) => b.roomId === 'lobby'), 'board:lobby');
+    assert.ok(Array.isArray(snap.quests));
+    assert.equal(snap.boardSettings.model, 'opus');
+    assert.equal((await h.readData('settings.json')).boards.model, 'opus');
+    const from = h.send({ type: 'getBoardSettings', requestId: 'g1' });
+    const s = await h.wait((x) => x.type === 'boardSettings' && x.requestId === 'g1', from);
+    assert.equal(s.settings.mode, 'always');
+  } finally { await h.close(); }
+});
+
+test('P1 켜짐: 방을 만들면 그 방 게시판이 생기고, 지우면 빠진다', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    let from = h.send({ type: 'createRoom', name: '결제팀' });
+    const rooms = await h.wait((x) => x.type === 'rooms' && x.rooms.some((r) => r.name === '결제팀'), from);
+    const roomId = rooms.rooms.find((r) => r.name === '결제팀').id;
+    await h.wait((x) => x.type === 'board' && x.board.roomId === roomId, from);
+    from = h.send({ type: 'deleteRoom', roomId });
+    await h.wait((x) => x.type === 'rooms' && x.rooms.find((r) => r.id === roomId)?.deletedAt, from);
+    // 지운 방의 게시판은 목록에서 빠졌다 → 제어 명령은 qb.boards.noBoard 오류
+    const f2 = h.send({ type: 'boardControl', roomId, action: 'start' });
+    const e = await h.wait((x) => x.type === 'error', f2);
+    assert.equal(e.message.k, 'qb.boards.noBoard');
+    // 로비 게시판은 그대로 있다
+    const f3 = h.send({ type: 'boardControl', roomId: 'lobby', action: 'stop' });
+    await h.wait((x) => x.type === 'board' && x.board.roomId === 'lobby' && x.board.status === 'down', f3);
+  } finally { await h.close(); }
+});
+
+test('P1 켜짐: board: hook은 게시판으로만 간다 — 동료 상태·cue·doneTasks가 생기지 않는다 (11.1 #1·#4·#6)', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    const from = h.messages.length;
+    for (const ev of [{ hook_event_name: 'SessionStart', source: 'startup' }, { hook_event_name: 'UserPromptSubmit', prompt: 'x' }, { hook_event_name: 'Stop', last_assistant_message: 'ok' }]) {
+      const r = await h.postHook('board:lobby', ev);
+      assert.equal(r.status, 204);
+    }
+    const r = await h.postHook('board:lobby', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    assert.ok([200, 204].includes(r.status));
+    await h.wait((x) => x.type === 'board' && x.board.roomId === 'lobby', from);
+    const after = h.messages.slice(from);
+    assert.equal(after.filter((x) => x.type === 'agent' || x.type === 'cue' || x.type === 'doneTasks').length, 0);
+  } finally { await h.close(); }
+});
+
+test('P1 켜짐에서도 동료 실행 인자는 꺼짐과 바이트 동일 (AC13)', { timeout: 60000 }, async () => {
+  const argsWith = async (boards) => {
+    const h = await startServer({ boards });
+    try { const { run } = await h.hire({ name: '인자' }); return run.argv.map((x) => x.replaceAll(h.dir, '<DIR>')); } finally { await h.close(); }
+  };
+  const off = await argsWith(false);
+  const on = await argsWith(true);
+  // --session-id 값은 매번 새로 만든다
+  const norm = (a) => a.map((x, i) => (a[i - 1] === '--session-id' ? '<SID>' : x));
+  assert.deepEqual(norm(on), norm(off));
+});

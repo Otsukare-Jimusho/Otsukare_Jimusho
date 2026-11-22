@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { readFileSync, existsSync, mkdirSync, statSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, dirname, extname, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -19,11 +20,18 @@ import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
-import { m, t, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
+import { m, t, tx, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
 import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, ROOM_AGENTS_MAX, roomFull, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 import { patchPtyKill } from './pty-safe-kill.js';
 import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js';
+// 퀘스트·게시판 (기획서 11장). 기능 플래그가 꺼져 있으면 아래 모듈은 만들지 않는다(기존 동작 그대로)
+import { createBoards, boardIdOf, roomIdOfBoard } from './boards.js';
+import { readBoardSettings, ensureBoardModelKey, featureEnabled, validatePatch, applyPatch, isValidModel } from './board-settings.js';
+import { boardSummonArgs, boardAddDirs } from './summon-args.js';
+import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig, writeMcpConfig } from './board-secret.js';
+import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
+import { createQuestStore } from './quests.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
@@ -73,7 +81,7 @@ const activeSkin = skinCss(activePack);
 const agents = new Map();
 // 방 규칙 주입(/hook 응답·/hook-ack). effectiveFor는 아래 방 저장소 헬퍼(호출 시점에 평가)
 // 방 잠금 hook 겹 (업무 계획 7.1·7.2): PreToolUse를 지금 방 잠금으로 판정 — 이유 문구는 주입 블록처럼 서버 언어
-const lockGuard = createLockGuard({ locksFor: (a) => locksOf(a, rooms), roomNameFor: (a) => rooms.get(roomIdOf(a, rooms))?.name ?? '', t, onError: (e) => console.error(t('console.hookError'), e) });
+const lockGuard = createLockGuard({ locksFor: (a) => locksOf(a, rooms), roomNameFor: (a) => rooms.get(roomIdOf(a, rooms))?.name ?? '', t, onError: (e) => console.error(t('console.hookError'), e), isBoard: (a) => isBoard(a) });
 // 막은 호출 (동료별, 최근 50개): { id: tool_use_id, rule, room, roomId }
 //  - 그 호출의 PostToolUseFailure·PermissionDenied는 실패·거절·❗ 대기 연출을 만들지 않게 onHook에 넘기지 않는다
 //  - PostToolUse(성공)가 오면 deny가 늦어 도구가 실제로 실행된 것 → onHook에 넘기고 경고 로그 (PM D4-1)
@@ -84,16 +92,17 @@ const forgetBlocked = (a, entry) => { const l = lockBlockedCalls.get(a.id); if (
 const injector = createInjector({ effectiveFor: (a) => effectiveFor(a), promptTargetFor: (a) => promptTargetOf(a, t), officeFor: () => officeFor(), launchFor: (a) => runtime.get(a.id)?.launch ?? null, lang: getLang, onError: (e) => console.error(t('console.hookError'), e) });
 const runtime = new Map(); // id -> { pty, buffer, bootTimer }
 // 게시판 세션 (기획서 11.1, id = 'board:'+roomId). 동료 Map(agents)과 따로 둔다 — 동료 조회(handle 등)는 기본으로 게시판을 찾지 않는다.
-// W0: 비어 있다. dev5 boards.js가 들어오면 그 모듈이 채운다
-/** @type {Map<string, any>} */
-const boards = new Map();
-const isBoard = (a) => !!a && boards.get(a.id) === a;
+// 게시판 목록은 dev5 boards.js가 가진다(boardsMod, 아래 '게시판 연결'에서 만든다). 기능이 꺼져 있으면 null
+let boardsMod = null;
+let questStore = null;
+const boardById = (id) => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
+const isBoard = (a) => !!a && boardById(a.id) === a;
 // 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
-const alive = (a) => agents.has(a.id) || boards.has(a.id);
+const alive = (a) => agents.has(a.id) || boardById(a.id) === a;
 // hook·hook-ack·status 요청의 대상 (11.1 #1). 동료가 먼저, 없으면 게시판
-const hookTarget = (id) => agents.get(id) ?? boards.get(id);
-// 기능 플래그 (11.17): 개발 중 기본 0. 꺼져 있으면 snapshot.features.boards:false → 화면이 퀘스트 기능을 숨긴다
-const BOARDS_ENABLED = process.env.JIMUSHO_BOARDS === '1';
+const hookTarget = (id) => agents.get(id) ?? boardById(id);
+// 기능 플래그 (11.17): 개발 중 기본 0(dev5 featureEnabled). 꺼져 있으면 snapshot.features.boards:false → 화면이 퀘스트 기능을 숨긴다
+const BOARDS_ENABLED = featureEnabled(process.env);
 const logs = []; // 최근 로그
 const doneTasks = []; // 완료된 과업
 const savedJobs = []; // 사용자가 저장해 두고 고용할 때 다시 고르는 직업 { id, name, prompt }
@@ -236,9 +245,10 @@ function broadcast(msg) {
 }
 const pushAgent = (a) => broadcast({ type: 'agent', agent: publicAgent(a) });
 function push(a) {
-  if (isBoard(a)) return; // {type:'board', board} 방송 자리 — dev5 publicBoard 연결 때 채운다
+  if (isBoard(a)) return pushBoard(a.roomId);
   pushAgent(a);
 }
+const pushBoard = (roomId) => { const board = boardsMod?.publicBoard(roomId); if (board) broadcast({ type: 'board', board }); };
 // 게시판 턴의 과업 로그 대체 (11.1 #5): 과업 받음·완료 줄 대신 "📜 '<방>' 게시판: 이벤트 n건 처리" 한 줄. count는 dev5 outbox(rt.inflight) 연결 때 넘긴다
 // 문구 키 qb.board.turnLog는 public/i18n-qb.js dev4 구역. 로비 방은 이름이 없으므로(null) 'room.lobby'로 (방 의뢰 로그와 같다, qa1)
 function logBoardTurn(b, count) {
@@ -277,6 +287,7 @@ function snapshot() {
     defaultCwd: DEFAULT_CWD,
     pack: activePack ? { id: activePack.id, version: activePack.version } : null,
     features: { boards: BOARDS_ENABLED },
+    ...(boardsMod && { boards: boardsMod.publicList(), quests: questStore.publicList(), boardSettings: boardSettingsNow() }),
   };
 }
 
@@ -1097,6 +1108,7 @@ function roomChange(err, op, roomId) {
   if (!rooms.save()) { undo(); return err(m('err.saveFailed')), null; }
   broadcastRooms();
   for (const a of roomMembers(roomId ?? res.room?.id)) push(a);
+  syncBoards();
   return res;
 }
 // 규칙이 실제로 바뀌었으면 로그: 📜 '결제 모듈' 규칙을 고쳤어요(v3): '앞 40자…' (entry.roomId = 그 방)
@@ -1192,6 +1204,211 @@ function startOrder(a) {
   if (!runtime.get(a.id)) summon(a);
   push(a);
   flushQueue(a);
+}
+
+// ───────────────────────── 게시판 연결 (P1: 기획서 11.1·11.2·11.3·11.8·11.15·11.20) ─────────────────────────
+// 게시판 세션 수명·outbox는 dev5 boards.js, 실행 인자·비밀값·프롬프트는 dev1, 도구 API는 dev3, 퀘스트 저장소는 dev2가 맡는다.
+// 여기서는 PTY·HTTP·WS·저장 파일을 그 모듈들에 이어 줄 뿐이다. 게시판 PTY도 동료처럼 runtime Map(id = 'board:'+roomId)에 둔다
+const BOARDS_DIR = join(DATA_DIR, 'boards');
+const boardDir = (roomId) => join(BOARDS_DIR, roomId);
+const boardSettingsNow = () => readBoardSettings(readSettings());
+const boardRoomName = (roomId) => (roomId === LOBBY_ID ? rooms.get(LOBBY_ID)?.name || t('room.lobby') : rooms.get(roomId)?.name || roomId);
+// 게시판의 작업 폴더: 로비는 DEFAULT_CWD(11.8), 다른 방은 data/boards/<roomId>(자기 mcp.json·비밀 파일이 있는 곳).
+// 동료 폴더는 읽기 전용 --add-dir로 넘긴다(11.2)
+const boardCwd = (roomId) => (roomId === LOBBY_ID ? DEFAULT_CWD : boardDir(roomId));
+
+function writeSettings(json) {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileAtomic(SETTINGS_FILE, JSON.stringify(json, null, 2));
+    return true;
+  } catch (e) { console.error(t('console.saveFail', { file: 'settings.json' }), e.message); return false; }
+}
+
+// 방 목록 → 게시판 목록 (로비 포함, 지운 방은 remove — 복원하면 다시 ensure)
+function syncBoards() {
+  if (!boardsMod) return;
+  const live = new Set([LOBBY_ID]);
+  for (const r of rooms.list()) if (r.id !== LOBBY_ID && !r.deletedAt) live.add(r.id);
+  for (const roomId of live) boardsMod.ensure(roomId, { id: roomId, name: boardRoomName(roomId) });
+  for (const b of boardsMod.list()) if (!live.has(b.roomId)) boardsMod.remove(b.roomId);
+}
+
+function spawnBoard(b, launch) {
+  const roomId = b.roomId;
+  const dir = boardDir(roomId);
+  mkdirSync(dir, { recursive: true });
+  const cwd = boardCwd(roomId);
+  const locks = locksOf({ roomId }, rooms);
+  const mcpConfigPath = writeMcpConfig(dir, mcpConfig({ secretFile: launch.secretFile, port: PORT }));
+  // 소속 동료의 폴더·워크트리 (참여자 변경으로는 바뀌지 않는다, 11.2)
+  const candidates = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).flatMap((x) => [x.cwd, x.worktree?.path]).filter(Boolean);
+  const { dirs, limited } = boardAddDirs(candidates, { locks, home: homedir() });
+  const args = boardSummonArgs({ sessionId: launch.sessionId, hasHistory: !!launch.resume }, {
+    settings: hookSettings(), locks, mcpConfigPath, addDirs: dirs, model: launch.model,
+    prompt: boardPrompt({ id: roomId, name: boardRoomName(roomId) }, t), name: t('qb.board.ptyName', { room: boardRoomName(roomId) }),
+  });
+  const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
+  const rt = { pty: p, buffer: '', launch: { args }, launchLocks: locks, trustSeen: false, byApp: false, board: true };
+  runtime.set(b.id, rt);
+  boardsMod.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
+  p.onData((d) => {
+    rt.buffer += d;
+    if (rt.buffer.length > MAX_BUFFER) rt.buffer = rt.buffer.slice(-MAX_BUFFER);
+    broadcast({ type: 'pty', id: b.id, data: d });
+    // 폴더 신뢰 창 (A-13): 동료와 같은 감지. 답은 boardTrust(승인)·boards.onTrust
+    if (!rt.trustSeen && isTrustPrompt(screenText(rt.buffer))) {
+      rt.trustSeen = true;
+      boardsMod?.onWaiting(roomId, 'trust', m('qb.board.trustFolder', { cwd }));
+    }
+  });
+  p.onExit(({ exitCode }) => {
+    if (runtime.get(b.id) === rt) runtime.delete(b.id);
+    boardsMod?.onExit(roomId, { code: exitCode, byApp: rt.byApp });
+  });
+}
+
+function killBoard(b) {
+  const rt = runtime.get(b.id);
+  // boards는 kill 뒤 onExit(roomId, { byApp:true })가 돌아오기를 기다린다. PTY가 없으면 바로 돌려준다
+  if (!rt) { setImmediate(() => boardsMod?.onExit(b.roomId, { code: null, byApp: true })); return; }
+  rt.byApp = true;
+  rt.pty.kill();
+}
+
+// 폴더 신뢰 승인: 동료 acceptTrust와 같은 방식으로 커서를 'Yes'에 맞춘 뒤 Enter. 못 읽으면 터미널에서 직접 고르게 둔다
+function acceptBoardTrust(b, rt, done) {
+  const step = (tries) => {
+    if (runtime.get(b.id) !== rt) return;
+    const cursor = trustCursor(screenText(rt.buffer));
+    if (cursor === 'yes') { rt.pty.write('\r'); done(true); return; }
+    if (tries >= 3 || cursor == null) { log(null, '⚠️', m('qb.board.trustManual', { room: boardRoomName(b.roomId) }), 'warn', { roomId: b.roomId }); return; }
+    rt.pty.write('\x1b[B');
+    setTimeout(() => step(tries + 1), 300);
+  };
+  step(0);
+}
+
+// 게시판 hook: 잠금 보조 가드(PreToolUse)만 응답하고, 나머지는 boards.onHook에 그대로 넘긴다.
+// 동료 onHook(과업·대기열·연출)은 거치지 않는다 → doneTasks·결과 검토·cue가 생기지 않는다(11.1 #4·#6)
+function boardHookRequest(b, ev, res) {
+  let reply = { status: 204 };
+  try { if (ev?.hook_event_name === 'PreToolUse') reply = lockGuard.reply(b, ev); } catch (e) { console.error(t('console.hookError'), e); }
+  if (reply.status === 200) res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(reply.body);
+  else res.writeHead(204).end();
+  if (!ev?.hook_event_name) return;
+  try {
+    // 턴 로그(11.1 #5): settle 뒤에는 inflight가 비므로 넘기기 전에 이벤트 수를 읽는다(dev5)
+    const count = ev.hook_event_name === 'Stop' ? b.rt?.inflight?.count ?? 0 : 0;
+    boardsMod.onHook(b.roomId, ev);
+    if (count) logBoardTurn(b, count);
+  } catch (e) { console.error(t('console.hookError'), e); }
+}
+
+// 상태줄 → 게시판 HP(남은 컨텍스트 %)
+function boardStatus(b, st) {
+  const used = typeof st?.used_percentage === 'number' && Number.isFinite(st.used_percentage) ? Math.min(100, Math.max(0, Math.round(st.used_percentage))) : null;
+  if (used == null) return;
+  boardsMod.onContext(b.roomId, { hp: 100 - used });
+}
+
+// 게시판 WS 명령 (11.13, contracts 4절 터미널 경로). 기능이 꺼져 있으면 boardAttach만 빈 화면으로 답하고 나머지는 무시
+function handleBoard(ws, msg, err) {
+  const roomId = typeof msg.roomId === 'string' ? msg.roomId : null;
+  const id = roomId ? boardIdOf(roomId) : null;
+  const rt = id ? runtime.get(id) : null;
+  const fail = (e) => err(typeof e === 'string' ? m(e) : e);
+  if (msg.type === 'boardAttach') {
+    if (id) ws.send(JSON.stringify({ type: 'ptyReplay', id, data: boardsMod ? rt?.buffer || '' : '' }));
+    return;
+  }
+  if (!boardsMod) return;
+  switch (msg.type) {
+    case 'boardPtyInput': {
+      if (!rt) return;
+      const data = String(msg.data ?? '');
+      rt.pty.write(data);
+      // 신뢰 창은 터미널에서 직접 고를 수도 있다 (Enter 직전의 커서로 판단)
+      if (boardsMod.publicBoard(roomId)?.waitingKind === 'trust') {
+        if (data === '\r') boardsMod.onTrust(roomId, trustCursor(screenText(rt.buffer)) === 'yes');
+        else if (data === '\x1b') boardsMod.onTrust(roomId, false);
+        return;
+      }
+      boardsMod.onInput(roomId); // 사람이 직접 친 것 → 다음 턴은 외부 입력(E21)
+      return;
+    }
+    case 'boardResize': {
+      const cols = Math.max(20, Math.min(400, msg.cols | 0));
+      const rows = Math.max(5, Math.min(200, msg.rows | 0));
+      rt?.pty.resize(cols, rows);
+      return;
+    }
+    case 'boardTrust': {
+      if (!roomId || boardsMod.publicBoard(roomId)?.waitingKind !== 'trust') return;
+      if (msg.accept && rt) return acceptBoardTrust(boardsMod.get(roomId), rt, () => boardsMod.onTrust(roomId, true));
+      boardsMod.onTrust(roomId, false); // 거부: boards가 down(trust) + kill
+      return;
+    }
+    case 'boardControl': {
+      const target = msg.roomId === 'all' ? 'all' : roomId;
+      if (!target || !['start', 'stop', 'restart'].includes(msg.action)) return;
+      const r = boardsMod.control(target, msg.action);
+      if (r && !r.ok) fail(r.error);
+      return;
+    }
+    case 'boardSetModel': {
+      const model = msg.model == null ? null : String(msg.model);
+      if (model != null && !isValidModel(model)) return fail('qb.boardSettings.badModel');
+      if (roomId) {
+        const r = boardsMod.setModel(roomId, model);
+        if (r && !r.ok) fail(r.error);
+        return;
+      }
+      // 전역 값: settings.json boards.model을 고친 뒤 영향 받는 게시판을 다시 출근시킨다(6.6)
+      if (model == null) return;
+      return saveBoardSettings(ws, { model }, err);
+    }
+    case 'getBoardSettings':
+      ws.send(JSON.stringify({ type: 'boardSettings', settings: boardSettingsNow(), requestId: msg.requestId }));
+      return;
+    case 'setBoardSettings':
+      return saveBoardSettings(ws, msg.patch, err, msg.requestId);
+  }
+}
+
+function saveBoardSettings(ws, patch, err, requestId) {
+  const v = validatePatch(patch);
+  if (!v.ok) return err(m(v.error, { field: v.field }));
+  const prev = boardSettingsNow();
+  if (!writeSettings(applyPatch(readSettings(), v.patch))) return err(m('err.saveFailed'));
+  const next = boardSettingsNow();
+  boardsMod.onSettingsChanged(prev, next);
+  broadcast({ type: 'boardSettings', settings: next, requestId });
+}
+
+// 서버 시작 때 한 번 (11.8 ①의 정리 결과를 받는다)
+function setupBoards(purgedRoomIds) {
+  if (!BOARDS_ENABLED) return;
+  // 11.15: settings.json에 boards.model 키가 없으면 opus를 기록한다(1회)
+  const ensured = ensureBoardModelKey(readSettings());
+  if (ensured.changed) writeSettings(ensured.settings);
+  // 퀘스트 저장소는 P2에서 dev6 makeStoreHooks와 world를 이어 넣는다. P1은 outbox 저장소로만 쓴다
+  questStore = createQuestStore({ dataDir: DATA_DIR, now: Date.now, setTimeout, clearTimeout, settings: boardSettingsNow });
+  questStore.load();
+  boardsMod = createBoards({
+    store: questStore, dataDir: DATA_DIR, settings: boardSettingsNow,
+    spawn: spawnBoard, kill: killBoard,
+    writePrompt: (b, text) => writePrompt(b, text, { quest: true }),
+    writeCommand: (b, cmd) => writePrompt(b, cmd), // 정비 명령('/clear'·'/compact')은 명령으로 들어가야 한다
+    issueSecret: (roomId) => issueSecretIn(boardDir(roomId)), revokeSecret: (roomId) => revokeSecretIn(boardDir(roomId)),
+    batchPrompt, t, promptRev: () => BOARD_PROMPT_REV, lang: getLang,
+    log: (icon, msg, extra) => log(null, icon, msg, 'info', extra || {}),
+    broadcast: (board) => broadcast({ type: 'board', board }),
+    env: process.env,
+  });
+  for (const roomId of purgedRoomIds || []) boardsMod.purge(roomId);
+  syncBoards();
 }
 
 // 고용 직후 퀘스트 참여자 자동 추가 (11.19) — W1: 아무것도 하지 않는다. dev2 store.onHired 연결 때 채운다
@@ -1583,6 +1800,10 @@ function handle(ws, msg) {
       runtime.get(a?.id)?.pty.resize(cols, rows);
       break;
     }
+    // ── 게시판 (11.13). 동료 공용 조회(a)는 쓰지 않는다(11.1 #3) — roomId로 boards에서 찾는다
+    case 'boardControl': case 'boardSetModel': case 'getBoardSettings': case 'setBoardSettings':
+    case 'boardTrust': case 'boardAttach': case 'boardPtyInput': case 'boardResize':
+      return handleBoard(ws, msg, err);
   }
 }
 
@@ -1612,6 +1833,7 @@ const server = http.createServer((req, res) => {
       const a = hookTarget(req.headers['x-agent-id']);
       let ev = null;
       try { ev = JSON.parse(body); } catch {}
+      if (isBoard(a)) return boardHookRequest(a, ev, res);
       // 주입 3종은 메모리 값만으로 응답을 먼저 계산해 보낸다(그다음 onHook). 나머지는 지금처럼 204 먼저
       let reply = { status: 204 };
       try {
@@ -1665,7 +1887,7 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       const a = hookTarget(req.headers['x-agent-id']);
       try {
-        if (a && injector.ack(a, JSON.parse(body)?.nonce)) { persist(a); push(a); }
+        if (a && !isBoard(a) && injector.ack(a, JSON.parse(body)?.nonce)) { persist(a); push(a); }
       } catch {}
       try { res.writeHead(204).end(); } catch {}
     });
@@ -1683,6 +1905,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(204).end();
       const a = hookTarget(req.headers['x-agent-id']);
       if (!a) return;
+      if (isBoard(a)) { try { boardStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); } return; }
       try { onStatus(a, JSON.parse(body)); } catch (e) { console.error(t('console.statusError'), e); }
     });
     return;
@@ -1746,12 +1969,20 @@ wss.on('connection', (ws) => {
 });
 
 loadAgents();
-if (rooms.purge().length) rooms.save();
+// 11.8 ① 30일 지난 방을 지우고 그 방 게시판 기록도 지운다
+const purgedRooms = rooms.purge();
+if (purgedRooms.length) rooms.save();
+setupBoards(purgedRooms);
+// ② 재시작 대조(11.9)는 P3에서 dev6 reconcileOnStart로 넣는다
 server.listen(PORT, HOST, () => {
   console.log(t('console.listening', { url: `http://localhost:${PORT}` }));
+  // ③ 게시판 첫 hook과 MCP hello가 서버에 닿아야 하므로 listen 뒤에 차례 출근
+  try { boardsMod?.startAll(); } catch (e) { console.error(e); }
 });
 
 function shutdown() {
+  try { boardsMod?.flushNow(); } catch {}
+  try { questStore?.flushNow(); } catch {}
   for (const rt of runtime.values()) rt.pty.kill();
   process.exit(0);
 }
