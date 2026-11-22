@@ -195,7 +195,7 @@ const TURN_ENDS = {
   'idle_prompt 중단': [async (b) => b.hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt', session_id: b.sid }), 'qb.boards.turnEnd'],
 };
 for (const [name, [end, key]] of Object.entries(TURN_ENDS)) {
-  test(`11.1 #5 게시판 턴 1번 = 화면 로그 1줄 — ${name} → ${key}`, { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'dev5 c6d5068(D-B3b) 병합 뒤 켠다' }, async () => {
+  test(`11.1 #5 게시판 턴 1번 = 화면 로그 1줄 — ${name} → ${key}`, T, async () => {
     const h = await fast();
     try {
       const board = await bootBoard(h, 'lobby');
