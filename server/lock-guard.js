@@ -13,6 +13,10 @@
 //                          흔한 경우만 — 서브셸·$(…)·백틱·리디렉션 해석은 하지 않는다
 
 const TOOL_RE = /^[A-Za-z_][\w-]*$/;
+const BOARD_ALLOWED_RE = /^(?:Read|Grep|Glob|mcp__jimusho-board__[\w-]+)$/;
+export function boardToolAllowed(toolName) {
+  return typeof toolName === 'string' && BOARD_ALLOWED_RE.test(toolName);
+}
 const BASH_PREFIX_RE = /^Bash\((.+) \*\)$/;
 const ALIASES = { Agent: ['Agent', 'Task'], Task: ['Agent', 'Task'], Bash: ['Bash', 'PowerShell', 'Monitor'] };
 const ENV_ASSIGN_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s'"]*)\s+)+/;
@@ -80,18 +84,24 @@ export function matchLock(rules, toolName, toolInput) {
 
 // 게시판 분기(기획서 11.2, 소유: dev1) — 계약 (W0 확정):
 //   createLockGuard({ …, isBoard(a) → boolean }) — isBoard(a)가 true면 잠금과 관계없이
-//   Read|Grep|Glob|mcp__jimusho-board__* 가 아닌 PreToolUse를 deny(이유 hook.boardDenied). 나머지는 204.
+//   Read|Grep|Glob|mcp__jimusho-board__* 가 아닌 PreToolUse를 deny(이유 qb.lockGuard.boardDenied, blocked.rule='board').
+//   허용 도구면 동료와 같은 방 잠금 검사를 이어서 한다. isBoard가 없거나 false면 지금과 똑같다(동료 바이트 동일).
 //   보조 장치: 예외가 나면 204(통과). 진짜 차단은 실행 인자(--tools·dontAsk·settings deny).
 //   주의(P0): 빌트인 플러그인 MCP 도구는 PreToolUse가 오지 않으므로 이 가드로 못 막는다(BOARD_DENY_MCP).
-//   W0: isBoard를 받기만 하고 쓰지 않는다(동작 불변).
 // locksFor(agent) → string[] (rooms.js locksOf),  roomNameFor(agent) → 방 이름(로그·이유 문구),
 // t(key, vars) → 서버 언어 번역(이유 문구는 모델이 읽는다 — 주입 블록과 같은 서버 언어)
-export function createLockGuard({ locksFor = () => [], roomNameFor = () => '', t = (k) => k, onError = () => {}, isBoard = () => false } = {}) { // eslint-disable-line no-unused-vars
+export function createLockGuard({ locksFor = () => [], roomNameFor = () => '', t = (k) => k, onError = () => {}, isBoard = () => false } = {}) {
   // → { status: 204 } | { status: 200, body, blocked: { rule, tool, room } }
   //   어떤 예외가 나도 204(통과) — 이 겹은 보조이고, 진짜 잠금은 설정 겹이다
   function reply(a, ev) {
     try {
       if (!a || ev?.hook_event_name !== 'PreToolUse') return { status: 204 };
+      if (isBoard(a) === true && !boardToolAllowed(ev.tool_name)) {
+        const room = roomNameFor(a) || '';
+        const reason = t('qb.lockGuard.boardDenied', { room, tool: String(ev.tool_name ?? '') });
+        const body = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+        return { status: 200, body, blocked: { rule: 'board', tool: ev.tool_name, room } };
+      }
       const rules = locksFor(a);
       if (!rules?.length) return { status: 204 }; // 잠금 없는 동료: 지금과 똑같이 204 먼저 (S1)
       const rule = matchLock(rules, ev.tool_name, ev.tool_input);

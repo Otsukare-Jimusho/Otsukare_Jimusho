@@ -1,4 +1,5 @@
 // 출근(summon) 때 claude에 넘기는 인자를 만든다. 부작용 없는 순수 함수라 테스트에서 바로 부를 수 있다.
+import path from 'node:path';
 import { jobPrompt } from './jobs.js';
 
 // 시스템 프롬프트 끝에 붙일 직업 지시 + 추가 지시 (t: 지금 서버 언어의 번역 함수)
@@ -80,10 +81,46 @@ export const BOARD_TOOLS = 'Read,Grep,Glob';
 export const BOARD_MCP_ALLOW = 'mcp__jimusho-board';
 export const BOARD_DENY_MCP = ['mcp__easel'];
 
-// W0: 빈 구현 (W1에서 채운다)
-export function boardSummonArgs(_board, _opts = {}) {
-  return [];
+export function boardSummonArgs(board, { settings, locks = [], mcpConfigPath, addDirs = [], model, prompt = '', name = '' } = {}) {
+  const dirs = (Array.isArray(addDirs) ? addDirs : []).filter((d) => typeof d === 'string' && d).slice(0, BOARD_MAX_ADD_DIRS);
+  const m = typeof model === 'string' ? model.trim() : '';
+  return [
+    '--settings', JSON.stringify(settingsWithLocks(settings, [...normalizeLocks(locks), ...BOARD_DENY_MCP])),
+    '--tools', BOARD_TOOLS,
+    '--mcp-config', String(mcpConfigPath ?? ''), '--strict-mcp-config',
+    '--allowedTools', BOARD_MCP_ALLOW,
+    '--permission-mode', 'dontAsk',
+    ...dirs.flatMap((d) => ['--add-dir', d]),
+    ...(m && m !== 'default' ? ['--model', m] : []),
+    '--append-system-prompt', String(prompt ?? ''),
+    '-n', String(name ?? ''),
+    ...(board?.hasHistory ? ['--resume', board.sessionId] : ['--session-id', board?.sessionId]),
+  ];
 }
-export function boardAddDirs(_candidates, _opts = {}) {
-  return { dirs: [], limited: false };
+
+export const BOARD_MAX_ADD_DIRS = 20;
+// 경로 지정 잠금: 괄호가 있는 Read(…)·Grep(…)·Glob(…) (rooms.js:35 모양)
+const PATH_LOCK_RE = /^(?:Read|Grep|Glob)\(.+\)$/;
+export function hasPathLock(locks) {
+  return normalizeLocks(locks).some((r) => PATH_LOCK_RE.test(r));
+}
+export function boardAddDirs(candidates, { locks = [], home = '', max = BOARD_MAX_ADD_DIRS } = {}) {
+  if (hasPathLock(locks)) return { dirs: [], limited: true };
+  const out = [];
+  const seen = new Set();
+  for (const c of Array.isArray(candidates) ? candidates : []) {
+    if (typeof c !== 'string' || !c.trim()) continue;
+    const P = /^[A-Za-z]:[\\/]/.test(c) || c.startsWith('\\\\') ? path.win32 : path.posix;
+    const d = P.resolve(c.trim());
+    const key = P === path.win32 ? d.toLowerCase() : d;
+    if (seen.has(key)) continue;
+    const root = P.parse(d).root;
+    const depth = d.slice(root.length).split(P.sep).filter(Boolean).length;
+    if (d === root || depth <= 1) continue; // 드라이브 루트·깊이 1 이하(/Users, C:\\work)
+    if (home && (P === path.win32 ? P.resolve(home).toLowerCase() === key : P.resolve(home) === d)) continue; // 사용자 홈
+    seen.add(key);
+    out.push(d);
+    if (out.length >= max) break;
+  }
+  return { dirs: out, limited: false };
 }

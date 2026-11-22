@@ -9,6 +9,7 @@
 export const QB = {
   ko: {
     // ── dev1 ── 게시판 실행 인자 · MCP · 프롬프트 · 붙여 넣기 정리 (server/board-prompt.js 등)
+    'qb.lockGuard.boardDenied': "오츠카레 사무소: '{room}' 게시판 담당은 {tool} 도구를 쓸 수 없어요. 읽기(Read·Grep·Glob)와 게시판 도구(mcp__jimusho-board)만 쓰세요. 다시 시도하지 마세요.",
 
     // ── dev2 ── 퀘스트 저장소 · 상태 기계 · WS 명령 오류 (server/quests.js)
     'qb.quests.err.notFound': '퀘스트를 찾을 수 없어요',
@@ -259,6 +260,7 @@ export const QB = {
   },
   en: {
     // ── dev1 ── board launch args · MCP · prompt · paste sanitizing (server/board-prompt.js etc.)
+    'qb.lockGuard.boardDenied': "Otsukare Jimusho: the '{room}' quest board can't use {tool}. Use only reading (Read, Grep, Glob) and the board tools (mcp__jimusho-board). Don't retry.",
 
     // ── dev2 ── quest store · state machine · WS command errors (server/quests.js)
     'qb.quests.err.notFound': 'Quest not found',

@@ -57,3 +57,12 @@ test('문자열이 아니어도 던지지 않는다', () => {
   assert.equal(sanitizePaste('x', null), 'x');
   assert.equal(sanitizePaste({ toString: () => '/a' }, { quest: true }), '\\/a');
 });
+
+test('quest:true — 탭·NBSP·전각 공백 뒤의 / · ! 도 막는다(실측: 명령으로 실행됨), # 는 그대로', () => {
+  assert.equal(sanitizePaste('\t/help', { quest: true }), '\t\\/help');
+  assert.equal(sanitizePaste(' /help', { quest: true }), ' \\/help');
+  assert.equal(sanitizePaste('　/help\n !ls', { quest: true }), '　\\/help\n \\!ls');
+  assert.equal(sanitizePaste('#remember x', { quest: true }), '#remember x');
+  // 빈 줄을 건너 다음 줄 머리를 잘못 잡지 않는다
+  assert.equal(sanitizePaste('a\n\n/x', { quest: true }), 'a\n\n\\/x');
+});

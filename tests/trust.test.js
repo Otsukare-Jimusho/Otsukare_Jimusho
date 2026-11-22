@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { screenText, isTrustPrompt, trustCursor } from '../server/trust.js';
+import { screenText, isTrustPrompt, trustCursor, trustPromptKind } from '../server/trust.js';
 
 // Claude Code 2.1.x가 실제로 그리는 신뢰 화면 (커서 이동·색 제어 문자 포함)
 const prompt = (cursorOnYes) => [
@@ -30,4 +30,73 @@ test('일반 시작 화면이나 권한 요청은 신뢰 화면으로 보지 않
   assert.equal(isTrustPrompt(screenText('\x1b[1mWelcome to Claude Code\x1b[22m\r\n❯ \r\n')), false);
   assert.equal(isTrustPrompt(screenText('Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\nEsc to cancel')), false);
   assert.equal(trustCursor('no cursor here'), null);
+});
+
+// claude 2.1.330 모양(P0 실측): 단어 사이를 ESC[nG(열 절대 이동)로 그린다
+const g = (words, col = 2) => {
+  let out = '';
+  for (const w of words.split(' ')) { out += `\x1b[${col}G${w}`; col += w.length + 1; }
+  return out + '\r\r\n';
+};
+const folder330 = (cursorOnYes) => [
+  '\x1b[?2026h', g('─'.repeat(40)),
+  '\x1b[38;2;255;193;7m\x1b[1m', g('Accessing workspace:'), '\x1b[22m\x1b[39m',
+  g('/work/new-folder'),
+  g('Quick safety check: Is this a project you created or one you trust?'),
+  '\x1b[2G\x1b]8;id=zaxmda;https://code.claude.com/docs/en/security\x07Security guide\x1b]8;;\x07\r\r\n',
+  cursorOnYes ? g('No, exit', 4) : '\x1b[2G\x1b[38;2;177;185;249m❯' + g('No, exit', 4),
+  cursorOnYes ? '\x1b[2G❯' + g('Yes, I trust this folder', 4) : g('Yes, I trust this folder', 4),
+  g('Enter to confirm · Esc to cancel'),
+].join('');
+const addDir330 = (cursorOnYes) => [
+  '\x1b7\x1b8', g('─'.repeat(40)),
+  g('Adding a new directory:'), g('/work/other-repo'),
+  g("This session hasn't worked here before. Is this a directory you created or one you trust?"),
+  g("Claude Code'll be able to read, edit, and execute files here. Your answer holds for this session."),
+  cursorOnYes ? g('No, exit', 4) : '\x1b[2G❯' + g('No, exit', 4),
+  cursorOnYes ? '\x1b[2G❯' + g('Yes, add it', 4) : g('Yes, add it', 4),
+  g('Enter to confirm · Esc to cancel'),
+].join('');
+
+test('2.1.330 신뢰 화면(ESC[nG로 그림)도 알아본다 — 종류 folder, 커서 읽기', () => {
+  const text = screenText(folder330(false));
+  assert.equal(isTrustPrompt(text), true);
+  assert.equal(trustPromptKind(text), 'folder');
+  assert.equal(trustCursor(text), 'no');
+  assert.equal(trustCursor(screenText(folder330(false) + folder330(true))), 'yes');
+});
+
+test('--add-dir 확인 화면("Yes, add it")은 종류 addDir — 동료 경로의 isTrustPrompt는 false 그대로', () => {
+  const text = screenText(addDir330(false));
+  assert.equal(trustPromptKind(text), 'addDir');
+  assert.equal(isTrustPrompt(text), false);
+  assert.equal(trustCursor(text), 'no');
+  assert.equal(trustCursor(screenText(addDir330(false) + addDir330(true))), 'yes');
+});
+
+test('두 화면이 차례로 뜨면 마지막에 그린 화면의 종류를 따른다', () => {
+  assert.equal(trustPromptKind(screenText(folder330(false) + folder330(true) + addDir330(false))), 'addDir');
+  assert.equal(trustPromptKind(screenText(addDir330(true) + folder330(false))), 'folder');
+  // 예전 모양(ESC[1C)도 그대로
+  assert.equal(trustPromptKind(screenText(prompt(false))), 'folder');
+  assert.equal(trustPromptKind(screenText('Welcome\r\n❯ ')), null);
+  assert.equal(trustPromptKind(null), null);
+});
+
+// 실제 claude 2.1.330이 PTY에 쓴 원문(P0 실측, 경로만 바꿈) — 고정 테스트 (D-P4)
+import { readFileSync } from 'node:fs';
+const fixture = (f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
+
+test('2.1.330 원문: 시작 폴더 신뢰 화면 → folder, 커서 No', () => {
+  const text = screenText(fixture('trust-folder-2.1.330.txt'));
+  assert.equal(trustPromptKind(text), 'folder');
+  assert.equal(isTrustPrompt(text), true);
+  assert.equal(trustCursor(text), 'no');
+});
+
+test('2.1.330 원문: --add-dir 확인 화면 → addDir, 동료용 isTrustPrompt는 false, 커서 No', () => {
+  const text = screenText(fixture('trust-adddir-2.1.330.txt'));
+  assert.equal(trustPromptKind(text), 'addDir');
+  assert.equal(isTrustPrompt(text), false);
+  assert.equal(trustCursor(text), 'no');
 });
