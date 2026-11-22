@@ -873,7 +873,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderParty(); renderField(); renderLogs(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름
+    onChange: () => { renderParty(); renderField(); renderLogs(); renderQuestBoard(); applyView(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름 · 퀘스트 보기도 그 방 게시판으로
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();

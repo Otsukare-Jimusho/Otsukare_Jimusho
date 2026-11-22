@@ -31,6 +31,13 @@ test('기능이 꺼지면 퀘스트 보기에서 의뢰 보기로 되돌리고, 
   assert.match(app, /case 'questAck':/);
 });
 
+test('방 필터를 바꾸면 퀘스트 보기도 바로 그 방 게시판으로 다시 그린다 (다음 방송을 기다리지 않는다)', () => {
+  const onChange = app.match(/initRoomFilter\(\{[\s\S]*?onChange: \(\) => \{([^}]*)\}/);
+  assert.ok(onChange, 'initRoomFilter onChange');
+  assert.match(onChange[1], /renderQuestBoard\(\)/);
+  assert.match(app, /function renderAll\(\) \{[\s\S]*?renderQuestBoard\(\);[\s\S]*?\n  \}/, '전체 다시 그리기(snapshot·언어 전환)에도 포함');
+});
+
 test('고용 창: 퀘스트 카드의 `고용하기 (직업)`은 직업을 미리 고르고 hire에 questId를 싣는다 (11.13·11.19)', () => {
   assert.match(app, /function openHire\(editId = null, \{ roomId = hireDefaultRoom\(\), job = null, questId = null \} = \{\}\)/);
   assert.match(app, /hire\.questId = editId \? null : questId \|\| null;/);
