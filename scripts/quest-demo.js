@@ -1,0 +1,435 @@
+#!/usr/bin/env node
+// 퀘스트 게시판 실제 claude 시연 (기획서 9.3 수동 시연 체크리스트) — 소유: dev1
+//
+// 하는 일
+//   1. 저장소의 server·public·hooks·packs를 저장소 밖 임시 폴더로 복사하고, 서버를 다른 포트(기본 4810)에서
+//      JIMUSHO_BOARDS=1로 띄운다. 셸의 JIMUSHO_*·CLAUDE_CODE_* 등은 지운다(실제 서버 4777에 닿지 않게).
+//   2. 연습 폴더(git 저장소 + 원격 bare 저장소)를 만들고, 방 하나 + 동료 3명(리서처·개발자·라이터)을 고용한다.
+//   3. 시나리오를 하나씩 돌린다: WS로 postQuest → 퀘스트·하위 의뢰·게시판 상태 변화를 따라가며 단계 로그를 남긴다.
+//      자동으로 볼 수 있는 것은 [자동 확인]으로, 사람이 봐야 하는 것은 [사람 확인]으로 적는다. 최종 판정은 qa3가 한다.
+//   4. 실제 claude를 쓴다(비용이 든다). 시나리오마다 파일 1~2개짜리 작은 과제만 준다. 한 번에 하나씩 돌린다.
+//
+// 사용법
+//   node scripts/quest-demo.js                       시나리오 1~6 전부(4는 관찰 안내만)
+//   node scripts/quest-demo.js --scenario 2          하나만 (쉼표로 여러 개: --scenario 1,5)
+//   옵션: --model sonnet|opus|haiku|default (게시판 모델, 기본 sonnet)  --port 4810  --lang ko|en
+//         --dir <폴더>(기본: OS 임시 폴더에 새로 만듦)  --keep(끝나도 서버·폴더를 남김 — 브라우저로 http://127.0.0.1:<port> 확인)
+//         --timeout-min 15(시나리오당 상한)  --no-auto-approve(동료의 권한·신뢰 확인을 자동 승인하지 않음 — 화면에서 직접)
+//         --claude-bin <경로>(기본 claude)
+//   결과: <dir>/demo-log.md (사람용), <dir>/demo-log.jsonl (모든 WS 메시지 요약)
+//
+// 주의
+//   - 포트 4777(지금 사무소 서버)은 쓰지 않는다. --port 4777은 거부한다.
+//   - 동료는 기본 권한 모드로 일한다. 파일 쓰기 확인 창은 --no-auto-approve가 없으면 이 스크립트가 승인하고 로그에 남긴다.
+//   - 시나리오 4(사용 한도 대기)는 일부러 만들 수 없어 관찰 항목으로만 안내한다.
+import { mkdtemp, mkdir, cp, symlink, writeFile, appendFile, realpath } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import WebSocket from 'ws';
+
+const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+// ── 인자
+export function parseDemoArgs(argv) {
+  const o = { scenarios: [1, 2, 3, 4, 5, 6], model: 'sonnet', port: 4810, lang: 'ko', dir: null, keep: false, timeoutMin: 15, autoApprove: true, claudeBin: 'claude' };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const v = () => { const x = argv[++i]; if (x == null) throw new Error(`${k}: 값이 필요합니다`); return x; };
+    if (k === '--scenario') o.scenarios = v().split(',').map((s) => Number(s.trim())).filter((n) => SCENARIOS[n]);
+    else if (k === '--model') o.model = v();
+    else if (k === '--port') o.port = Number(v());
+    else if (k === '--lang') o.lang = v() === 'en' ? 'en' : 'ko';
+    else if (k === '--dir') o.dir = resolve(v());
+    else if (k === '--keep') o.keep = true;
+    else if (k === '--timeout-min') o.timeoutMin = Number(v());
+    else if (k === '--no-auto-approve') o.autoApprove = false;
+    else if (k === '--claude-bin') o.claudeBin = v();
+    else if (k === '-h' || k === '--help') o.help = true;
+    else throw new Error(`모르는 인자: ${k}`);
+  }
+  if (!Number.isInteger(o.port) || o.port < 1024 || o.port === 4777) throw new Error('--port: 4777이 아닌 1024 이상 포트를 주세요(기본 4810)');
+  if (!o.scenarios.length) throw new Error('--scenario: 1~6');
+  if (!(o.timeoutMin > 0)) throw new Error('--timeout-min: 양수');
+  return o;
+}
+
+// 셸에서 물려받은 사무소·Claude Code 세션 변수를 지운다 (실제 서버·부모 세션에 닿지 않게)
+export function demoEnv(base, extra) {
+  const env = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (k.startsWith('JIMUSHO_') || k.startsWith('CLAUDE_CODE_') || k === 'CLAUDECODE' || k === 'CLAUDE_PID' || k === 'CLAUDE_EFFORT') continue;
+    env[k] = v;
+  }
+  return { ...env, ...extra };
+}
+
+// ── 시나리오 (9.3 한 줄씩). participants: 'all' | 직업 목록. prepare/act는 진행 중 조작
+const T = {
+  ko: {
+    s1: '연습 폴더에 작은 소개 페이지를 만들어 줘. 먼저 리서처가 "오츠카레 사무소"라는 이름의 뜻을 notes.md에 3줄로 정리하고, 그다음 개발자가 notes.md를 읽어 index.html(제목과 그 3줄)을 만들고, 마지막으로 라이터가 README.md에 페이지 소개 2문장을 써 줘.',
+    s2: '연습 폴더에 todo.md를 만들어 오늘 할 일 3개를 적어 줘. 그다음 다른 사람이 todo.md 맨 아래에 "검토 완료" 한 줄을 붙여 줘.',
+    s3: '연습 폴더에 color.txt를 만들어 내가 좋아하는 색 이름 하나를 적어 줘. 무슨 색인지는 나에게 먼저 물어봐.',
+    s3note: '보충: color.txt 두 번째 줄에 "by quest demo"를 함께 적어 주세요.',
+    s3answer: '파랑',
+    s5: '연습 폴더에 hello.txt를 만들어 "hello" 한 줄을 적고, 다른 사람이 그 아래에 "world" 한 줄을 붙여 줘.',
+    s6: '모두 git pull 해 줘.',
+  },
+  en: {
+    s1: 'Make a small intro page in the practice folder. First the researcher writes 3 lines in notes.md on what the name "Otsukare Jimusho" means, then the developer reads notes.md and makes index.html (a title and those 3 lines), and finally the writer writes 2 sentences introducing the page in README.md.',
+    s2: 'Create todo.md in the practice folder with 3 things to do today. Then someone else adds one line "reviewed" at the bottom of todo.md.',
+    s3: 'Create color.txt in the practice folder with the name of my favourite color. Ask me first which color it is.',
+    s3note: 'Addition: please also put "by quest demo" on the second line of color.txt.',
+    s3answer: 'blue',
+    s5: 'Create hello.txt in the practice folder with one line "hello", and have someone else add one line "world" below it.',
+    s6: 'Everyone, git pull please.',
+  },
+};
+export const SCENARIOS = {
+  1: { title: '3명 방: 직업에 맞게 2건 이상 · 의존 순서 · 최종 산출물', text: 's1', planFirst: false, participants: 'all' },
+  2: { title: '계획 확인 → 담당 바꾸기 → 승인 → 진행', text: 's2', planFirst: true, participants: 'all', editAssignee: true },
+  3: { title: '게시판에 말하기(보충) 전달 · 질문에 답하면 이어짐', text: 's3', planFirst: false, participants: 'all', note: 's3note', answer: 's3answer' },
+  4: { title: '사용 한도 대기(관찰만)', observeOnly: true },
+  5: { title: '참여 2명만 · 퇴근해 있던 참여 동료 출근', text: 's5', planFirst: false, participants: ['developer', 'writer'], dismissFirst: 'writer' },
+  6: { title: '"모두 git pull" → 참여 동료마다 같은 항목', text: 's6', planFirst: false, participants: 'all', sameItemEach: true },
+};
+
+// 모습(hero)은 넘기지 않는다 → 팩이 있으면 첫 모습, 없으면 기본 모습
+const TEAM = [
+  { job: 'researcher', name: { ko: '리서처 하루', en: 'Haru' } },
+  { job: 'developer', name: { ko: '개발자 소라', en: 'Sora' } },
+  { job: 'writer', name: { ko: '라이터 유키', en: 'Yuki' } },
+];
+const msgText = (v) => (v == null ? '' : typeof v === 'string' ? v : v.key ? `${v.key} ${JSON.stringify(v.params ?? v.vars ?? {})}` : JSON.stringify(v));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const now = () => new Date().toISOString().slice(11, 19);
+
+// ── 자동 확인 (순수 함수 — 단위 테스트가 있다)
+// 의존 순서: 각 항목의 sub가 reported가 된 시각이 그 항목 deps의 reported 시각보다 늦어야 한다
+export function checkDependencyOrder(plan, reportedAt) {
+  const bad = [];
+  for (const it of plan?.items ?? []) {
+    for (const d of it.deps ?? []) {
+      const a = reportedAt[d], b = reportedAt[it.key];
+      if (a == null || b == null || !(a <= b)) bad.push(`${d} → ${it.key}`);
+    }
+  }
+  return { ok: bad.length === 0, bad };
+}
+// "모두 …": 참여 동료마다 같은 항목(같은 제목 또는 같은 본문)이 하나씩
+export function checkSameItemEach(plan, participants) {
+  const items = plan?.items ?? [];
+  const byAssignee = new Map(items.map((it) => [it.assignee, it]));
+  const everyone = participants.every((p) => byAssignee.has(p));
+  const sigs = new Set(items.map((it) => String(it.text || it.title || '').replace(/\s+/g, ' ').trim().toLowerCase()));
+  const titles = new Set(items.map((it) => String(it.title || '').trim().toLowerCase()));
+  return { ok: everyone && items.length === participants.length && (sigs.size === 1 || titles.size === 1), items: items.length, everyone };
+}
+export function checkOnlyParticipants(subs, participants) {
+  const extra = [...new Set((subs ?? []).map((s) => s.agentId).filter((id) => id && !participants.includes(id)))];
+  return { ok: extra.length === 0, extra };
+}
+
+// ── 데모 본체
+export async function runDemo(opts) {
+  const dir = opts.dir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-quest-demo-')));
+  if (dir.startsWith(project + '/') || dir === project) throw new Error('--dir는 저장소 밖이어야 합니다');
+  const logMd = join(dir, 'demo-log.md');
+  const logJl = join(dir, 'demo-log.jsonl');
+  await mkdir(dir, { recursive: true });
+  const md = async (line) => { console.log(line); await appendFile(logMd, line + '\n'); };
+  const jl = (o) => appendFile(logJl, JSON.stringify({ at: Date.now(), ...o }) + '\n').catch(() => {});
+
+  // 1) 복사본
+  for (const p of ['server', 'public', 'hooks', 'packs']) await cp(join(project, p), join(dir, p), { recursive: true });
+  if (!existsSync(join(dir, 'node_modules'))) await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+  await mkdir(join(dir, 'data'), { recursive: true });
+
+  // 2) 연습 폴더: practice(작업) + practice-origin.git(원격). git pull 시나리오가 실제로 받을 커밋을 하나 남긴다
+  const practice = join(dir, 'practice');
+  const origin = join(dir, 'practice-origin.git');
+  const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: demoEnv(process.env, { GIT_AUTHOR_NAME: 'demo', GIT_AUTHOR_EMAIL: 'demo@example.invalid', GIT_COMMITTER_NAME: 'demo', GIT_COMMITTER_EMAIL: 'demo@example.invalid' }) }).toString();
+  if (!existsSync(practice)) {
+    await mkdir(practice, { recursive: true });
+    git(dir, 'init', '-q', '--bare', origin);
+    git(practice, 'init', '-q', '-b', 'main');
+    await writeFile(join(practice, 'README.md'), '# practice\n');
+    git(practice, 'add', '-A'); git(practice, 'commit', '-qm', 'init');
+    git(practice, 'remote', 'add', 'origin', origin); git(practice, 'push', '-q', '-u', 'origin', 'main');
+  }
+
+  await writeFile(logMd, `# 퀘스트 게시판 시연 로그\n\n- 시작 ${new Date().toISOString()} · 포트 ${opts.port} · 게시판 모델 ${opts.model} · 언어 ${opts.lang}\n- 폴더 ${dir}\n- 시나리오 ${opts.scenarios.join(', ')}\n\n`);
+
+  // 3) 서버
+  const env = demoEnv(process.env, { PORT: String(opts.port), JIMUSHO_BOARDS: '1', JIMUSHO_LANG: opts.lang, CLAUDE_BIN: opts.claudeBin, JIMUSHO_HOOK_TOKEN: randomBytes(16).toString('hex') });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let serverOut = '';
+  server.stdout.on('data', (d) => { serverOut += d; appendFile(join(dir, 'server.log'), d).catch(() => {}); });
+  server.stderr.on('data', (d) => { serverOut += d; appendFile(join(dir, 'server.log'), d).catch(() => {}); });
+  const stop = async () => { try { ws?.close(); } catch {} if (server.exitCode == null) { server.kill('SIGTERM'); await Promise.race([new Promise((r) => server.once('exit', r)), sleep(8000)]); if (server.exitCode == null) server.kill('SIGKILL'); } };
+  let ws;
+  try {
+    const t0 = Date.now();
+    while (!serverOut.includes('http://')) {
+      if (server.exitCode != null) throw new Error(`서버가 종료됨: ${serverOut.slice(-2000)}`);
+      if (Date.now() - t0 > 30000) throw new Error('서버 시작 시간 초과');
+      await sleep(100);
+    }
+
+    // 4) WS 상태 추적
+    ws = new WebSocket(`ws://127.0.0.1:${opts.port}`);
+    const S = { boardSettings: null, agents: new Map(), boards: new Map(), quests: new Map(), rooms: [], features: null, acks: new Map(), seenTimeline: new Map() };
+    const listeners = new Set();
+    ws.on('message', (raw) => {
+      let m; try { m = JSON.parse(raw); } catch { return; }
+      if (m.type === 'pty' || m.type === 'ptyReplay') return;
+      if (m.type === 'snapshot') {
+        for (const a of m.agents ?? []) S.agents.set(a.id, a);
+        for (const b of m.boards ?? []) S.boards.set(b.roomId, b);
+        for (const q of m.quests ?? []) S.quests.set(q.id, q);
+        S.rooms = m.rooms ?? S.rooms; S.features = m.features ?? null; S.boardSettings = m.boardSettings ?? S.boardSettings;
+      } else if (m.type === 'agent') S.agents.set(m.agent.id, m.agent);
+      else if (m.type === 'agentRemoved') S.agents.delete(m.id);
+      else if (m.type === 'board') S.boards.set(m.board.roomId, m.board);
+      else if (m.type === 'quest') S.quests.set(m.quest.id, m.quest);
+      else if (m.type === 'rooms') S.rooms = m.rooms;
+      else if (m.type === 'boardSettings') S.boardSettings = m.settings;
+      else if (m.type === 'questAck') S.acks.set(m.requestId, m);
+      else if (m.type === 'error') md(`  - ${now()} ⚠ 서버 오류: ${msgText(m.message)}`);
+      jl({ type: m.type, ...(m.type === 'quest' ? { id: m.quest.id, status: m.quest.status, blockedReason: m.quest.blockedReason, rev: m.quest.rev } : m.type === 'board' ? { board: m.board } : m.type === 'agent' ? { id: m.agent.id, status: m.agent.status, waitingKind: m.agent.waitingKind } : m.type === 'log' ? { entry: m.entry } : m.type === 'questAck' ? m : {}) });
+      for (const f of listeners) f(m);
+    });
+    await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
+    const send = (o) => ws.send(JSON.stringify(o));
+    const until = async (pred, ms, what) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { const v = pred(); if (v) return v; await sleep(250); }
+      throw new Error(`시간 초과: ${what}`);
+    };
+    await until(() => S.features, 15000, 'snapshot');
+    if (!S.features?.boards) throw new Error('snapshot.features.boards가 꺼져 있습니다(JIMUSHO_BOARDS=1인데도) — 게시판 연결(dev4 P1)이 들어간 빌드인지 확인');
+
+    // 자동 승인: 동료 신뢰·권한 확인, 게시판 신뢰 확인 (로그에 남긴다)
+    const approved = new Set();
+    const autoTimer = setInterval(() => {
+      if (!opts.autoApprove) return;
+      for (const a of S.agents.values()) {
+        if (a.status !== 'waiting' || !['trust', 'permission'].includes(a.waitingKind)) continue;
+        const key = `${a.id}|${a.waitingKind}|${msgText(a.waitingMessage)}`;
+        if (approved.has(key)) continue;
+        approved.add(key);
+        send({ type: 'approve', id: a.id });
+        md(`  - ${now()} 🔓 자동 승인: ${a.name} ${a.waitingKind} — ${msgText(a.waitingMessage).slice(0, 160)}`);
+      }
+      for (const b of S.boards.values()) {
+        if (b.waitingKind !== 'trust') continue;
+        const key = `board|${b.roomId}|${msgText(b.waitingMessage)}`;
+        if (approved.has(key)) continue;
+        approved.add(key);
+        send({ type: 'boardTrust', roomId: b.roomId, accept: true });
+        md(`  - ${now()} 🔓 자동 승인: 게시판 신뢰 확인`);
+      }
+    }, 500);
+
+    // 5) 방 + 동료 3명
+    // 게시판 모델은 방을 만들기 전에 전역 값으로 정한다(방이 생기면 그 모델로 바로 출근한다)
+    send({ type: 'setBoardSettings', patch: { model: opts.model }, requestId: 'demo-model' });
+    await until(() => S.boardSettings?.model === opts.model, 15000, `게시판 모델 ${opts.model}`);
+    const roomName = opts.lang === 'ko' ? '퀘스트 시연' : 'Quest demo';
+    send({ type: 'createRoom', name: roomName, defaultCwd: practice });
+    const room = await until(() => S.rooms.find((r) => r.name === roomName), 15000, '방 만들기');
+    await md(`## 준비\n- 방 '${room.name}' (${room.id}), 연습 폴더 ${practice}`);
+    const team = {};
+    for (const m of TEAM) {
+      const name = m.name[opts.lang];
+      send({ type: 'hire', name, job: { preset: m.job }, cwd: practice, roomId: room.id });
+      const a = await until(() => [...S.agents.values()].find((x) => x.name === name), 15000, `고용 ${name}`);
+      team[m.job] = a.id;
+      await md(`- 고용 ${name} (${m.job}) ${a.id}`);
+    }
+    for (const [job, id] of Object.entries(team)) await until(() => ['idle'].includes(S.agents.get(id)?.status), 180000, `${job} 출근`);
+    // 상주(always) 게시판은 방이 생기면 스스로 출근해야 한다. 20초 안에 안 뜨면 [사람 확인]으로 남기고 시작 명령을 보낸다
+    const boardUp = () => ['idle', 'sleeping', 'working'].includes(S.boards.get(room.id)?.status);
+    if (!(await until(boardUp, 20000, '게시판 자동 출근').catch(() => false))) {
+      await md(`- ⚠ [사람 확인] 게시판이 방을 만든 뒤 스스로 출근하지 않음(상태 ${S.boards.get(room.id)?.status}) → boardControl start`);
+      send({ type: 'boardControl', roomId: room.id, action: 'start' });
+    }
+    await until(boardUp, 180000, '게시판 출근');
+    await md(`- 동료 3명·게시판 출근 완료 (게시판 모델 ${S.boards.get(room.id)?.model})\n`);
+
+    // 6) 시나리오
+    const results = [];
+    for (const n of opts.scenarios) {
+      const sc = SCENARIOS[n];
+      await md(`## 시나리오 ${n}. ${sc.title}`);
+      if (sc.observeOnly) {
+        await md('- [사람 확인] 일부러 만들 수 없습니다. 사용 한도에 걸린 동안 게시판 카드에 `⏳ 사용 한도 대기(다음 hh:mm)`가 보이고, 풀리면 저절로 이어지는지 다른 시나리오 중에 관찰하세요.\n');
+        results.push({ n, title: sc.title, auto: 'observe', notes: ['관찰 항목'] });
+        continue;
+      }
+      try {
+        results.push({ n, title: sc.title, ...(await runScenario(n, sc)) });
+      } catch (e) {
+        await md(`- ❌ 중단: ${e.message}`);
+        results.push({ n, title: sc.title, auto: 'error', notes: [e.message] });
+      }
+      await md('');
+    }
+    clearInterval(autoTimer);
+
+    await md('## 요약\n\n| # | 시나리오 | 자동 확인 | 메모 |\n|---|---|---|---|');
+    for (const r of results) await md(`| ${r.n} | ${r.title} | ${r.auto} | ${(r.notes ?? []).join('; ').replace(/\|/g, '/')} |`);
+    await md(`\n- 끝 ${new Date().toISOString()}. 최종 판정은 qa3가 qa3-demo-checklist.md 기준으로 한다.`);
+    return { dir, results };
+
+    // ── 시나리오 하나
+    async function runScenario(n, sc) {
+      const notes = [];
+      const participants = sc.participants === 'all' ? Object.values(team) : sc.participants.map((j) => team[j]);
+      if (sc.dismissFirst) {
+        const id = team[sc.dismissFirst];
+        send({ type: 'dismiss', id });
+        await until(() => S.agents.get(id)?.status === 'offline', 60000, '퇴근');
+        await md(`- ${now()} ${S.agents.get(id).name} 퇴근시킴(참여 동료로 고를 것 — 다시 출근해야 함). 참고: 직접 퇴근 표시는 게시할 때 직접 골랐으므로 풀린다`);
+      }
+      const requestId = `demo-${n}-${randomBytes(3).toString('hex')}`;
+      const text = T[opts.lang][sc.text];
+      send({ type: 'postQuest', roomId: room.id, title: `demo ${n}`, text, planFirst: sc.planFirst, participants, requestId });
+      const ack = await until(() => S.acks.get(requestId), 15000, 'postQuest 응답');
+      if (!ack.ok) throw new Error(`postQuest 거부: ${JSON.stringify(ack.error)}`);
+      const qid = ack.questId;
+      await md(`- ${now()} 게시: ${qid} · 참여 ${participants.map((id) => S.agents.get(id)?.name).join(', ')} · 계획 먼저 보기 ${sc.planFirst ? '켬' : '끔'}`);
+      const Q = () => S.quests.get(qid);
+      const reportedAt = {};
+      const seenSubs = new Map();
+      let lastStatus = null;
+      let noted = false, answered = false, edited = false, wokeChecked = false;
+      const deadline = Date.now() + opts.timeoutMin * 60000;
+
+      while (Date.now() < deadline) {
+        const q = Q();
+        if (q) {
+          const st = `${q.status}${q.blockedReason ? `(${q.blockedReason})` : ''}`;
+          if (st !== lastStatus) {
+            lastStatus = st;
+            await md(`- ${now()} 상태 → ${st}${q.plan?.items?.length ? ` · 계획 ${q.plan.items.length}건: ${q.plan.items.map((it) => `${it.key}[${S.agents.get(it.assignee)?.name ?? '미배정'}${it.deps?.length ? ` ← ${it.deps.join(',')}` : ''}]`).join(' ')}` : ''}`);
+          }
+          const tl = q.timeline ?? [];
+          const seen = S.seenTimeline.get(qid) ?? 0;
+          for (const e of tl.slice(seen)) await md(`  - 타임라인: ${JSON.stringify(e).slice(0, 240)}`);
+          S.seenTimeline.set(qid, tl.length);
+          for (const s of q.subs ?? []) {
+            const prev = seenSubs.get(s.id);
+            if (prev !== s.status) {
+              seenSubs.set(s.id, s.status);
+              await md(`  - 하위 의뢰 ${s.id} ${s.planKey} → ${S.agents.get(s.agentId)?.name ?? s.agentId}: ${s.status}${s.failCode ? ` (${s.failCode})` : ''}${s.summary ? ` — ${String(s.summary).slice(0, 160)}` : ''}`);
+              if (s.status === 'reported' && reportedAt[s.planKey] == null) reportedAt[s.planKey] = Date.now();
+            }
+          }
+          // 시나리오별 조작
+          if (sc.editAssignee && !edited && q.status === 'blocked' && q.blockedReason === 'planApproval') {
+            const it = q.plan.items[0];
+            const other = participants.find((p) => p !== it.assignee);
+            send({ type: 'editPlanItem', questId: qid, rev: q.rev, key: it.key, assignee: other, requestId: `${requestId}-edit` });
+            await until(() => S.acks.get(`${requestId}-edit`), 15000, 'editPlanItem 응답');
+            await md(`- ${now()} 담당 바꾸기: ${it.key} ${S.agents.get(it.assignee)?.name} → ${S.agents.get(other)?.name} (${S.acks.get(`${requestId}-edit`).ok ? 'ok' : 'fail'})`);
+            await sleep(1500);
+            send({ type: 'approvePlan', questId: qid, rev: Q().rev, requestId: `${requestId}-approve` });
+            await until(() => S.acks.get(`${requestId}-approve`), 15000, 'approvePlan 응답');
+            await md(`- ${now()} 승인 (${S.acks.get(`${requestId}-approve`).ok ? 'ok' : JSON.stringify(S.acks.get(`${requestId}-approve`).error)})`);
+            edited = { key: it.key, to: other };
+          }
+          if (sc.note && !noted && (q.subs ?? []).some((s) => ['queued', 'working'].includes(s.status))) {
+            send({ type: 'addQuestNote', questId: qid, text: T[opts.lang][sc.note], requestId: `${requestId}-note` });
+            await md(`- ${now()} 게시판에 말하기: "${T[opts.lang][sc.note]}"`);
+            noted = true;
+          }
+          if (sc.answer && !answered && q.status === 'blocked' && q.blockedReason === 'question') {
+            await md(`- ${now()} 게시판 질문: ${JSON.stringify(q.blockedInfo ?? q.alert ?? '').slice(0, 200)}`);
+            send({ type: 'answerQuest', questId: qid, rev: q.rev, text: T[opts.lang][sc.answer], requestId: `${requestId}-answer` });
+            await md(`- ${now()} 답: "${T[opts.lang][sc.answer]}"`);
+            answered = true;
+            if (!noted && sc.note) { send({ type: 'addQuestNote', questId: qid, text: T[opts.lang][sc.note], requestId: `${requestId}-note` }); noted = true; await md(`- ${now()} 게시판에 말하기: "${T[opts.lang][sc.note]}"`); }
+          }
+          if (sc.dismissFirst && !wokeChecked && S.agents.get(team[sc.dismissFirst])?.status !== 'offline') {
+            wokeChecked = true;
+            await md(`- ${now()} ${S.agents.get(team[sc.dismissFirst]).name} 출근함(${S.agents.get(team[sc.dismissFirst]).status})`);
+          }
+          if (q.status === 'reviewing') break;
+          if (['failed', 'cancelled', 'done'].includes(q.status)) break;
+          if (q.status === 'blocked' && !['planApproval', 'question'].includes(q.blockedReason)) {
+            await md(`- ${now()} ⚠ 예상 밖 막힘: ${q.blockedReason} ${JSON.stringify(q.blockedInfo ?? {}).slice(0, 200)} — 화면에서 직접 처리해도 됩니다(기다림)`);
+            await until(() => Q()?.status !== 'blocked' || Q()?.blockedReason !== q.blockedReason, Math.max(1000, deadline - Date.now()), '막힘 해제');
+          }
+        }
+        await sleep(1000);
+      }
+      const q = Q();
+      if (!q || q.status !== 'reviewing') {
+        notes.push(`끝 상태 ${q?.status ?? '없음'}${q?.blockedReason ? `(${q.blockedReason})` : ''}`);
+        return { auto: 'FAIL', notes };
+      }
+      await md(`- ${now()} 결과: ${String(q.result?.markdown ?? '').replace(/\s+/g, ' ').slice(0, 400)}`);
+      await md(`- 결과 파일: ${JSON.stringify(q.result?.files ?? [])}`);
+
+      // 자동 확인
+      const checks = [];
+      const push = (name, ok, detail = '') => { checks.push(ok); notes.push(`${ok ? '✔' : '✖'} ${name}${detail ? ` (${detail})` : ''}`); };
+      if (n === 1) {
+        push('계획 2건 이상', q.plan.items.length >= 2, `${q.plan.items.length}건`);
+        const jobsUsed = new Set(q.plan.items.map((it) => S.agents.get(it.assignee)?.job?.preset).filter(Boolean));
+        push('여러 직업에 나눔', jobsUsed.size >= 2, [...jobsUsed].join(','));
+        const dep = checkDependencyOrder(q.plan, reportedAt);
+        push('의존 순서', dep.ok, dep.bad.join(' '));
+        push('최종 산출물 파일', (q.result?.files ?? []).length > 0);
+      }
+      if (n === 2) {
+        push('담당 바꾸기 반영', !!edited && (q.subs ?? []).some((s) => s.planKey === edited.key && s.agentId === edited.to));
+      }
+      if (n === 3) {
+        push('질문 → 답 → 이어짐', answered);
+        push('보충 지시 보냄', noted, '동료에게 전달됐는지는 [사람 확인]: 동료 터미널·하위 의뢰 글');
+      }
+      if (n === 5) {
+        const only = checkOnlyParticipants(q.subs, participants);
+        push('참여 동료에게만', only.ok, only.extra.join(','));
+        push('퇴근했던 참여 동료 출근', wokeChecked);
+      }
+      if (n === 6) {
+        const same = checkSameItemEach(q.plan, participants);
+        push('참여 동료마다 같은 항목', same.ok, `${same.items}건`);
+      }
+      // 확인 → done
+      send({ type: 'confirmQuest', questId: qid, rev: q.rev, requestId: `${requestId}-confirm` });
+      await until(() => Q()?.status === 'done', 30000, '확인 → done').catch((e) => notes.push(e.message));
+      await md(`- ${now()} 확인 → ${Q()?.status}`);
+      for (const x of notes) await md(`- [자동 확인] ${x}`);
+      return { auto: checks.every(Boolean) ? 'PASS' : 'CHECK', notes };
+    }
+  } finally {
+    if (!opts.keep) await stop();
+    else console.log(`\n--keep: 서버를 남겨 둡니다 → http://127.0.0.1:${opts.port}  (끝내려면 Ctrl-C, 폴더 ${dir})`);
+  }
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  let opts;
+  try { opts = parseDemoArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
+  if (opts.help) {
+    console.log(readUsage());
+    process.exit(0);
+  }
+  runDemo(opts).then(({ dir }) => {
+    console.log(`\n로그: ${join(dir, 'demo-log.md')}`);
+    if (!opts.keep) process.exit(0);
+  }, (e) => { console.error('시연 실패:', e.message); process.exit(1); });
+}
+function readUsage() {
+  return 'node scripts/quest-demo.js [--scenario 1,2,…] [--model sonnet|opus|haiku|default] [--port 4810] [--lang ko|en] [--dir <폴더>] [--keep] [--timeout-min 15] [--no-auto-approve] [--claude-bin claude]';
+}

@@ -97,6 +97,24 @@ When a run ends, the Results tab collects **the agent's final summary** and **th
 - **Reduced motion:** You can tone down movement and effects. It also follows your OS "reduce motion" setting.
 - **Mobile:** Open it on a phone and the screen splits into Party, Quest, Results, and Log tabs.
 
+### 🗺️ Quest board: hand work to a whole room
+
+Instead of ordering one companion, **post a quest to a room** and the room's **board keeper** splits it up and hands it out.
+
+1. Open a room's 📜 menu on the map (or the quest view) and write the quest. Pick the **participants** (the whole room by default) and turn on **Show plan first** if you want to see the plan.
+2. The board keeper looks at the participants' jobs and status and makes a plan (sub-orders and their order). With it on, you can fix the plan on the card with `Change assignee` or `Re-plan with this`, then `Approve`.
+3. Sub-orders go into each companion's normal queue. An item starts only after the items it depends on have reported. While it runs you can add instructions with `Tell the board`, and when the board keeper asks something you answer on the card.
+4. When it is done, the board keeper writes up the result (what was done, what was not, what to check, output files). Check it and press `Complete quest` (or `Ask for more with this`).
+
+- **Every room has a resident board keeper.** It is one Claude Code session per room (the lobby too), separate from the companions you hire. It never hires, fires or moves companions and never approves permissions; it only **suggests**.
+- **Picking someone is consent to call them in.** If a chosen participant is off duty, they come in to work on quest items (personal orders wait meanwhile). Paused companions and companions you sent home yourself are not woken up.
+- **Settings:** ⚙ **Board settings** on the office card.
+  - **Model:** global default `opus`. To use a different one per room, set it from the board menu in the quest view; `Claude Code default` is also an option. Changing it makes the board keeper start a new conversation.
+  - **Residency:** `Always on duty` (default) or `Only when needed` (comes in only when there is something to do).
+- **Usage:** the board keeper works one turn per batch of events. With many rooms all set to `Always on duty`, that many idle sessions stay up (about 300 MB of memory each). Pick `Only when needed` to let them rest. Each quest has a budget proportional to its plan; when it runs out the quest stops and asks whether to `Continue`. On a usage limit the board shows `⏳ Waiting for usage limit` and resumes by itself.
+- **Security boundary:** the board keeper can use **only the read tools (Read, Grep, Glob) and the board tools**. Editing files, running commands, the web and subagents are blocked by the launch arguments (`--tools`, `--permission-mode dontAsk`, `--strict-mcp-config`). Room locks apply to it as well, and MCP tools from Claude Code's built-in plugins are removed with a settings deny. The board tools reach the server only with a secret made fresh at every start. The board keeper assigns work only from event batches the server sends, never from words typed into its terminal or messages from other sessions.
+- **Turning it off:** there is no switch in the UI. To stop a board keeper, use `Stop board keeper` in the board menu (kept across restarts). The `JIMUSHO_BOARDS=0` environment variable is for tests and troubleshooting.
+
 ### 🎨 Swap the whole theme with asset packs
 
 Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), not by code. Hero, monster, and summon sprites, UI frames, backgrounds, and even "which effect plays for which hook" are all defined in JSON. Dress it up in whatever world you like, from a cyberpunk office to a space fleet. Effects are built by combining small steps such as effects, attacks, projectiles, hits, monster spawns, and poses.
@@ -142,6 +160,7 @@ Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ─
   - Moments when no hook fires (approving, denying, or pressing Esc directly in the terminal) are inferred from key input.
 - **HP:** The same settings register a status line script (`hooks/statusline.js`). This script sends context usage (`context_window.used_percentage`) to the server.
 - **Effects:** The server broadcasts every event as `{ type: 'cue', event, variant }`. The screen (`public/pack-engine.js`) plays the steps listed under `events` in the active asset pack.
+- **Quest board:** each room's board keeper is one more `claude` PTY. The server pastes batches of events into it, and it plans, assigns and reports through an MCP server (`hooks/board-mcp.js`, stdio) that calls `/board/api`. Sub-orders go into the companions' normal queues. Quests are saved in `data/quests.json`, board sessions in `data/boards.json`.
 - **Storage:** Companion settings, session IDs, and queues are saved to `data/agents.json`, and the 30 most recent results to `data/tasks.json`.
 
 ## Good to know
