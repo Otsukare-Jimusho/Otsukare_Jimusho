@@ -1,7 +1,7 @@
 // AC4 assign · AC5 투영 · AC6 결과 · AC7 완료 · AC9b 계획 확인 · AC12 음성 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer, subPrompt, endTurn } from './helpers/quest-flow.js';
 import { callBoardApi } from './helpers/fake-board.js';
 
 // 방 + 승인된 2항목 계획까지
@@ -42,6 +42,7 @@ test('AC4-05 외부 입력 턴(inflight 없음)에서 assign 거부, 조회는 �
   const h = await questServer();
   try {
     const r = await approved(h);
+    await endTurn(r.board); // 열린 묶음 턴을 닫는다 → 이제 inflight 없음
     const q = ok(await r.board.questGet(r.questId));
     assert.ok(rejected(await r.board.assign({ questId: r.questId, planKey: 'k1', text: 'x', bodyRev: q.bodyRev, rev: q.rev })));
     assert.equal((await r.board.questList()).body.ok, true);
@@ -53,7 +54,8 @@ test('AC5-06·07 review → reported + sub.completed, 다시 열렸다 닫히면
   try {
     const r = await approved(h, { members: ['Ann'] });
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    const head = queueItem(h, r.ids[0], s1.subId)?.text ?? '';
+    const head = await subPrompt(h, r.ids[0], s1.subId);
+    assert.match(head, new RegExp(`^\\[퀘스트 ${r.questId} · ${s1.subId} · n_[0-9a-f]{8} · '블로그팀' 게시판\\]`), 'AC4-02 머리말(11.6)');
     await runSub(h, r.ids[0], head);
     const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
     const rev1 = q1.subs.find((s) => s.id === s1.subId).taskRev ?? 0;
@@ -70,7 +72,7 @@ test('AC5-08·10 StopFailure → failed(failCode 원문), 하위 의뢰 도중 �
   try {
     const r = await approved(h);
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '', { fail: 'boom' });
+    await runSub(h, r.ids[0], null, { subId: s1.subId, fail: 'boom' });
     const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1.subId)?.status === 'failed');
     assert.equal(q.subs.find((s) => s.id === s1.subId).failCode, 'boom');
   } finally { await h.close(); }
@@ -83,7 +85,7 @@ test('AC6-01·02·03 reviewing: 살아 있는 sub가 있으면 거부, 결과 �
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
     const early = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [] }, rev: ok(await b.questGet(r.questId)).rev }));
     assert.ok(rejected(early));
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '');
+    await runSub(h, r.ids[0], null, { subId: s1.subId });
     await questAfter(h, r.questId, (q) => q.subs.every((s) => s.status === 'reported' || s.planKey !== 'k1'));
     const bad = await boardTurn(r.board, async (b) => b.questUpdate({ questId: r.questId, status: 'reviewing', result: { markdown: '끝', files: [{ subId: s1.subId, path: '/etc/passwd' }] }, rev: ok(await b.questGet(r.questId)).rev }));
     assert.ok(rejected(bad));
@@ -96,7 +98,7 @@ test('AC7-01·03 퀘스트 완료: reported만 done + XP, reviewing 아닐 때�
     const r = await approved(h, { members: ['Ann'] });
     assert.equal((await cmd(h, 'confirmQuest', { questId: r.questId })).ok, false);
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '');
+    await runSub(h, r.ids[0], null, { subId: s1.subId });
     await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
     // k2는 빼고 진행 대신 계획에서 접어 둔다(abandon) → cancelled
     await boardTurn(r.board, async (b) => ok(await b.cancelSub({ questId: r.questId, planKey: 'k2', abandon: true, rev: ok(await b.questGet(r.questId)).rev })));

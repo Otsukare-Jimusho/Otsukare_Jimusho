@@ -1,7 +1,7 @@
 // AC10 · AC10b · AC10c · AC10d 퀘스트 취소 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, queueItem, peer } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, queueItem, peer, subPrompt } from './helpers/quest-flow.js';
 
 async function running(h, members = ['Ann']) {
   const r = await room(h, '블로그팀', members);
@@ -19,7 +19,7 @@ test('AC10b-01 큐 [하위 의뢰(진행 중), 개인 의뢰]에서 취소 → �
     const r = await running(h);
     const ann = r.ids[0];
     const p = peer(h, ann);
-    await p.prompt(queueItem(h, ann, r.subs[0].subId)?.text ?? h.agent(ann).currentTask?.text ?? '');
+    await p.prompt(await subPrompt(h, ann, r.subs[0].subId));
     await h.agentAfter(ann, (a) => a.status === 'working');
     h.send({ type: 'order', id: ann, text: '개인 의뢰 P', requestId: 'personal-p' });
     await h.agentAfter(ann, (a) => (a.queue ?? []).some((it) => it.text?.includes('개인 의뢰 P')));
@@ -37,7 +37,7 @@ test('AC10-01 미시작 하위 의뢰는 큐에서 사라지고 진행 중인 �
   try {
     const r = await running(h, ['Ann', 'Bo']);
     const [ann, bo] = r.ids;
-    await peer(h, ann).prompt(queueItem(h, ann, r.subs[0].subId)?.text ?? '');
+    await peer(h, ann).prompt(await subPrompt(h, ann, r.subs[0].subId));
     await h.agentAfter(ann, (a) => a.status === 'working');
     assert.equal((await cmd(h, 'cancelQuest', { questId: r.questId })).ok, true);
     const q = await questAfter(h, r.questId, statusIs('cancelled'));
@@ -52,7 +52,7 @@ test('AC10d-01 취소 직후 중단보다 Stop이 먼저 오면 보고·파일�
     const r = await running(h);
     const ann = r.ids[0];
     const p = peer(h, ann);
-    await p.prompt(queueItem(h, ann, r.subs[0].subId)?.text ?? '');
+    await p.prompt(await subPrompt(h, ann, r.subs[0].subId));
     await h.agentAfter(ann, (a) => a.status === 'working');
     await cmd(h, 'cancelQuest', { questId: r.questId });
     await p.raw({ hook_event_name: 'Stop', last_assistant_message: '다 했어요' });

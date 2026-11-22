@@ -5,8 +5,11 @@
 // 서버 연결 전 가정 — 바뀌면 여기만 고친다
 //  - WS 응답: { type:'questAck', requestId, ok, error?, questId?, rev? } (contracts 1.4, dev2 계약)
 //  - 방송: { type:'quest', quest } / { type:'questRemoved', id } / snapshot.quests (contracts 1.3)
-//  - 게시판 턴: 서버가 outbox 묶음을 게시판 PTY에 쓰면 inflight가 선다(11.4). 가짜 claude는 stdin을 기록하지 않으므로
-//    boardTurn()은 UserPromptSubmit(묶음 머리말 모양) → 도구 호출 → Stop 순서로 흉내 낸다.
+//  - 게시판 턴: 서버가 outbox 묶음을 게시판 PTY에 붙여 넣으면 inflight가 선다(11.4). boardTurn()은 h.waitInput(qa1)으로
+//    실제로 붙여 넣은 묶음(\x1b[200~…\x1b[201~, 첫 줄 `[오츠카레 사무소 · 게시판 이벤트 …]`)을 기다려 그 글로 UserPromptSubmit
+//    → 도구 호출 → Stop을 흉내 낸다. 새 묶음이 BATCH_WAIT_MS 안에 없으면 묶음 없이 흉내 낸다(서버는 외부 입력 턴으로 본다 →
+//    변경 도구는 거부돼야 맞다). 한 턴에 여러 변경을 하려면 boardTurn 하나의 fn 안에서 부른다.
+//  - 서버는 SessionStart(쉬는 중)를 받은 뒤에 붙여 넣는다 → room()이 게시판·동료 모두 SessionStart를 먼저 보낸다.
 //  - 하위 의뢰 머리말: 동료 큐 항목 text 첫 줄 `[퀘스트 q_… · s_… · n_<8hex> · '<방>' 게시판]`(11.6)
 import { startServer } from './server-harness.js';
 import { connectBoard, peer } from './fake-board.js';
@@ -64,13 +67,43 @@ export async function post(h, { roomId, text = '다음 주 신기능 소개 글 
   return ack;
 }
 
-// 게시판 한 턴: 묶음 받음 → fn(board) 도구 호출 → Stop. 7.3-10대로 도구를 최소 1번 부른다
-export async function boardTurn(board, fn = async () => {}) {
-  await board.promptSubmit('[오츠카레 사무소 · 게시판 이벤트 · 묶음 b_test]');
-  const out = await fn(board);
+// 붙여 넣기(\x1b[200~ … \x1b[201~) 본문들
+const PASTE_RE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
+export const pastes = (text) => [...text.matchAll(PASTE_RE)].map((m) => m[1]);
+const BOARD_H = new WeakMap(); // board → { h, seen(입력 바이트 수) }
+export const BATCH_WAIT_MS = 3000;
+
+// 게시판 턴 (열린 턴 유지 방식)
+//  - 열린 턴이 없으면: 새 묶음을 기다려(없으면 외부 입력 흉내) UserPromptSubmit을 보내 턴을 연다
+//  - 열린 턴이 있으면: 그 턴 안에서 fn만 부른다(실제 게시판도 한 턴에 여러 도구를 부른다. inflight는 Stop 전까지 유지)
+//  - endTurn(board): 도구 1회(7.3-10) + Stop → 서버가 턴을 정산(settleBoardTurn)하고 다음 묶음을 보낼 수 있다
+//    사람 행동 뒤 게시판이 그 이벤트를 받아야 하는 곳, 턴 수를 세는 곳에서는 endTurn을 먼저 부른다
+//  - 외부 입력 흉내 턴은 열어 두지 않는다(바로 Stop)
+export async function boardTurn(board, fn = async () => {}, { waitMs = BATCH_WAIT_MS } = {}) {
+  const st = BOARD_H.get(board) ?? { seen: 0 };
+  if (st.open) return fn(board, st.batch);
+  let batch = null;
+  if (st.h?.waitInput) {
+    try {
+      const buf = await st.h.waitInput(board.run, (_b, text) => pastes(text).some((p) => p.includes('게시판 이벤트')), { from: st.seen, timeoutMs: waitMs });
+      st.seen += buf.length;
+      batch = pastes(buf.toString('utf8')).filter((p) => p.includes('게시판 이벤트')).at(-1);
+    } catch { batch = null; }
+  }
+  await board.promptSubmit(batch ?? '[외부 입력 흉내: 서버 묶음 없음]');
+  if (!batch) {
+    try { return await fn(board, null); } finally { await board.questList(); await board.stop(); }
+  }
+  Object.assign(st, { open: true, batch });
+  return fn(board, batch);
+}
+export async function endTurn(board) {
+  const st = BOARD_H.get(board);
+  if (!st?.open) return;
+  st.open = false;
+  st.batch = null;
   await board.questList();
   await board.stop();
-  return out;
 }
 export const ok = (res) => { if (res.status !== 200 || !res.body?.ok) throw new Error(`tool failed: ${res.status} ${res.text}`); return res.body.result; };
 export const rejected = (res) => res.status === 403 || (res.status === 200 && res.body?.ok === false);
@@ -91,7 +124,9 @@ export async function room(h, name, members = [], { offline = [] } = {}) {
   const roomId = await makeRoom(h, name);
   const agents = [];
   for (const nm of members) agents.push(await h.hire({ name: nm, roomId, offline: offline.includes(nm) }));
+  for (const a of agents) if (!offline.includes(a.name)) await peer(h, a.id).raw({ hook_event_name: 'SessionStart', source: 'startup' });
   const board = await connectBoard(h, roomId);
+  BOARD_H.set(board, { h, seen: h.fakeInput ? (await h.fakeInput(board.run)).length : 0 });
   await board.sessionStart();
   return { roomId, agents, ids: agents.map((a) => a.id), board };
 }
@@ -99,10 +134,22 @@ export async function room(h, name, members = [], { offline = [] } = {}) {
 // 동료 큐에서 이 sub의 항목
 export const queueItem = (h, agentId, subId) => h.agent(agentId)?.queue?.find((it) => it.questRef?.subId === subId) ?? null;
 
-// 동료가 큐 맨 앞 하위 의뢰를 받아 처리하는 흉내: 머리말 그대로 UserPromptSubmit → Stop
-export async function runSub(h, agentId, subText, { fail } = {}) {
+// 서버가 그 동료에게 붙여 넣은 하위 의뢰 글(머리말 `[퀘스트 … · <subId> · …]`로 시작). 없으면 큐 항목 text로 대신한다
+export async function subPrompt(h, agentId, subId, { timeoutMs = 10000 } = {}) {
+  if (h.waitInput) {
+    try {
+      const buf = await h.waitInput(agentId, (_b, text) => pastes(text).some((p) => p.includes(subId)), { timeoutMs });
+      return pastes(buf.toString('utf8')).filter((p) => p.includes(subId)).at(-1);
+    } catch { /* 아래 대체 */ }
+  }
+  return queueItem(h, agentId, subId)?.text ?? h.agent(agentId)?.currentTask?.text ?? '';
+}
+
+// 동료가 하위 의뢰를 받아 처리하는 흉내: 붙여 넣은 글 그대로 UserPromptSubmit → Stop(또는 StopFailure)
+//  subText 대신 { subId }를 주면 subPrompt로 실제 붙여 넣은 글을 찾는다
+export async function runSub(h, agentId, subText, { fail, subId } = {}) {
   const p = peer(h, agentId);
-  await p.prompt(subText);
+  await p.prompt(subId ? await subPrompt(h, agentId, subId) : subText);
   return fail ? p.stopFailure(fail) : p.stop();
 }
 

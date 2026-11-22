@@ -47,12 +47,12 @@ test('AC9-01 같은 planKey가 일반 실패 2번 → repeatedFailure (D-Z2: 새
   try {
     const r = await inProgress(h);
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '', { fail: 'tool_error' });
+    await runSub(h, r.ids[0], null, { subId: s1.subId, fail: 'tool_error' });
     await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'failed');
     h.send({ type: 'resumeQueue', id: r.ids[0] });
     const s2 = ok(await assign(r.board, r.questId, 'k1'));
     assert.notEqual(s2.subId, s1.subId);
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s2.subId)?.text ?? '', { fail: 'tool_error' });
+    await runSub(h, r.ids[0], null, { subId: s2.subId, fail: 'tool_error' });
     await questAfter(h, r.questId, statusIs('blocked', 'repeatedFailure'));
   } finally { await h.close(); }
 });
@@ -96,7 +96,7 @@ test('AC18-08·09·10·11 배정 예산 도달 → blocked(budget), 계속 누�
     // 남은 10회는 실패-재배정으로 소진한다(실패 횟수는 제외 목록 rate_limit으로 막아 repeatedFailure를 피함)
     for (let i = 0; i < 10; i++) {
       const sub = quest(h, r.questId).subs.find((s) => s.planKey === `k${i}` && ['queued', 'working'].includes(s.status));
-      await runSub(h, r.ids[0], queueItem(h, r.ids[0], sub.id)?.text ?? '', { fail: 'rate_limit' });
+      await runSub(h, r.ids[0], null, { subId: sub.id, fail: 'rate_limit' });
       h.send({ type: 'resumeQueue', id: r.ids[0] });
       await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)); return b.assign({ questId: r.questId, planKey: `k${i}`, text: 'again', bodyRev: g.bodyRev, rev: g.rev }); });
     }
@@ -117,12 +117,12 @@ test('AC18-20b 일반 failed는 뒤 항목을 depFailed로 만들지 않고, 재
       { key: 'k1', title: '조사', text: '조사', assignee: ids[0], deps: [] },
       { key: 'k2', title: '초안', text: '초안', assignee: ids[1], deps: ['k1'] }] });
     const s1 = ok(await assign(r.board, r.questId, 'k1'));
-    await runSub(h, r.ids[0], queueItem(h, r.ids[0], s1.subId)?.text ?? '', { fail: 'tool_error' });
+    await runSub(h, r.ids[0], null, { subId: s1.subId, fail: 'tool_error' });
     const q = await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1.subId)?.status === 'failed');
     assert.ok(!q.subs.some((s) => s.cancelReason === 'depFailed'));
     assert.ok(rejected(await assign(r.board, r.questId, 'k2')), '의존이 아직 reported가 아님');
     const s1b = ok(await boardTurn(r.board, async (b) => { const g = ok(await b.questGet(r.questId)); return b.assign({ questId: r.questId, planKey: 'k1', agentId: r.ids[1], text: '다시', bodyRev: g.bodyRev, rev: g.rev }); }));
-    await runSub(h, r.ids[1], queueItem(h, r.ids[1], s1b.subId)?.text ?? '');
+    await runSub(h, r.ids[1], null, { subId: s1b.subId });
     await questAfter(h, r.questId, (x) => x.subs.find((s) => s.id === s1b.subId)?.status === 'reported');
     assert.equal(ok(await assign(r.board, r.questId, 'k2')).existing, false);
   } finally { await h.close(); }
