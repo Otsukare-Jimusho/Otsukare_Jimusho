@@ -1630,7 +1630,9 @@ function boardHookRequest(b, ev, res) {
     // 턴 로그(11.1 #5): settle 뒤에는 inflight가 비므로 넘기기 전에 이벤트 수를 읽는다(dev5)
     const count = ev.hook_event_name === 'Stop' ? b.rt?.inflight?.count ?? 0 : 0;
     boardsMod.onHook(b.roomId, ev);
-    if (count) logBoardTurn(b, count);
+    // D-B3: 인증 호출 0건 Stop은 boards가 failure로 되돌린다 → 정상 확정(stop)된 턴만 "이벤트 n건 처리" (lastTurn은 dev5 a55c752. 없으면 예전처럼)
+    const last = boardsMod.get(b.roomId)?.lastTurn;
+    if (count && (!last || last.reason === 'stop')) logBoardTurn(b, count);
   } catch (e) { console.error(t('console.hookError'), e); }
 }
 
