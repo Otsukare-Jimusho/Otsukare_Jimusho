@@ -37,7 +37,8 @@
 //     D-Z8: 남은 sub 전부가 움직이지 못하면(일시정지 또는 출근 못 함) blocked, 하나라도 일시정지면 memberPaused, 아니면 memberOffline.
 //     info = { paused: [{ agentId, name }], offline: [{ agentId, name, why }] } (두 그룹을 다 싣는다).
 //     noAdventurer: 참여 0명 + 계획 저장 뒤(D-Z1), 진행 중 sub가 남아 있으면 그것이 끝난 뒤. info.byBoard(D-Z3)는 자동 해제하지 않는다.
-//     alerts = 카드 ❗ 목록 [m('qb.observe.alertWaiting', { name }), …] (전부 승인 대기여도 in_progress 유지, E5)
+//     alerts = 카드 ❗ 목록 [{ kind: 'memberOffline'|'memberPaused'|'memberWaiting', agentId, name }, …]
+//     (D-W1: 문구 대신 객체. dev2가 publicQuest.warnings로 싣고 화면이 번역한다. 전부 승인 대기여도 in_progress 유지, E5)
 //     ctx = { agent(id), scheduled(agentId) }
 // syncBlocked(quest, store, ctx) → { events, effects }
 //     deriveBlocked 결과와 quest.blockedReason을 비교해 store.block/unblock을 부른다(서버 판정 사유만 건드린다).
