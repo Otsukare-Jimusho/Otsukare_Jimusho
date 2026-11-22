@@ -20,7 +20,15 @@
 //     TOOLS, parseArgs(argv)
 // ───────────────────────────────────────────────────────────────────────────────
 
-export const TOOLS = [];
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { TOOL_SCHEMAS } from '../server/board-api.js';
+
+export const SERVER_NAME = 'jimusho-board';
+export const AUTH_LOST = 'board auth lost';
+export const DEFAULT_TIMEOUT_MS = 10000;
+export const TOOLS = Object.entries(TOOL_SCHEMAS).map(([name, s]) => ({ name, description: s.description, inputSchema: s.inputSchema }));
+const TOOL_NAMES = new Set(TOOLS.map((x) => x.name));
 
 export function parseArgs(argv) {
   const out = {};
@@ -31,7 +39,111 @@ export function parseArgs(argv) {
   return out;
 }
 
-// W0: 빈 구현 (W1에서 채운다)
-export function createMcpServer(_opts = {}) {
-  return { async handle(_msg) { return null; } };
+export function readSecret(file) {
+  if (!file) return null;
+  try { return readFileSync(file, 'utf8').trim() || null; } catch { return null; }
+}
+
+const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
+const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+const textResult = (text, isError) => ({ content: [{ type: 'text', text }], isError: !!isError });
+
+// error { code, message, key?, detail? } → "code: message" (+ key, detail JSON)
+export function errorText(error) {
+  if (!error || typeof error !== 'object') return String(error ?? 'error');
+  let s = [error.code, error.message].filter((x) => x != null && x !== '').join(': ') || 'error';
+  if (error.key != null) s += ` (key: ${error.key})`;
+  if (error.detail !== undefined) { try { s += `\n${JSON.stringify(error.detail)}`; } catch { /* 순환 */ } }
+  return s;
+}
+
+export function createMcpServer({ secret = null, port, fetch: fetchFn = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS, log = () => {} } = {}) {
+  let key = secret || null;
+  const url = `http://127.0.0.1:${port}/board/api`;
+
+  async function call(tool, args) {
+    if (!key) return { lost: true };
+    let res;
+    try {
+      res = await fetchFn(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-jimusho-board-secret': key },
+        body: JSON.stringify({ tool, args: args ?? {} }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      return { error: timeout ? `timeout: board server did not answer in ${Math.round(timeoutMs / 1000)}s` : `unreachable: board server (${e?.code || e?.message || 'error'})` };
+    }
+    if (res.status === 403) { key = null; return { lost: true }; }
+    let body = null;
+    try { body = await res.json(); } catch { /* 본문 없음 */ }
+    if (res.status !== 200 || !body || typeof body !== 'object') return { error: `http ${res.status}${body?.error ? ': ' + errorText(body.error) : ''}` };
+    return { body };
+  }
+
+  async function hello() {
+    const r = await call('hello', {});
+    log(r.body?.ok ? 'hello ok' : `hello failed: ${r.lost ? AUTH_LOST : r.error || errorText(r.body?.error)}`);
+    return r;
+  }
+
+  async function handle(msg) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return fail(null, -32600, 'Invalid Request');
+    const { id, method, params } = msg;
+    const notification = id === undefined || id === null;
+    if (method === 'initialize') {
+      if (notification) return null;
+      hello().catch(() => {});
+      return ok(id, {
+        protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: SERVER_NAME, version: '1.0.0' },
+      });
+    }
+    if (notification) return null; // notifications/initialized 등
+    if (method === 'ping') return ok(id, {});
+    if (method === 'tools/list') return ok(id, { tools: TOOLS });
+    if (method === 'tools/call') {
+      const name = params?.name;
+      if (!TOOL_NAMES.has(name)) return ok(id, textResult(`unknown tool: ${name}`, true));
+      const r = await call(name, params?.arguments);
+      if (r.lost) return ok(id, textResult(AUTH_LOST, true));
+      if (r.error) return ok(id, textResult(r.error, true));
+      if (r.body.ok === true) return ok(id, textResult(JSON.stringify(r.body.result ?? null), false));
+      return ok(id, textResult(errorText(r.body.error), true));
+    }
+    return fail(id, -32601, `Method not found: ${method}`);
+  }
+
+  return { handle, hello, get authLost() { return !key; } };
+}
+
+// 줄 단위 stdio 루프. 응답 순서는 요청 순서와 달라도 된다(JSON-RPC id로 맞춘다)
+export function serve({ input = process.stdin, output = process.stdout, server, onEnd = () => process.exit(0) }) {
+  let buf = '';
+  input.setEncoding?.('utf8');
+  const write = (o) => { if (o) output.write(JSON.stringify(o) + '\n'); };
+  input.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { write(fail(null, -32700, 'Parse error')); continue; }
+      if (Array.isArray(msg)) { Promise.all(msg.map((m) => server.handle(m))).then((rs) => { const out = rs.filter(Boolean); if (out.length) output.write(JSON.stringify(out) + '\n'); }); continue; }
+      server.handle(msg).then(write, (e) => write(fail(msg?.id ?? null, -32603, String(e?.message || e))));
+    }
+  });
+  input.on('end', onEnd);
+}
+
+const isMain = () => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMain()) {
+  const { secretFile, port } = parseArgs(process.argv.slice(2));
+  const timeoutMs = Number(process.env.JIMUSHO_BOARD_MCP_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
+  const server = createMcpServer({ secret: readSecret(secretFile), port, timeoutMs, log: (m) => process.stderr.write(`[board-mcp] ${m}\n`) });
+  serve({ server });
 }
