@@ -38,6 +38,18 @@ test('D-P5 stripPasteWrapper: 감싼 경우 안쪽 글 그대로 / 안 감싼 �
   assert.equal(stripPasteWrapper(null), '');
 });
 
+test('D-P5b stripPasteWrapper 한계: 원문 끝 \\n 하나는 되살릴 수 없다("a"와 "a\\n"이 같은 모양) — trimEnd 비교는 늘 같다', () => {
+  // claude 2.1.330 실측 모양(dev1): 원문 끝이 \n이 아니면 \n을 붙인 뒤 닫는 태그
+  const wrap = (o) => `\n\n<pasted_content id="e4f7">\n${o}${o.endsWith('\n') ? '' : '\n'}</pasted_content id="e4f7">\n`;
+  assert.equal(wrap('a'), wrap('a\n'), '감싼 모양이 같다');
+  assert.equal(stripPasteWrapper(wrap('a\n')), 'a', '끝 \\n 하나가 빠진다');
+  assert.equal(stripPasteWrapper(wrap('a\n\n')), 'a\n');
+  for (const o of ['a', 'a\n', 'a\n\n', '\n\n  a  ', '  a\nb\nc\nd  ', '한글 😀\n\t탭\n\n']) {
+    assert.equal(stripPasteWrapper(wrap(o)).trimEnd(), o.trimEnd(), 'trimEnd 비교 ' + JSON.stringify(o));
+  }
+  assert.equal(stripPasteWrapper(wrap('\n\n  a  ')), '\n\n  a  ', '안쪽 앞 줄바꿈·앞뒤 공백은 그대로');
+});
+
 test('D-P5 parseQuestHeader는 stripPasteWrapper를 거친다: 감싼 머리말도 읽고, id 불일치면 null', () => {
   const h = formatQuestHeader({ questId: 'q_ab', subId: 's_cd', nonce: 'n_0123abcd', roomName: '방' });
   const want = { questId: 'q_ab', subId: 's_cd', nonce: 'n_0123abcd' };

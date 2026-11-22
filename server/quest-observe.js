@@ -109,6 +109,9 @@ export const QUEST_HEADER_RE = /^\[퀘스트 (q_[A-Za-z0-9_-]+) · (s_[A-Za-z0-9
 const PASTE_WRAP_RE = /^<pasted_content id="([0-9a-f]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">\s*$/;
 // stripPasteWrapper(prompt) → string: 앞 공백을 지우고, 여는·닫는 태그의 id가 같은 한 겹이면 그 안쪽 글을 그대로 돌려준다.
 // 감싸지 않았거나 id가 다르거나 닫는 태그가 없으면 앞 공백만 지운 원문. 안쪽 글은 바꾸지 않는다(한 겹만). 문자열이 아니면 ''.
+// D-P5b 한계: claude는 원문 끝이 \n이 아니면 \n을 붙인 뒤 닫는다. 그래서 원문 "a"와 "a\n"은 같은 모양으로 감싸지고,
+//   벗긴 결과는 원문 끝 \n 하나가 빠진 형태다("a\n" → "a", "a\n\n" → "a\n"). 되살릴 수 없다(실측 dev1).
+//   보낸 글과 비교할 때(E16 가로챔 판정 등)는 양쪽을 trimEnd한 값끼리 비교한다. 안쪽의 앞 줄바꿈·공백·중간 줄은 그대로 남는다.
 export function stripPasteWrapper(prompt) {
   if (typeof prompt !== 'string') return '';
   const body = prompt.replace(/^\s+/, '');
