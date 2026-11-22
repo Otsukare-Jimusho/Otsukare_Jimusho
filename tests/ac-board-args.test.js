@@ -88,7 +88,8 @@ test('AC13d 게시판 모델: 값이 있고 default가 아닐 때만 --model. �
     assert.equal(arg(a.argv, '--model'), 'sonnet', '전역 모델');
     const d = await waitBoardRun(h, 'r_def');
     assert.ok(!d.argv.includes('--model'), "방별 'default'면 --model 없음");
-    const peerRun = (await h.hire({ name: '동료', roomId: 'r_a' })).run;
+    // 동료는 r_def에 고용한다: r_a에 고용하면 D-B5로 r_a 게시판이 곧바로 다시 출근해(의도된 동작) 아래 모델 변경 출근과 섞인다
+    const peerRun = (await h.hire({ name: '동료', roomId: 'r_def' })).run;
     assert.ok(!peerRun.argv.includes('--model'), '동료 인자에는 --model 없음');
     // 쉬는 중 변경 → 즉시 새 대화(새 session id, --resume 아님)
     const board = await bootBoard(h, 'r_a');
