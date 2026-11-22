@@ -1055,6 +1055,44 @@ test('D-B4 B: 정리 뒤 묶음 턴 ≥ clearAfterTurns면 활성이 있어도 �
     ctx.clock.advance(10 * 60_000);
     assert.equal(clears(ctx), 1, '활성 in_progress여도 정리');
     assert.deepEqual(ctx.calls.logs.filter((l) => l.k === 'qb.boards.tidyClear').map((l) => l.p), [{ why: 'turns', count: 5 }]);
+    ctx.clock.advance(60 * 60_000);
+    assert.equal(clears(ctx), 1, '끝 신호가 안 와도 /clear를 되풀이하지 않음');
+  } finally { ctx.cleanup(); }
+});
+
+test('qa1 반려: /clear를 보낸 뒤 SessionStart(clear) 전에 온 이벤트는 기다렸다가 digest와 함께 보낸다', async () => {
+  const ctx = setup({ settings: { clearAfterTurns: 1 } });
+  try {
+    await boot(ctx);
+    ctx.store.quests.set('q1', { id: 'q1', roomId: 'r1', status: 'in_progress', title: '진행 중' });
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    stopOk(ctx, 'r1');
+    ctx.clock.advance(61_000);
+    assert.equal(clears(ctx), 1, 'B: 활성 중 /clear');
+    ctx.boards.enqueue('r1', { type: 'sub.completed', questId: 'q1' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 1, '/clear가 끝나기 전에는 보내지 않음');
+    ctx.boards.onHook('r1', { hook_event_name: 'SessionStart', source: 'clear', session_id: 'sid-2' });
+    ctx.clock.advance(400);
+    assert.equal(ctx.calls.prompts.length, 2);
+    assert.match(ctx.calls.prompts[1].text, /^\[오츠카레 사무소 · 게시판 상태 요약 · 활성 퀘스트 1건\]\n- q1 · in_progress · 진행 중/);
+    assert.match(ctx.calls.prompts[1].text, /sub\.completed q1|\[batch b_/);
+  } finally { ctx.cleanup(); }
+});
+
+test('정비 명령 뒤 끝 신호가 안 오면 MAINT_MAX 뒤 스스로 풀고 digest와 함께 보낸다(묶음이 영영 막히지 않음)', async () => {
+  const ctx = setup({ env: { JIMUSHO_BOARD_MAINT_MS: '120000' } });
+  try {
+    await boot(ctx);
+    ctx.boards.onContext('r1', { hp: 10 });
+    assert.deepEqual(ctx.calls.commands.map((c) => c.cmd), ['/compact']);
+    ctx.boards.enqueue('r1', { type: 'quest.posted', questId: 'q1' });
+    ctx.clock.advance(60_000);
+    assert.equal(ctx.calls.prompts.length, 0, '/compact 중에는 기다림');
+    ctx.clock.advance(60_500);
+    assert.equal(ctx.calls.prompts.length, 1, '상한이 지나면 보냄');
+    assert.match(ctx.calls.prompts[0].text, /게시판 상태 요약/);
+    assert.ok(ctx.calls.logs.some((l) => l.k === 'qb.boards.maintTimeout' && l.p.cmd === '/compact'));
   } finally { ctx.cleanup(); }
 });
 

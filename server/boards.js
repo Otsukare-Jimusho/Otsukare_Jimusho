@@ -295,6 +295,7 @@ export function createBoards(deps = {}) {
   const CLEAR_AFTER = msOne(env.JIMUSHO_BOARD_CLEAR_MS, 10 * MIN);
   const SLEEP_AFTER = msOne(env.JIMUSHO_BOARD_SLEEP_MS, 10 * MIN);
   const CLEAR_QUICK = msOne(env.JIMUSHO_BOARD_CLEAR_QUICK_MS, MIN);
+  const MAINT_MAX = msOne(env.JIMUSHO_BOARD_MAINT_MS, 2 * MIN); // 정비 명령이 끝났다는 hook이 오지 않을 때 기다리는 상한
   const CRASH_WINDOW = msOne(env.JIMUSHO_BOARD_CRASH_WINDOW_MS, 10 * MIN);
 
   const scheduler = createScheduler({ now, setTimeout: setT, clearTimeout: clearT, env, log: logFn });
@@ -508,7 +509,7 @@ export function createBoards(deps = {}) {
     b.rt.afterExit = null;
     b.rt.compacting = false;
     b.rt.external = false;
-    b.rt.maintenance = null;
+    clearMaint(b);
     setStatus(b, 'booting');
     b.transientUntil = b.transientUntil && b.transientUntil > now() ? b.transientUntil : null;
     persist();
@@ -622,7 +623,8 @@ export function createBoards(deps = {}) {
     const b = map.get(roomId);
     if (!b) return false;
     clearTimers(b, 'debounce');
-    if (!b.rt.running || b.status !== 'idle' || b.rt.compacting || b.rt.inflight || b.rt.expired) return false;
+    // 정비 명령(/clear·/compact) 중에는 보내지 않는다 — 비워질 세션에 digest 없이 닿지 않게(qa1). 끝나면 afterIdle이 다시 부른다
+    if (!b.rt.running || b.status !== 'idle' || b.rt.compacting || b.rt.inflight || b.rt.expired || b.rt.maintenance) return false;
     if (b.transientUntil && b.transientUntil > now()) return false;
     if (b.rt.retryTimer) return false;
     const events = pending(b);
@@ -800,8 +802,7 @@ export function createBoards(deps = {}) {
     if (pending(b).length) { scheduleFlush(b); return; }
     if (b.rt.maintenance) return; // 정비 명령(/compact·/clear)이 끝날 때까지 다시 보내지 않는다
     if (typeof b.hp === 'number' && b.hp < HP_COMPACT && !b.rt.compacting) {
-      b.rt.maintenance = '/compact';
-      try { deps.writeCommand?.(b, '/compact'); } catch { /* 다음에 다시 */ }
+      startMaint(b, '/compact');
       return;
     }
     armTidy(b);
@@ -834,10 +835,29 @@ export function createBoards(deps = {}) {
   function activeOf(b) {
     try { return store?.activeByRoom?.(b.roomId) || []; } catch { return []; }
   }
+  // 정비 명령 시작·끝. 끝 신호(SessionStart·PostCompact·Stop·idle_prompt)가 MAINT_MAX 안에 안 오면 스스로 푼다 —
+  // 묶음이 영영 막히지 않게. /clear였으면 실제로 지워졌는지 모르므로 다음 묶음에 digest를 붙인다
+  function startMaint(b, cmd) {
+    b.rt.maintenance = cmd;
+    clearTimers(b, 'maintTimer');
+    b.rt.maintTimer = setT(() => {
+      b.rt.maintTimer = null;
+      if (b.rt.maintenance !== cmd) return;
+      b.rt.maintenance = null;
+      b.rt.needsDigest = true;
+      if (cmd === '/clear') resetTidy(b); // 정리된 것으로 본다 — 끝 신호가 계속 안 와도 /clear를 되풀이하지 않게
+      log(b, '⚠️', 'qb.boards.maintTimeout', { cmd });
+      afterIdle(b);
+    }, MAINT_MAX);
+    try { deps.writeCommand?.(b, cmd); } catch { clearMaint(b); }
+  }
+  function clearMaint(b) {
+    b.rt.maintenance = null;
+    clearTimers(b, 'maintTimer');
+  }
   function sendClear(b, quick) {
     if (quick) log(b, '🧹', 'qb.boards.tidyClear', quick);
-    b.rt.maintenance = '/clear';
-    try { deps.writeCommand?.(b, '/clear'); } catch { b.rt.maintenance = null; }
+    startMaint(b, '/clear');
   }
   // 쉬는 동안의 정리(11.8, D-B4): 활성 퀘스트가 없을 때 onDemand면 절전, 아니면 /clear. A·B 기준이 맞으면 1분 뒤 /clear.
   // 퀘스트가 게시판 턴 없이 끝날 수 있으므로(사람의 confirmQuest 등) 활성이 있으면 1분마다 다시 보고, 활성이 0이 된 때부터 10분(onDemand면 절전 대기)을 잰다
@@ -887,7 +907,7 @@ export function createBoards(deps = {}) {
           b.recordedPrompt = { sessionId: b.sessionId, ...launchTarget(b), at: now() };
           persist();
         }
-        b.rt.maintenance = null;
+        clearMaint(b);
         if (b.status === 'booting' || b.status === 'offline' || (b.status === 'waiting' && b.waitingKind === 'trust')
           || (b.status === 'working' && !b.rt.inflight)) setStatus(b, 'idle');
         push(b);
@@ -909,7 +929,7 @@ export function createBoards(deps = {}) {
       }
       case 'Stop': {
         b.rt.external = false;
-        b.rt.maintenance = null;
+        clearMaint(b);
         if (b.rt.inflight) settle(b, 'stop');
         if (b.rt.expired) b.rt.expired = null; // 되돌린 턴이 실제로 끝났다
         resetBackoff(b.id);
@@ -965,7 +985,7 @@ export function createBoards(deps = {}) {
           // hook 없이 끝난 턴(터미널에서 거절 등) → idle_prompt 정리 = aborted
           if (b.rt.inflight) settle(b, 'aborted');
           if (b.rt.expired) b.rt.expired = null;
-          b.rt.maintenance = null;
+          clearMaint(b);
           if (b.status === 'working' || b.status === 'waiting') { setStatus(b, 'idle'); push(b); afterIdle(b); }
         }
         return;
@@ -985,7 +1005,7 @@ export function createBoards(deps = {}) {
         b.rt.compacting = false;
         b.rt.needsDigest = true;
         b.hp = null;
-        b.rt.maintenance = null;
+        clearMaint(b);
         if (b.status === 'working' && !b.rt.inflight) setStatus(b, 'idle');
         push(b);
         afterIdle(b);
