@@ -1,7 +1,7 @@
 // AC4 assign · AC5 투영 · AC6 결과 · AC7 완료 · AC9b 계획 확인 · AC12 음성 (qa2 통합 수락 테스트)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer, subPrompt, endTurn, screenState } from './helpers/quest-flow.js';
+import { SKIP, T, questServer, room, post, cmd, quest, questAfter, statusIs, plan, assign, ok, rejected, queueItem, runSub, boardTurn, peer, subPrompt, endTurn, screenState, makeBusy } from './helpers/quest-flow.js';
 import { callBoardApi } from './helpers/fake-board.js';
 import { countAlerts } from '../public/alerts.js';
 
@@ -229,15 +229,48 @@ test('AC12-7 다른 방·없는·이미 참여 중인 id로 suggestParticipants 
 });
 
 test.todo('AC4-02 동료 실행 인자·연출 이벤트·doneTasks 흐름이 기존과 같다');
-test.todo('AC4-07 머리말 nonce가 틀리면 연결하지 않는다');
-test.todo('AC5-05 소환수 대기(held)는 review여도 working');
-test.todo('AC5-02 dispatchedAt은 writePrompt 전에 저장된다');
-test.todo('AC6-04·05 doneTasks에서 밀려난 보고도 다운로드, sub.files 밖·cwd 밖 경로는 거부');
-test.todo('AC7-02 결과 탭에서 먼저 확인한 과업은 XP를 다시 주지 않는다');
-test.todo('AC9b-13·14 plan.changed 누적, reported 항목 skipSub 거부 (D-Z27)');
-test.todo('AC9b-04·07·09·11 빼기·다시 계획·diff 표시, deps를 깨는 빼기는 거부 (D-Z16)');
 test.todo('AC12-1c·6b 로비↔방 교차 assign, 다른 방 비밀값으로 이 방 퀘스트 조작 거부');
-test.todo('AC12-3 planFirst 승인 전 assign 거부 (AC9b-02와 같은 경로를 음성 목록으로 따로 확인)');
-test.todo('AC4-08·09·10·11 재배정: 살아 있는 sub가 없으면 agentId로 담당 덮어쓰기, plan.edited 없음 (D-Z22)');
-test.todo('AC4-12 blocked(repeatedFailure) 중 그 항목 assign은 needsDecision, 다른 항목은 허용 (D-Z23)');
-test.todo('AC12-2b quest_update failed는 planning·in_progress·blocked에서만 (D-Z24)');
+
+test('AC6-04·05 결과 목록(30건)에서 밀려난 하위 보고도 /quest-artifacts로 받고, sub.files 밖·../·cwd 밖 심볼릭 링크는 거부', { ...T, skip: SKIP || (process.platform === 'win32' && 'Windows는 심볼릭 링크 권한이 없을 수 있음'), timeout: 240000 }, async () => {
+  const { mkdir, writeFile, symlink } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann', 'Bo'] });
+    const ann = r.ids[0], bo = r.ids[1];
+    const cwd = h.agent(ann).cwd;
+    await mkdir(join(cwd, 'out'), { recursive: true });
+    await writeFile(join(cwd, 'out', 'report.md'), '# 보고\n내용');
+    await symlink('/etc/hosts', join(cwd, 'leak.txt'));
+    assert.ok((await (await import('node:fs/promises')).lstat(join(cwd, 'leak.txt'))).isSymbolicLink(), '심볼릭 링크가 실제로 있어야 이 검사가 의미 있다');
+    const s1 = ok(await assign(r.board, r.questId, 'k1'));
+    const p = peer(h, ann);
+    await p.prompt(await subPrompt(h, ann, s1.subId));
+    await p.tool('Write', { file_path: 'out/report.md', content: 'x' });
+    await p.tool('Write', { file_path: 'leak.txt', content: 'x' });
+    await p.stop();
+    const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+    const sub = q1.subs.find((s) => s.id === s1.subId);
+    assert.deepEqual([...sub.files].sort(), ['leak.txt', 'out/report.md']);
+    // 결과 목록(doneTasks, 최근 30건)에서 밀어낸다: Bo의 개인 과업 31건
+    for (let i = 0; i < 31; i++) {
+      await makeBusy(h, bo, `개인 과업 ${i}`);
+      await peer(h, bo).stop();
+      await h.agentAfter(bo, (a) => a.status === 'idle');
+    }
+    const last = h.messages.filter((m) => m.type === 'doneTasks').at(-1);
+    assert.ok(!last.doneTasks.some((t) => t.id === sub.taskId), '그 하위 과업은 결과 목록에서 밀려났다');
+    const get = (path) => fetch(`${h.base}/quest-artifacts/${encodeURIComponent(r.questId)}?sub=${encodeURIComponent(s1.subId)}&path=${encodeURIComponent(path)}`);
+    const okRes = await get('out/report.md');
+    assert.equal(okRes.status, 200, '밀려난 보고도 퀘스트 저장소로 받는다 (AC6-04)');
+    assert.match(await okRes.text(), /보고/);
+    assert.equal(quest(h, r.questId).subs.find((s) => s.id === s1.subId).summary !== undefined, true, '요약도 퀘스트에 남아 있다');
+    for (const bad of ['../../etc/passwd', 'out/../../etc/hosts', 'nothere.md', '/etc/hosts']) {
+      const res = await get(bad); await res.arrayBuffer();
+      assert.ok([403, 404].includes(res.status), `${bad} → ${res.status}`);
+    }
+    const leak = await get('leak.txt'); const body = await leak.text();
+    assert.ok([403, 404].includes(leak.status), `cwd 밖을 가리키는 심볼릭 링크는 거부 → ${leak.status}`);
+    assert.ok(!/localhost/.test(body), '심볼릭 링크로 cwd 밖 파일 내용이 새지 않는다');
+  } finally { await h.close(); }
+});

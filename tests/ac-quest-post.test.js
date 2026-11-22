@@ -150,10 +150,3 @@ test('AC20-04 다시 계획·보완 요청은 글이 없으면 거부', { ...T, 
   } finally { await h.close(); }
 });
 
-test.todo('AC3-03 같은 본문·다른 requestId는 2건');
-test.todo('AC3-06 진행 중 1건 종결 → 대기 1번째 승격, queuePos 당김');
-test.todo('AC3-10·17 게시판당 계획 1건(planning만), blocked(planApproval)는 자리를 쥐지 않음 (D-Z9)');
-test.todo('AC3-20 진행 3건 찬 방에서 retryQuest → 일반 대기(holdsSlot 없음) (D-Z26)');
-test.todo('AC3-18·19 replan·reopen·retry 때 다른 planning이 있으면 posted 맨 앞, 슬롯 유지 (D-Z10)');
-test.todo('AC20-03 blocked(question)에서 answerQuest → blockedFrom');
-test.todo('REV-01·02 옛 rev 거부, 같은 rev 두 번은 한 번만 처리');

@@ -147,18 +147,6 @@ test('AC18-20·20e cancel_sub abandon(미배정 항목) → 뒤 항목 depFailed
   } finally { await h.close(); }
 });
 
-test.todo('AC8-05·06·07·09 진행 중 참여 0명 → (진행 중 sub 끝난 뒤) noAdventurer, add로 해제');
-test.todo('AC8-10·11·12 게시판이 건 noAdventurer(byBoard)는 참여자 add·고용 때만 풀린다 (D-Z3)');
-test.todo('AC9-02·03·04 제외 목록 실패는 attempts에서 빼고, total 3번째면 repeatedFailure');
-test.todo('AC9-05 차수가 바뀌면 실패 횟수를 다시 센다');
-test.todo('AC9-06·07 retrySub는 횟수 0, skipSub는 removed+skipped:true이고 뒤 항목 의존 충족 (D-Z5)');
-test.todo('AC9a-03·04·05·05b·05c 일부만 멈춤/전부 승인 대기/paused+offline 섞임, warnings 모양 (D-Z8·D-W1)');
-test.todo('AC9a-07 blocked 퀘스트는 정체 감시(nudge·boardStalled) 대상이 아니다 (D-Z8)');
-test.todo('AC9a-08~12 blocked 중첩: 사유 하나 유지, 해제 때 파생·budget·repeatedFailure 재판정 (D-Z7·D-Z20)');
-test.todo('AC18-21 depFailed 뒤 retrySub → abandon 해제, 뒤 항목 미배정 복귀, plan.used 불변');
 test.todo('AC18-08b 30/30에서 더 배정할 게 없으면 blocked 없이 reviewing까지 간다 (D-Z25)');
-test.todo('AC18-12 보완 요청(reopenQuest) → 새 차수 예산');
-test.todo('AC18-13~19 사람 턴 판정(퀘스트별, 전부 human일 때만 제외), human 턴의 quest_plan은 plan.used 제외');
 test.todo('AC18-20c·d·e·f·g abandon은 지금 차수만, 퀘스트 취소는 depFailed 0, cancel_sub 받는 상태 (D-Z19b)');
 test.todo('AC18-24·25·26 blocked(budget) 중 system 이벤트는 전달 보류, human은 전달, 계속 뒤 전달 (D-Z4)');
-test.todo('AC18-27 budget.continued·nudge·sub.retry·skip·reopen·retry만 있는 턴은 human (D-Z12)');

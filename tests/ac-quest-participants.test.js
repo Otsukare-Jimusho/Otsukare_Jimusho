@@ -100,11 +100,5 @@ test('AC19-13 참여에서 빼기 → 미시작 sub는 cancelled(removed), 진�
   } finally { await h.close(); }
 });
 
-test.todo('AC19-06 기본값 그대로 게시하면 직접 퇴근 유지, 직접 체크해 게시하면 해제 (AC3-14·15와 같은 규칙)');
 test.todo('AC19-10·11 questOnly 동료에게 resolveConflicts·order·resumeQueue·summon·newConversation → 보류 해제');
-test.todo('AC19-12·17 일시정지 참여 동료는 출근시키지 않고 memberPaused로만 센다');
-test.todo('AC19-14 카드 고용하기(hire.questId)로 고용한 동료는 자동 참여');
-test.todo('AC19-15·21 직접 출근시킨 참여 동료가 크래시 → 백오프 재출근(questOnly), 백오프 중엔 offline 아님 (D-Z17)');
-test.todo('AC19-16 터미널 /exit(코드 0) → dismissedByUser → memberOffline, in_progress에 멈춰 있지 않음');
 test.todo('AC19-18 memberOffline에서 출근시키기 → dismissedByUser 해제, questOnly 없음, blocked 해제');
-test.todo('AC19-19 소속 변경: 이동·복원 moved, 해고·영구 삭제 fired, 방 삭제 quest (D-Z14)');
