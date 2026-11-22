@@ -33,7 +33,7 @@ test('AC1 방 N개 + 로비 → 서버 시작 때 게시판 N+1개 출근(동료
   } finally { await h.close(); }
 });
 
-test('AC1 서버가 뜬 뒤 만든 방·복원한 방의 게시판도 바로 출근한다. 지운 방의 게시판은 퇴근', { ...T, skip: process.env.QA_BOARD_LIVE === '1' ? false : 'dev5 01c8d1d 병합 뒤 켠다(시작 뒤 만든 방 게시판 출근)' }, async () => {
+test('AC1 서버가 뜬 뒤 만든 방·복원한 방의 게시판도 바로 출근한다. 지운 방의 게시판은 퇴근', T, async () => {
   const h = await startServer({ boards: true, env: { JIMUSHO_SUMMON_GAP_MS: '50' } });
   try {
     await bootBoard(h, 'lobby');
