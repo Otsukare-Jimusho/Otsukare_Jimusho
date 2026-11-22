@@ -568,11 +568,11 @@ export function createBoards(deps = {}) {
     if (!events.length) return false;
     const batchId = 'b_' + hex(4);
     const header = headerOf(batchId)(b);
+    const fallback = () => [`[batch ${batchId}]`, ...events.map((e) => `${e.type} ${e.questId || ''}`)].join('\n');
     let text;
     try {
-      text = typeof deps.batchPrompt === 'function'
-        ? deps.batchPrompt(header, events, deps.t)
-        : [`[batch ${batchId}]`, ...events.map((e) => `${e.type} ${e.questId || ''}`)].join('\n');
+      text = typeof deps.batchPrompt === 'function' ? deps.batchPrompt(header, events, deps.t) : fallback();
+      if (typeof text !== 'string' || !text.trim()) text = fallback(); // 빈 프롬프트는 턴이 되지 않는다
     } catch (e) {
       log(b, '⚠️', 'qb.boards.promptFail', { error: String(e?.message || e) });
       return false;
@@ -702,7 +702,7 @@ export function createBoards(deps = {}) {
         removeEvents(b, dropped.map((e) => e.id));
         const quests = [...new Set(dropped.map((e) => e.questId).filter(Boolean))];
         for (const qid of quests) {
-          try { store?.block?.(qid, 'boardStalled', { byBoard: true, events: dropped.filter((e) => e.questId === qid).map((e) => e.type) }); }
+          try { store?.block?.(qid, 'boardStalled', { events: dropped.filter((e) => e.questId === qid).map((e) => e.type) }); }
           catch (e) { log(b, '⚠️', 'qb.boards.blockFail', { error: String(e?.message || e) }); }
         }
         log(b, '🛑', 'qb.boards.dropped', { count: dropped.length });

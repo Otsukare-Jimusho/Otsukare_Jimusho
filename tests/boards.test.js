@@ -194,6 +194,7 @@ test('AC17: 인증 호출 0건 Stop = failure(tries+1), 3번이면 이벤트를 
     }
     assert.equal(ctx.store.outboxOf('r1').length, 0);
     assert.deepEqual(ctx.store.blocks.map((b) => [b.questId, b.reason]), [['q1', 'boardStalled']]);
+    assert.deepEqual(ctx.store.blocks[0].info, { events: ['quest.posted'] }, 'byBoard는 noAdventurer 전용(D-Z3)');
     assert.equal(ctx.store.turns.length, 0);
   } finally { ctx.cleanup(); }
 });
@@ -309,6 +310,16 @@ test('D-Z4: blocked(budget) 퀘스트의 system 이벤트는 보류, human은 �
     ctx.store.quests.get('q1').status = 'in_progress';
     ctx.boards.flush('r1');
     assert.equal(ctx.boards.inflight('r1').events[0].type, 'sub.completed');
+  } finally { ctx.cleanup(); }
+});
+
+test('batchPrompt가 빈 글을 돌려주면 기본 형식으로 보낸다', async () => {
+  const ctx = setup();
+  try {
+    ctx.deps.batchPrompt = () => '';
+    await boot(ctx);
+    send(ctx, 'r1', [{ type: 'quest.posted', questId: 'q1' }]);
+    assert.match(ctx.calls.prompts[0].text, /^\[batch b_[0-9a-f]{8}\]\nquest\.posted q1$/);
   } finally { ctx.cleanup(); }
 });
 
