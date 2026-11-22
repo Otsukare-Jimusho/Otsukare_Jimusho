@@ -337,3 +337,10 @@ test('store가 거부하면 그 code를 그대로 싣는다', () => {
   assert.equal(r.body.error.detail, 1);
   void api;
 });
+
+test('TOOL_SCHEMAS: 도구 7개 이름이 READ·WRITE와 같고 필수 인자가 handle과 맞다', async () => {
+  const { TOOL_SCHEMAS } = await import('../server/board-api.js');
+  assert.deepEqual(Object.keys(TOOL_SCHEMAS).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
+  assert.deepEqual(TOOL_SCHEMAS.assign.inputSchema.required, ['questId', 'planKey', 'bodyRev', 'rev']);
+  for (const t of WRITE_TOOLS) assert.ok(TOOL_SCHEMAS[t].inputSchema.required.includes('rev'), t);
+});

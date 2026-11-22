@@ -15,6 +15,7 @@
 //        특수 'hello': MCP 자식이 기동 직후 1번 부른다. 인증만 하고 boards.onHello(roomId)(비밀 파일 삭제, dev5) → result { roomId }
 //                      noteCall은 하지 않는다(11.3 "출근 때의 hello는 제외")
 // LOBBY_ROSTER_MAX = 30
+// TOOL_SCHEMAS: { [tool]: { description, inputSchema } } — MCP tools/list용 인자 이름·필수 여부의 단일 출처(dev1이 import, 파일 끝)
 //
 // createBoardApi({ store, boards, rosterOf, now, settings }) → { handle }
 //   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, abandonItem, boardUpdate
@@ -311,3 +312,55 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
 
 export const ERROR_MESSAGES = MESSAGES;
 
+
+// ── MCP 도구 inputSchema (dev1 hooks/board-mcp.js가 import해 tools/list에 그대로 쓴다. hello는 내놓지 않는다) ──
+// 인자 이름·필수 여부의 단일 출처. 검증은 handle이 다시 한다(스키마는 안내용)
+const S = { str: { type: 'string' }, int: { type: 'integer' } };
+const planItem = {
+  type: 'object',
+  properties: {
+    key: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$', description: 'unique key in this plan' },
+    title: { type: 'string', maxLength: 120 },
+    text: { type: 'string', maxLength: 4000, description: 'instruction for the assignee' },
+    assignee: { type: ['string', 'null'], description: 'participant agent id or null' },
+    deps: { type: 'array', items: S.str, description: 'keys that must be reported first' },
+  },
+  required: ['key', 'title'],
+};
+export const TOOL_SCHEMAS = Object.freeze({
+  roster: {
+    description: 'Participants of a quest with status and queue; other room members only as nonParticipants (not assignable).',
+    inputSchema: { type: 'object', properties: { questId: S.str }, required: [] },
+  },
+  quest_list: { description: 'Active quests of this board and the 5 most recently ended ones.', inputSchema: { type: 'object', properties: {}, required: [] } },
+  quest_get: { description: 'Full quest: plan, subs (incl. past rounds, read-only), summaries, timeline.', inputSchema: { type: 'object', properties: { questId: S.str }, required: ['questId'] } },
+  quest_plan: {
+    description: 'Save the plan (max 20 items, DAG). Allowed in planning or blocked(question|planApproval|noAdventurer).',
+    inputSchema: { type: 'object', properties: { questId: S.str, rev: S.int, items: { type: 'array', maxItems: 20, items: planItem } }, required: ['questId', 'rev', 'items'] },
+  },
+  assign: {
+    description: 'Dispatch a plan item to its assignee. Idempotent per (quest, round, planKey): returns existing:true if already assigned.',
+    inputSchema: { type: 'object', properties: { questId: S.str, planKey: S.str, text: S.str, bodyRev: S.int, rev: S.int, agentId: { type: 'string', description: 'only for items whose assignee is null' } }, required: ['questId', 'planKey', 'bodyRev', 'rev'] },
+  },
+  cancel_sub: {
+    description: 'Cancel an unstarted sub (subId), or abandon a plan item for this round (planKey + abandon:true; dependents fail).',
+    inputSchema: { type: 'object', properties: { questId: S.str, rev: S.int, subId: S.str, planKey: S.str, abandon: { type: 'boolean' } }, required: ['questId', 'rev'] },
+  },
+  quest_update: {
+    description: 'Request reviewing (with result), blocked(question|noAdventurer), failed, or add note/title. done and cancelled are not allowed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        questId: S.str, rev: S.int,
+        status: { type: 'string', enum: ['reviewing', 'blocked', 'failed'] },
+        reason: { type: 'string', enum: ['question', 'noAdventurer'] },
+        question: S.str,
+        result: { type: 'object', properties: { markdown: S.str, files: { type: 'array', items: S.str } } },
+        suggestJobs: { type: 'array', items: S.str, maxItems: 5 },
+        suggestParticipants: { type: 'array', items: S.str },
+        note: S.str, title: { type: 'string', maxLength: 80 }, error: S.str,
+      },
+      required: ['questId', 'rev'],
+    },
+  },
+});
