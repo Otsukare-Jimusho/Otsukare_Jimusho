@@ -32,7 +32,9 @@ import { boardSummonArgs, boardAddDirs } from './summon-args.js';
 import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig, writeMcpConfig } from './board-secret.js';
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
-import { createQuestStore } from './quests.js';
+import { createQuestStore, QUEST_COMMANDS } from './quests.js';
+import { makeStoreHooks } from './quest-observe.js';
+import { summonAllowed, heldPersonal } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
@@ -222,7 +224,8 @@ function publicAgent(a) {
 // 퀘스트 공개 필드 (11.13): questOnly = 이번 출근은 퀘스트 하위 의뢰만 꺼낸다(런타임), dismissedByUser = 사용자가 퇴근시킴(저장)
 // heldPersonal(보류 개인 의뢰 수)은 dev6 heldPersonal 연결 때 넣는다
 function questFields(a) {
-  return { questOnly: !!runtime.get(a.id)?.questOnly, dismissedByUser: !!a.dismissedByUser };
+  const rt = runtime.get(a.id);
+  return { questOnly: !!rt?.questOnly, dismissedByUser: !!a.dismissedByUser, heldPersonal: heldPersonal(a, rt) };
 }
 // 사용자가 직접 출근·의뢰·재개를 시켰다 → questOnly와 dismissedByUser를 푼다 (11.1 #14). handle의 case 안에서 부른다
 // (summon()은 PTY가 있으면 바로 리턴하므로 그 안에 두지 않는다). 돌려주는 값: dismissedByUser가 바뀌었으면 true → 부르는 쪽이 저장
@@ -1188,11 +1191,11 @@ const revOf = (v) => (v == null || v === '' ? undefined : Number(v));
 
 // 의뢰 한 건을 큐에 넣고 저장한다 (order·orderRoom 공통). 같은 requestId면 처음 받은 큐 항목을 돌려준다
 //  → { ok, queueId, duplicate? } | { error }  — 로그·출근·flush는 부르는 쪽(startOrder)
-function enqueueOrder(a, text, requestId) {
+function enqueueOrder(a, text, requestId, extra = null) {
   a.orderReceipts ||= [];
   const accepted = a.orderReceipts.find((r) => r.requestId === requestId);
   if (accepted) return { ok: true, queueId: accepted.queueId, duplicate: true };
-  const item = { id: randomUUID(), text };
+  const item = { id: randomUUID(), text, ...extra };
   a.queue.push(item);
   a.orderReceipts.push({ requestId, queueId: item.id });
   if (!persist(a)) {
@@ -1244,16 +1247,92 @@ function rosterOf(roomId) {
   }));
 }
 
-// dev2·dev3 도메인 함수가 돌려준 { events, effects }를 실제로 옮긴다. events → 그 방 게시판 outbox
-// effects 실행기(contracts 1.2)는 P2에서 넣는다 — 지금은 log만 처리한다
-function applyDomain(out) {
-  if (!out) return;
-  for (const ev of out.events || []) {
+// dev2 store·dev3 board-api·dev6 판정이 돌려준 Result { events, effects }를 실제로 옮긴다 (contracts 1.1·1.2)
+//   events → 그 방 게시판 outbox(boards.enqueue). effects → 배열 순서대로 실행.
+//   D-C1: observe/syncBlocked는 effects를 다 실행한 **뒤에** 부른다(summon → scheduler.add가 먼저) — P3에서 여기 끝에 붙인다
+function runQuest(r) {
+  if (!r) return r;
+  for (const ev of r.events || []) {
     if (ev?.roomId && boardsMod) boardsMod.enqueue(ev.roomId, ev);
   }
-  for (const fx of out.effects || []) {
-    if (fx?.t === 'log') log(null, fx.icon || '📜', fx.msg, 'info', fx.extra || {});
+  for (const fx of r.effects || []) {
+    try { runEffect(fx); } catch (e) { console.error(t('console.hookError'), e); }
   }
+  return r;
+}
+function runEffect(fx) {
+  const a = fx?.agentId ? agents.get(fx.agentId) : null;
+  switch (fx?.t) {
+    case 'enqueue': {
+      // 하위 의뢰 = 개인 의뢰와 같은 큐(enqueueOrder) + questRef. requestId('quest:'+subId) 멱등
+      if (!a) return;
+      const r = enqueueOrder(a, fx.text, fx.requestId, { questRef: { questId: fx.questId, subId: fx.subId, nonce: fx.nonce } });
+      if (r.error || r.duplicate) return;
+      push(a);
+      flushQueue(a);
+      return;
+    }
+    case 'dequeue': {
+      if (!a) return;
+      const before = a.queue.length;
+      a.queue = a.queue.filter((q) => q.questRef?.subId !== fx.subId);
+      if (a.queue.length === before) return;
+      if (!a.queue.length) a.queuePaused = null;
+      persist(a); push(a);
+      return;
+    }
+    case 'summon': {
+      // 11.19: 퇴근 중이고 출근 조건(참여·직접 퇴근 아님·일시정지 아님)을 만족할 때만, 게시판과 같은 차례 출근 큐로
+      if (!a || runtime.get(a.id) || !boardsMod) return;
+      if (!summonAllowed(a, questStore.get(fx.questId))) return;
+      boardsMod.scheduler.add(a.id, () => summonForQuest(a));
+      return;
+    }
+    case 'clearDismissed':
+      if (a?.dismissedByUser) { delete a.dismissedByUser; persist(a); push(a); }
+      return;
+    case 'grantXp': {
+      // confirmTask와 같은 규칙: 과업당 1번 (rewardedTasks)
+      if (!a || !fx.taskId) return;
+      a.rewardedTasks ||= [];
+      if (a.rewardedTasks.includes(fx.taskId)) return;
+      a.xp += 5; a.rewardedTasks.push(fx.taskId);
+      if (!persist(a)) { a.xp -= 5; a.rewardedTasks.pop(); return; }
+      push(a);
+      return;
+    }
+    case 'log':
+      log(null, fx.icon || '📜', fx.msg, 'info', fx.extra || {});
+      return;
+    case 'broadcastQuest': {
+      const q = questStore?.get(fx.questId);
+      if (q) broadcast({ type: 'quest', quest: questStore.publicQuest(q) });
+      return;
+    }
+    case 'broadcastQuestRemoved':
+      broadcast({ type: 'questRemoved', id: fx.questId });
+      return;
+    // cancelRunning(11.7 취소 중단)은 P2-2에서
+  }
+}
+// 퀘스트가 시킨 출근 (11.19): 그 세션은 퀘스트 항목만 꺼낸다(questOnly). 차례가 왔을 때 다시 확인한다
+function summonForQuest(a) {
+  if (!agents.has(a.id) || runtime.get(a.id)) return;
+  summon(a);
+  const rt = runtime.get(a.id);
+  if (!rt) return; // 폴더 없음 등 — summon이 로그를 남겼다
+  rt.questOnly = true;
+  delete a.offlineReason;
+  push(a);
+}
+
+// 퀘스트 WS 명령 (11.13 표, 도메인 처리 = dev2). 보낸 창에만 questAck, 방송은 effects의 broadcastQuest
+function handleQuestCommand(ws, msg) {
+  if (!questStore) return;
+  const r = questStore.command(msg.type, msg);
+  ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: !!r?.ok,
+    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...(r?.quest?.rev != null && { rev: r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
+  runQuest(r);
 }
 
 function spawnBoard(b, launch) {
@@ -1354,7 +1433,7 @@ function boardApiRequest(req, res, body) {
   try { out = boardApi.handle({ secret: String(req.headers[BOARD_SECRET_HEADER] || ''), tool: msg.tool, args: msg.args ?? {} }); }
   catch (e) { console.error(e); return res.writeHead(500).end(); }
   res.writeHead(out.status || 200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(out.body ?? {}));
-  try { applyDomain(out); } catch (e) { console.error(e); }
+  try { runQuest(out); } catch (e) { console.error(e); }
 }
 
 // 게시판 WS 명령 (11.13, contracts 4절 터미널 경로). 기능이 꺼져 있으면 boardAttach만 빈 화면으로 답하고 나머지는 무시
@@ -1441,8 +1520,22 @@ function setupBoards(purgedRoomIds) {
   // 11.15: settings.json에 boards.model 키가 없으면 opus를 기록한다(1회)
   const ensured = ensureBoardModelKey(readSettings());
   if (ensured.changed) writeSettings(ensured.settings);
-  // 퀘스트 저장소는 P2에서 dev6 makeStoreHooks와 world를 이어 넣는다. P1은 outbox 저장소로만 쓴다
-  questStore = createQuestStore({ dataDir: DATA_DIR, now: Date.now, setTimeout, clearTimeout, settings: boardSettingsNow });
+  // 퀘스트 저장소 (dev2). 바깥 세상은 world로, 파생 상태·막힘 재판정·❗는 dev6 makeStoreHooks로 준다
+  const roomMembersOf = (roomId) => [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).map((x) => x.id);
+  const world = {
+    lobbyId: LOBBY_ID,
+    roomExists: (roomId) => roomId === LOBBY_ID || (!!rooms.get(roomId) && !rooms.get(roomId).deletedAt),
+    roomName: boardRoomName,
+    roomMembers: roomMembersOf,
+    agent: (id) => { const x = agents.get(id); return x ? { id: x.id, name: x.name, job: tx(jobLabel(x.job)), status: x.status, queuePaused: x.queuePaused, dismissedByUser: !!x.dismissedByUser } : null; },
+  };
+  const hooks = makeStoreHooks({
+    agent: (id) => agents.get(id) ?? null,
+    scheduled: (id) => !!boardsMod?.scheduler.has(id),
+    failCounts: (questId, planKey) => questStore.failCounts(questId, planKey),
+    roomMembers: roomMembersOf,
+  });
+  questStore = createQuestStore({ dataDir: DATA_DIR, now: Date.now, setTimeout, clearTimeout, settings: boardSettingsNow, world, ...hooks });
   questStore.load();
   boardsMod = createBoards({
     store: questStore, dataDir: DATA_DIR, settings: boardSettingsNow,
@@ -1457,11 +1550,15 @@ function setupBoards(purgedRoomIds) {
   });
   boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
   for (const roomId of purgedRoomIds || []) boardsMod.purge(roomId);
+  // 7일 지난 종결 퀘스트는 아카이브로 (1시간마다, load 때 1번은 저장소가 한다) → 화면에서 뺀다
+  setInterval(() => { for (const id of questStore.archive()) broadcast({ type: 'questRemoved', id }); }, 60 * 60 * 1000).unref();
   syncBoards();
 }
 
-// 고용 직후 퀘스트 참여자 자동 추가 (11.19) — W1: 아무것도 하지 않는다. dev2 store.onHired 연결 때 채운다
-function onHired(agent, roomId, questId) {}
+// 고용 직후 퀘스트 참여자 자동 추가 (11.19, 카드의 '고용하기' = hire{questId}) — dev2 store.onHired
+function onHired(agent, roomId, questId) {
+  if (questStore) runQuest(questStore.onHired(agent.id, roomId, questId));
+}
 
 function handle(ws, msg) {
   const a = msg.id ? agents.get(msg.id) : null;
@@ -1853,6 +1950,9 @@ function handle(ws, msg) {
     case 'boardControl': case 'boardSetModel': case 'getBoardSettings': case 'setBoardSettings':
     case 'boardTrust': case 'boardAttach': case 'boardPtyInput': case 'boardResize':
       return handleBoard(ws, msg, err);
+    default:
+      if (QUEST_COMMANDS.includes(msg.type)) return handleQuestCommand(ws, msg);
+
   }
 }
 

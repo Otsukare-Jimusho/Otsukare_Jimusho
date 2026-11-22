@@ -202,3 +202,39 @@ test('P1 켜짐: setBoardSettings → 보낸 창에 boardSettingsAck, 성공이�
     assert.equal((await h.readData('settings.json')).boards.model, 'sonnet');
   } finally { await h.close(); }
 });
+
+// ── P2 저장소·WS 명령·effects (11.13, contracts 1.2)
+test('P2 켜짐: postQuest → 보낸 창에 questAck, quest 방송, 게시판 outbox에 quest.posted, 같은 requestId는 한 번만', { timeout: 30000 }, async () => {
+  const h = await startServer({ boards: true });
+  try {
+    await h.snapshot();
+    let from = h.send({ type: 'postQuest', roomId: 'lobby', text: '랜딩 페이지 문구를 정리해 줘', planFirst: true, participants: [], requestId: 'p1' });
+    const ack = await h.wait((x) => x.type === 'questAck' && x.requestId === 'p1', from);
+    assert.equal(ack.ok, true, JSON.stringify(ack));
+    assert.match(ack.questId, /^q_/);
+    const qmsg = await h.wait((x) => x.type === 'quest' && x.quest.id === ack.questId, from);
+    assert.equal(qmsg.quest.roomId, 'lobby');
+    // 게시판이 아직 못 떠도(이 하니스에서는 출근 실패) 이벤트는 outbox에 남는다
+    const saved = await (async () => { for (let i = 0; i < 100; i++) { const d = await h.readData('quests.json'); if (JSON.stringify(d ?? {}).includes('quest.posted')) return d; await new Promise((r) => setTimeout(r, 50)); } return h.readData('quests.json'); })();
+    assert.ok(JSON.stringify(saved).includes('quest.posted'), 'outbox에 quest.posted');
+    from = h.send({ type: 'postQuest', roomId: 'lobby', text: '랜딩 페이지 문구를 정리해 줘', planFirst: true, participants: [], requestId: 'p1' });
+    const again = await h.wait((x) => x.type === 'questAck' && x.requestId === 'p1', from);
+    assert.equal(again.questId, ack.questId, 'requestId 멱등');
+    // 잘못된 명령은 ok:false + 메시지 객체
+    from = h.send({ type: 'addQuestNote', questId: 'q_nope', text: 'x', requestId: 'n1' });
+    const bad = await h.wait((x) => x.type === 'questAck' && x.requestId === 'n1', from);
+    assert.equal(bad.ok, false);
+    assert.match(bad.error.k, /^qb\.quests\.err\./);
+  } finally { await h.close(); }
+});
+
+test('P2 꺼짐: 퀘스트 명령은 무시된다 (questAck 없음)', { timeout: 30000 }, async () => {
+  const h = await startServer({});
+  try {
+    await h.snapshot();
+    h.send({ type: 'postQuest', roomId: 'lobby', text: 'x', planFirst: true, participants: [], requestId: 'p1' });
+    const f = h.send({ type: 'boardAttach', roomId: 'lobby' });
+    await h.wait((x) => x.type === 'ptyReplay', f);
+    assert.equal(h.messages.filter((x) => x.type === 'questAck' || x.type === 'quest').length, 0);
+  } finally { await h.close(); }
+});
