@@ -67,6 +67,7 @@ export async function post(h, { roomId, text = '다음 주 신기능 소개 글 
   return ack;
 }
 
+// 긴 붙여 넣기의 <pasted_content> 감싸기는 fake-board claudePrompt(qa1, D-P5)가 한다: wrap 'auto'(기본)|true|false
 // 붙여 넣기(\x1b[200~ … \x1b[201~) 본문들
 const PASTE_RE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
 export const pastes = (text) => [...text.matchAll(PASTE_RE)].map((m) => m[1]);
@@ -79,7 +80,7 @@ export const BATCH_WAIT_MS = 3000;
 //  - endTurn(board): 도구 1회(7.3-10) + Stop → 서버가 턴을 정산(settleBoardTurn)하고 다음 묶음을 보낼 수 있다
 //    사람 행동 뒤 게시판이 그 이벤트를 받아야 하는 곳, 턴 수를 세는 곳에서는 endTurn을 먼저 부른다
 //  - 외부 입력 흉내 턴은 열어 두지 않는다(바로 Stop)
-export async function boardTurn(board, fn = async () => {}, { waitMs = BATCH_WAIT_MS } = {}) {
+export async function boardTurn(board, fn = async () => {}, { waitMs = BATCH_WAIT_MS, wrap = 'auto' } = {}) {
   const st = BOARD_H.get(board) ?? { seen: 0 };
   if (st.open) return fn(board, st.batch);
   let batch = null;
@@ -90,7 +91,7 @@ export async function boardTurn(board, fn = async () => {}, { waitMs = BATCH_WAI
       batch = pastes(buf.toString('utf8')).filter((p) => p.includes('게시판 이벤트')).at(-1);
     } catch { batch = null; }
   }
-  await board.promptSubmit(batch ?? '[외부 입력 흉내: 서버 묶음 없음]');
+  await board.promptSubmit(batch ?? '[외부 입력 흉내: 서버 묶음 없음]', { wrap });
   if (!batch) {
     try { return await fn(board, null); } finally { await board.questList(); await board.stop(); }
   }
@@ -147,9 +148,10 @@ export async function subPrompt(h, agentId, subId, { timeoutMs = 10000 } = {}) {
 
 // 동료가 하위 의뢰를 받아 처리하는 흉내: 붙여 넣은 글 그대로 UserPromptSubmit → Stop(또는 StopFailure)
 //  subText 대신 { subId }를 주면 subPrompt로 실제 붙여 넣은 글을 찾는다
-export async function runSub(h, agentId, subText, { fail, subId } = {}) {
+export async function runSub(h, agentId, subText, { fail, subId, wrap = 'auto' } = {}) {
   const p = peer(h, agentId);
-  await p.prompt(subId ? await subPrompt(h, agentId, subId) : subText);
+  const text = subId ? await subPrompt(h, agentId, subId) : subText;
+  await p.prompt(text, { wrap });
   return fail ? p.stopFailure(fail) : p.stop();
 }
 

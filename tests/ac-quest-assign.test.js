@@ -67,6 +67,33 @@ test('AC5-06·07 review → reported + sub.completed, 다시 열렸다 닫히면
   } finally { await h.close(); }
 });
 
+test('AC4-07b 머리말이 <pasted_content>로 감싸져 와도(claude 2.1.330, 4줄·1000자 이상) 하위 의뢰가 연결되고 보고된다', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann'] });
+    const s1 = ok(await boardTurn(r.board, async (b) => {
+      const q = ok(await b.questGet(r.questId));
+      return b.assign({ questId: r.questId, planKey: 'k1', text: Array.from({ length: 6 }, (_, i) => `${i + 1}. 긴 지시 줄`).join('\n'), bodyRev: q.bodyRev, rev: q.rev });
+    }));
+    const p = peer(h, r.ids[0]);
+    await p.prompt(await subPrompt(h, r.ids[0], s1.subId), { wrap: true });
+    const q1 = await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'working');
+    assert.ok(q1.subs.find((s) => s.id === s1.subId).taskId, '감싼 모양에서도 머리말로 과업이 연결된다');
+    await p.stop();
+    await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+  } finally { await h.close(); }
+});
+
+test('AC4-07c 짧은 하위 의뢰(감싸지 않은 원문 경로)도 연결된다', { ...T, skip: SKIP }, async () => {
+  const h = await questServer();
+  try {
+    const r = await approved(h, { members: ['Ann'] });
+    const s1 = ok(await assign(r.board, r.questId, 'k1', '짧게'));
+    await runSub(h, r.ids[0], null, { subId: s1.subId, wrap: false });
+    await questAfter(h, r.questId, (q) => q.subs.find((s) => s.id === s1.subId)?.status === 'reported');
+  } finally { await h.close(); }
+});
+
 test('AC5-08·10 StopFailure → failed(failCode 원문), 하위 의뢰 도중 직접 입력 → failed(interrupted)', { ...T, skip: SKIP }, async () => {
   const h = await questServer();
   try {
