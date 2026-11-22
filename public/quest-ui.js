@@ -213,6 +213,13 @@ export function budgetView(q) {
   };
 }
 
+// 직업 id → 보일 이름: 기본 직업은 class.<id> 번역, 직접 만든 직업 이름은 그대로
+export function jobLabel(job, t) {
+  const k = `class.${job}`;
+  const v = t ? t(k) : k;
+  return v && v !== k ? v : String(job ?? '');
+}
+
 // ── 결정 필요 사유 줄 (5.1, D-Z8) ──
 // ctx = { agents, members(roomId 동료), roomId }
 export function blockedLines(q, ctx = {}) {
@@ -228,8 +235,8 @@ export function blockedLines(q, ctx = {}) {
     case 'noAdventurer': {
       const others = nonParticipants(q, ctx.members || []);
       if (others.length) return { reason: ['qb.questUi.why.noParticipant', {}], todo: ['qb.questUi.todo.noParticipant', {}] };
-      const jobs = (q.suggestJobs || []).map((j) => (ctx.tx ? ctx.tx(j.job ?? j) : String(j.job ?? j)) + (j.count ? ` ${j.count}` : '')).join(' / ');
-      return { reason: ['qb.questUi.why.noAdventurer', {}], todo: jobs ? ['qb.questUi.todo.noAdventurer', { jobs }] : null };
+      const jobIds = (q.suggestJobs || []).map((j) => String(j.job ?? j)).filter(Boolean);
+      return { reason: ['qb.questUi.why.noAdventurer', {}], todo: jobIds.length ? ['qb.questUi.todo.noAdventurer', { jobs: jobIds.join(' / '), jobIds }] : null }; // 그릴 때 jobLabel로 번역
     }
     case 'repeatedFailure': return { reason: ['qb.questUi.why.repeatedFailure', { title: info.title ?? planTitle(q, info.planKey), count: info.count ?? 2 }], todo: null };
     case 'memberPaused':
@@ -542,6 +549,8 @@ export function questViewModel(state, roomId, ui = {}) {
     boardModelSource: board?.modelSource || null,
     post, counts, cards,
     showEnded: !!ui.ended,
+    // D-U9: 보이는 카드가 하나라도 있으면 게시 영역을 `＋ 새 퀘스트` 한 줄로 접는다. 펼친 적 있거나 초안이 남아 있으면 펼친 채
+    postCollapsed: cards.some((c) => !c.ended || c.status === 'failed' || ui.ended) && !ui.postOpen && !String(post.text).trim() && !String(post.title).trim(),
     menu: ui.menu || null,
     roomMembers: members.map((a) => ({ id: a.id, name: a.name, job: a.job })),
     agents,
@@ -580,7 +589,7 @@ export function questViewHTML(model, t, opts = {}) {
   if (!model) return '';
   const T = (k, p) => esc(t(k, p));
   const tx = opts.tx || ((v) => (v && typeof v === 'object' && 'k' in v ? t(v.k, v.p) : String(v ?? '')));
-  const L = ([k, p]) => esc(t(k, p));
+  const L = ([k, p]) => esc(t(k, p?.jobIds ? { ...p, jobs: p.jobIds.map((j) => jobLabel(j, t)).join(' / ') } : p));
   const has = opts.has || {};
   const md = opts.renderMarkdown || ((s) => `<pre>${esc(s)}</pre>`);
   const h = [];
@@ -610,8 +619,10 @@ export function questViewHTML(model, t, opts = {}) {
   if (model.menu === 'board') h.push(boardMenuHTML(model, T, has));
   h.push('</header>');
 
-  // 게시 영역
+  // 게시 영역 (D-U9: 카드가 있으면 접힘)
   const p = model.post;
+  if (model.postCollapsed) h.push(`<section class="qv-post collapsed"><button class="btn small primary" data-q-act="postOpen">${T('qb.questUi.post.new')}</button></section>`);
+  else {
   h.push(`<section class="qv-post"><div class="qv-row"><label class="qv-title">${T('qb.questUi.post.title')} <input data-q-field="title" maxlength="${TITLE_MAX}" value="${esc(p.title)}" placeholder="${T('qb.questUi.post.titlePlaceholder')}"></label>`
     + `<label class="qv-planfirst"><input type="checkbox" data-q-field="planFirst"${p.planFirst ? ' checked' : ''}> ${T('qb.questUi.post.planFirst')}</label></div>`
     + `<textarea data-q-field="text" maxlength="${BODY_MAX}" rows="3" placeholder="${T('qb.questUi.post.textPlaceholder')}" aria-label="${T('qb.questUi.post.textLabel')}">${esc(p.text)}</textarea>`);
@@ -626,7 +637,8 @@ export function questViewHTML(model, t, opts = {}) {
     h.push('</div>');
   } else h.push(`<p class="hint">${T('qb.questUi.post.noMembers')}</p>`);
   h.push(`<div class="qv-row qv-post-actions"><button class="btn primary" data-q-act="post"${p.check.ok ? '' : ' disabled'}>${T('qb.questUi.post.submit')}</button>`
-    + `${!p.check.ok && p.check.reason !== 'empty' ? ` <span class="qv-why">${T(K(`post.no.${p.check.reason}`), { max: WAIT_MAX })}</span>` : ''}${p.error ? ` <span class="qv-err" role="alert">${esc(p.error)}</span>` : ''}</div></section>`);
+    + `${!p.check.ok && p.check.reason !== 'empty' ? ` <span class="qv-why">${T(K(`post.no.${p.check.reason}`), { max: WAIT_MAX })}</span>` : ''}${p.error ? ` <span class="qv-err" role="alert">${esc(p.error)}</span>` : ''}${model.cards.length ? ` <button class="btn small" data-q-act="postClose">${T('qb.questUi.post.fold')}</button>` : ''}</div></section>`);
+  }
 
   // 상태 묶음 줄
   const c = model.counts;
@@ -691,7 +703,7 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
   // 계획 (항목) — 같은 항목은 `전원 동일 ×n`으로 접는다(A-2)
   if (card.plan.length) {
     const rowHTML = (r, inGroup = false) => {
-      h.push(`<li data-plan-key="${esc(r.key)}"${inGroup ? ' class="qv-grouped"' : ''}><span class="qv-num">${r.num}</span> <span class="qv-item-title" title="${esc(r.text)}">${esc(r.title)}</span> `);
+      h.push(`<li data-plan-key="${esc(r.key)}"${inGroup ? ' class="qv-grouped"' : ''}><span class="qv-num">${r.num}</span> ${inGroup ? '' : `<span class="qv-item-title" title="${esc(r.text)}">${esc(r.title)}</span> `}`);
       if (r.editable) {
         h.push(`<select data-q-assign="${esc(r.key)}" aria-label="${T('qb.questUi.plan.assign')}"><option value=""${r.assignee ? '' : ' selected'}>${T('qb.questUi.plan.unassigned')}</option>${card.participants.map((m) => `<option value="${esc(m.id)}"${m.id === r.assignee ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`
           + ` <button class="btn small" data-q-act="removeItem" data-key="${esc(r.key)}"${r.removable ? '' : ` disabled title="${T('qb.questUi.plan.cantRemove', { items: r.removeBlockedBy.join('') })}"`}>${T('qb.questUi.plan.remove')}</button>`
@@ -740,13 +752,13 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
   // 말하기
   if (card.noteAllowed) {
     h.push(`<div class="qv-row qv-note-row"><input data-q-note placeholder="${T(card.noteIsAnswer ? 'qb.questUi.note.answerPlaceholder' : 'qb.questUi.note.placeholder')}" value="${esc(card.note)}" maxlength="${BODY_MAX}" aria-label="${T('qb.questUi.note.label')}">`
-      + ` <button class="btn small" data-q-act="note"${card.note.trim() ? '' : ' disabled'}>${T(card.noteIsAnswer ? 'qb.questUi.note.answer' : 'qb.questUi.note.send')}</button></div>`);
+      + (card.noteIsAnswer ? '' : ` <button class="btn small" data-q-act="note"${card.note.trim() ? '' : ' disabled'}>${T('qb.questUi.note.send')}</button>`) + '</div>'); // 질문이면 카드의 `답하기`만
   }
   // 버튼
   if (card.actions.length) {
     h.push('<div class="qv-row qv-actions">');
     for (const a of card.actions) {
-      const label = a.id === 'hire' ? (a.job ? T('qb.questUi.act.hireJob', { job: tx(a.job) }) : T('qb.questUi.act.hire'))
+      const label = a.id === 'hire' ? (a.job ? T('qb.questUi.act.hireJob', { job: jobLabel(a.job, t) }) : T('qb.questUi.act.hire'))
         : a.id === 'join' ? T('qb.questUi.act.join', { name: model.roomMembers.find((m) => m.id === a.agentId)?.name || a.agentId }) : T(K(`act.${a.id}`));
       const hidden = a.id === 'hire' && !has.hire;
       if (hidden) continue;
@@ -805,7 +817,7 @@ export function mountQuestView(root, deps = {}) {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   const view = {
     root, deps, state: deps.state,
-    ui: { expanded: new Map(), timeline: new Set(), planOpen: new Set(), ended: false, notes: {}, editing: {}, renaming: {}, errors: {}, menu: null, posts: {} },
+    ui: { expanded: new Map(), timeline: new Set(), planOpen: new Set(), postOpen: new Set(), ended: false, notes: {}, editing: {}, renaming: {}, errors: {}, menu: null, posts: {} },
     storage, lastRoom: null,
     render() { renderQuests(view.state); },
     composing: false, pendingRender: false,
@@ -850,7 +862,7 @@ function uiFor(view, roomId) {
     t: view.deps.t, tx: view.deps.tx, now: (view.deps.now || Date.now)(),
     expanded: view.ui.expanded,
     timeline: view.ui.timeline, planOpen: view.ui.planOpen, ended: view.ui.ended, notes: view.ui.notes, editing: view.ui.editing, renaming: view.ui.renaming, errors: view.ui.errors, menu: view.ui.menu,
-    post: p, memory: readJSON(view.storage, STORE.picks, {})[roomId],
+    post: p, memory: readJSON(view.storage, STORE.picks, {})[roomId], postOpen: view.ui.postOpen.has(roomId),
   };
 }
 
@@ -985,6 +997,8 @@ function handleClick(view, e) {
   const root = view.root;
   switch (act) {
     case 'post': return doPost(view, roomId);
+    case 'postOpen': view.ui.postOpen.add(roomId); renderQuests(); view.root.querySelector?.('[data-q-field="text"]')?.focus(); return;
+    case 'postClose': view.ui.postOpen.delete(roomId); break;
     case 'pickAll': { const p = postUI(view, roomId); p.checked = new Set(membersIn(view, roomId).filter((a) => !a.dismissedByUser).map((a) => a.id)); break; }
     case 'toggleEnded': view.ui.ended = !view.ui.ended; break;
     case 'fold': if (q) view.ui.expanded.set(q.id, btn.getAttribute('aria-expanded') !== 'true'); break;
@@ -1118,6 +1132,7 @@ export function onQuestAck(msg) {
       delete pending[roomId]; writeJSON(view.storage, STORE.pending, pending);
       const drafts = readJSON(view.storage, STORE.draft, {}); delete drafts[roomId]; writeJSON(view.storage, STORE.draft, drafts);
       const p = postUI(view, roomId); p.title = ''; p.text = ''; p.checked = null; p.touched = new Set();
+      view.ui.postOpen.delete(roomId); // 게시했으면 다시 접는다(D-U9)
       view.ui.errors.post = null;
     } else view.ui.errors.post = errText(msg.error);
   } else if (msg.questId && !msg.ok) view.ui.errors[msg.questId] = errText(msg.error); // D-Z16: 빼기 거부 등 이유 표시
@@ -1144,6 +1159,7 @@ export function openPost(roomId) {
   const view = mounted;
   if (!view || !questsEnabled(view.state)) return false;
   if (roomId && curRoom(view) !== boardRoomId(roomId)) return false;
+  view.ui.postOpen.add(curRoom(view));
   renderQuests();
   const el = view.root.querySelector?.('[data-q-field="text"]');
   if (!el) return false;

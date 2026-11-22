@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   mountQuestView, renderQuests, focusQuest, openPost, onQuestAck, questsEnabled, questViewModel, questViewHTML,
-  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, trustActionable, trustMessage, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
+  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, trustActionable, trustMessage, jobLabel, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
@@ -450,6 +450,40 @@ test('폴더 신뢰 승인·거절: waiting·trust일 때만 그리고 보낼 �
   const html = questViewHTML(questViewModel(stateOf([], { boards: [board({ status: 'waiting', waitingKind: 'trust' })] }), 'r1'), tKo);
   assert.match(html, /data-q-act="trustNo" data-room="r1"/);
   assert.deepEqual(trustMessage('r1', false), { type: 'boardTrust', roomId: 'r1', accept: false });
+});
+
+test('걸어 보기 수정: 질문 카드 답하기 1개, 직업 이름 번역, 펼친 묶음 줄은 제목 없이, 게시 영역 접기 (B2·B3·B5·D-U9)', () => {
+  // B2
+  const qq = quest({ status: 'blocked', blockedReason: 'question', blockedInfo: { question: '몇 장?' } });
+  const hq = questViewHTML(questViewModel(stateOf([qq]), 'r1', { notes: { q1: '4장' } }), tKo);
+  assert.equal((hq.match(/>답하기</g) || []).length, 1);
+  assert.ok(!hq.includes('data-q-act="note"'));
+  assert.match(hq, /data-act-id="answer"/);
+  // B3: 기본 직업은 번역, 직접 만든 직업 이름은 그대로
+  assert.equal(jobLabel('researcher', tKo), tKo('class.researcher'));
+  assert.notEqual(jobLabel('researcher', tKo), 'researcher');
+  assert.equal(jobLabel('바리스타', tKo), '바리스타');
+  const na = quest({ status: 'blocked', blockedReason: 'noAdventurer', participants: [], suggestJobs: ['researcher', '바리스타'] });
+  const hn = questViewHTML(questViewModel(stateOf([na], { agents: new Map() }), 'r1'), tKo, { has: { hire: true } });
+  assert.ok(!/필요: researcher|고용하기 \(researcher\)/.test(hn), hn.match(/필요:[^<]*/)?.[0]);
+  assert.ok(hn.includes(`필요: ${tKo('class.researcher')} / 바리스타`));
+  assert.ok(hn.includes(`고용하기 (${tKo('class.researcher')})`));
+  assert.match(questViewHTML(questViewModel(stateOf([na], { agents: new Map() }), 'r1'), tEn), new RegExp(`Needed: ${tEn('class.researcher')}`));
+  // B5
+  const items = ['a', 'b'].map((key) => ({ key, title: '같은 일', text: 't', assignee: null, deps: [] }));
+  const hg = questViewHTML(questViewModel(stateOf([quest({ plan: { rev: 1, items } })]), 'r1', { planOpen: new Set(['q1:a']) }), tKo);
+  assert.equal((hg.match(/같은 일/g) || []).length, 1);
+  assert.match(hg, /data-plan-key="a" class="qv-grouped"><span class="qv-num">①<\/span> /);
+  // D-U9: 카드가 있으면 접힘, 펼치면(postOpen) 열림, 초안이 있으면 열림, 카드가 없으면 열림
+  const withCard = (ui = {}) => questViewHTML(questViewModel(stateOf([quest()]), 'r1', ui), tKo);
+  assert.match(withCard(), /class="qv-post collapsed"><button class="btn small primary" data-q-act="postOpen">＋ 새 퀘스트/);
+  assert.ok(!withCard().includes('data-q-field="text"'));
+  assert.match(withCard({ postOpen: true }), /data-q-field="text"/);
+  assert.match(withCard({ postOpen: true }), /data-q-act="postClose">접기/);
+  assert.match(withCard({ post: { text: '쓰던 글' } }), /data-q-field="text"/);
+  assert.match(questViewHTML(questViewModel(stateOf([]), 'r1'), tKo), /data-q-field="text"/);
+  // 끝난 카드만 있고 접혀 있으면 펼친 채
+  assert.match(questViewHTML(questViewModel(stateOf([quest({ status: 'done' })]), 'r1'), tKo), /data-q-field="text"/);
 });
 
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {
