@@ -39,7 +39,7 @@
 //         total, shown }                                                                               로비는 합쳐 30명(출근 중 우선, 부록 A-3)
 //     questId가 없으면 그 방 활성 퀘스트 참여자 합집합을 참여 동료로 본다
 //   quest_list({}) → { quests: [{ id, title, status, blockedReason, round, planFirst, approved, rev, bodyRev, budgetLeft }] } (활성 + 최근 종료 5건)
-//   quest_get({ questId }) → { quest }   publicQuest + 요약 전문 + 타임라인 + 지난 차수 sub(조회 전용)
+//   quest_get({ questId }) → { quest, rev, bodyRev }   publicQuest + 요약 전문 + 타임라인 + 지난 차수 sub(조회 전용). rev·bodyRev는 최상위에도 싣는다
 //   quest_plan({ questId, rev, items }) → { rev, changed: key[], budgetLeft }
 //     받는 상태: planning · blocked(question|planApproval|noAdventurer)만(D-Z15, 아니면 'badStatus')
 //     예산(D-Z25): humanOnly가 아닌 턴에서 plan.used ≥ 상한이면 'budgetPlan' + store.budgetBlock(questId, 'plan')
@@ -198,7 +198,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
   function questGet(roomId, args) {
     const q = questOf(roomId, args.questId);
     if (!q) return fail('noSuchQuest');
-    return ok({ quest: store.publicQuest(q) });
+    return ok({ quest: store.publicQuest(q), rev: q.rev, bodyRev: q.bodyRev ?? 0 });
   }
 
   function questPlan(roomId, q, args) {
@@ -353,7 +353,7 @@ export const TOOL_SCHEMAS = Object.freeze({
     inputSchema: { type: 'object', properties: { questId: S.str }, required: [] },
   },
   quest_list: { description: 'Active quests of this board and the 5 most recently ended ones.', inputSchema: { type: 'object', properties: {}, required: [] } },
-  quest_get: { description: 'Full quest: plan, subs (incl. past rounds, read-only), summaries, timeline.', inputSchema: { type: 'object', properties: { questId: S.str }, required: ['questId'] } },
+  quest_get: { description: 'Full quest: plan, subs (incl. past rounds, read-only), summaries, timeline. Returns { quest, rev, bodyRev }: use the top-level rev/bodyRev for write tools.', inputSchema: { type: 'object', properties: { questId: S.str }, required: ['questId'] } },
   quest_plan: {
     description: 'Save the plan (max 20 items, DAG). Allowed in planning or blocked(question|planApproval|noAdventurer).',
     inputSchema: { type: 'object', properties: { questId: S.str, rev: S.int, items: { type: 'array', maxItems: 20, items: planItem } }, required: ['questId', 'rev', 'items'] },

@@ -337,7 +337,7 @@ test('quest_list·quest_get: 활성 + 최근 종료 5건, publicQuest', () => {
   const list = call('quest_list', {}).body.result.quests;
   assert.deepEqual(list.map((q) => q.id), ['q1', 'd6', 'd5', 'd4', 'd3', 'd2']);
   assert.deepEqual(list[0], { id: 'q1', title: 'Q', status: 'in_progress', blockedReason: null, round: 1, planFirst: false, approved: false, rev: 1, bodyRev: 0, budgetLeft: { assign: 20, plan: 3, turns: 40 } });
-  assert.deepEqual(call('quest_get', { questId: 'q1' }).body.result, { quest: { id: 'q1', public: true } });
+  assert.deepEqual(call('quest_get', { questId: 'q1' }).body.result, { quest: { id: 'q1', public: true }, rev: 1, bodyRev: 0 }, 'rev·bodyRev는 최상위에도');
 });
 
 test('store가 거부하면 그 code를 그대로 싣는다', () => {

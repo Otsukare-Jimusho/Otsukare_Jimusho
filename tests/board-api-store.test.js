@@ -149,5 +149,8 @@ test('통합 AC19-07: roster 참여 동료 상세 · 비참여 이름·직업만
   assert.deepEqual(r.nonParticipants, [{ id: 'b', name: 'B', job: 'dev' }, { id: 'c', name: 'C', job: 'dev' }]);
   const list = ok(env.call('quest_list', {}));
   assert.equal(list.quests[0].id, id);
-  assert.ok(ok(env.call('quest_get', { questId: id })).quest.id === id);
+  const got = ok(env.call('quest_get', { questId: id }));
+  assert.equal(got.quest.id, id);
+  assert.deepEqual([got.rev, got.bodyRev], [got.quest.rev, env.q(id).bodyRev], '최상위 rev·bodyRev = 퀘스트 값');
+  ok(env.call('quest_update', { questId: id, rev: got.rev, note: 'quest_get의 rev로 변경' }));
 });
