@@ -380,7 +380,7 @@ export function planRows(q, { agents = [] } = {}) {
     return {
       key: it.key, num: numOf(i), title: it.title || '', text: it.text || '',
       assignee: sub?.agentId || it.assignee || null, assigneeName: nameOf(agents, sub?.agentId || it.assignee),
-      changed: !!it.changed, waitDeps: wait, editable, deps: it.deps || [],
+      changed: !!it.changed, waitDeps: wait, editable, deps: it.deps || [], abandoned: !!it.abandoned, depFailed: !!it.depFailed,
       removable: editable && !dependents.length, removeBlockedBy: dependents,
       sub: sub ? { id: sub.id, status: sub.status, failCode: sub.failCode || null, cancelReason: sub.cancelReason || null } : null,
     };
@@ -404,10 +404,51 @@ export function planGroups(rows) {
       kind: 'group', id: list[0].key, title: r.title, text: r.text, rows: list, count: list.length,
       nums: list.map((x) => x.num).join(''), names: list.map((x) => x.assigneeName).filter(Boolean),
       reported: list.filter((x) => ['reported', 'done'].includes(x.sub?.status)).length,
+      failed: list.filter((x) => x.sub?.status === 'failed').length,
+      waiting: list.filter((x) => x.sub?.status === 'waiting').length,
       changed: list.some((x) => x.changed), waitDeps: list[0].waitDeps,
     });
   }
   return out;
+}
+
+// ── 타임라인 한 줄 (dev2 TimelineEntry = { at, kind, by, …필드 }) → [키, 값] ──
+// ctx = { q, agents, statusLabel(status) → string, reasonLabel(reason) → string }
+export function timelineLine(e, ctx = {}) {
+  const q = ctx.q || {};
+  const items = q.plan?.items || [];
+  const item = (key) => { const i = items.findIndex((x) => x.key === key); return i < 0 ? String(key ?? '') : `${numOf(i)} ${items[i].title || ''}`.trim(); };
+  const who = (id) => nameOf(ctx.agents || [], id);
+  const subAgent = (subId) => (q.subs || []).find((x) => x.id === subId);
+  const txt = (v) => (ctx.tx ? ctx.tx(v) : String(v ?? ''));
+  switch (e.kind) {
+    case 'posted': return ['qb.questUi.tl.posted', {}];
+    case 'note': return ['qb.questUi.tl.note', { text: txt(e.text) }];
+    case 'answer': return ['qb.questUi.tl.answer', { text: txt(e.text) }];
+    case 'question': return ['qb.questUi.tl.question', { text: txt(e.text) }];
+    case 'boardNote': return ['qb.questUi.tl.boardNote', { text: txt(e.text) }];
+    case 'plan': return e.approved ? ['qb.questUi.tl.planApproved', {}] : ['qb.questUi.tl.plan', { count: e.items ?? items.length }];
+    case 'edit':
+      if (!e.key) return ['qb.questUi.tl.editBody', {}];
+      if (e.remove) return ['qb.questUi.tl.editRemove', { item: item(e.key) }];
+      return ['qb.questUi.tl.editAssign', { item: item(e.key), name: e.assignee ? who(e.assignee) : '–' }];
+    case 'assign': return ['qb.questUi.tl.assign', { item: item(e.key ?? subAgent(e.subId)?.planKey), name: who(e.agentId) }];
+    case 'report': { const s = subAgent(e.subId); return ['qb.questUi.tl.report', { name: who(e.agentId ?? s?.agentId), item: item(s?.planKey) }]; }
+    case 'participants':
+      return e.add?.length ? ['qb.questUi.tl.joined', { names: e.add.map(who).join(', ') }] : ['qb.questUi.tl.left', { names: (e.remove || []).map(who).join(', ') }];
+    case 'budget': return ['qb.questUi.tl.budget', { count: e.extensions ?? 1, turns: e.turns ?? 0 }];
+    case 'title': return e.title ? ['qb.questUi.tl.title', { title: e.title }] : ['qb.questUi.tl.titleCleared', {}];
+    case 'status':
+      if (e.retry) return ['qb.questUi.tl.retry', { item: item(e.retry) }];
+      if (e.skip) return ['qb.questUi.tl.skip', { item: item(e.skip) }];
+      if (e.abandon) return ['qb.questUi.tl.abandon', { item: item(e.abandon) }];
+      if (e.cancelSub) { const s = subAgent(e.cancelSub); return ['qb.questUi.tl.cancelSub', { item: item(s?.planKey), name: who(s?.agentId) }]; }
+      if (e.status === 'blocked') return ['qb.questUi.tl.blocked', { reason: ctx.reasonLabel ? ctx.reasonLabel(e.reason) : String(e.reason ?? '') }];
+      return ['qb.questUi.tl.status', { status: ctx.statusLabel ? ctx.statusLabel(e.status) : String(e.status ?? '') }];
+    default:
+      if (e.msg) return ['qb.questUi.tl.raw', { text: txt(e.msg) }];
+      return ['qb.questUi.tl.raw', { text: txt(e.text ?? e.kind ?? '') }];
+  }
 }
 
 // ── 게시판 담당 줄 (6.2, AC15) ──
@@ -492,6 +533,7 @@ export function questViewModel(state, roomId, ui = {}) {
     showEnded: !!ui.ended,
     menu: ui.menu || null,
     roomMembers: members.map((a) => ({ id: a.id, name: a.name, job: a.job })),
+    agents,
   };
 }
 
@@ -647,8 +689,10 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
         h.push(`<button class="linklike qv-agent" data-q-act="selectAgent" data-agent="${esc(r.assignee)}">${esc(r.assigneeName)}</button>`);
       }
       if (r.sub) h.push(` <span class="qv-sub st-${esc(r.sub.status)}">${T(K(`sub.${r.sub.status}`))}${r.sub.failCode ? ` (${esc(r.sub.failCode)})` : ''}${r.sub.cancelReason ? ` (${T(K(`cancel.${r.sub.cancelReason}`))})` : ''}</span>`);
+      if (r.abandoned) h.push(` <span class="qv-sub st-cancelled">${T('qb.questUi.plan.abandoned')}</span>`);
+      else if (r.depFailed && !r.sub) h.push(` <span class="qv-sub st-failed">${T('qb.questUi.plan.depFailed')}</span>`);
       if (r.changed) h.push(` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>`);
-      if (r.waitDeps.length && !r.sub) h.push(` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: r.waitDeps.join('') })}</span>`);
+      if (r.waitDeps.length && !r.sub && !r.abandoned && !r.depFailed) h.push(` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: r.waitDeps.join('') })}</span>`);
       h.push('</li>');
     };
     h.push('<ol class="qv-plan">');
@@ -659,6 +703,8 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
         + ` <span class="qv-same">${T('qb.questUi.plan.same', { count: g.count })}</span>`
         + (g.names.length ? ` <small>${esc(g.names.join(', '))}</small>` : '')
         + (g.reported ? ` <span class="qv-sub st-reported">${T('qb.questUi.plan.sameReported', { done: g.reported, count: g.count })}</span>` : '')
+        + (g.failed ? ` <span class="qv-sub st-failed">${T('qb.questUi.plan.sameFailed', { count: g.failed })}</span>` : '')
+        + (g.waiting ? ` <span class="qv-sub st-waiting">${T('qb.questUi.plan.sameWaiting', { count: g.waiting })}</span>` : '')
         + (g.changed ? ` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>` : '')
         + (g.waitDeps.length && !g.reported ? ` <span class="qv-deps">⏳ ${T('qb.questUi.plan.after', { items: g.waitDeps.join('') })}</span>` : '')
         + '</li>');
@@ -699,7 +745,10 @@ function cardHTML(card, model, { T, L, t, tx, md, has }) {
   // 타임라인 (최근 100)
   if (card.timeline.length) {
     h.push(`<button class="linklike qv-tl-toggle" data-q-act="timeline" aria-expanded="${card.timelineOpen}">${card.timelineOpen ? '▾' : '▸'} ${T('qb.questUi.timeline', { count: card.timeline.length })}</button>`);
-    if (card.timelineOpen) h.push(`<ul class="qv-timeline">${card.timeline.map((e) => `<li><time>${esc(hhmm(e.at))}</time> ${TL_ICON[e.kind] || '·'} ${esc(e.msg ? tx(e.msg) : String(e.text ?? e.kind ?? ''))}</li>`).join('')}</ul>`);
+    if (card.timelineOpen) {
+      const ctx = { q, agents: model.agents, tx, statusLabel: (st) => t(K(`status.${st}`)), reasonLabel: (r) => t(K(`reason.${r}`)) };
+      h.push(`<ul class="qv-timeline">${card.timeline.map((e) => `<li class="by-${esc(e.by || 'system')}"><time>${esc(hhmm(e.at))}</time> ${TL_ICON[e.kind] || '·'} ${L(timelineLine(e, ctx))}</li>`).join('')}</ul>`);
+    }
   }
   h.push('</article>');
   return h.join('');

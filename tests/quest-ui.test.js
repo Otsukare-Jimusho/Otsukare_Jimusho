@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   mountQuestView, renderQuests, focusQuest, openPost, onQuestAck, questsEnabled, questViewModel, questViewHTML,
-  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
+  participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
@@ -366,6 +366,63 @@ test('같은 항목 접기: 제목·내용·의존이 같은 항목 2개 이상�
   for (const k of ['a', 'b', 'd']) assert.match(open, new RegExp(`data-plan-key="${k}" class="qv-grouped"`));
   assert.match(open, /data-q-assign="b"/); // 펼치면 담당 바꾸기·빼기
   assert.match(questViewHTML(questViewModel(stateOf([q]), 'r1'), tEn), /same for all ×3/);
+  // qa3 제안: 접힌 줄에 실패·승인 대기 수
+  const q2 = { ...q, subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'failed' }, { id: 's2', planKey: 'b', round: 1, agentId: 'bo', status: 'waiting' }, { id: 's3', planKey: 'd', round: 1, agentId: 'cy', status: 'failed' }] };
+  const g2 = planGroups(planRows(q2, { agents: [agent('ann'), agent('bo'), agent('cy')] }))[0];
+  assert.deepEqual([g2.reported, g2.failed, g2.waiting], [0, 2, 1]);
+  const h2 = questViewHTML(questViewModel(stateOf([q2]), 'r1'), tKo);
+  assert.match(h2, /<span class="qv-sub st-failed">실패 2<\/span> <span class="qv-sub st-waiting">승인 대기 1<\/span>/);
+});
+
+test('타임라인: dev2 TimelineEntry 모양을 사람이 읽는 한 줄로 (kind별 필드)', () => {
+  const q = quest({ plan: { rev: 1, items: [{ key: 'a', title: '기능 조사', deps: [] }, { key: 'b', title: '스크린샷', deps: [] }] },
+    subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'reported' }, { id: 's2', planKey: 'b', round: 1, agentId: 'bo', status: 'cancelled' }] });
+  const agents = [agent('ann'), agent('bo'), agent('cy')];
+  const ctx = { q, agents, statusLabel: (st) => tKo(`qb.questUi.status.${st}`), reasonLabel: (r) => tKo(`qb.questUi.reason.${r}`) };
+  const L = (e) => tKo(...timelineLine(e, ctx));
+  const cases = [
+    [{ kind: 'posted', by: 'human' }, '게시'],
+    [{ kind: 'note', by: 'human', text: '다크 모드로' }, '말하기: 다크 모드로'],
+    [{ kind: 'answer', by: 'human', text: '네' }, '답: 네'],
+    [{ kind: 'question', by: 'board', text: '몇 장?' }, '게시판 담당의 질문: 몇 장?'],
+    [{ kind: 'boardNote', by: 'board', text: '메모' }, '게시판 메모: 메모'],
+    [{ kind: 'plan', by: 'board', items: 2 }, '계획 도착 (2개 항목)'],
+    [{ kind: 'plan', by: 'human', approved: true }, '계획 승인'],
+    [{ kind: 'edit', by: 'human' }, '본문 수정'],
+    [{ kind: 'edit', by: 'human', key: 'b', remove: true }, '② 스크린샷 빼기'],
+    [{ kind: 'edit', by: 'human', key: 'a', assignee: 'cy' }, '① 기능 조사 담당 → CY'],
+    [{ kind: 'edit', by: 'board', key: 'a', assignee: 'bo', from: 'ann' }, '① 기능 조사 담당 → BO'],
+    [{ kind: 'assign', by: 'board', subId: 's1', agentId: 'ann', key: 'a' }, '① 기능 조사 → ANN에게 배정'],
+    [{ kind: 'report', by: 'system', subId: 's1', agentId: 'ann' }, 'ANN 보고 도착 (① 기능 조사)'],
+    [{ kind: 'participants', by: 'human', add: ['cy'] }, '참여: CY'],
+    [{ kind: 'participants', by: 'human', remove: ['bo', 'cy'] }, '참여에서 빠짐: BO, CY'],
+    [{ kind: 'budget', by: 'human', extensions: 2, turns: 61 }, '예산 계속 (2번째 · 지금까지 턴 61)'],
+    [{ kind: 'title', by: 'human', title: '새 제목' }, '제목: 새 제목'],
+    [{ kind: 'title', by: 'human', title: '' }, '제목 지움'],
+    [{ kind: 'status', by: 'human', retry: 'a' }, '① 기능 조사 다시 맡기기'],
+    [{ kind: 'status', by: 'human', skip: 'b' }, '② 스크린샷 빼고 진행'],
+    [{ kind: 'status', by: 'board', abandon: 'b', depFailed: [] }, '② 스크린샷 더 진행하지 않음'],
+    [{ kind: 'status', by: 'board', cancelSub: 's2' }, '② 스크린샷 하위 의뢰 취소 (BO)'],
+    [{ kind: 'status', by: 'system', status: 'blocked', reason: 'budget' }, '결정 필요 · 예산'],
+    [{ kind: 'status', by: 'system', status: 'reviewing' }, '→ 검토 대기'],
+    [{ kind: 'mystery', text: '알 수 없음' }, '알 수 없음'],
+  ];
+  for (const [e, want] of cases) assert.equal(L(e), want, e.kind);
+  // 카드 안에서도 그대로 보이고 번역 안 된 키가 없다 (ko·en)
+  const qq = { ...q, timeline: cases.map(([e]) => ({ at: 1, ...e })) };
+  for (const t of [tKo, tEn]) {
+    const html = questViewHTML(questViewModel(stateOf([qq]), 'r1', { timeline: new Set(['q1']) }), t);
+    assert.ok(!html.includes('qb.questUi.'), html.match(/qb\.questUi\.[\w.]+/)?.[0]);
+  }
+  assert.match(questViewHTML(questViewModel(stateOf([qq]), 'r1', { timeline: new Set(['q1']) }), tKo), /<li class="by-board"><time>[\d:]+<\/time> ➡ ① 기능 조사 → ANN에게 배정<\/li>/);
+});
+
+test('계획 줄: 접은 항목(abandoned)·앞 항목 중단(depFailed) 표시, ⏳ 대신 (D-Z19)', () => {
+  const q = quest({ plan: { rev: 1, items: [{ key: 'a', title: 'A', deps: [], abandoned: true }, { key: 'b', title: 'B', deps: ['a'], depFailed: true }] } });
+  const html = questViewHTML(questViewModel(stateOf([q]), 'r1'), tKo);
+  assert.match(html, /A<\/span>\s+<span class="qv-sub st-cancelled">접음<\/span>/);
+  assert.match(html, /B<\/span>\s+<span class="qv-sub st-failed">앞 항목 중단<\/span>/);
+  assert.ok(!html.includes('⏳'));
 });
 
 test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {
