@@ -20,8 +20,12 @@ test('AC19-02·03 퇴근 중 참여 동료는 assign 때 출근(questOnly), 큐 
     h.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-1' });
     await h.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
     const runs0 = (await h.fakeRuns()).filter((x) => x.env.JIMUSHO_AGENT_ID === cy).length;
+    const from = h.messages.length;
     const s = ok(await assign(r.board, r.questId, 'k1'));
     const a = await h.agentAfter(cy, (x) => x.status !== 'offline' && x.questOnly);
+    // 회귀(qa1 dev4 리뷰): summon이 scheduler에 들어가기 전에 판정이 돌면 memberOffline이 깜빡인다 → 한 번도 방송되면 안 된다
+    const flashed = h.messages.slice(from).some((m) => m.type === 'quest' && m.quest.id === r.questId && m.quest.blockedReason === 'memberOffline');
+    assert.equal(flashed, false, 'assign 직후 memberOffline이 방송됨(summon → scheduler 순서 확인)');
     assert.equal(a.heldPersonal, 1);
     assert.ok((await h.fakeRuns()).filter((x) => x.env.JIMUSHO_AGENT_ID === cy).length > runs0);
     assert.ok((h.agent(cy).queue ?? []).some((it) => it.text?.includes('개인 의뢰 P')));
