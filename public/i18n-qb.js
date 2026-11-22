@@ -364,6 +364,7 @@ export const QB = {
     // 길드 쪽 게시판 오브젝트 (6.1)
     'qb.shell.npcLabel': '{room} 게시판 담당 · {state} — 누르면 퀘스트 보기', 'qb.shell.npcThinking': '생각 중…', 'qb.shell.npcBooting': '출근 중…',
     'qb.shell.npcSleeping': '쉬는 중', 'qb.shell.npcIdle': '대기', 'qb.shell.npcNeedsYou': '확인 필요', 'qb.shell.npcStopped': '정지',
+    'qb.shell.questPanelTitle': "📜 '{room}' 퀘스트", // 퀘스트 보기일 때 의뢰 패널 제목 (D-U10)
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
   },
   en: {
@@ -723,6 +724,7 @@ export const QB = {
     // Board object by the guild (6.1)
     'qb.shell.npcLabel': '{room} board keeper · {state} — open the quest view', 'qb.shell.npcThinking': 'Thinking…', 'qb.shell.npcBooting': 'Clocking in…',
     'qb.shell.npcSleeping': 'Resting', 'qb.shell.npcIdle': 'Idle', 'qb.shell.npcNeedsYou': 'Needs you', 'qb.shell.npcStopped': 'Stopped',
+    'qb.shell.questPanelTitle': "📜 '{room}' quests", // Order panel title in the quest view (D-U10)
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
   },
 };

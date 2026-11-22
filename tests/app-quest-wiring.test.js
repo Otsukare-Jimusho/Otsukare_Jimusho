@@ -118,3 +118,11 @@ test('D-U7: 길드 게시판 오브젝트에 그 방 퀘스트 표시(❗ 결정
   assert.match(npc, /board-npc-marks/);
   assert.match(npc, /\[label, \.\.\.marks\.map\(\(m\) => m\[2\]\)\]\.join\(' · '\)/, '읽는 이름에도 들어간다');
 });
+
+test("D-U10: 퀘스트 보기일 때 의뢰 패널 제목은 \"📜 '<방>' 퀘스트\" — 고른 동료 이름이 남지 않는다", () => {
+  const f = app.match(/function renderOrderHeading\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(f, /if \(title\) title\.hidden = quest;/, '원래 제목(data-i18n 칸)은 숨긴다 — 언어 전환이 덮어쓰지 않게 글자는 건드리지 않는다');
+  assert.match(f, /t\('qb\.shell\.questPanelTitle', \{ room: roomLabel\(!f \|\| f === 'all' \? LOBBY_ID : f\) \}\)/);
+  assert.match(app, /function applyView\(\) \{\n[^\n]*\n[^\n]*\n    renderOrderHeading\(\);/);
+  assert.match(app, /if \(state\.orderView !== 'quest'\) \$\('#order-target'\)\.innerHTML/);
+});

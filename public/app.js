@@ -672,9 +672,24 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     try { questUi.renderQuests?.(state); } catch (e) { console.error('renderQuests', e); }
   }
 
+  // 의뢰 패널 제목 (D-U10): 퀘스트 보기면 "📜 '<방>' 퀘스트"(동료 이름 대신), 아니면 원래 제목 → 고른 동료
+  function renderOrderHeading() {
+    const quest = state.orderView === 'quest';
+    const title = document.querySelector('.order-heading [data-i18n="order.title"]');
+    if (title) title.hidden = quest;
+    if (quest) {
+      const f = roomFilter.value();
+      $('#order-target').textContent = t('qb.shell.questPanelTitle', { room: roomLabel(!f || f === 'all' ? LOBBY_ID : f) });
+    } else {
+      const a = state.agents.get(state.selected);
+      $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
+    }
+  }
+
   function applyView() {
     document.body.dataset.panel = state.panel;
     document.body.dataset.orderView = state.orderView;
+    renderOrderHeading();
     document.querySelectorAll('button[data-panel]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.panel === state.panel && (state.panel !== 'order' || button.dataset.view === state.orderView)));
     document.querySelectorAll('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.orderView === state.orderView));
     document.body.classList.toggle('quiet-motion', state.quiet);
@@ -685,7 +700,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   function renderOrder() {
     const body = $('#order-body');
     const a = state.agents.get(state.selected);
-    $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
+    if (state.orderView !== 'quest') $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : ''; // 퀘스트 보기 제목은 renderOrderHeading
     $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
       body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;
