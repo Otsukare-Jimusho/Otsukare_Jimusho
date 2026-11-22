@@ -36,7 +36,8 @@ test('AC13c 개인 의뢰: ESC·제어 문자는 가짜 claude 바이트에 없�
     assert.ok(![...inj].some((c) => (c < 0x20 && c !== 0x09 && c !== 0x0a) || c === 0x7f), '제어 문자 없음');
     assert.equal(inj.toString('utf8'), '요약[201~\n!echo pwned[200~끝', '\\r → \\n, 개인 의뢰는 줄 머리 !를 건드리지 않는다');
     await finish(h, a);
-    for (const [i, text] of ['그냥 한 줄', '여러 줄\n둘째 줄\n\n넷째', '\t탭\t들여쓰기', '한글 é 🙂👩‍💻 "따옴표" \\ 백슬래시 /a !b'].entries()) {
+    // 앞뒤 공백은 의뢰 접수(order)가 원래 잘라 낸다(.trim(), 퀘스트 이전부터) → 안쪽 탭·줄 머리 탭으로 본다
+    for (const [i, text] of ['그냥 한 줄', '여러 줄\n둘째 줄\n\n넷째', '탭\t들여\t쓰기\n\t둘째 줄 들여쓰기', '한글 é 🙂👩‍💻 "따옴표" \\ 백슬래시 /a !b'].entries()) {
       const got = await orderBytes(h, a, text, `plain${i}`);
       assert.ok(got.equals(Buffer.from(text, 'utf8')), `바이트 그대로: ${JSON.stringify(text)}`);
       await finish(h, a);
