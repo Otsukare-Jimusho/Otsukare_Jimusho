@@ -48,7 +48,8 @@ test('지도 getQuestMap은 예외가 나도 지도 전체를 멈추지 않는�
 test('방 만들기 안내(A-17)·방 지우기 확인의 활성 퀘스트 수(E13): 기능이 꺼지면 없다', () => {
   const f = fn(map, 'renderAskBoard');
   assert.match(f, /if \(q\?\.enabled && spec\.kind === 'create'\)/);
-  assert.match(f, /b\.mode === 'onDemand' \? 'qb\.shell\.newRoomBoardOnDemand' : 'qb\.shell\.newRoomBoardAlways', \{ model: b\.model \|\| 'opus' \}/);
+  assert.match(f, /b\.mode === 'onDemand' \? 'qb\.shell\.newRoomBoardOnDemand' : 'qb\.shell\.newRoomBoardAlways', \{ model \}/);
+  assert.match(f, /const model = !b\.model \? 'opus' : b\.model === 'default' \? t\('qb\.shell\.bsModelDefault'\) : b\.model;/, "'default'는 설정 창 라벨로");
   assert.match(f, /data-map-ask-board-settings/);
   assert.match(f, /else if \(q\?\.enabled && spec\.kind === 'delete' && r\)/);
   assert.match(f, /if \(n\) html = esc\(t\('qb\.shell\.deleteActiveQuests', \{ count: n \}\)\)/, '활성 퀘스트가 없으면 줄도 없다');

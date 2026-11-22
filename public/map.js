@@ -514,7 +514,8 @@ export function createMap(deps) {
     let html = '';
     if (q?.enabled && spec.kind === 'create') {
       const b = q.board || {};
-      html = esc(t(b.mode === 'onDemand' ? 'qb.shell.newRoomBoardOnDemand' : 'qb.shell.newRoomBoardAlways', { model: b.model || 'opus' }))
+      const model = !b.model ? 'opus' : b.model === 'default' ? t('qb.shell.bsModelDefault') : b.model; // 'default'는 설정 창과 같은 라벨로
+      html = esc(t(b.mode === 'onDemand' ? 'qb.shell.newRoomBoardOnDemand' : 'qb.shell.newRoomBoardAlways', { model }))
         + (deps.openBoardSettings ? ` <button type="button" class="btn small" data-map-ask-board-settings>${esc(t('qb.shell.newRoomBoardSettings'))}</button>` : '');
     } else if (q?.enabled && spec.kind === 'delete' && r) {
       const n = Number(q.activeQuests?.(r.id)) || 0;

@@ -94,6 +94,15 @@ test('qb.* 문구: 두 언어 키가 같고, qb. 접두사만 쓰고, 기존 사
   assert.doesNotMatch(await readFile(resolve(root, 'public/i18n.js'), 'utf8'), /['"]qb\./, 'qb.* 키는 public/i18n.js가 아니라 public/i18n-qb.js에 넣는다');
 });
 
+test('3장 용어: 영어 개인 의뢰·과업은 Order/Task — Quest는 퀘스트 게시판(qb.*)에만 쓴다', () => {
+  // 지울 방에 의뢰(map.order*·log.roomOrder)는 Q3 제거 때 사라진다. console.noPack은 폴더 이름(packs/quest-guild)
+  const allow = (k) => k.startsWith('qb.') || k.startsWith('map.order') || k === 'log.roomOrder' || k === 'console.noPack';
+  const left = dictKeys('en').filter((k) => !allow(k) && /\bquests?\b/i.test(t(k, new Proxy({}, { has: () => false }), 'en')));
+  assert.deepEqual(left, [], `영어 개인 의뢰 문구에 Quest가 남음: ${left.join(', ')}`);
+  assert.equal(t('tabs.order', {}, 'en'), 'Order');
+  assert.equal(t('result.confirm', {}, 'en'), 'Confirm results · complete task (+5 XP)');
+});
+
 test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', () => {
   const before = getLang();
   try {
