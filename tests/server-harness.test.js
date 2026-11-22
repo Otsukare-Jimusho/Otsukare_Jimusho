@@ -163,3 +163,17 @@ test('claudePrompt: 줄바꿈 2개·800자는 그대로, 줄바꿈 3개·801자�
   assert.match(claudePrompt('짧음', { wrap: true }), /<pasted_content/);
   assert.equal(claudePrompt('a\nb\nc\nd', { wrap: false }), 'a\nb\nc\nd');
 });
+
+// hire(): 출근 방송(status≠offline)까지 기다려, 돌려준 값과 h.agent(id)의 sessionId가 실제 출근 인자와 같다(고용 직후 옛 sessionId 경합)
+test('hire(): 돌려준 동료의 sessionId가 가짜 claude 출근 인자의 세션 id와 같다', { timeout: 60000 }, async () => {
+  const h = await startServer({});
+  try {
+    for (let i = 0; i < 3; i++) {
+      const a = await h.hire({ name: `세션${i}` });
+      const sid = a.run.argv[a.run.argv.indexOf('--session-id') + 1] ?? a.run.argv[a.run.argv.indexOf('--resume') + 1];
+      assert.notEqual(a.status, 'offline');
+      assert.equal(a.sessionId, sid);
+      assert.equal(h.agent(a.id).sessionId, sid);
+    }
+  } finally { await h.close(); }
+});

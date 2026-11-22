@@ -275,8 +275,11 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
     const agent = (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
     const run = await waitRun(agent.id, skip, RUN_MS);
     if (!run) throw new Error(`fake claude did not start after hire ${agent.id}. stderr: ${io.stderr}`);
+    // 첫 'agent' 방송은 퇴근 상태(고용 직후)이고, 출근하면서 서버가 새 sessionId로 다시 방송한다.
+    // 출근 방송까지 받은 뒤 돌려준다 → 호출자가 h.agent(id).sessionId·돌려받은 값으로 옛 세션 id를 읽는 경합이 없다(qa1·dev4 11-22)
+    const online = await agentAfter(agent.id, (x) => x.status !== 'offline', from, RUN_MS);
     if (offline) { await dismiss(agent.id); return h.agent(agent.id); }
-    return { ...agent, run };
+    return { ...online, run };
   }
 
   // 출근: 가짜 claude가 실제로 떠서 기록을 남길 때까지 기다린다 → 그 실행의 기록을 돌려준다
