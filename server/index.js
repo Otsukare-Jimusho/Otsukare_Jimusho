@@ -16,6 +16,7 @@ import { summonArgs, locksPendingOf } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustPromptKind, trustCursor } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
+import { integrationOf, createIntegrator } from './integration.js';
 import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
@@ -1374,13 +1375,23 @@ function linkQuestTask(a, rt, rawPrompt) {
   if (rt?.cancelSub && !rt.cancelSub.taskId) rt.cancelSub = null; // 연결 실패 → 기다릴 과업이 없다
   observeLater(a, { finished: { taskId: null, result: 'interrupted', error: null, summary: '', files: [], held: false, questRef: { questId: pending.questId, subId: pending.subId } } });
 }
+// 방 작업 방식(결과 합치기): 배정 글 인계·작업 규칙, 게시판 integrate 도구, git 방의 '합친 뒤 배정' 게이트 (server/integration.js)
+const integrator = createIntegrator({
+  roomOf: (roomId) => rooms.get(roomId), agentOf: (id) => agents.get(id),
+  log: (agentId, icon, msg, level, extra) => log(agentId, icon, msg, level, extra),
+  enqueue: (roomId, ev) => boardsMod?.enqueue(roomId, ev),
+  t, file: join(DATA_DIR, 'integrations.json'),
+  onSaveError: (e) => console.error(t('console.saveFail', { file: 'integrations.json' }), e.message),
+});
+const dispatchExtra = (a, fx) => integrator.dispatchExtra(a, questStore?.get(fx.questId), fx.subId);
+
 function runEffect(fx) {
   const a = fx?.agentId ? agents.get(fx.agentId) : null;
   switch (fx?.t) {
     case 'enqueue': {
       // 하위 의뢰 = 개인 의뢰와 같은 큐(enqueueOrder) + questRef. requestId('quest:'+subId) 멱등
       if (!a) return;
-      const r = enqueueOrder(a, fx.text, fx.requestId, { questRef: { questId: fx.questId, subId: fx.subId, nonce: fx.nonce } });
+      const r = enqueueOrder(a, fx.text + dispatchExtra(a, fx), fx.requestId, { questRef: { questId: fx.questId, subId: fx.subId, nonce: fx.nonce } });
       if (r.error || r.duplicate) return;
       push(a);
       flushQueue(a);
@@ -1529,14 +1540,15 @@ function spawnBoard(b, launch) {
   const locks = locksOf({ roomId }, rooms);
   const mcpConfigPath = writeMcpConfig(dir, mcpConfig({ secretFile: launch.secretFile, port: PORT }));
   const { dirs, limited } = boardDirsOf(roomId, locks);
+  const prompt = boardPromptOf(roomId);
   const args = boardSummonArgs({ sessionId: launch.sessionId, hasHistory: !!launch.resume }, {
     settings: hookSettings(), locks, mcpConfigPath, addDirs: dirs, model: launch.model,
-    prompt: boardPrompt({ id: roomId, name: boardRoomName(roomId) }, t), name: t('qb.board.ptyName', { room: boardRoomName(roomId) }),
+    prompt, name: t('qb.board.ptyName', { room: boardRoomName(roomId) }),
   });
   const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
   // trustFrom: 이미 답한 신뢰 화면 뒤부터만 본다(시작 폴더 → --add-dir 화면이 연달아 뜰 수 있다, dev1 D-P3·P4)
-  const rt = { pty: p, buffer: '', cwd, launch: { args }, launchLocks: locks, launchDirs: dirs, trustKind: null, trustFrom: 0, byApp: false, board: true };
+  const rt = { pty: p, buffer: '', cwd, launch: { args }, launchLocks: locks, launchDirs: dirs, launchPrompt: prompt, trustKind: null, trustFrom: 0, byApp: false, board: true };
   runtime.set(b.id, rt);
   boardsMod.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
   p.onData((d) => {
@@ -1562,6 +1574,11 @@ function spawnBoard(b, launch) {
   });
 }
 
+// 게시판 시스템 프롬프트: 방 작업 방식(integration)이 git이면 통합 절이 붙는다 (server/board-prompt.js)
+function boardPromptOf(roomId) {
+  return boardPrompt({ id: roomId, name: boardRoomName(roomId), integration: rooms.get(roomId)?.integration }, t);
+}
+
 // 게시판 --add-dir 후보: 소속 동료의 폴더·워크트리 (참여자 변경으로는 바뀌지 않는다, 11.2). 경로 잠금이 있으면 dirs=[]·limited
 function boardDirsOf(roomId, locks) {
   const candidates = [...agents.values()].filter((x) => roomIdOf(x, rooms) === roomId).flatMap((x) => [x.cwd, x.worktree?.path]).filter(Boolean);
@@ -1579,7 +1596,9 @@ function refreshBoardsPending() {
     const locksPending = !sameLocks(rt.launchLocks, locks), dirsPending = !same(rt.launchDirs || [], dirs);
     boardsMod.onRoomChanged(b.roomId, { locksPending, dirsPending });
     // D-B5: 실행 인자가 새로 달라졌으면 boards에 알린다 → 쉬는 중이면 같은 대화로 다시 출근(dev5 onLaunchChanged)
-    const pending = locksPending || dirsPending;
+    //  방 작업 방식(integration)이 바뀌어 게시판 프롬프트가 달라진 것도 같은 규칙으로 다시 출근시킨다
+    const promptPending = rt.launchPrompt != null && rt.launchPrompt !== boardPromptOf(b.roomId);
+    const pending = locksPending || dirsPending || promptPending;
     if (pending && !rt.launchPendingNotified) boardsMod.onLaunchChanged?.(b.roomId);
     rt.launchPendingNotified = pending;
   }
@@ -1807,7 +1826,7 @@ function setupBoards(purgedRoomIds) {
     notice: (n) => broadcast({ type: 'boardNotice', ...n }),
     env: process.env,
   });
-  boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow });
+  boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow, integrate: integrator.integrate, assignGate: integrator.assignGate });
   for (const roomId of purgedRoomIds || []) { boardsMod.purge(roomId); questStore.purgeRoom(roomId); }
   // 11.8 ② 재시작 대조(11.9): 남은 하위 의뢰를 큐·doneTasks와 맞춘다. 출근 effects는 listen 뒤에 실행한다
   const rec = reconcileOnStart(questStore, agents, doneTasks, {}); // agents Map 그대로(dev6은 id로 찾는다)
@@ -1910,10 +1929,17 @@ function handle(ws, msg) {
       }
       if ('locks' in msg) patch.locks = msg.locks;
       if ('bundleIds' in msg) patch.bundleIds = msg.bundleIds;
+      if ('integration' in msg) patch.integration = msg.integration;
       const res = roomChange(err, () => rooms.update(String(msg.roomId), patch), String(msg.roomId));
       if (res?.ownRulesChanged) logRules(res.room);
       if (res?.bundlesChanged) logBundles(res.room);
       if (res?.locksChanged) logLocks(res.room);
+      if (res?.integrationChanged) {
+        const integ = integrationOf(res.room);
+        log(null, '🔀', integ.mode === 'git'
+          ? m('log.integMode', { room: res.room.name, target: integ.branch || m('room.integBranchAuto'), verify: integ.verify || '-' })
+          : m('log.integModeOff', { room: res.room.name }), 'info', { roomId: res.room.id });
+      }
       break;
     }
     case 'createBundle':

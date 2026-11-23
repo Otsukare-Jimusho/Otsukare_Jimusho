@@ -61,7 +61,7 @@ const err = (r) => (r.body.ok ? null : r.body.error.code);
 test('board-api: 상수', () => {
   assert.equal(BOARD_API_PATH, '/board/api');
   assert.equal(BOARD_SECRET_HEADER, 'x-jimusho-board-secret');
-  assert.deepEqual([...READ_TOOLS, ...WRITE_TOOLS].sort(), ['assign', 'cancel_sub', 'quest_get', 'quest_list', 'quest_plan', 'quest_update', 'roster']);
+  assert.deepEqual([...READ_TOOLS, ...WRITE_TOOLS].sort(), ['assign', 'cancel_sub', 'integrate', 'quest_get', 'quest_list', 'quest_plan', 'quest_update', 'roster']);
 });
 
 test('AC12-6 비밀값이 없거나 틀리면 403 (HOOK 토큰·x-agent-id는 보지 않는다)', () => {
@@ -350,7 +350,7 @@ test('store가 거부하면 그 code를 그대로 싣는다', () => {
   void api;
 });
 
-test('TOOL_SCHEMAS: 도구 7개 이름이 READ·WRITE와 같고 필수 인자가 handle과 맞다', async () => {
+test('TOOL_SCHEMAS: 도구 8개 이름이 READ·WRITE와 같고 필수 인자가 handle과 맞다', async () => {
   const { TOOL_SCHEMAS } = await import('../server/board-api.js');
   assert.deepEqual(Object.keys(TOOL_SCHEMAS).sort(), [...READ_TOOLS, ...WRITE_TOOLS].sort());
   assert.deepEqual(TOOL_SCHEMAS.assign.inputSchema.required, ['questId', 'planKey', 'bodyRev', 'rev']);

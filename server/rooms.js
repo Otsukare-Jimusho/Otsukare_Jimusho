@@ -10,6 +10,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { m, t } from '../public/i18n.js';
 import { writeFileAtomic } from './safe-write.js'; // tmp+rename, Windows 잠금(EPERM 등)이면 잠깐 재시도
+import { validateIntegration } from './integration.js'; // 방 작업 방식(none·git 통합)
 
 export const LOBBY_ID = 'lobby';
 export const RULES_MAX = 4000; // 글자(UTF-16 길이). additionalContext 1만 자 한도 안쪽에 머리말까지 들어가게
@@ -346,6 +347,14 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     record(room, { kind: 'locks', before, after: locks }); // 잠금은 rev를 올리지 않는다 (주입 블록과 별개)
     return true;
   };
+  // 작업 방식: none이면 필드를 지운다(기본값). 이력 { kind:'integration', before, after }(mode 문자열)
+  const setIntegration = (room, integ) => {
+    const before = room.integration ?? null;
+    if (JSON.stringify(before) === JSON.stringify(integ)) return false;
+    if (integ) room.integration = integ; else delete room.integration;
+    record(room, { kind: 'integration', before: before?.mode ?? 'none', after: integ?.mode ?? 'none', branch: integ?.branch ?? null });
+    return true;
+  };
   const validBundleIds = (ids) => {
     if (!Array.isArray(ids)) return { error: m('room.err.bundleNotFound') };
     const out = [...new Set(ids.map(String))];
@@ -419,6 +428,13 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         if (v.error) return v;
         cwd = v.cwd;
       }
+      let integration;
+      if ('integration' in patch && patch.integration !== undefined) {
+        if (room.id === LOBBY_ID) return { error: m('room.err.integLobby') };
+        const v = validateIntegration(patch.integration);
+        if (v.error) return v;
+        integration = v.integration;
+      }
       let locks, bundleIds;
       if ('locks' in patch && patch.locks !== undefined) {
         const v = validateLocks(patch.locks);
@@ -444,7 +460,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       const bundlesChanged = bundleIds !== undefined && setBundleIds(room, bundleIds);
       const cwdChanged = cwd !== undefined && setCwd(room, cwd);
       const locksChanged = locks !== undefined && setLocks(room, locks);
-      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged };
+      const integrationChanged = integration !== undefined && setIntegration(room, integration);
+      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged, integrationChanged };
     },
 
     // { rev? }: 없으면 직전 본문(prevRules), 있으면 이력에 남은 그 rev의 본문 → 새 rev

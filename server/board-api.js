@@ -17,7 +17,10 @@
 // LOBBY_ROSTER_MAX = 30
 // TOOL_SCHEMAS: { [tool]: { description, inputSchema } } — MCP tools/list용 인자 이름·필수 여부의 단일 출처(dev1이 import, 파일 끝)
 //
-// createBoardApi({ store, boards, rosterOf, now, settings }) → { handle }
+// createBoardApi({ store, boards, rosterOf, now, settings, integrate }) → { handle }
+//   assignGate: ({ roomId, quest, planKey }) → { ok } | { ok: false, keys }   (작업 방식 git의 '합친 뒤 배정' 게이트)
+//   integrate: ({ roomId, quest, sub }) → { ok: true, result } | { ok: false, error }   (index.js — 검증·병합은 비동기로 하고
+//              끝나면 게시판 outbox에 integration.merged / integration.failed 이벤트를 넣는다)
 //   store    : dev2 createQuestStore — get, activeByRoom, byRoom, publicQuest, applyPlan, createSub, cancelSub, boardUpdate, budgetBlock
 //   boards   : dev5 createBoards — authenticate(secret) → roomId|null, inflight(roomId) → rt.inflight|null,
 //              noteCall(roomId), onHello(roomId), humanOnly(roomId, questId) → boolean
@@ -71,10 +74,10 @@ import { validatePlan, diffPlan, budgetLeft, budgetLimits, assignCheck, isLiveSu
 export const BOARD_API_PATH = '/board/api';
 export const BOARD_SECRET_HEADER = 'x-jimusho-board-secret';
 export const READ_TOOLS = Object.freeze(['roster', 'quest_list', 'quest_get']);
-export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update']);
+export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update', 'integrate']);
 export const HELLO_TOOL = 'hello';
 export const LOBBY_ROSTER_MAX = 30;
-export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed', 'budgetPlan']);
+export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed', 'budgetPlan', 'subNotReported', 'integrationOff', 'noWorktree', 'noTarget', 'integrationBusy', 'noSuchAgent', 'depsNotIntegrated']);
 
 export const QUEST_TITLE_MAX = 80;
 export const NOTE_MAX = 4000;
@@ -122,6 +125,13 @@ const MESSAGES = {
   budgetAssign: 'assignment budget of this round is used up; the user must press continue',
   budgetPlan: 'plan budget of this round is used up; the user must press continue',
   needsDecision: 'this item failed repeatedly; waiting for the user to retry or skip it',
+  subNotReported: 'only reported subs can be integrated',
+  integrationOff: "this room's work mode is not git integration; results stay where each teammate made them",
+  noWorktree: 'this teammate has no worktree (works directly in the shared folder); there is no branch to merge',
+  noTarget: 'no integration branch found (set it in room settings or create the base branch)',
+  integrationBusy: 'another integration is running in this room; wait for its integration event',
+  noSuchAgent: 'the teammate of this sub no longer exists',
+  depsNotIntegrated: 'dependencies are reported but not merged into the integration branch yet; integrate them first (detail = keys)',
 };
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -134,7 +144,7 @@ const failErr = (e) => {
   return fail(code, rest);
 };
 
-export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.now, settings = () => ({}) } = {}) {
+export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.now, settings = () => ({}), integrate: integrateFn = null, assignGate = null } = {}) {
   const cfg = () => settings()?.budget;
   const left = (q) => budgetLeft(q?.budget, cfg());
   const roundOf = (q) => q.round ?? 1;
@@ -221,6 +231,9 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     if (!ac.ok) return failErr(ac.error);
     if (ac.existingSubId) return ok({ subId: ac.existingSubId, existing: true, rev: q.rev, budgetLeft: left(q) });
     if (args.rev !== q.rev) return fail('staleRev', { detail: { rev: q.rev } });
+    // 작업 방식 git: 앞 항목(deps)이 통합 브랜치에 들어가기 전에는 배정하지 않는다(index.js assignGate)
+    const gate = assignGate?.({ roomId, quest: q, planKey: args.planKey });
+    if (gate && gate.ok === false) return fail('depsNotIntegrated', { detail: gate.keys ?? [] });
     const item = q.plan.items.find((it) => it.key === args.planKey);
     const text = args.text?.trim() || item.text || item.title;
     const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
@@ -303,7 +316,20 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return fromStore(store.boardUpdate(q.id, patch, { rev: args.rev }), q.id);
   }
 
-  const WRITE = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate };
+  // integrate({ questId, subId, rev }): 보고된 sub의 동료 브랜치를 방 통합 브랜치에 합치도록 서버에 요청한다(작업 방식 git).
+  //  퀘스트 상태는 바꾸지 않는다(rev 그대로). 결과는 나중에 이벤트로 온다
+  function integrate(roomId, q, args) {
+    if (!isStr(args.subId)) return fail('badArgs', { detail: 'subId' });
+    const sub = (q.subs ?? []).find((s) => s.id === args.subId);
+    if (!sub) return fail('noSuchSub');
+    if (sub.status !== 'reported' && sub.status !== 'done') return fail('subNotReported', { detail: sub.status });
+    if (!integrateFn) return fail('integrationOff');
+    const r = integrateFn({ roomId, quest: q, sub });
+    if (!r?.ok) return failErr(r?.error ?? 'integrationOff');
+    return ok({ ...(r.result ?? {}), rev: q.rev, budgetLeft: left(q) });
+  }
+
+  const WRITE = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate, integrate };
 
   function handle({ secret, tool, args } = {}) {
     const roomId = isStr(secret) && secret ? boards.authenticate(secret) : null;
@@ -365,6 +391,10 @@ export const TOOL_SCHEMAS = Object.freeze({
   cancel_sub: {
     description: 'Cancel an unstarted sub (subId), or abandon a plan item for this round (planKey + abandon:true; dependents fail).',
     inputSchema: { type: 'object', properties: { questId: S.str, rev: S.int, subId: S.str, planKey: S.str, abandon: { type: 'boolean' } }, required: ['questId', 'rev'] },
+  },
+  integrate: {
+    description: 'Git-integration rooms only: ask the server to verify and merge (--no-ff) the branch of a reported sub into the room integration branch. Async: the outcome arrives later as an integration.merged or integration.failed event. Does not change rev.',
+    inputSchema: { type: 'object', properties: { questId: S.str, subId: S.str, rev: S.int }, required: ['questId', 'subId', 'rev'] },
   },
   quest_update: {
     description: 'Request reviewing (with result), blocked(question|noAdventurer), failed, or add note/title. done and cancelled are not allowed.',
