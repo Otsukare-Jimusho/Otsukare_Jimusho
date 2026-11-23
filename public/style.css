@@ -896,6 +896,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-bundle-none { list-style: none; margin-left: -20px; }
 .room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
 .room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+/* 작업 방식 절 */
+#room-integ-mode { display: block; width: 100%; max-width: 100%; margin: 2px 0 8px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.room-integ-git > label { display: block; margin-top: 6px; }
+.room-integ-git > input { font-family: ui-monospace, Consolas, monospace; }
 .room-effective, #room-total, #bundle-total { color: var(--muted); }
 .room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
 .room-count-row #room-total:not(:empty)::after, .room-count-row #bundle-total:not(:empty)::after { content: ' ·'; }

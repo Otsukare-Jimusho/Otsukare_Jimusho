@@ -21,6 +21,7 @@
 // ───────────────────────────────────────────────────────────────────────────────
 
 import { sanitizePaste } from './sanitize-paste.js';
+import { integrationOf } from './integration.js';
 
 export const BOARD_PROMPT_REV = 1;
 export const EXCERPT_MAX = 300;
@@ -36,9 +37,15 @@ export function excerpt(text, max = EXCERPT_MAX) {
 // 방 이름은 프롬프트 안에서 따옴표 안에 들어간다 → 줄바꿈·제어 문자를 지우고 길이를 줄인다
 const roomName = (room) => excerpt(sanitizePaste(room?.name ?? room?.id ?? ''), 60).replace(/['"]/g, '’');
 
+// room.integration(방 작업 방식)이 git이면 통합 절을 덧붙인다. 그 밖의 방은 기본 프롬프트 그대로(git이라는 말이 없다)
 export function boardPrompt(room, t) {
   try {
-    return t('qb.boardPrompt.text', { room: roomName(room) });
+    const base = t('qb.boardPrompt.text', { room: roomName(room) });
+    const integ = integrationOf(room);
+    if (integ.mode !== 'git') return base;
+    const target = integ.branch ? `\`${integ.branch}\`` : t('qb.boardPrompt.gitTargetBase');
+    const verify = integ.verify ? t('qb.boardPrompt.gitVerify', { verify: integ.verify }) : t('qb.boardPrompt.gitNoVerify');
+    return `${base}\n\n${t('qb.boardPrompt.git', { target, verify })}`;
   } catch {
     return '';
   }

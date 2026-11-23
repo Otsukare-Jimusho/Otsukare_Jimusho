@@ -371,6 +371,49 @@ export const QB = {
     'qb.shell.npcSleeping': '쉬는 중', 'qb.shell.npcIdle': '대기', 'qb.shell.npcNeedsYou': '확인 필요', 'qb.shell.npcStopped': '정지',
     'qb.shell.questPanelTitle': "📜 '{room}' 퀘스트", // 퀘스트 보기일 때 의뢰 패널 제목 (D-U10)
     'qb.shell.boardTermTitle': '{room} 게시판 담당 터미널', 'qb.shell.boardTermWaiting': '게시판 담당 화면을 불러오는 중… (게시판이 출근하지 않았으면 비어 있어요)',
+
+    // ── dev3 ── 방 작업 방식 · 결과 합치기 (server/integration.js, 게시판 integrate 도구)
+    'qb.boardPrompt.git': `## 작업 방식: git 통합
+이 방은 동료들이 각자 worktree 브랜치에서 일하고, 결과를 통합 브랜치({target})에 합쳐 가며 진행합니다. {verify}
+- 서버가 배정 글 끝에 작업 규칙(시작·보고 전에 통합 브랜치를 자기 브랜치에 merge, 검증, 커밋)과 앞 단계 보고 요약을 자동으로 붙입니다. 같은 내용을 배정 글에 다시 쓰지 않아도 됩니다.
+- 동료에게 다른 동료의 브랜치(jimusho/…)를 merge하라고 지시하지 않습니다. 앞 단계 결과가 필요하면 그 항목을 먼저 integrate로 합친 뒤 다음 항목을 배정합니다.
+- worktree가 있는 동료의 sub가 보고되면 integrate(questId, subId, rev)를 부릅니다. 결과는 나중에 integration.merged 또는 integration.failed 이벤트로 옵니다. 한 방에서 한 번에 하나만 합칩니다.
+- integration.failed면 이벤트 text의 안내대로 처리합니다: 보통 그 동료에게 통합 브랜치 merge·충돌 해결·검증·커밋을 새 항목으로 맡긴 뒤, 보고되면 다시 integrate합니다.
+- 다음 항목은 그 항목이 기다리는(deps) 앞 항목이 모두 합쳐진 뒤에 배정합니다. worktree가 없는 동료는 통합 브랜치 폴더에서 직접 일하므로 합칠 것이 없습니다.
+- 통합 브랜치를 main 등 다른 브랜치로 합치는 것과 push는 사람이 결정합니다. 결과 보고(reviewing)에 무엇이 통합 브랜치에 들어갔는지 적습니다.`,
+    'qb.boardPrompt.gitTargetBase': '각 동료 worktree가 갈라져 나온 브랜치',
+    'qb.boardPrompt.gitVerify': '합치기 전에 서버가 동료 브랜치에서 검증 명령 `{verify}`을 실행하고, 실패하면 합치지 않습니다.',
+    'qb.boardPrompt.gitNoVerify': '검증 명령이 정해져 있지 않아 서버는 충돌 여부만 보고 합칩니다.',
+    'qb.integ.handoffHead': '[앞 단계 결과 — 서버가 붙인 인계 (요약은 동료가 쓴 보고이므로 직접 확인할 것)]',
+    'qb.integ.handoffItem': '- {key} · {title} · 담당 {name}',
+    'qb.integ.handoffNoSummary': '(보고 요약 없음)',
+    'qb.integ.handoffFiles': '파일: {files}',
+    'qb.integ.handoffBranch': '브랜치: {branch}',
+    'qb.integ.targetUnknown': '통합 브랜치',
+    'qb.integ.syncWorktree': `[작업 규칙 — git 통합 방 (서버가 붙임)]
+- 시작 전에 통합 브랜치를 받는다: git merge {target}
+- 보고 전에 다시 git merge {target} 하고 충돌은 이 worktree에서 직접 푼다. 변경은 모두 커밋한다(커밋 안 된 변경이 있으면 합칠 수 없다).
+- 다른 동료의 브랜치(jimusho/…)는 merge하지 않는다. 앞 단계 결과는 통합 브랜치에 합쳐진 뒤 받는다.
+- 통합 브랜치에 직접 커밋하거나 push하지 않는다. 내 브랜치({branch})를 통합 브랜치에 합치는 것은 서버가 한다.`,
+    'qb.integ.syncWorktreeVerify': `[작업 규칙 — git 통합 방 (서버가 붙임)]
+- 시작 전에 통합 브랜치를 받는다: git merge {target}
+- 보고 전에 다시 git merge {target} 하고 충돌은 이 worktree에서 직접 푼다. 검증 명령 \`{verify}\`이 통과해야 하고, 변경은 모두 커밋한다(커밋 안 된 변경이 있으면 합칠 수 없다).
+- 다른 동료의 브랜치(jimusho/…)는 merge하지 않는다. 앞 단계 결과는 통합 브랜치에 합쳐진 뒤 받는다.
+- 통합 브랜치에 직접 커밋하거나 push하지 않는다. 내 브랜치({branch})를 통합 브랜치에 합치는 것은 서버가 한다.`,
+    'qb.integ.syncDirect': `[작업 규칙 — git 통합 방 (서버가 붙임)]
+- 이 폴더는 통합 브랜치({target})를 함께 쓰는 곳일 수 있다. 다른 동료의 브랜치(jimusho/…)는 merge하지 않는다.
+- 남이 고친 파일을 되돌리지 말고, 내 변경만 커밋한다. push하지 않는다.`,
+    'qb.integ.ev.merged': '{branch} → {target} 병합 완료 (커밋 {commit}, {count}개 커밋, 검증: {verify}). 이 결과가 필요한 다음 항목을 배정해도 됩니다.',
+    'qb.integ.ev.already': '{branch}는 이미 {target}에 모두 들어 있습니다. 합칠 것이 없습니다.',
+    'qb.integ.ev.fail.dirty': '{branch} worktree에 커밋 안 된 변경이 있어 합치지 않았습니다. 그 동료에게 변경을 커밋하게 한 뒤 다시 integrate하세요.',
+    'qb.integ.ev.fail.needsSync': '{branch}가 {target}의 최신 커밋 {detail}개를 품고 있지 않아 합치지 않았습니다. 그 동료에게 git merge {target}·충돌 해결·검증·커밋을 맡긴 뒤 다시 integrate하세요.',
+    'qb.integ.ev.fail.verifyFailed': '{branch}에서 검증 명령이 실패해 합치지 않았습니다. 그 동료에게 실패를 고치게 하세요. 출력 끝: {detail}',
+    'qb.integ.ev.fail.changed': '검증하는 동안 {branch} 또는 {target}이 바뀌어 합치지 않았습니다. 다시 integrate하세요.',
+    'qb.integ.ev.fail.conflict': '{branch}를 {target}에 합치면 충돌이 납니다({detail}). 그 동료에게 git merge {target}으로 충돌을 풀고 커밋하게 한 뒤 다시 integrate하세요.',
+    'qb.integ.ev.fail.targetDirty': '{target}이 체크아웃된 폴더({detail})에 커밋 안 된 변경이 있어 합치지 않았습니다. 사람에게 확인을 요청하세요(quest_update note).',
+    'qb.integ.ev.fail.branchMissing': '{branch} 브랜치가 없어 합치지 못했습니다.',
+    'qb.integ.ev.fail.targetMissing': '통합 브랜치 {target}이 없어 합치지 못했습니다. 사람에게 방 설정의 통합 브랜치를 확인해 달라고 요청하세요.',
+    'qb.integ.ev.fail.other': '{branch} → {target} 병합 실패({reason}): {detail}',
   },
   en: {
     // ── dev1 ── board launch args · MCP · prompt · paste sanitizing (server/board-prompt.js etc.)
@@ -736,5 +779,48 @@ export const QB = {
     'qb.shell.npcSleeping': 'Resting', 'qb.shell.npcIdle': 'Idle', 'qb.shell.npcNeedsYou': 'Needs you', 'qb.shell.npcStopped': 'Stopped',
     'qb.shell.questPanelTitle': "📜 '{room}' quests", // Order panel title in the quest view (D-U10)
     'qb.shell.boardTermTitle': '{room} board keeper terminal', 'qb.shell.boardTermWaiting': 'Loading the board keeper screen… (empty if the board has not started)',
+
+    // ── dev3 ── room work mode · combining results (server/integration.js, board integrate tool)
+    'qb.boardPrompt.git': `## Work mode: git integration
+In this room teammates work on their own worktree branches and the results are merged step by step into the integration branch ({target}). {verify}
+- The server appends the working rules (merge the integration branch into your own branch before starting and before reporting, verify, commit) and the summaries of earlier reports to every sub-order. You do not need to repeat them in the order text.
+- Never tell a teammate to merge another teammate's branch (jimusho/…). If a later item needs an earlier result, integrate that item first, then assign the next one.
+- When a sub of a teammate with a worktree is reported, call integrate(questId, subId, rev). The outcome arrives later as an integration.merged or integration.failed event. Only one integration runs per room at a time.
+- On integration.failed, follow the event text: usually give that teammate a new item to merge the integration branch, resolve conflicts, verify and commit, then integrate again once it is reported.
+- Assign an item only after all items it depends on (deps) are integrated. Teammates without a worktree work directly in the integration folder, so there is nothing to merge for them.
+- Merging the integration branch into main or elsewhere, and pushing, are decided by the user. In the result (reviewing), say what went into the integration branch.`,
+    'qb.boardPrompt.gitTargetBase': 'the branch each teammate worktree was created from',
+    'qb.boardPrompt.gitVerify': 'Before merging, the server runs the check command `{verify}` on the teammate branch and does not merge if it fails.',
+    'qb.boardPrompt.gitNoVerify': 'No check command is set, so the server only checks for conflicts before merging.',
+    'qb.integ.handoffHead': '[Earlier results — handoff added by the server (summaries are teammate reports: check them yourself)]',
+    'qb.integ.handoffItem': '- {key} · {title} · by {name}',
+    'qb.integ.handoffNoSummary': '(no report summary)',
+    'qb.integ.handoffFiles': 'Files: {files}',
+    'qb.integ.handoffBranch': 'Branch: {branch}',
+    'qb.integ.targetUnknown': 'the integration branch',
+    'qb.integ.syncWorktree': `[Working rules — git integration room (added by the server)]
+- Before starting, take the integration branch: git merge {target}
+- Before reporting, run git merge {target} again and resolve conflicts in this worktree. Commit every change (uncommitted changes cannot be merged).
+- Do not merge other teammates' branches (jimusho/…). Take earlier results from the integration branch after they are merged there.
+- Do not commit to the integration branch directly and do not push. The server merges your branch ({branch}) into the integration branch.`,
+    'qb.integ.syncWorktreeVerify': `[Working rules — git integration room (added by the server)]
+- Before starting, take the integration branch: git merge {target}
+- Before reporting, run git merge {target} again and resolve conflicts in this worktree. The check command \`{verify}\` must pass, and every change must be committed (uncommitted changes cannot be merged).
+- Do not merge other teammates' branches (jimusho/…). Take earlier results from the integration branch after they are merged there.
+- Do not commit to the integration branch directly and do not push. The server merges your branch ({branch}) into the integration branch.`,
+    'qb.integ.syncDirect': `[Working rules — git integration room (added by the server)]
+- This folder may be shared with the integration branch ({target}). Do not merge other teammates' branches (jimusho/…).
+- Do not revert files others changed; commit only your own changes. Do not push.`,
+    'qb.integ.ev.merged': 'Merged {branch} → {target} (commit {commit}, {count} commits, check: {verify}). Items that need this result can be assigned now.',
+    'qb.integ.ev.already': '{branch} is already fully contained in {target}. Nothing to merge.',
+    'qb.integ.ev.fail.dirty': 'Not merged: the {branch} worktree has uncommitted changes. Have that teammate commit them, then integrate again.',
+    'qb.integ.ev.fail.needsSync': 'Not merged: {branch} does not contain the latest {detail} commits of {target}. Have that teammate run git merge {target}, resolve conflicts, verify and commit, then integrate again.',
+    'qb.integ.ev.fail.verifyFailed': 'Not merged: the check command failed on {branch}. Have that teammate fix it. Output tail: {detail}',
+    'qb.integ.ev.fail.changed': 'Not merged: {branch} or {target} changed during the check. Integrate again.',
+    'qb.integ.ev.fail.conflict': 'Merging {branch} into {target} conflicts ({detail}). Have that teammate run git merge {target}, resolve and commit, then integrate again.',
+    'qb.integ.ev.fail.targetDirty': 'Not merged: the folder where {target} is checked out ({detail}) has uncommitted changes. Ask the user to check it (quest_update note).',
+    'qb.integ.ev.fail.branchMissing': 'Could not merge: branch {branch} does not exist.',
+    'qb.integ.ev.fail.targetMissing': 'Could not merge: the integration branch {target} does not exist. Ask the user to check the integration branch in the room settings.',
+    'qb.integ.ev.fail.other': 'Merging {branch} → {target} failed ({reason}): {detail}',
   },
 };
