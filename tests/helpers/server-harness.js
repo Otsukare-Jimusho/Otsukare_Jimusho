@@ -15,6 +15,9 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
+import { winFakeClaude } from './win-launcher.js';
+import { pathToFileURL } from 'node:url';
+const WIN_SIGTERM = pathToFileURL(join(import.meta.dirname, 'win-sigterm.mjs')).href;
 
 const project = resolve(import.meta.dirname, '..', '..');
 const win = process.platform === 'win32';
@@ -159,10 +162,14 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
 
   const fakeJs = join(dir, 'fake-claude.mjs');
   await writeFile(fakeJs, FAKE_CLAUDE);
-  const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
-  // Windows: cmd를 거치면 인자의 따옴표가 정확히 보존되지 않을 수 있다 → argv는 참고용, 인자 골든 테스트는 summon-args.test.js가 맡는다
-  await writeFile(fake, win ? `@"${process.execPath}" "${fakeJs}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
-  if (!win) await chmod(fake, 0o755);
+  // Windows: cmd.exe를 거치는 .cmd는 명령줄 8,191자 한도(게시판 인자가 넘음)와 따옴표 손실이 있어 .exe 런처를 쓴다(win-launcher.js).
+  //  런처를 만들 수 없으면(csc.exe 없음) 예전 .cmd로 돌아간다 → 그때 argv는 참고용, 인자 골든 테스트는 summon-args.test.js가 맡는다
+  let fake = win ? await winFakeClaude(dir) : null;
+  if (!fake) {
+    fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
+    await writeFile(fake, win ? `@"${process.execPath}" "${fakeJs}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
+    if (!win) await chmod(fake, 0o755);
+  }
   const fakeLog = join(dir, 'fake-claude.log');
 
   const token = randomBytes(8).toString('hex');
@@ -170,10 +177,12 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
   // → EADDRINUSE면 새 포트로 한 번 더 시도한다
   async function launch() {
     const port = await freePort();
-    const server = await spawnRetry(process.execPath, ['server/index.js'], {
+    // Windows: kill()은 SIGTERM 없이 바로 끝내 서버 종료 처리(shutdown)가 돌지 않는다 → win-sigterm.mjs를 미리 불러
+    //  close()에서 stdin을 닫으면 SIGTERM과 같은 처리를 하게 한다
+    const server = await spawnRetry(process.execPath, [...(win ? ['--import', WIN_SIGTERM] : []), 'server/index.js'], {
       cwd: dir,
       env: { ...baseEnv, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [win ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
     const io = { stdout: '', stderr: '' };
     server.stdout.on('data', (d) => io.stdout += d);
@@ -344,6 +353,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
     //  예전에는 기록된 가짜 claude PID마다 process.kill을 보냈는데, 이미 끝난 출근의 PID는 Windows가 금방 재사용해서
     //  동시에 돌던 다른 테스트의 서버·테스트 파일이 종료 코드 1로 죽었다(간헐 "server exited 1"·파일 단위 실패, qa 11-20).
     //  killStray는 명령줄에 이 폴더가 든 프로세스만 끄므로 재사용된 PID를 건드리지 않는다
+    if (server.exitCode == null && win && server.stdin) { server.stdin.end(); await Promise.race([exited, sleep(3000)]); }
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
     await killStray(dir);
     if (!keepDir) await removeDir(dir);

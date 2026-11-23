@@ -189,8 +189,10 @@ export async function waitBatch(h, board, { from = 0, timeoutMs } = {}) {
 // 게시판 수락 테스트(ac-board-*) 켜기: dev4 P1 연결 전에는 건너뛴다. QA_BOARD_LIVE=1로 돌려 보고 통과하면 테스트별로 skip을 뗀다
 export const BOARD_SKIP = process.env.QA_BOARD_LIVE === '1' ? false : '게시판 연결(dev4 P1) 전 — QA_BOARD_LIVE=1로 실행';
 // 실행 인자에서 테스트마다 달라지는 값(임시 폴더·세션 id)을 지워 바이트 비교할 수 있게 한다
+//  --settings JSON 안의 경로는 \가 \\로 이스케이프돼 있다(Windows) → JSON 이스케이프한 폴더도 지운다
 export function normalizeArgv(argv, dir) {
-  const out = argv.map((x) => String(x).split(dir).join('<DIR>'));
+  const jsonDir = JSON.stringify(dir).slice(1, -1);
+  const out = argv.map((x) => String(x).split(dir).join('<DIR>').split(jsonDir).join('<DIR>'));
   for (const f of ['--session-id', '--resume']) { const i = out.indexOf(f); if (i >= 0) out[i + 1] = '<SID>'; }
   return out;
 }

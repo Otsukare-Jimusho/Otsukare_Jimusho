@@ -3,6 +3,7 @@
 //  퀘스트 게시·조회는 qa2 quest-flow.js 도우미를 빌려 쓴다(같은 WS 계약)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { startServer, removeDir, sleep } from './helpers/server-harness.js';
 import { BOARD_SKIP, boardRuns, waitBoardRun, bootBoard, boardState, boardAfter, waitBatch, connectBoard, callBoardApi, argAfter2 as arg } from './helpers/fake-board.js';
 import { post, questAfter, statusIs } from './helpers/quest-flow.js';
@@ -52,7 +53,8 @@ test('AC17 크래시 백오프: 앱이 끄지 않은 종료는 다시 출근, 10
 
 test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않는다', T, async () => {
   // 가짜 claude가 실제 2.1.330 신뢰 화면 원문(dev1 fixture)을 그린다 → 서버가 waiting(trust)로 알아본다 → 화면이 거부를 보낸다
-  const h = await fast({ fakeScreen: { file: new URL('./fixtures/trust-folder-2.1.330.txt', import.meta.url).pathname } });
+  // fileURLToPath: Windows에서 URL.pathname은 '/C:/…'라 가짜 claude가 화면 파일을 읽지 못한다
+  const h = await fast({ fakeScreen: { file: fileURLToPath(new URL('./fixtures/trust-folder-2.1.330.txt', import.meta.url)) } });
   try {
     await waitBoardRun(h, 'lobby');
     await boardAfter(h, 'lobby', (b) => b.status === 'waiting' && b.waitingKind === 'trust');
@@ -65,7 +67,7 @@ test('AC17 폴더 신뢰 거부 → 바로 down(trust), 다시 출근하지 않�
 });
 
 test('AC1·A-13 연속 신뢰 화면(시작 폴더 → --add-dir): 화면마다 확인 필요(trust), 승인하면 커서를 Yes로 옮겨 Enter, 끝나면 idle', T, async () => {
-  const fx = (f) => new URL(`./fixtures/${f}`, import.meta.url).pathname;
+  const fx = (f) => fileURLToPath(new URL(`./fixtures/${f}`, import.meta.url));
   // cursorDelayMs: 실제처럼 화면 글이 먼저, 커서는 0.6초 뒤(그 사이 앞 화면 커서로 Enter를 보내면 이 테스트가 잡는다)
   const h = await fast({ fakeScreen: { files: [fx('trust-folder-2.1.330.txt'), fx('trust-adddir-2.1.330.txt')], cursorDelayMs: 600 } });
   try {
@@ -78,7 +80,8 @@ test('AC1·A-13 연속 신뢰 화면(시작 폴더 → --add-dir): 화면마다 
     from = h.messages.length;
     h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
     await boardAfter(h, 'lobby', (b) => b.status === 'booting', from);
-    const keys = (await h.fakeInput(run)).toString('latin1');
+    // 화면 원문(fixture)에 든 단말기 정보 요청(ESC[c)에 Windows ConPTY가 응답(ESC[?61;…c)을 입력으로 넣는다 → 서버가 보낸 키만 비교
+    const keys = (await h.fakeInput(run)).toString('latin1').replace(/\x1b\[\?[\d;]*c/g, '');
     assert.equal(keys, '\x1b[B\r\x1b[B\r', '화면마다 ↓(No → Yes) 한 번, Enter 한 번 — 앞 화면의 커서로 일찍 Enter를 보내지 않는다');
     const board = await connectBoard(h, 'lobby', { run });
     await board.sessionStart();

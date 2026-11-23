@@ -69,8 +69,16 @@ export async function post(h, { roomId, text = '다음 주 신기능 소개 글 
 
 // 긴 붙여 넣기의 <pasted_content> 감싸기는 fake-board claudePrompt(qa1, D-P5)가 한다: wrap 'auto'(기본)|true|false
 // 붙여 넣기(\x1b[200~ … \x1b[201~) 본문들
+//  Windows: 가짜 claude(node raw 모드 stdin)는 콘솔 키 입력을 VT로 되돌릴 때 붙여 넣기 표시를 버린다(화살표·Enter는 남는다).
+//  실제 claude.exe에는 해당하지 않는 하네스 한계라, 표시가 하나도 없으면 Enter(\r)로 나눈 조각을 붙여 넣기로 본다
+//  (서버는 붙여 넣기마다 뒤에 \r을 따로 보내고, 붙여 넣는 글의 줄바꿈은 \n이다 — sanitize-paste)
 const PASTE_RE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g;
-export const pastes = (text) => [...text.matchAll(PASTE_RE)].map((m) => m[1]);
+const win = process.platform === 'win32';
+export const pastes = (text) => {
+  const found = [...text.matchAll(PASTE_RE)].map((m) => m[1]);
+  if (found.length || !win) return found;
+  return text.split('\r').map((s) => s.replace(/\x1b\[\?[\d;]*c/g, '')).filter((s) => s.trim() && !/^(\x1b\[[A-D])+$/.test(s));
+};
 const BOARD_H = new WeakMap(); // board → { h, seen(입력 바이트 수) }
 export const BATCH_WAIT_MS = 3000;
 

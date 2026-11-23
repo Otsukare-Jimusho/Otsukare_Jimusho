@@ -5,8 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const map = await readFile(resolve(root, 'public/map.js'), 'utf8');
-const app = await readFile(resolve(root, 'public/app.js'), 'utf8');
+// git core.autocrlf(Windows)로 CRLF 체크아웃돼도 \n 기준 정규식이 맞게 줄바꿈을 통일한다
+const lf = (s) => s.replace(/\r\n/g, '\n');
+const map = lf(await readFile(resolve(root, 'public/map.js'), 'utf8'));
+const app = lf(await readFile(resolve(root, 'public/app.js'), 'utf8'));
 const fn = (src, name) => src.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0] || '';
 
 test('방 메뉴 `📜 퀘스트 게시판에 의뢰`: 기능이 꺼지면 숨기고, 동료 0명이어도 누를 수 있고, 못 누르면 이유를 보인다', () => {
@@ -59,7 +61,7 @@ test('방 만들기 안내(A-17)·방 지우기 확인의 활성 퀘스트 수(E
 });
 
 test('📜는 퀘스트에만: 방 규칙 표시는 📏, 받는 지시 보기는 📄 (qa3 권고 b)', async () => {
-  const roomUi = await readFile(resolve(root, 'public/room-ui.js'), 'utf8');
+  const roomUi = lf(await readFile(resolve(root, 'public/room-ui.js'), 'utf8'));
   const { t } = await import('../public/i18n.js');
   assert.match(map, /aria-label="\$\{esc\(t\('map\.rulesBadge'\)\)\}">📏<\/span>/);
   assert.match(map, /\$\{hasRules\(r\) \? '📏 ' : ''\}/, '방 옮기기 메뉴');

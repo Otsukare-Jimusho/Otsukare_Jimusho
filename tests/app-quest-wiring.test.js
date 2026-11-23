@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const app = await readFile(resolve(root, 'public/app.js'), 'utf8');
+// git core.autocrlf(Windows)로 CRLF 체크아웃돼도 \n 기준 정규식이 맞게 줄바꿈을 통일한다
+const app = (await readFile(resolve(root, 'public/app.js'), 'utf8')).replace(/\r\n/g, '\n');
 
 test('app.js는 quest-ui.js를 모듈 객체로 받고 모든 호출을 ?.()로 한다 (없는 export가 있어도 화면 전체가 멈추지 않게)', () => {
   assert.match(app, /import \* as questUi from '\.\/quest-ui\.js';/);

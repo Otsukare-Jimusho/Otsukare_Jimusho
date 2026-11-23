@@ -172,7 +172,9 @@ test('P1 켜짐: /board/api — 비밀값이 틀리면 403, 본문이 깨지면 
 test('P1 켜짐에서도 동료 실행 인자는 꺼짐과 바이트 동일 (AC13)', { timeout: 60000 }, async () => {
   const argsWith = async (boards) => {
     const h = await startServer({ boards });
-    try { const { run } = await h.hire({ name: '인자' }); return run.argv.map((x) => x.replaceAll(h.dir, '<DIR>')); } finally { await h.close(); }
+    // --settings JSON 안의 경로는 Windows에서 \가 \\로 이스케이프돼 있다 → JSON 이스케이프한 폴더도 지운다
+    const jsonDir = JSON.stringify(h.dir).slice(1, -1);
+    try { const { run } = await h.hire({ name: '인자' }); return run.argv.map((x) => x.replaceAll(h.dir, '<DIR>').replaceAll(jsonDir, '<DIR>')); } finally { await h.close(); }
   };
   const off = await argsWith(false);
   const on = await argsWith(true);

@@ -8,7 +8,8 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { describeTool } from '../server/describe.js';
 import { tx } from '../public/i18n.js';
-import { inheritedEnv } from './helpers/server-harness.js';
+import { inheritedEnv, killStray } from './helpers/server-harness.js';
+import { winFakeClaude } from './helpers/win-launcher.js';
 
 const ko = (v) => tx(v, 'ko');
 
@@ -29,9 +30,15 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
   // Windows는 일반 권한으로 디렉터리 심볼릭 링크를 만들 수 없어 junction을 쓴다 (다른 OS에서는 무시됨)
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), 'junction');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
-  // hook 처리만 검증하므로 실제 claude는 필요 없다. Windows에서는 소환이 즉시 실패하고, 그 외에는 입력만 받는 가짜 프로세스를 띄운다
-  let fake = join(dir, 'missing-claude.exe');
-  if (process.platform !== 'win32') { fake = join(dir, 'fake-claude'); await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755); }
+  // hook 처리만 검증하므로 실제 claude는 필요 없다. 입력만 받고 살아 있는 가짜 프로세스를 띄운다
+  //  Windows: 예전에는 없는 실행 파일로 소환을 실패시켰는데, 그러면 아래의 출근 push(status≠offline)가 오지 않아 늘 실패했다
+  //  → 하네스의 .exe 런처(win-launcher.js)로 같은 역할(cat처럼 입력만 받기)을 하는 node 스크립트를 띄운다
+  let fake;
+  if (process.platform === 'win32') {
+    await writeFile(join(dir, 'fake-claude.mjs'), 'process.stdin.on("data", () => {}); process.stdin.resume(); setInterval(() => {}, 1 << 30);\n');
+    fake = await winFakeClaude(dir);
+    assert.ok(fake, 'Windows 가짜 claude 런처를 만들 수 없음(csc.exe 없음)');
+  } else { fake = join(dir, 'fake-claude'); await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755); }
   const port = 16000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -111,5 +118,6 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
   } finally {
     ws?.terminate();
     if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    await killStray(dir); // Windows: 서버를 꺼도 pty 자식(가짜 claude)이 남는다 → 이 임시 폴더의 프로세스만 끈다
   }
 });
