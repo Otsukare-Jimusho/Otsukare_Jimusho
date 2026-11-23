@@ -154,5 +154,8 @@ if (isMain()) {
   const { secretFile, port } = parseArgs(process.argv.slice(2));
   const timeoutMs = Number(process.env.JIMUSHO_BOARD_MCP_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
   const server = createMcpServer({ secret: readSecret(secretFile), port, timeoutMs, log: (m) => process.stderr.write(`[board-mcp] ${m}\n`) });
-  serve({ server });
+  // stdin이 닫히면 끝낸다. Windows에서는 fetch(undici)의 keep-alive 소켓이 열린 채 process.exit()를 부르면
+  // node가 0xC0000409(3221226505)로 비정상 종료하는 일이 잦다(부하 때 8번 중 6번). 그래서 바로 exit하지 않고
+  // 종료 코드만 정한 뒤 소켓이 닫혀 이벤트 루프가 저절로 끝나게 둔다. 끝나지 않으면 5초 뒤 강제로 끝낸다
+  serve({ server, onEnd: () => { process.exitCode = 0; setTimeout(() => process.exit(0), 5000).unref(); } });
 }

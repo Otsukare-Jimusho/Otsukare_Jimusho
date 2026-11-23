@@ -29,7 +29,7 @@
 import { mkdtemp, mkdir, cp, symlink, writeFile, appendFile, realpath } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -117,7 +117,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString().slice(11, 19);
 
 // ── 자동 승인 범위 (순수 함수 — 단위 테스트가 있다, qa3 반려 1)
-const inside = (p, root) => typeof p === 'string' && !p.includes('…') && !/(^|[\\/])\.\.([\\/]|$)/.test(p) && (resolve(p) === root || resolve(p).startsWith(root + '/'));
+//  Windows: resolve()는 \ 구분자·드라이브 문자를 돌려주므로 root도 같이 resolve하고, sep로 잇고, 대소문자를 무시해 비교한다
+//  (예전에는 root + '/'와 비교해 Windows에서 연습 폴더 안 쓰기도 늘 거절했다)
+const norm = (p) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+const inside = (p, root) => {
+  if (typeof p !== 'string' || typeof root !== 'string' || p.includes('…') || /(^|[\\/])\.\.([\\/]|$)/.test(p)) return false;
+  const x = norm(p), r = norm(root);
+  return x === r || x.startsWith(r.endsWith(sep) ? r : r + sep);
+};
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 // git은 인자까지 화이트리스트(qa3 반려·PM 결정: --upload-pack·--output·--no-index·--template·.. 등으로 임의 실행·폴더 밖 접근이 된다)
 //   git status | git fetch | git pull          인자 없음
