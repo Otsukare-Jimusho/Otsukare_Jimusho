@@ -202,16 +202,18 @@ export type BoardRuntime = {
   secret: string | null; secretFile: string | null; transientStep: number;
   turnsSinceClear?: number; seenQuests?: Set<string>;
 } & { [K in TimerName]?: Timer | null };
+// 확인 대기 문구: hook이 준 글(문자열) 또는 서버가 만든 메시지 키(onWaiting, i18n m())
+export type WaitingMessage = string | { k: string; p?: Record<string, unknown> };
 export type Board = {
   id: string; roomId: string; room: BoardRoom | null; sessionId: string; hasHistory: boolean; model?: string;
   stoppedByUser: boolean; goodModel: string | null; recordedPrompt: RecordedPrompt | null;
-  status: BoardStatus; downReason: DownReason | null; waitingKind: string | null; waitingMessage: string | null;
+  status: BoardStatus; downReason: DownReason | null; waitingKind: string | null; waitingMessage: WaitingMessage | null;
   transientUntil: number | null; modelPending: boolean; launchPending: boolean; dirsPending: boolean;
   locksPending: boolean; readScopeLimited: boolean; hp: number | null; turns: { day: string; n: number } | null;
   lastTurn: LastTurn | null; rt: BoardRuntime;
 };
 export type PublicBoard = {
-  roomId: string; status: BoardStatus; waitingKind: string | null; waitingMessage: string | null;
+  roomId: string; status: BoardStatus; waitingKind: string | null; waitingMessage: WaitingMessage | null;
   downReason: DownReason | null; transientUntil: number | null; model: string; modelSource: 'room' | 'global';
   prevModel: string | null; modelPending: boolean; dirsPending: boolean; locksPending: boolean;
   readScopeLimited: boolean; turnsToday: number; hp: number | null; lastTurn: LastTurn | null;
@@ -1150,7 +1152,7 @@ export function createBoards(deps: BoardsDeps = {}) {
     }
     down(b, 'trust');
   }
-  function onWaiting(roomId: string, kind: string | null | undefined, message?: string | null) {
+  function onWaiting(roomId: string, kind: string | null | undefined, message?: WaitingMessage | null) {
     const b = map.get(roomId);
     if (!b) return;
     if (kind) {

@@ -23,7 +23,7 @@ export type PromptParts = { job: unknown; role: string };
 export type Launch = { parts: PromptParts; text: string; labeled?: boolean };
 export type RecordedPrompt = { sessionId: string; parts: PromptParts; text: string; labeled: boolean; at: number };
 // 이 모듈이 읽는 동료(agents.json) 필드만
-export type PromptAgent = { name?: string; job?: unknown; role?: string; sessionId?: string | null; hasHistory?: boolean; recordedPrompt?: RecordedPrompt | null };
+export type PromptAgent = { name?: string; job?: unknown; role?: string; sessionId: string; hasHistory?: boolean; recordedPrompt?: RecordedPrompt | null };
 export type LogLine = { icon: string; key: string; params: Record<string, unknown> };
 type RoomLocks = { presets?: unknown; rules?: unknown };
 
@@ -46,7 +46,7 @@ export function makeRecord(sessionId: string, launch: Launch, at = Date.now()): 
 // summon(): 기록 없이 출근하면 새 대화이므로 이 실행 인자가 기록된다. 기록이 있으면(resume) 지금 값을 유지한다
 export function recordOnLaunch(a: PromptAgent, launch: Launch, now = Date.now()): RecordedPrompt | null {
   if (a.hasHistory) return a.recordedPrompt ?? null;
-  return makeRecord(a.sessionId as string, launch, now);
+  return makeRecord(a.sessionId, launch, now);
 }
 
 // SessionStart: compact·clear는 그 PTY의 실행 인자로 다시 기록된다. 나머지(startup·resume·fork)는 유지한다.
@@ -109,12 +109,12 @@ export function lockCountOf(roomLocks: RoomLocks | null | undefined): number {
 }
 // 잠금과 함께 출근하면 출근 로그 다음에 한 줄 더: "🔒 {name}이(가) 잠금 N개와 함께 출근했어요" (잠금 없으면 null → 로그 없음)
 //   roomLocks: 지금 방의 { presets, rules } (rooms.json 모양)
-export function locksArrivalLog(a: PromptAgent, roomLocks: RoomLocks | null | undefined): LogLine | null {
+export function locksArrivalLog(a: { name?: string }, roomLocks: RoomLocks | null | undefined): LogLine | null {
   const count = lockCountOf(roomLocks);
   return count ? { icon: '🔒', key: 'log.arrivedWithLocks', params: { name: a.name, count } } : null;
 }
 
-export function arrivalLog(a: PromptAgent, effective: Effective | null | undefined, { fresh = false } = {}): LogLine {
+export function arrivalLog(a: { name?: string }, effective: Effective | null | undefined, { fresh = false } = {}): LogLine {
   if (fresh) return { icon: '🌱', key: 'log.arrivedFresh', params: { name: a.name } };
   return effective
     ? { icon: '📏', key: 'log.arrivedWithRules', params: { name: a.name, room: effective.name, rev: effective.rulesRev } }
