@@ -1,8 +1,8 @@
 // 동료 전용 git worktree 만들기 · 살펴보기 · 병합 · 정리.
 // 화면 문장은 만들지 않는다: 결과는 데이터와 이유 코드(reason)로 돌려주고, 부르는 쪽(index.js)이 메시지로 바꾼다.
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join, dirname, basename, resolve } from 'node:path';
+import { chmodSync, existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import { join, dirname, basename, resolve, relative, isAbsolute } from 'node:path';
 
 export const BRANCH_PREFIX = 'jimusho/';
 const MAX_LIST = 50;
@@ -202,17 +202,84 @@ export function mergeWorktree(wt, target, { commitDirty = false, commitMessage, 
   }
 }
 
+const isUnder = (p, root) => {
+  const r = relative(root, p);
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
+
+/**
+ * 폴더를 통째로 지우되, root 바깥의 파일은 하나도 지우지 않는다.
+ *  - lstat으로만 훑는다: symlink·junction은 링크만 끊고 안으로 들어가지 않는다
+ *  - 링크로 보이지 않는 reparse point라도 실제 위치(realpath)가 root 밖이면 그 항목만 떼어 낸다
+ * git worktree remove는 Windows(2.45 확인)에서 junction을 따라 들어가 바깥 폴더의 실제 파일을 지운다 —
+ * 공유용 node_modules junction이 본 저장소의 node-pty·@xterm을 지운 사고(11-24). 그래서 지우기는 git에 맡기지 않는다.
+ */
+export function safeRemoveDir(root) {
+  const realRoot = realpathSync(root);
+  const detach = (p) => { try { unlinkSync(p); } catch { rmdirSync(p); } }; // rmdir은 reparse point 자체만 지운다
+  const removeFile = (p) => {
+    try { unlinkSync(p); } catch (e) {
+      if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
+      chmodSync(p, 0o666); unlinkSync(p); // 읽기 전용 파일
+    }
+  };
+  const walk = (d) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) detach(p);
+      else if (st.isDirectory()) {
+        let real = null;
+        try { real = realpathSync(p); } catch { /* 따라갈 수 없다 → 바깥으로 본다 */ }
+        if (!real || !isUnder(real, realRoot)) { detach(p); continue; }
+        walk(p);
+        rmdirSync(p);
+      } else removeFile(p);
+    }
+  };
+  walk(root);
+  rmdirSync(root);
+}
+
+/** git worktree list --porcelain 전체: [{ path, main, locked }] (첫 항목이 본 저장소) */
+function registeredWorktrees(repo) {
+  const out = [];
+  let cur = null;
+  for (const l of git(repo, ['worktree', 'list', '--porcelain']).split('\n')) {
+    if (l.startsWith('worktree ')) out.push(cur = { path: resolve(l.slice(9)), main: out.length === 0, locked: false });
+    else if (cur && (l === 'locked' || l.startsWith('locked '))) cur.locked = true;
+  }
+  return out;
+}
+
 /**
  * worktree 폴더와 브랜치를 지운다. 병합되지 않은 커밋이 있는 브랜치는 force가 아니면 남긴다 (git branch -d)
+ * 판단은 git에, 지우기는 safeRemoveDir에: 링크가 가리키는 바깥 폴더는 절대 지우지 않는다.
+ *  - 이 저장소에 등록된 동료 worktree가 아니면(본 저장소 포함) 지우지 않는다
+ *  - force가 아니면 git worktree remove와 같은 조건(잠김, 커밋 안 된 변경·추적 안 된 파일)에서 지우지 않는다
+ *  - 모든 확인은 지우기 전에 끝난다. 지우다 잠긴 파일에 걸려 멈추면 다시 부를 때 이어서 지운다
  * → { removed, branchDeleted, error }
  */
 export function removeWorktree(wt, { force = false } = {}) {
   const res = { removed: false, branchDeleted: false, error: null };
   try {
-    if (existsSync(wt.path)) git(wt.repo, ['worktree', 'remove', ...(force ? ['--force'] : []), wt.path]);
+    if (existsSync(wt.path)) {
+      const entry = registeredWorktrees(wt.repo).find((w) => samePath(w.path, wt.path));
+      if (!entry || entry.main) { res.error = `not a linked worktree of ${wt.repo}: ${wt.path}`; return res; }
+      if (entry.locked && !force) { res.error = `worktree is locked: ${wt.path}`; return res; }
+      // .git이 없으면 앞선 지우기가 도중에 멈춘 것 → 확인은 이미 했으니 이어서 지운다
+      if (!force && existsSync(join(wt.path, '.git')) && lines(git(wt.path, ['status', '--porcelain'])).length) {
+        res.error = `'${wt.path}' contains modified or untracked files, use --force to delete it`;
+        return res;
+      }
+      safeRemoveDir(wt.path);
+    }
     tryGit(wt.repo, ['worktree', 'prune']);
     res.removed = !existsSync(wt.path);
-  } catch (e) { res.error = gitError(e); return res; }
+  } catch (e) {
+    res.error = gitError(e);
+    return res;
+  }
   if (branchExists(wt.repo, wt.branch)) {
     try { git(wt.repo, ['branch', force ? '-D' : '-d', wt.branch]); res.branchDeleted = true; } catch (e) { res.error = gitError(e); }
   } else res.branchDeleted = true;
