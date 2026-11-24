@@ -26,9 +26,9 @@ type Env = ReturnType<typeof setup>;
 // 화면이 만든 메시지를 서버에 그대로 넣는다 (type은 command 첫 인자로)
 function run(env: Env, msgs: WsMsg[]) {
   assert.ok(msgs.length, '보낼 메시지가 없다');
-  return msgs.map(({ type, ...msg }) => { const r = env.store.command(type, msg); assert.equal(r.ok, true, `${type}: ${JSON.stringify(r.error)}`); return r; });
+  return msgs.map(({ type, ...msg }) => { const r = env.store.command(type, msg); assert.equal(r.ok, true, `${type}: ${JSON.stringify(r.error)}`); return r as typeof r & { questId: string }; }); // ok면 command가 questId를 싣는다
 }
-const pub = (env: Env, id: string): Quest => env.store.publicQuest(env.store.get(id))!;
+const pub = (env: Env, id: string): Quest => env.store.publicQuest(env.store.get(id)) as Quest; // publicList()와 같은 캐스트
 const act = (q: Quest, id: string, ctx = {}) => { const a = cardActions(q, { hasText: true, members: [], ...ctx }).find((x) => x.id === id); assert.ok(a, `버튼 ${id} 없음 (${q.status}/${q.blockedReason})`); return a; };
 
 // 모든 상태에서: 그려지고, 번역 안 된 키가 없고, 타임라인이 kind 이름 그대로(raw) 나오지 않는다

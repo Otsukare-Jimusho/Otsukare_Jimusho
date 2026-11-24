@@ -107,6 +107,63 @@
 import { summonAllowed } from './quest-runtime.js';
 import { m } from '../public/i18n.js';
 
+// ── 타입: 읽는 필드만 느슨하게 (위 "읽는 … 필드" 주석). 저장소 Quest(quests.js)도 dev6 가짜도 받는다 ──
+export type QuestRef = { questId?: string | null; subId?: string; nonce?: string };
+export type QueueItem = { id?: string; text?: string; questRef?: QuestRef | null };
+export type ObsAgent = {
+  id: string; name?: string | null; roomId?: string | null; status?: string | null; waitingKind?: string | null;
+  queue?: QueueItem[]; queuePaused?: unknown; dismissedByUser?: boolean; offlineReason?: string | null;
+  currentTask?: { id?: string; held?: boolean; questRef?: QuestRef | null } | null;
+};
+export type ObsSub = {
+  id: string; round?: number; planKey?: string; agentId?: string | null; status: string; dispatchedAt?: number | null;
+  taskId?: string | null; taskRev?: number; failCode?: string | null; failReset?: boolean; skipped?: boolean; cancelReason?: string | null;
+};
+export type ObsQuest = {
+  id: string; roomId: string; status: string; blockedReason?: string | null; blockedInfo?: Record<string, unknown> | null; round?: number;
+  participants?: string[]; planningAt?: number | null; suggestJobs?: string[];
+  plan?: { items?: { key: string; abandoned?: boolean; depFailed?: boolean }[] }; subs?: ObsSub[];
+};
+// id·at·tries는 boards.enqueue(dev5)가 붙인다
+export type ObsEvent = { type: string; questId?: string; subId?: string | null; [k: string]: unknown };
+export type ObsEffect = { t: string; questId?: string | null; [k: string]: unknown };
+export type Acc = { events: ObsEvent[]; effects: ObsEffect[] };
+export type Fx = { events?: readonly ObsEvent[]; effects?: readonly ObsEffect[] };
+export type FailCount = { attempts: number; total: number };
+export type TerminalPatch = {
+  status: string; failCode?: string; attempt?: boolean; updated?: boolean; taskRev?: number; summary?: unknown; files?: unknown; taskId?: string | null;
+};
+// 부르는 store API (dev2). 메서드 모양으로 둬서 실제 저장소와 가짜 모두 받는다
+export type ObsStore = {
+  get(id: string): ObsQuest | null | undefined;
+  findSub(subId: string): { quest: ObsQuest; sub: ObsSub } | null;
+  activeByRoom?(roomId: string): ObsQuest[];
+  publicList?(): { id: string }[];
+  outboxOf?(roomId: string): unknown[];
+  linkTask(subId: string, t: { taskId?: string | null; cwd?: string | null; branch?: string | null }): Fx;
+  subTerminal(subId: string, patch: TerminalPatch): Fx | null | undefined;
+  failCounts?(questId: string, planKey: string): FailCount;
+  block(questId: string, reason: string, info?: Record<string, unknown> | null): Fx | null | undefined;
+  unblock(questId: string, reason: string): Fx | null | undefined;
+};
+export type SyncStore = Pick<ObsStore, 'block' | 'unblock' | 'failCounts'>;
+type AgentFn = (id: string) => ObsAgent | null | undefined;
+export type DeriveCtx = {
+  agent?: AgentFn;
+  scheduled?: (agentId: string) => boolean;
+  failCounts?: ((questId: string, planKey: string) => FailCount) | null;
+  roomMembers?: (roomId: string) => string[] | null | undefined;
+};
+export type Finished = {
+  taskId?: string | null; result?: string; error?: unknown; summary?: unknown; files?: unknown; held?: boolean; questRef?: QuestRef | null;
+};
+export type ObserveCtx = DeriveCtx & {
+  finished?: Finished | null; notStarted?: { subId?: string } | null; lobbyId?: string;
+  roomOf?(agent: ObsAgent): string; // 메서드 모양: index.js의 더 자세한 Agent 인자도 받는다
+};
+export type Alert = { kind: string; agentId: string | null | undefined; name: string | null };
+type Memo = Map<string, string> | null | undefined;
+
 export const QUEST_HEADER_RE = /^\[퀘스트 (q_[A-Za-z0-9_-]+) · (s_[A-Za-z0-9_-]+) · (n_[0-9a-f]{8}) · '([^\n]*)' 게시판\]/;
 // D-P5: claude 2.1.330은 4줄 이상·약 1000자 이상 붙여 넣기를 UserPromptSubmit prompt에서
 //   `\n\n<pasted_content id="xxxx">\n원문\n</pasted_content id="xxxx">\n` 로 감싼다(dev1 실측, id는 hex)
@@ -116,7 +173,7 @@ const PASTE_WRAP_RE = /^<pasted_content id="([0-9a-f]+)">\r?\n([\s\S]*?)\r?\n<\/
 // D-P5b 한계: claude는 원문 끝이 \n이 아니면 \n을 붙인 뒤 닫는다. 그래서 원문 "a"와 "a\n"은 같은 모양으로 감싸지고,
 //   벗긴 결과는 원문 끝 \n 하나가 빠진 형태다("a\n" → "a", "a\n\n" → "a\n"). 되살릴 수 없다(실측 dev1).
 //   보낸 글과 비교할 때(E16 가로챔 판정 등)는 양쪽을 trimEnd한 값끼리 비교한다. 안쪽의 앞 줄바꿈·공백·중간 줄은 그대로 남는다.
-export function stripPasteWrapper(prompt) {
+export function stripPasteWrapper(prompt: unknown): string {
   if (typeof prompt !== 'string') return '';
   const body = prompt.replace(/^\s+/, '');
   const m = PASTE_WRAP_RE.exec(body);
@@ -127,90 +184,91 @@ export const FAIL_ATTEMPT_MAX = 2;
 export const FAIL_TOTAL_MAX = 3;
 export const DERIVED_REASONS = ['noAdventurer', 'memberPaused', 'memberOffline'];
 
-const BOARD_NOT_READY = new Set(['down', 'offline', undefined, null]); // D-C7b: 계획 시간 초과를 세지 않는 게시판 상태
+const BOARD_NOT_READY = new Set<string | null | undefined>(['down', 'offline', undefined, null]); // D-C7b: 계획 시간 초과를 세지 않는 게시판 상태
 const TERMINAL_SUB = new Set(['reported', 'failed', 'cancelled', 'done']);
-const MOVING = new Set(['working', 'waiting']);
-const EMPTY = () => ({ events: [], effects: [] });
-const isOffline = (a) => !a || !a.status || a.status === 'offline';
+const MOVING = new Set<string | null | undefined>(['working', 'waiting']);
+const EMPTY = (): Acc => ({ events: [], effects: [] });
+const isOffline = (a: ObsAgent | null | undefined) => !a || !a.status || a.status === 'offline';
 // 퇴근 원인(화면 문구용, dev7): 직접 퇴근 > dev4가 붙인 agent.offlineReason('crash' 백오프 소진 | 'idle' questOnly 유휴 퇴근)
-const offlineWhy = (a) => (a?.dismissedByUser ? 'dismissed' : a?.offlineReason === 'crash' || a?.offlineReason === 'idle' ? a.offlineReason : null);
+const offlineWhy = (a: ObsAgent | null | undefined) => (a?.dismissedByUser ? 'dismissed' : a?.offlineReason === 'crash' || a?.offlineReason === 'idle' ? a.offlineReason : null);
 
 // r(Result 또는 { events, effects })를 acc에 합친다
-function absorb(acc, r) {
+function absorb(acc: Acc, r: Fx | null | undefined) {
   if (!r) return acc;
   if (Array.isArray(r.events)) acc.events.push(...r.events);
   if (Array.isArray(r.effects)) acc.effects.push(...r.effects);
   return acc;
 }
 // 저장소가 같은 이벤트를 이미 만들었으면 다시 넣지 않는다(누가 만들든 한 건)
-function ensureEvent(acc, ev) {
+function ensureEvent(acc: Acc, ev: ObsEvent) {
   if (!acc.events.some((e) => e.type === ev.type && e.questId === ev.questId && (e.subId ?? null) === (ev.subId ?? null))) acc.events.push(ev);
 }
-function ensureBroadcast(acc, questId) {
+function ensureBroadcast(acc: Acc, questId: string) {
   if (!acc.effects.some((f) => f.t === 'broadcastQuest' && f.questId === questId)) acc.effects.push({ t: 'broadcastQuest', questId });
 }
 
 // ───────── 머리말 ─────────
-export function formatQuestHeader({ questId, subId, nonce, roomName }) {
+export function formatQuestHeader({ questId, subId, nonce, roomName }: { questId: string; subId: string; nonce: string; roomName?: unknown }) {
   return `[퀘스트 ${questId} · ${subId} · ${nonce} · '${String(roomName ?? '').replace(/[\r\n]/g, ' ')}' 게시판]`;
 }
-export function parseQuestHeader(prompt) {
+export function parseQuestHeader(prompt: unknown) {
   if (typeof prompt !== 'string') return null;
   const m = QUEST_HEADER_RE.exec(stripPasteWrapper(prompt));
   return m ? { questId: m[1], subId: m[2], nonce: m[3] } : null;
 }
-export function matchPending(header, pending) {
+export function matchPending(header: { questId: string; subId: string; nonce: string } | null | undefined, pending: QuestRef | null | undefined): header is { questId: string; subId: string; nonce: string } {
   if (!header || !pending || !pending.subId || !pending.nonce) return false;
   if (header.subId !== pending.subId || header.nonce !== pending.nonce) return false;
   return !pending.questId || pending.questId === header.questId;
 }
-export function linkFromPrompt(prompt, pending, store, task = {}) {
+type LinkTask = { taskId?: string | null; cwd?: string | null; branch?: string | null };
+export function linkFromPrompt<R>(prompt: unknown, pending: QuestRef | null | undefined, store: { linkTask(subId: string, t: LinkTask): R }, task: LinkTask = {}): R | null {
   const h = parseQuestHeader(prompt);
   if (!matchPending(h, pending)) return null;
   return store.linkTask(h.subId, { taskId: task.taskId, cwd: task.cwd, branch: task.branch });
 }
 
 // ───────── 실패 횟수 ─────────
-export function failLimitReached(c) {
+export function failLimitReached(c: Partial<FailCount> | null | undefined) {
   return !!c && ((c.attempts || 0) >= FAIL_ATTEMPT_MAX || (c.total || 0) >= FAIL_TOTAL_MAX);
 }
-export function countFailures(quest, planKey) {
+export function countFailures(quest: ObsQuest | null | undefined, planKey: string): FailCount {
   let attempts = 0, total = 0;
   for (const s of quest?.subs || []) {
-    if (s.round !== quest.round || s.planKey !== planKey || s.status !== 'failed' || s.failReset) continue;
+    if (s.round !== quest!.round || s.planKey !== planKey || s.status !== 'failed' || s.failReset) continue;
     total++;
-    if (!NO_ATTEMPT_CODES.has(s.failCode)) attempts++;
+    if (!NO_ATTEMPT_CODES.has(s.failCode as string)) attempts++;
   }
   return { attempts, total };
 }
-const countsOf = (quest, key, failCounts) => (failCounts ? failCounts(quest.id, key) : countFailures(quest, key));
+const countsOf = (quest: ObsQuest, key: string, failCounts: DeriveCtx['failCounts']) => (failCounts ? failCounts(quest.id, key) : countFailures(quest, key));
 
 // ───────── 파생 상태 ─────────
-function runningThis(sub, agent) {
+function runningThis(sub: ObsSub, agent: ObsAgent | null | undefined) {
   const t = agent?.currentTask;
   if (!t) return false;
   if (t.questRef?.subId) return t.questRef.subId === sub.id;
   return !!sub.taskId && t.id === sub.taskId;
 }
-export function deriveSubStatus(sub, agent) {
+export function deriveSubStatus(sub: ObsSub | null | undefined, agent: ObsAgent | null | undefined): 'queued' | 'working' | 'waiting' | null {
   if (!sub) return null;
   const live = runningThis(sub, agent) && !isOffline(agent);
-  if (sub.status === 'reported') return live ? (agent.status === 'waiting' ? 'waiting' : 'working') : null;
+  if (sub.status === 'reported') return live ? (agent!.status === 'waiting' ? 'waiting' : 'working') : null;
   if (TERMINAL_SUB.has(sub.status)) return null;
-  if (live) return agent.status === 'waiting' ? 'waiting' : 'working';
+  if (live) return agent!.status === 'waiting' ? 'waiting' : 'working';
   if (sub.dispatchedAt && !sub.taskId && !isOffline(agent)) return 'working'; // 보낸 순간부터 working(5.3). 퇴근했으면 대조 전 queued로 본다
   return 'queued';
 }
 
 // 지금 차수의 남은 sub(저장 'queued')
-const remainingSubs = (q) => (q.subs || []).filter((s) => s.round === q.round && s.status === 'queued');
+const remainingSubs = (q: ObsQuest) => (q.subs || []).filter((s) => s.round === q.round && s.status === 'queued');
 
 // ───────── blocked 판정 ─────────
-export function deriveBlocked(quest, ctx = {}) {
-  const out = { want: null, info: null, alerts: [], holds: {} };
+export function deriveBlocked(quest: ObsQuest | null | undefined, ctx: DeriveCtx = {}) {
+  const out: { want: string | null; info: Record<string, unknown> | null; alerts: Alert[]; holds: Record<string, boolean> } = { want: null, info: null, alerts: [], holds: {} };
   if (!quest) return out;
-  const agentOf = (id) => ctx.agent?.(id);
-  const scheduled = (id) => !!ctx.scheduled?.(id);
+  const agentOf = (id: string | null | undefined) => ctx.agent?.(id as string);
+  const scheduled = (id: string) => !!ctx.scheduled?.(id);
   const subs = quest.subs || [];
   const cur = subs.filter((s) => s.round === quest.round);
   const remaining = remainingSubs(quest);
@@ -218,7 +276,7 @@ export function deriveBlocked(quest, ctx = {}) {
   const anyMoving = cur.some((s) => MOVING.has(s.status === 'queued' ? derived.get(s.id) : deriveSubStatus(s, agentOf(s.agentId))));
 
   // 카드 ❗ 후보와 움직이지 못하는 동료
-  const paused = [], offline = [], seen = new Set();
+  const paused: (string | null | undefined)[] = [], offline: { id: string | null | undefined; why: string | null }[] = [], seen = new Set<string>();
   let stuckAll = remaining.length > 0;
   for (const s of remaining) {
     const a = agentOf(s.agentId);
@@ -239,7 +297,7 @@ export function deriveBlocked(quest, ctx = {}) {
 
   // 각 사유가 지금 성립하는지(holds) — syncBlocked는 지금 사유가 더는 성립하지 않을 때만 푼다(D-Z7: 사유 유지)
   const holds = { repeatedFailure: false, noAdventurer: false, memberPaused: false, memberOffline: false };
-  let rf = null;
+  let rf: { subId: string | null; planKey: string; count: number } | null = null;
   // 1) repeatedFailure
   for (const item of quest.plan?.items || []) {
     if (item.abandoned || item.depFailed) continue;
@@ -272,38 +330,38 @@ export function deriveBlocked(quest, ctx = {}) {
   return out;
 }
 
-export function syncBlocked(quest, store, ctx = {}) {
+export function syncBlocked(quest: ObsQuest | null | undefined, store: SyncStore, ctx: DeriveCtx = {}) {
   const acc = EMPTY();
   if (!quest) return acc;
-  const c = { ...ctx, failCounts: ctx.failCounts ?? (store.failCounts ? (id, k) => store.failCounts(id, k) : undefined) };
+  const c = { ...ctx, failCounts: ctx.failCounts ?? (store.failCounts ? (id: string, k: string) => store.failCounts!(id, k) : undefined) };
   const d = deriveBlocked(quest, c);
   if (quest.status === 'in_progress') {
     if (d.want) absorb(acc, store.block(quest.id, d.want, d.info));
   } else if (quest.status === 'blocked') {
     const r = quest.blockedReason;
-    const mine = DERIVED_REASONS.includes(r) && !(r === 'noAdventurer' && quest.blockedInfo?.byBoard);
-    if (mine && !d.holds[r]) absorb(acc, store.unblock(quest.id, r)); // 지금 사유가 더는 성립하지 않을 때만(D-Z7)
+    const mine = r != null && DERIVED_REASONS.includes(r) && !(r === 'noAdventurer' && quest.blockedInfo?.byBoard);
+    if (mine && !d.holds[r!]) absorb(acc, store.unblock(quest.id, r)); // 지금 사유가 더는 성립하지 않을 때만(D-Z7)
   }
   return acc;
 }
 
-export function makeStoreHooks({ agent, scheduled, failCounts, roomMembers } = {}) {
+export function makeStoreHooks({ agent, scheduled, failCounts, roomMembers }: DeriveCtx = {}) {
   const ctx = { agent, scheduled, failCounts, roomMembers };
   return {
-    deriveSub: (sub) => deriveSubStatus(sub, agent?.(sub?.agentId)),
-    deriveBlocked: (quest) => {
+    deriveSub: (sub: ObsSub) => deriveSubStatus(sub, agent?.(sub?.agentId as string)),
+    deriveBlocked: (quest: ObsQuest) => {
       const d = deriveBlocked(quest, ctx);
       return d.want ? { reason: d.want, info: d.info } : null;
     },
-    deriveWarnings: (quest) => deriveBlocked(quest, ctx).alerts,
+    deriveWarnings: (quest: ObsQuest) => deriveBlocked(quest, ctx).alerts,
   };
 }
 
 // ───────── 종결 전이 (11.6) ─────────
 // memo: subId → 마지막으로 방송한 파생 상태(화면 갱신 중복 방지, 저장하지 않음). createObserver 인스턴스마다 하나, 없으면 null
-function terminal(acc, store, quest, sub, patch, memo) {
+function terminal(acc: Acc, store: ObsStore, quest: ObsQuest, sub: ObsSub, patch: TerminalPatch, memo: Memo) {
   const cancelled = quest.status === 'cancelled';
-  const r = store.subTerminal(sub.id, patch) || {};
+  const r: Fx = store.subTerminal(sub.id, patch) || {};
   memo?.delete(sub.id);
   if (cancelled) {
     // R2-3-09·AC10d: 보고·파일만 저장. outbox에는 넣지 않는다
@@ -319,14 +377,14 @@ function terminal(acc, store, quest, sub, patch, memo) {
     ensureEvent(acc, { ...base, type: 'sub.failed', taskRev: sub.taskRev, data: { planKey: sub.planKey, agentId: sub.agentId, failCode: patch.failCode } });
     const q = store.get(quest.id) || quest;
     if (q.round === sub.round && q.status !== 'cancelled') {
-      const c = countsOf(q, sub.planKey, store.failCounts ? (id, k) => store.failCounts(id, k) : null);
+      const c = countsOf(q, sub.planKey as string, store.failCounts ? (id, k) => store.failCounts!(id, k) : null);
       if (failLimitReached(c)) absorb(acc, store.block(q.id, 'repeatedFailure', { subId: sub.id, planKey: sub.planKey, count: c.total }));
     }
   }
   ensureBroadcast(acc, quest.id);
 }
 
-function finishSub(acc, store, f, agent, memo) {
+function finishSub(acc: Acc, store: ObsStore, f: Finished, agent: ObsAgent | null, memo: Memo) {
   const ref = f.questRef || agent?.currentTask?.questRef;
   const found = ref?.subId ? store.findSub(ref.subId) : null;
   if (!found) return null;
@@ -348,10 +406,10 @@ function finishSub(acc, store, f, agent, memo) {
   return quest;
 }
 
-function observeWith(memo, agent, store, ctx = {}) {
+function observeWith(memo: Memo, agent: ObsAgent | null | undefined, store: ObsStore | null | undefined, ctx: ObserveCtx = {}) {
   const acc = EMPTY();
   if (!agent || !store) return acc;
-  const touched = new Set();
+  const touched = new Set<string>();
   if (ctx.finished) {
     const q = finishSub(acc, store, ctx.finished, agent, memo);
     if (q) touched.add(q.id);
@@ -370,7 +428,7 @@ function observeWith(memo, agent, store, ctx = {}) {
   for (const q of store.activeByRoom?.(roomId) || []) {
     if ((q.participants || []).includes(agent.id) || (q.subs || []).some((s) => s.agentId === agent.id)) touched.add(q.id);
   }
-  const sctx = { agent: ctx.agent || ((id) => (id === agent.id ? agent : undefined)), scheduled: ctx.scheduled, roomMembers: ctx.roomMembers };
+  const sctx = { agent: ctx.agent || ((id: string) => (id === agent.id ? agent : undefined)), scheduled: ctx.scheduled, roomMembers: ctx.roomMembers };
   for (const id of touched) {
     const q = store.get(id);
     if (!q || q.status === 'done' || q.status === 'cancelled') continue;
@@ -389,46 +447,60 @@ function observeWith(memo, agent, store, ctx = {}) {
 
 // index.js는 이것을 하나 만들어 쓴다(파생 상태 방송 중복 방지 기록을 인스턴스에 둔다)
 export function createObserver() {
-  const memo = new Map();
+  const memo = new Map<string, string>();
   return {
-    observe: (agent, store, ctx) => observeWith(memo, agent, store, ctx),
-    forget: (subId) => memo.delete(subId), // 퀘스트를 지울 때(선택)
+    observe: (agent: ObsAgent | null | undefined, store: ObsStore | null | undefined, ctx?: ObserveCtx) => observeWith(memo, agent, store, ctx),
+    forget: (subId: string) => memo.delete(subId), // 퀘스트를 지울 때(선택)
     size: () => memo.size,
   };
 }
 // 기록 없는 형태: 살아 있는 sub가 있으면 부를 때마다 broadcastQuest를 낸다(테스트·일회성용)
-export function observe(agent, store, ctx = {}) {
+export function observe(agent: ObsAgent | null | undefined, store: ObsStore | null | undefined, ctx: ObserveCtx = {}) {
   return observeWith(null, agent, store, ctx);
 }
 
 // ───────── 감시 (5.2 타이머) ─────────
-const envMs = (env, key, dflt) => {
+const envMs = (env: Record<string, string | undefined> | null | undefined, key: string, dflt: number) => {
   const n = Number(env?.[key]);
   return Number.isFinite(n) && n > 0 ? n : dflt;
 };
 
-export function createWatchdog(deps = {}) {
+type BoardView = { status?: string | null; transientUntil?: number | null };
+export type WatchBoards = {
+  list?(): ({ roomId?: string; id?: string } | null | undefined)[];
+  publicBoard?(roomId: string): BoardView | null | undefined;
+  inflight?(roomId: string): unknown;
+  watchable?(roomId: string): boolean;
+};
+type Timer = { unref?: () => void } | null | undefined;
+export type WatchdogDeps = {
+  store: ObsStore; boards?: WatchBoards; agent?: AgentFn; emit?: (acc: Acc) => void; now?: () => number;
+  setInterval?: (fn: () => void, ms: number) => unknown; clearInterval?: (t: unknown) => void; env?: Record<string, string | undefined>;
+};
+
+export function createWatchdog(deps: WatchdogDeps = {} as WatchdogDeps) {
   const { store, boards, emit = () => {}, env = {} } = deps;
   const now = deps.now || Date.now;
-  const agentOf = (id) => deps.agent?.(id);
+  const agentOf = (id: string | null | undefined) => deps.agent?.(id as string);
   const PLAN_MS = envMs(env, 'JIMUSHO_QUEST_PLAN_MS', 10 * 60 * 1000);
   const STALL_MS = envMs(env, 'JIMUSHO_QUEST_STALL_MS', 5 * 60 * 1000);
   const WAIT_MS = envMs(env, 'JIMUSHO_BOARD_WAIT_MS', 10 * 60 * 1000);
   const INTERVAL = Math.min(5000, Math.max(50, Math.floor(Math.min(PLAN_MS, STALL_MS, WAIT_MS) / 4)));
-  const rooms = new Map(); // roomId → { stallSince, nudgedAt, waitSince, waitBlocked }
-  const planTimedOut = new Set(); // questId:planningAt
-  let timer = null;
+  type RoomState = { stallSince: number | null; nudgedAt: number | null; waitSince: number | null; readySince: number | null };
+  const rooms = new Map<string, RoomState>(); // roomId → { stallSince, nudgedAt, waitSince, waitBlocked }
+  const planTimedOut = new Set<string>(); // questId:planningAt
+  let timer: Timer = null;
 
-  const stateOf = (roomId) => {
+  const stateOf = (roomId: string): RoomState => {
     let s = rooms.get(roomId);
     // readySince: 처음 보았을 때 이미 준비돼 있으면 -Infinity(planningAt부터 센다). 준비 안 됨 → null → 준비됨을 본 시각
     if (!s) rooms.set(roomId, (s = { stallSince: null, nudgedAt: null, waitSince: null, readySince: -Infinity }));
     return s;
   };
-  const roomIds = () => (boards?.list?.() || []).map((b) => b?.roomId ?? b?.id).filter(Boolean);
+  const roomIds = () => (boards?.list?.() || []).map((b) => b?.roomId ?? b?.id).filter((x): x is string => !!x);
 
   // 움직이는 sub: 파생 working·waiting, 또는 출근 중인 동료 큐의 queued
-  function hasMoving(q) {
+  function hasMoving(q: ObsQuest) {
     return remainingSubs(q).some((s) => {
       const a = agentOf(s.agentId);
       const d = deriveSubStatus(s, a);
@@ -440,9 +512,9 @@ export function createWatchdog(deps = {}) {
   function tick() {
     const acc = EMPTY();
     const t = now();
-    for (const roomId of roomIds()) {
+    for (const roomId of roomIds()) { // boards가 없으면 roomIds()가 비어 돌지 않는다
       const st = stateOf(roomId);
-      const pb = boards.publicBoard?.(roomId) || {};
+      const pb: BoardView = boards!.publicBoard?.(roomId) || {};
       const quests = store.activeByRoom?.(roomId) || [];
 
       // 계획 시간 초과 (E8, AC16). D-C7b: 게시판이 준비되지 않은(down·offline) 동안은 세지 않고, 다시 준비되면 그때부터 센다
@@ -452,7 +524,7 @@ export function createWatchdog(deps = {}) {
       for (const q of quests) {
         if (!ready || q.status !== 'planning' || !q.planningAt) continue;
         const k = q.id + ':' + q.planningAt;
-        const since = Math.max(q.planningAt, st.readySince);
+        const since = Math.max(q.planningAt, st.readySince as number); // ready면 위에서 채웠다
         if (planTimedOut.has(k) || t - since < PLAN_MS) continue;
         planTimedOut.add(k);
         absorb(acc, store.block(q.id, 'question', { question: null, planTimeout: true }));
@@ -471,9 +543,9 @@ export function createWatchdog(deps = {}) {
 
       // 정체 (5.2, E8b) — 게시판이 쉬는 중일 때만
       // 감시 예외(down·sleeping·transient)는 dev5 boards.watchable. 그 위에 "쉬는 중"(idle)이어야 정체로 본다
-      const watchable = boards.watchable ? boards.watchable(roomId) : !(pb.status === 'down' || pb.status === 'sleeping' || (pb.transientUntil && pb.transientUntil > t));
+      const watchable = boards!.watchable ? boards!.watchable(roomId) : !(pb.status === 'down' || pb.status === 'sleeping' || (pb.transientUntil && pb.transientUntil > t));
       const resting = watchable && pb.status === 'idle';
-      const pending = (store.outboxOf?.(roomId)?.length || 0) > 0 || !!boards.inflight?.(roomId);
+      const pending = (store.outboxOf?.(roomId)?.length || 0) > 0 || !!boards!.inflight?.(roomId);
       const stalled = resting && !pending
         ? (store.activeByRoom?.(roomId) || []).filter((q) => q.status === 'in_progress' && !hasMoving(q))
         : [];
@@ -493,7 +565,7 @@ export function createWatchdog(deps = {}) {
     return acc;
   }
 
-  function planArrived(questId) {
+  function planArrived(questId: string) {
     const q = store.get?.(questId);
     if (q?.status === 'blocked' && q.blockedReason === 'question' && q.blockedInfo?.planTimeout) return absorb(EMPTY(), store.unblock(questId, 'question'));
     return EMPTY();
@@ -502,12 +574,12 @@ export function createWatchdog(deps = {}) {
   return {
     start() {
       if (timer) return;
-      timer = (deps.setInterval || setInterval)(tick, INTERVAL);
+      timer = (deps.setInterval || setInterval)(tick, INTERVAL) as Timer;
       timer?.unref?.();
     },
     stop() {
       if (!timer) return;
-      (deps.clearInterval || clearInterval)(timer);
+      (deps.clearInterval || ((t: unknown) => clearInterval(t as NodeJS.Timeout)))(timer);
       timer = null;
     },
     tick,
@@ -517,22 +589,27 @@ export function createWatchdog(deps = {}) {
 }
 
 // ───────── 재시작 대조 (11.9) ─────────
-function questsForReconcile(store, ctx) {
-  const ids = new Set();
-  const out = [];
-  const add = (q) => { if (q && !ids.has(q.id)) { ids.add(q.id); out.push(q); } };
+function questsForReconcile(store: ObsStore, ctx: ReconcileCtx | null | undefined) {
+  const ids = new Set<string>();
+  const out: ObsQuest[] = [];
+  const add = (q: ObsQuest | null | undefined) => { if (q && !ids.has(q.id)) { ids.add(q.id); out.push(q); } };
   if (Array.isArray(ctx?.roomIds)) for (const r of ctx.roomIds) for (const q of store.activeByRoom?.(r) || []) add(q);
   else for (const p of store.publicList?.() || []) add(store.get(p.id));
   return out.filter((q) => !['done', 'cancelled', 'failed'].includes(q.status));
 }
 
-export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
+type ReconcileCtx = { roomIds?: string[] };
+export type DoneTask = { id: string; result?: string; failCode?: string | null; error?: unknown; summary?: unknown; files?: unknown; questRef?: QuestRef | null };
+type AgentsIn = Map<string, ObsAgent> | Iterable<ObsAgent | null | undefined> | Record<string, ObsAgent> | null | undefined;
+
+export function reconcileOnStart(store: ObsStore, agents: AgentsIn, doneTasks: DoneTask[] | null | undefined, ctx: ReconcileCtx = {}) {
   const acc = EMPTY();
   // agents: Map<id, Agent> · Agent[](또는 iterable) · { id: Agent } 모두 받는다
-  const byId = agents instanceof Map ? agents
-    : agents && typeof agents[Symbol.iterator] === 'function' ? new Map([...agents].filter(Boolean).map((x) => [x.id, x]))
-      : new Map(Object.entries(agents || {}));
-  const agentOf = (id) => byId.get(id);
+  const byId: Map<string, ObsAgent> = agents instanceof Map ? agents
+    : agents && typeof (agents as Iterable<ObsAgent>)[Symbol.iterator] === 'function'
+      ? new Map([...(agents as Iterable<ObsAgent | null | undefined>)].filter((x): x is ObsAgent => !!x).map((x) => [x.id, x]))
+      : new Map(Object.entries((agents || {}) as Record<string, ObsAgent>));
+  const agentOf = (id: string | null | undefined) => byId.get(id as string);
   const done = Array.isArray(doneTasks) ? doneTasks : [];
   const qs = questsForReconcile(store, ctx);
   for (const q of qs) {
@@ -551,11 +628,12 @@ export function reconcileOnStart(store, agents, doneTasks, ctx = {}) {
   for (const a of byId.values()) {
     const orphans = (a?.queue || []).filter((it) => it?.questRef?.subId && !store.findSub(it.questRef.subId));
     if (!orphans.length) continue;
-    const seen = new Set();
+    const seen = new Set<string>();
     for (const it of orphans) {
-      if (seen.has(it.questRef.subId)) continue;
-      seen.add(it.questRef.subId);
-      acc.effects.push({ t: 'dequeue', agentId: a.id, questId: it.questRef.questId ?? null, subId: it.questRef.subId });
+      const ref = it.questRef as QuestRef & { subId: string }; // 위 filter가 subId 있는 것만 남겼다
+      if (seen.has(ref.subId)) continue;
+      seen.add(ref.subId);
+      acc.effects.push({ t: 'dequeue', agentId: a.id, questId: ref.questId ?? null, subId: ref.subId });
     }
     acc.effects.push({ t: 'log', icon: '📜', msg: m('qb.observe.orphanDropped', { name: a.name ?? a.id, n: seen.size }), extra: { agentId: a.id } });
   }

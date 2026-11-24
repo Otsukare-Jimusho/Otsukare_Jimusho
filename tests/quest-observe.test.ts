@@ -4,12 +4,29 @@ import {
   QUEST_HEADER_RE, formatQuestHeader, parseQuestHeader, stripPasteWrapper, matchPending, linkFromPrompt, countFailures, failLimitReached,
   deriveSubStatus, deriveBlocked, syncBlocked, observe, createObserver, makeStoreHooks, NO_ATTEMPT_CODES,
 } from '../server/quest-observe.js';
-import { makeAgent, makeWorld, makeSub, makeQuest, makeStore } from './quest-dev6-fakes.js';
+import type { Acc, ObsAgent, ObsQuest, ObsSub, ObsStore, ObserveCtx, Finished } from '../server/quest-observe.js';
+import * as F from './quest-dev6-fakes.js';
+
+// dev6 가짜(JS)의 추론 타입은 null·[] 그대로라 좁다. 테스트가 쓰는 모양으로 넓힌다
+type TSub = ObsSub & { summary?: string; files?: string[]; nonce?: string | null };
+type TQuest = Omit<ObsQuest, 'subs' | 'plan'> & {
+  subs: TSub[]; participants: string[]; blockedFrom?: string | null; budgetOut?: boolean; // budgetOut: 가짜 저장소의 예산 소진 표시
+  plan: { items: { key: string; deps?: string[]; abandoned?: boolean; depFailed?: boolean }[]; approved?: boolean; rev?: number };
+};
+type TAgent = ObsAgent & { queue: NonNullable<ObsAgent['queue']> };
+type TWorld = { agents: Map<string, TAgent>; scheduled: Set<string>; agent: (id: string) => TAgent | undefined; isScheduled: (id: string) => boolean };
+const makeAgent = (id: string, over: Partial<TAgent> = {}) => F.makeAgent(id, over) as TAgent;
+const makeSub = (over: Partial<TSub> = {}) => F.makeSub(over) as TSub;
+const makeQuest = (over: Partial<TQuest> = {}) => F.makeQuest(over) as TQuest;
+const makeWorld = (agents: TAgent[] = [], opts?: { scheduledIds?: string[] }) =>
+  (F.makeWorld as (a: TAgent[], o?: { scheduledIds?: string[] }) => unknown)(agents, opts) as TWorld;
+// block 등의 info를 가짜의 JS 추론(null)이 아니라 ObsStore 모양으로 본다
+const makeStore = (quests: TQuest[] = [], world?: TWorld) => F.makeStore(quests, world) as ReturnType<typeof F.makeStore> & ObsStore;
 
 // 동료 a의 현재 과업이 sub s를 처리 중인 상태
-const running = (s, over = {}) => ({ id: s.taskId || 't_' + s.id, questRef: { questId: 'q_1', subId: s.id }, ...over });
-const evTypes = (r) => r.events.map((e) => e.type);
-const ctxOf = (world, over = {}) => ({ agent: world.agent, scheduled: world.isScheduled, ...over });
+const running = (s: TSub, over: Record<string, unknown> = {}) => ({ id: s.taskId || 't_' + s.id, questRef: { questId: 'q_1', subId: s.id }, ...over });
+const evTypes = (r: Acc) => r.events.map((e) => e.type);
+const ctxOf = (world: TWorld, over: ObserveCtx = {}): ObserveCtx => ({ agent: world.agent, scheduled: world.isScheduled, ...over });
 
 // ───────── 머리말 (11.6) ─────────
 test('머리말: format ↔ parse 왕복, 앞 공백 허용, 형식이 다르면 null', () => {
@@ -40,7 +57,7 @@ test('D-P5 stripPasteWrapper: 감싼 경우 안쪽 글 그대로 / 안 감싼 �
 
 test('D-P5b stripPasteWrapper 한계: 원문 끝 \\n 하나는 되살릴 수 없다("a"와 "a\\n"이 같은 모양) — trimEnd 비교는 늘 같다', () => {
   // claude 2.1.330 실측 모양(dev1): 원문 끝이 \n이 아니면 \n을 붙인 뒤 닫는 태그
-  const wrap = (o) => `\n\n<pasted_content id="e4f7">\n${o}${o.endsWith('\n') ? '' : '\n'}</pasted_content id="e4f7">\n`;
+  const wrap = (o: string) => `\n\n<pasted_content id="e4f7">\n${o}${o.endsWith('\n') ? '' : '\n'}</pasted_content id="e4f7">\n`;
   assert.equal(wrap('a'), wrap('a\n'), '감싼 모양이 같다');
   assert.equal(stripPasteWrapper(wrap('a\n')), 'a', '끝 \\n 하나가 빠진다');
   assert.equal(stripPasteWrapper(wrap('a\n\n')), 'a\n');
@@ -72,7 +89,7 @@ test('AC4-07 머리말 nonce가 pending과 다르면 연결하지 않는다(sub 
   assert.equal(store.calls.length, 0);
   assert.equal(s.taskId, null);
   const ok = linkFromPrompt(formatQuestHeader({ ...pending, roomName: 'r' }) + '\n본문', pending, store, { taskId: 't1', cwd: '/w', branch: 'b' });
-  assert.equal(ok.ok, true);
+  assert.equal((ok as { ok?: boolean } | null)!.ok, true);
   assert.deepEqual(store.calls, [['linkTask', 's_1', { taskId: 't1', cwd: '/w', branch: 'b' }]]);
 });
 
@@ -96,7 +113,7 @@ test('AC5-01·03·04·05 파생: 큐 queued, 실행 중 working, 승인 대기 w
   busy.currentTask = running(s);
   for (const st of ['failed', 'cancelled', 'done']) assert.equal(deriveSubStatus({ ...s, status: st }, busy), null, st + ' (과업 실행 중)');
   assert.equal(deriveSubStatus({ ...s, status: 'reported' }, busy), 'waiting', 'reported만 다시 열리면 파생');
-  assert.equal(deriveSubStatus({ ...s, taskId: null, currentTask: null }, makeAgent('a', { status: 'offline' })), 'queued', '보냈지만 퇴근 → queued(대조 전)');
+  assert.equal(deriveSubStatus({ ...s, taskId: null, currentTask: null } as ObsSub, makeAgent('a', { status: 'offline' })), 'queued', '보냈지만 퇴근 → queued(대조 전)');
 });
 
 test('AC5-05 held 과업이 review로 끝나도(held 표시) sub는 working 유지, 이벤트 없음', () => {
@@ -144,7 +161,7 @@ test('AC5-07 다시 열렸다 다시 review: 파생 working → reported 유지,
 });
 
 test('AC5-08·09·10·11 실패: failCode = ev.error 원문 / interrupted·replaced → interrupted / notStarted, 모두 sub.failed', () => {
-  const cases = [
+  const cases: [Finished, string, boolean][] = [
     [{ result: 'failed', error: 'x' }, 'x', true],
     [{ result: 'failed', error: 'rate_limit' }, 'rate_limit', false],
     [{ result: 'interrupted' }, 'interrupted', false],
@@ -159,7 +176,7 @@ test('AC5-08·09·10·11 실패: failCode = ev.error 원문 / interrupted·repla
     assert.equal(s.status, 'failed', code);
     assert.equal(s.failCode, code);
     assert.deepEqual(evTypes(r), ['sub.failed']);
-    assert.equal(r.events[0].data.failCode, code);
+    assert.equal((r.events[0].data as { failCode?: string }).failCode, code);
     assert.equal(store.calls.find((c) => c[0] === 'subTerminal')[2].attempt, attempt, 'attempt ' + code);
   }
   // AC5-11 시작 안 됨
@@ -183,12 +200,12 @@ test('늦게 온 다른 과업의 결과(taskId 다름)는 무시한다', () => 
 });
 
 // ───────── 실패 횟수 (E17, AC9, D-Z2) ─────────
-function failSeq(codes, { keys } = {}) {
+function failSeq(codes: string[], { keys }: { keys?: string[] } = {}) {
   const a = makeAgent('a');
   const world = makeWorld([a]);
   const q = makeQuest({ plan: { items: (keys || ['k1']).map((key) => ({ key, deps: [] })) } });
   const store = makeStore([q], world);
-  const states = [];
+  const states: (string | null | undefined)[] = [];
   codes.forEach((code, i) => {
     const s = makeSub({ id: 's_' + i, planKey: keys ? keys[i] : 'k1', taskId: 't' + i, dispatchedAt: 1 });
     q.subs.push(s);
@@ -329,9 +346,9 @@ test('AC9a-05b offline 2 (paused 0) → memberOffline, why 구분(dismissed·cra
   const { a, world, q, store } = twoSubs({ aOver: { ...OFF, offlineReason: 'crash' }, bOver: { ...OFF, offlineReason: 'idle' } });
   observe(a, store, ctxOf(world));
   assert.equal(q.blockedReason, 'memberOffline');
-  assert.deepEqual(q.blockedInfo.offline, [{ id: 'a', why: 'crash' }, { id: 'b', why: 'idle' }]);
+  assert.deepEqual(q.blockedInfo!.offline, [{ id: 'a', why: 'crash' }, { id: 'b', why: 'idle' }]);
   const d = deriveBlocked({ ...q, status: 'in_progress' }, { agent: (id) => makeAgent(id, OFF) });
-  assert.deepEqual(d.info.offline.map((o) => o.why), [null, null]);
+  assert.deepEqual((d.info!.offline as { why: string | null }[]).map((o) => o.why), [null, null]);
 });
 
 test('AC9a-05c paused 1 + offline 1 + working 1 → in_progress + warnings 2개', () => {
@@ -413,14 +430,14 @@ test('AC9a-12 [D-Z20] memberPaused 중 어떤 planKey가 실패 한도 도달 �
   b.queuePaused = null;
   observe(b, store, ctxOf(world));
   assert.equal(q.blockedReason, 'repeatedFailure');
-  assert.equal(q.blockedInfo.planKey, 'k3');
+  assert.equal(q.blockedInfo!.planKey, 'k3');
 });
 
 test('AC9a-13 [D-W1] warnings 모양 {kind, agentId, name}, 같은 동료·같은 종류는 한 번', () => {
   const a = makeAgent('a', PAUSED);
   const world = makeWorld([a, makeAgent('b', { status: 'working' })]);
   const q = makeQuest({ participants: ['a', 'b'], subs: [makeSub({ agentId: 'a', planKey: 'k1' }), makeSub({ agentId: 'a', planKey: 'k2' }), makeSub({ agentId: 'b', planKey: 'k3', taskId: 'tb', dispatchedAt: 1 })] });
-  world.agent('b').currentTask = { id: 'tb', questRef: { questId: 'q_1', subId: q.subs[2].id } };
+  world.agent('b')!.currentTask = { id: 'tb', questRef: { questId: 'q_1', subId: q.subs[2].id } };
   const w = makeStoreHooks({ agent: world.agent, scheduled: world.isScheduled }).deriveWarnings(q);
   assert.deepEqual(w, [{ kind: 'memberPaused', agentId: 'a', name: 'A' }]);
 });
@@ -488,7 +505,7 @@ test('AC19-04 dismissedByUser 참여 동료의 sub만 남음 → memberOffline(w
   const store = makeStore([q], world);
   observe(d, store, ctxOf(world));
   assert.equal(q.blockedReason, 'memberOffline');
-  assert.deepEqual(q.blockedInfo.offline, [{ id: 'd', why: 'dismissed' }]);
+  assert.deepEqual(q.blockedInfo!.offline, [{ id: 'd', why: 'dismissed' }]);
 });
 
 test('AC19-12·AC19-17 일시정지 참여 동료(퇴근 상태여도) → memberPaused만, memberOffline 아님', () => {
@@ -512,7 +529,7 @@ test('AC19-15·AC19-20·AC19-21 [D-Z17] 퇴근 + scheduler에 있음(백오프 �
   world.scheduled.delete('c'); c.offlineReason = 'crash'; // onGiveUp
   observe(c, store, ctxOf(world));
   assert.equal(q.blockedReason, 'memberOffline');
-  assert.deepEqual(q.blockedInfo.offline, [{ id: 'c', why: 'crash' }]);
+  assert.deepEqual(q.blockedInfo!.offline, [{ id: 'c', why: 'crash' }]);
   // 다시 출근(사용자 출근시키기) → 해제
   c.status = 'booting'; c.offlineReason = undefined;
   observe(c, store, ctxOf(world));
@@ -539,7 +556,7 @@ test('makeStoreHooks: deriveSub는 동료를 찾아 파생, deriveBlocked는 사
   const s = makeSub({ id: 's_1', taskId: 't1', dispatchedAt: 1 });
   a.currentTask = running(s);
   const h = makeStoreHooks({ agent: (id) => (id === 'a' ? a : undefined), scheduled: () => false });
-  assert.equal(h.deriveSub(s, null), 'working');
+  assert.equal(h.deriveSub(s), 'working');
   assert.equal(h.deriveBlocked(makeQuest({ subs: [s] })), null);
   assert.deepEqual(h.deriveBlocked(makeQuest({ participants: [], subs: [] })), { reason: 'noAdventurer', info: { suggestJobs: [], nonParticipants: [] } });
 });
@@ -551,7 +568,7 @@ test('createObserver: 파생 상태가 바뀔 때만 broadcastQuest (같은 상�
   const s = makeSub({ id: 's_bc', dispatchedAt: 1, taskId: 't1' });
   const store = makeStore([makeQuest({ subs: [s] })], world);
   a.status = 'working'; a.currentTask = running(s);
-  const n = (r) => r.effects.filter((f) => f.t === 'broadcastQuest').length;
+  const n = (r: Acc) => r.effects.filter((f) => f.t === 'broadcastQuest').length;
   const b1 = n(obs.observe(a, store, ctxOf(world)));
   const b2 = n(obs.observe(a, store, ctxOf(world)));
   a.status = 'waiting';

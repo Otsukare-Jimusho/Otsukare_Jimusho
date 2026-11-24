@@ -57,11 +57,28 @@
 // isStartedSub(sub): 시작됨 = dispatchedAt 있음 또는 종결
 // ──────────────────────────────────────────────────────────────────────────────────
 
+// 정규화한 계획 항목 (validatePlan 결과)
+export type PlanItem = { key: string; title: string; text: string; assignee: string | null; deps: string[] };
+export type PlanError = { code: string; key?: string; detail?: unknown };
+export type PlanFail = { ok: false; error: PlanError };
+export type Budget = { round: number; planItemsMax: number; extensions: number; assign: { used: number }; plan: { used: number }; turns: { used: number; human: number } };
+export type BudgetCfg = { assignMin: number; planMax: number; turnMin: number; ratio: number; step: number };
+export type BudgetCounts = { assign: number; plan: number; turns: number };
+export type BudgetKind = keyof BudgetCounts;
+// 판정 함수가 읽는 모양. 저장 Quest(quests.js)도, 테스트의 부분 객체도 받도록 필드를 모두 느슨하게 둔다
+export type BudgetLike = { planItemsMax?: number; extensions?: number; assign?: { used?: number }; plan?: { used?: number }; turns?: { used?: number } };
+export type ItemLike = { key: string; title?: string; text?: string; assignee?: string | null; deps?: string[]; abandoned?: boolean; depFailed?: boolean };
+export type SubLike = { id?: string; planKey?: string; round?: number; status?: string; agentId?: string | null; skipped?: boolean; dispatchedAt?: number | null };
+export type QuestLike = {
+  status?: string; blockedReason?: string | null; blockedInfo?: Record<string, unknown> | null; round?: number; planFirst?: boolean;
+  participants?: string[]; bodyRev?: number; plan?: { items?: ItemLike[]; approved?: boolean; abandoned?: string[] }; subs?: SubLike[]; budget?: BudgetLike | null;
+};
+
 export const PLAN_ITEMS_MAX = 20;
 export const PLAN_KEY_MAX = 40;
 export const PLAN_TITLE_MAX = 120;
 export const PLAN_TEXT_MAX = 4000;
-export const DEFAULT_BUDGET = Object.freeze({ assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 });
+export const DEFAULT_BUDGET: Readonly<BudgetCfg> = Object.freeze({ assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 });
 export const TURNS_PER_ITEM = 3;
 export const LIVE_SUB = Object.freeze(['queued', 'working', 'waiting', 'reported']);
 export const PLAN_ERRORS = Object.freeze(['planNotArray', 'planEmpty', 'planTooLarge', 'planBadItem', 'planBadKey', 'planDupKey', 'planUnknownDep', 'planCycle', 'planBadAssignee']);
@@ -69,17 +86,18 @@ export const ASSIGN_ERRORS = Object.freeze(['questClosed', 'noSuchItem', 'notApp
 export const TERMINAL_SUB = Object.freeze(['reported', 'done', 'failed', 'cancelled']);
 
 const KEY_RE = /^[A-Za-z0-9_-]+$/;
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const isStr = (v) => typeof v === 'string';
+const isObj = (v: unknown): v is Record<string, unknown> => v != null && typeof v === 'object' && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
 // 부동소수 오차(예: 3×1.1)로 올림이 한 칸 튀지 않게
-const ceil = (v) => Math.ceil(v - 1e-9);
-const err = (code, extra) => ({ ok: false, error: { code, ...extra } });
+const ceil = (v: number) => Math.ceil(v - 1e-9);
+const err = (code: string, extra?: Omit<PlanError, 'code'>): PlanFail => ({ ok: false, error: { code, ...extra } });
 
-export function validatePlan(items, { participants = [] } = {}) {
+// items는 게시판이 보낸 JSON(외부 입력)
+export function validatePlan(items: unknown, { participants = [] }: { participants?: readonly string[] } = {}): { ok: true; items: PlanItem[] } | PlanFail {
   if (!Array.isArray(items)) return err('planNotArray');
   if (items.length === 0) return err('planEmpty');
   if (items.length > PLAN_ITEMS_MAX) return err('planTooLarge', { detail: { max: PLAN_ITEMS_MAX, got: items.length } });
-  const out = [];
+  const out: PlanItem[] = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (!isObj(it)) return err('planBadItem', { detail: { index: i } });
@@ -88,14 +106,16 @@ export function validatePlan(items, { participants = [] } = {}) {
     const title = isStr(it.title) ? it.title.trim() : null;
     if (!title || title.length > PLAN_TITLE_MAX) return err('planBadItem', { key, detail: { field: 'title' } });
     if (it.text != null && !isStr(it.text)) return err('planBadItem', { key, detail: { field: 'text' } });
-    const text = (it.text ?? '').trim();
+    const text = isStr(it.text) ? it.text.trim() : ''; // 위에서 null·문자열만 남았다
     if (text.length > PLAN_TEXT_MAX) return err('planBadItem', { key, detail: { field: 'text' } });
-    if (it.assignee != null && !isStr(it.assignee)) return err('planBadItem', { key, detail: { field: 'assignee' } });
-    if (it.deps != null && !(Array.isArray(it.deps) && it.deps.every(isStr))) return err('planBadItem', { key, detail: { field: 'deps' } });
-    const deps = [...new Set((it.deps ?? []).map((d) => d.trim()))];
-    out.push({ key, title, text, assignee: it.assignee ?? null, deps });
+    const assignee = it.assignee ?? null;
+    if (assignee !== null && !isStr(assignee)) return err('planBadItem', { key, detail: { field: 'assignee' } });
+    const rawDeps = it.deps ?? [];
+    if (!(Array.isArray(rawDeps) && rawDeps.every(isStr))) return err('planBadItem', { key, detail: { field: 'deps' } });
+    const deps = [...new Set(rawDeps.map((d) => d.trim()))];
+    out.push({ key, title, text, assignee, deps });
   }
-  const keys = new Set();
+  const keys = new Set<string>();
   for (const it of out) {
     if (keys.has(it.key)) return err('planDupKey', { key: it.key });
     keys.add(it.key);
@@ -113,11 +133,11 @@ export function validatePlan(items, { participants = [] } = {}) {
 }
 
 // 순환이 있으면 [k1, k2, …, k1] 경로, 없으면 null
-function findCycle(items) {
+function findCycle(items: PlanItem[]): string[] | null {
   const deps = new Map(items.map((it) => [it.key, it.deps]));
-  const state = new Map(); // 1 = 방문 중, 2 = 끝
-  const stack = [];
-  const visit = (k) => {
+  const state = new Map<string, number>(); // 1 = 방문 중, 2 = 끝
+  const stack: string[] = [];
+  const visit = (k: string): string[] | null => {
     state.set(k, 1);
     stack.push(k);
     for (const d of deps.get(k) ?? []) {
@@ -138,39 +158,41 @@ function findCycle(items) {
   return null;
 }
 
-export function diffPlan(prevItems, nextItems) {
+export function diffPlan(prevItems: readonly ItemLike[] | null | undefined, nextItems: readonly ItemLike[]): string[] {
   if (!Array.isArray(prevItems) || !Array.isArray(nextItems)) return [];
-  const prev = new Map(prevItems.filter(isObj).map((it) => [it.key, it]));
-  const norm = (d) => [...new Set(d ?? [])].sort().join('\n');
-  const changed = [];
+  const isItem = (v: ItemLike) => isObj(v); // 좁히지 않는 판정(ItemLike 모양 유지)
+  const prev = new Map(prevItems.filter(isItem).map((it) => [it.key, it]));
+  const norm = (d: unknown) => [...new Set((d ?? []) as string[])].sort().join('\n');
+  const changed: string[] = [];
   for (const it of nextItems) {
-    if (!isObj(it)) continue;
+    if (!isItem(it)) continue;
     const p = prev.get(it.key);
     if (!p || (p.title ?? '') !== (it.title ?? '') || (p.text ?? '') !== (it.text ?? '') || (p.assignee ?? null) !== (it.assignee ?? null) || norm(p.deps) !== norm(it.deps)) changed.push(it.key);
   }
   return changed.sort();
 }
 
-export function newBudget(round = 1) {
+export function newBudget(round = 1): Budget {
   return { round, planItemsMax: 0, extensions: 0, assign: { used: 0 }, plan: { used: 0 }, turns: { used: 0, human: 0 } };
 }
 
-export function bumpPlanItems(budget, itemCount) {
+export function bumpPlanItems(budget: Budget | null | undefined, itemCount: number): Budget {
   const b = budget ?? newBudget();
   const n = Math.max(b.planItemsMax || 0, Number.isFinite(itemCount) ? itemCount : 0);
   return n === b.planItemsMax ? b : { ...b, planItemsMax: n };
 }
 
-const POS_INT = ['assignMin', 'planMax', 'turnMin'];
-export function budgetCfg(cfg) {
-  const out = { ...DEFAULT_BUDGET };
+const POS_INT = ['assignMin', 'planMax', 'turnMin'] as const;
+// cfg = settings.boards.budget (설정 파일 JSON)
+export function budgetCfg(cfg: unknown): BudgetCfg {
+  const out: BudgetCfg = { ...DEFAULT_BUDGET };
   if (!isObj(cfg)) return out;
-  for (const k of POS_INT) if (Number.isInteger(cfg[k]) && cfg[k] >= 1) out[k] = cfg[k];
-  for (const k of ['ratio', 'step']) if (Number.isFinite(cfg[k]) && cfg[k] > 0) out[k] = cfg[k];
+  for (const k of POS_INT) { const v = cfg[k]; if (typeof v === 'number' && Number.isInteger(v) && v >= 1) out[k] = v; }
+  for (const k of ['ratio', 'step'] as const) { const v = cfg[k]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v; }
   return out;
 }
 
-export function budgetLimits(budget, cfg) {
+export function budgetLimits(budget: BudgetLike | null | undefined, cfg?: unknown): BudgetCounts {
   const c = budgetCfg(cfg);
   const n = budget?.planItemsMax || 0;
   const mult = 1 + c.step * (budget?.extensions || 0);
@@ -181,58 +203,61 @@ export function budgetLimits(budget, cfg) {
   };
 }
 
-const usedOf = (budget) => ({ assign: budget?.assign?.used || 0, plan: budget?.plan?.used || 0, turns: budget?.turns?.used || 0 });
+const usedOf = (budget: BudgetLike | null | undefined): BudgetCounts => ({ assign: budget?.assign?.used || 0, plan: budget?.plan?.used || 0, turns: budget?.turns?.used || 0 });
 
-export function budgetLeft(budget, cfg) {
+export function budgetLeft(budget: BudgetLike | null | undefined, cfg?: unknown): BudgetCounts {
   const lim = budgetLimits(budget, cfg);
   const used = usedOf(budget);
   return { assign: Math.max(0, lim.assign - used.assign), plan: Math.max(0, lim.plan - used.plan), turns: Math.max(0, lim.turns - used.turns) };
 }
 
-export function budgetExhausted(budget, cfg) {
+export function budgetExhausted(budget: BudgetLike | null | undefined, cfg?: unknown): BudgetKind[] {
   const lim = budgetLimits(budget, cfg);
   const used = usedOf(budget);
-  return ['assign', 'plan', 'turns'].filter((k) => used[k] >= lim[k]);
+  return (['assign', 'plan', 'turns'] as const).filter((k) => used[k] >= lim[k]);
 }
 
 // 멱등 판정용: failed·cancelled가 아니면 그 key를 쥐고 있다(reported·done 포함, R2-3-01)
-export const holdsKey = (sub) => !!sub && sub.status !== 'failed' && sub.status !== 'cancelled';
-export const isLiveSub = (sub) => !!sub && !TERMINAL_SUB.includes(sub.status);
-export const isStartedSub = (sub) => !!sub && (sub.dispatchedAt != null || TERMINAL_SUB.includes(sub.status));
-const roundOf = (quest) => quest?.round ?? 1;
-const subsNow = (quest, key) => (quest?.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(quest) && (key === undefined || s.planKey === key));
-const itemsOf = (quest) => quest?.plan?.items ?? [];
-const satisfies = (s) => s.status === 'reported' || s.status === 'done' || (s.status === 'cancelled' && s.skipped === true);
+type MaybeSub = SubLike | null | undefined;
+type MaybeQuest = QuestLike | null | undefined;
+export const holdsKey = (sub: MaybeSub) => !!sub && sub.status !== 'failed' && sub.status !== 'cancelled';
+export const isLiveSub = (sub: MaybeSub) => !!sub && !TERMINAL_SUB.includes(sub.status as string);
+export const isStartedSub = (sub: MaybeSub) => !!sub && (sub.dispatchedAt != null || TERMINAL_SUB.includes(sub.status as string));
+const roundOf = (quest: MaybeQuest) => quest?.round ?? 1;
+const subsNow = (quest: MaybeQuest, key?: string) => (quest?.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(quest) && (key === undefined || s.planKey === key));
+const itemsOf = (quest: MaybeQuest) => quest?.plan?.items ?? [];
+const satisfies = (s: SubLike) => s.status === 'reported' || s.status === 'done' || (s.status === 'cancelled' && s.skipped === true);
 
-export function depsSatisfied(quest, planKey) {
+export function depsSatisfied(quest: MaybeQuest, planKey: string) {
   const item = itemsOf(quest).find((it) => it.key === planKey);
   const pending = (item?.deps ?? []).filter((d) => !subsNow(quest, d).some(satisfies));
   return { ok: pending.length === 0, pending };
 }
 
-export function abandonedKeys(quest) {
+export function abandonedKeys(quest: MaybeQuest): string[] {
   const keys = new Set(itemsOf(quest).filter((it) => it?.abandoned === true).map((it) => it.key));
-  if (Array.isArray(quest?.plan?.abandoned)) for (const k of quest.plan.abandoned) keys.add(k);
+  const extra = quest?.plan?.abandoned;
+  if (Array.isArray(extra)) for (const k of extra) keys.add(k);
   return [...keys].sort();
 }
 
 // key가 (연쇄로) 의존하는 모든 key
-function ancestors(quest, key) {
+function ancestors(quest: MaybeQuest, key: string) {
   const deps = new Map(itemsOf(quest).map((it) => [it.key, it.deps ?? []]));
-  const seen = new Set();
-  const walk = (k) => {
+  const seen = new Set<string>();
+  const walk = (k: string) => {
     for (const d of deps.get(k) ?? []) if (!seen.has(d)) { seen.add(d); walk(d); }
   };
   walk(key);
   return seen;
 }
 
-export function depBlockers(quest, planKey) {
+export function depBlockers(quest: MaybeQuest, planKey: string): string[] {
   const ab = new Set(abandonedKeys(quest));
   return [...ancestors(quest, planKey)].filter((k) => ab.has(k)).sort();
 }
 
-export function depFailedKeys(quest) {
+export function depFailedKeys(quest: MaybeQuest): string[] {
   const ab = new Set(abandonedKeys(quest));
   if (!ab.size) return [];
   return itemsOf(quest).map((it) => it.key).filter((k) => !ab.has(k) && depBlockers(quest, k).length > 0).sort();
@@ -240,11 +265,11 @@ export function depFailedKeys(quest) {
 
 const CLOSED = ['done', 'cancelled', 'failed', 'reviewing', 'posted'];
 
-export function assignCheck(quest, planKey, agentId, { bodyRev, cfg } = {}) {
+export function assignCheck(quest: MaybeQuest, planKey: string, agentId: unknown, { bodyRev, cfg }: { bodyRev?: unknown; cfg?: unknown } = {}): { ok: true; agentId: string | null; existingSubId?: string } | PlanFail {
   if (!isObj(quest)) return err('questClosed');
   const live = subsNow(quest, planKey).find(holdsKey);
   if (live) return { ok: true, agentId: live.agentId ?? null, existingSubId: live.id };
-  if (CLOSED.includes(quest.status)) return err('questClosed', { detail: quest.status });
+  if (CLOSED.includes(quest.status as string)) return err('questClosed', { detail: quest.status });
   if (quest.status === 'blocked' && quest.blockedReason === 'planApproval') return err('notApproved');
   if (quest.status === 'blocked' && quest.blockedReason === 'budget') return err('budgetAssign', { detail: budgetLeft(quest.budget, cfg) });
   const item = itemsOf(quest).find((it) => it.key === planKey);

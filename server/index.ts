@@ -1613,7 +1613,7 @@ function handleQuestCommand(ws: WebSocket, msg: External) {
   if (!questStore) return ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: false, error: m('qb.board.featureOff') }));
   const r = questStore.command(msg.type, msg);
   ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: !!r?.ok,
-    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
+    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest?.rev }), ...(r?.duplicate && { duplicate: true }) }));
   runQuest(r);
 }
 
@@ -1916,8 +1916,7 @@ function setupBoards(purgedRoomIds: string[]) {
     notice: (n: object) => broadcast({ type: 'boardNotice', ...n }),
     env: process.env,
   });
-  // shortcut: board-api.js(JS) 기본값 추론 타입이 좁아 캐스트 — 그 모듈이 .ts가 되면 지운다
-  boardApi = (createBoardApi as unknown as (deps: object) => ReturnType<typeof createBoardApi>)({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow, integrate: integrator.integrate, assignGate: integrator.assignGate });
+  boardApi = createBoardApi({ store: questStore, boards: boardsMod, rosterOf, now: Date.now, settings: boardSettingsNow, integrate: integrator.integrate, assignGate: integrator.assignGate });
   for (const roomId of purgedRoomIds || []) { boardsMod.purge(roomId); questStore.purgeRoom(roomId); }
   // 11.8 ② 재시작 대조(11.9): 남은 하위 의뢰를 큐·doneTasks와 맞춘다. 출근 effects는 listen 뒤에 실행한다
   const rec: DomainResult | null | undefined = reconcileOnStart(questStore, agents, doneTasks, {}); // agents Map 그대로(dev6은 id로 찾는다)

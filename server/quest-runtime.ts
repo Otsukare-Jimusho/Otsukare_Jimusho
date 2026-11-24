@@ -38,16 +38,29 @@
 //   quest: participants[], status, subs[]
 
 import { syncBlocked } from './quest-observe.js';
+import type { Acc, Fx, ObsAgent, ObsQuest, ObsStore, DeriveCtx } from './quest-observe.js';
 
-const EMPTY = () => ({ events: [], effects: [] });
+// rt(runtime): 저장하지 않는 동료별 런타임 값 (index.js)
+export type QuestRuntime = { questOnly?: boolean; cancelSub?: { subId?: string; taskId?: string | null } | null; questIdleSince?: number };
+type MaybeAgent = ObsAgent | null | undefined;
+type MaybeRt = QuestRuntime | null | undefined;
+// roomIdOf 기준 소속: Map 또는 { agentId: roomId } 객체. null·없음 = 해고·영구 삭제
+export type RoomMap = Map<string, string | null | undefined> | Record<string, string | null | undefined> | null | undefined;
+export type MemberStore = Pick<ObsStore, 'get' | 'block' | 'unblock' | 'failCounts' | 'activeByRoom'> & {
+  roomDeleted(roomId: string): Fx | null | undefined;
+  dropMember(agentId: string, roomId: string, cancelReason: string): Fx | null | undefined;
+};
+export type MembershipCtx = DeriveCtx & { cause?: string; roomId?: string | null };
+
+const EMPTY = (): Acc => ({ events: [], effects: [] });
 
 export const QUEST_IDLE_MS = 10 * 60 * 1000;
-export const questIdleMs = (env = {}) => {
+export const questIdleMs = (env: Record<string, string | undefined> = {}) => {
   const n = Number(env.JIMUSHO_QUEST_IDLE_MS);
   return Number.isFinite(n) && n > 0 ? n : QUEST_IDLE_MS;
 };
 
-export function pickQueueIndex(agent, rt) {
+export function pickQueueIndex(agent: MaybeAgent, rt: MaybeRt) {
   const q = agent?.queue;
   if (!q?.length) return -1;
   if (rt?.cancelSub) return -1;
@@ -55,23 +68,23 @@ export function pickQueueIndex(agent, rt) {
   return 0;
 }
 
-export function cancelMatch(agent, rt) {
+export function cancelMatch(agent: MaybeAgent, rt: MaybeRt) {
   const c = rt?.cancelSub;
   if (!c) return null;
   return { match: !!c.taskId && agent?.currentTask?.id === c.taskId, subId: c.subId, taskId: c.taskId };
 }
 
-export function summonAllowed(agent, quest) {
+export function summonAllowed(agent: MaybeAgent, quest: Pick<ObsQuest, 'participants'> | null | undefined) {
   if (!agent || !quest) return false;
   return (quest.participants || []).includes(agent.id) && !agent.dismissedByUser && !agent.queuePaused;
 }
 
-export function heldPersonal(agent, rt) {
+export function heldPersonal(agent: MaybeAgent, rt: MaybeRt) {
   if (!rt?.questOnly) return 0;
   return (agent?.queue || []).filter((it) => !it?.questRef).length;
 }
 
-export function questOnlyIdleDue(agent, rt, now, idleMs = QUEST_IDLE_MS) {
+export function questOnlyIdleDue(agent: MaybeAgent, rt: MaybeRt, now: number, idleMs = QUEST_IDLE_MS) {
   if (!rt) return false;
   const questWork = !!agent?.currentTask || (agent?.queue || []).some((it) => !!it?.questRef);
   if (!rt.questOnly || questWork || agent?.status !== 'idle') {
@@ -82,25 +95,26 @@ export function questOnlyIdleDue(agent, rt, now, idleMs = QUEST_IDLE_MS) {
   return now - rt.questIdleSince >= idleMs;
 }
 
-const REASON = { move: 'moved', restore: 'moved', fire: 'fired', purge: 'fired' };
+const REASON: Record<string, string> = { move: 'moved', restore: 'moved', fire: 'fired', purge: 'fired' };
 
-export function onMembershipChange(agentIds, before, after, store, ctx = {}) {
+export function onMembershipChange(agentIds: Iterable<string> | null | undefined, before: RoomMap, after: RoomMap, store: MemberStore | null | undefined, ctx: MembershipCtx = {}) {
   const acc = EMPTY();
   if (!store) return acc;
-  const add = (r) => {
+  const add = (r: Fx | null | undefined) => {
     if (!r) return;
     if (Array.isArray(r.events)) acc.events.push(...r.events);
     if (Array.isArray(r.effects)) acc.effects.push(...r.effects);
   };
-  const get = (m, id) => (m?.get ? m.get(id) : m?.[id]) ?? null;
-  const touched = new Map(); // questId → roomId
+  const get = (m: RoomMap, id: string) => ((m as Map<string, string | null | undefined> | null | undefined)?.get
+    ? (m as Map<string, string | null | undefined>).get(id) : (m as Record<string, string | null | undefined> | null | undefined)?.[id]) ?? null;
+  const touched = new Map<string, string>(); // questId → roomId
 
   if (ctx.cause === 'deleteRoom') {
     const roomId = ctx.roomId ?? null;
     if (roomId) add(store.roomDeleted(roomId));
     return acc; // 그 방 퀘스트는 전부 cancelled — 판정할 것이 없다
   }
-  const reason = REASON[ctx.cause] || 'moved';
+  const reason = REASON[ctx.cause as string] || 'moved';
   for (const id of agentIds || []) {
     const from = get(before, id);
     const to = get(after, id);
