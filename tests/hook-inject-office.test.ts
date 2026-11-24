@@ -5,7 +5,13 @@ import assert from 'node:assert/strict';
 import type { InjectorAgent, InjectReply } from '../server/hook-inject.js';
 import type { Effective, OfficeEffective, PromptTarget } from '../server/instructions-overlay.js';
 // 테스트용 동료: 주입 필드 + 아무 필드
-type Agent = InjectorAgent & { status?: string; [k: string]: unknown };
+type Agent = InjectorAgent & {
+  status?: string; [k: string]: unknown;
+  injected?: RoomInjected | null; injectedRecord?: RoomRecord | null;
+  promptInjected?: PromptInjected | null; promptInjectedRecord?: PromptRecord | null;
+  officeInjected?: OfficeInjected | null; officeInjectedRecord?: OfficeRecord | null;
+};
+import type { RoomInjected, RoomRecord, PromptInjected, PromptRecord, OfficeInjected, OfficeRecord } from '../server/inject-state.js';
 import { createInjector } from '../server/hook-inject.js';
 
 const OFFICE = { rulesRev: 2, rules: '답에 과일 이름이 나오면 끝에 🍎를 붙여 주세요.' };

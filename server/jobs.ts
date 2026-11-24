@@ -6,7 +6,7 @@
 // defaultMonster: 기본 직업의 첫 도구 사용 전 보여줄 몬스터 계약 키 (사용자 직업은 팩의 첫 몬스터)
 import { m } from '../public/i18n.js';
 
-export type Job = { preset: string } | { name: string; prompt: string };
+export type Job = { preset: string; name?: undefined; prompt?: undefined } | { preset?: undefined; name: string; prompt: string };
 // 저장·화면에서 온 직업 값은 모양을 모른다 → 필드를 하나씩 좁혀 읽는다
 type JobLike = { preset?: string; name?: string; prompt?: string } | null | undefined;
 export type PackLike = { heroes: Record<string, { aliases?: string[] }>; monsters?: Record<string, unknown> };
@@ -66,10 +66,11 @@ export function resolveHero(pack: PackLike | null, key: string | null | undefine
  * 저장된 에이전트를 지금 모양으로 맞춘다. 예전 데이터는 cls 하나가 직업과 캐릭터를 함께 정했다
  * → job = 그 기본 직업, hero = 팩에서 그 직업 id를 별칭으로 가진 캐릭터
  */
-export function migrateAgent<A extends { cls?: unknown; job?: unknown; hero?: unknown }>(a: A, pack: PackLike | null) {
-  const { cls, ...rest } = a;
+// a: agents.json에 저장된 동료 한 명 (디스크의 외부 JSON이면 any로 들어와 any로 나간다 — 나머지 필드는 그대로 넘긴다)
+export function migrateAgent<A = any>(a: A, pack: PackLike | null): A & { job: Job; hero: string | null } {
+  const { cls, ...rest } = a as Record<string, unknown>;
   const job = normalizeJob(rest.job) || { preset: typeof cls === 'string' && JOB_PRESETS[cls] ? cls : 'developer' };
   const wanted = isHeroId(rest.hero) ? rest.hero : isHeroId(cls) ? cls : null;
   const hero = resolveHero(pack, wanted) || wanted || (pack ? Object.keys(pack.heroes)[0] : null);
-  return { ...rest, job, hero };
+  return { ...rest, job, hero } as A & { job: Job; hero: string | null };
 }

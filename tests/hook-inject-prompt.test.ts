@@ -4,7 +4,13 @@ import assert from 'node:assert/strict';
 import type { InjectorAgent, InjectReply } from '../server/hook-inject.js';
 import type { Effective, OfficeEffective, PromptTarget } from '../server/instructions-overlay.js';
 // 테스트용 동료: 주입 필드 + 아무 필드
-type Agent = InjectorAgent & { status?: string; [k: string]: unknown };
+type Agent = InjectorAgent & {
+  status?: string; [k: string]: unknown;
+  injected?: RoomInjected | null; injectedRecord?: RoomRecord | null;
+  promptInjected?: PromptInjected | null; promptInjectedRecord?: PromptRecord | null;
+  officeInjected?: OfficeInjected | null; officeInjectedRecord?: OfficeRecord | null;
+};
+import type { RoomInjected, RoomRecord, PromptInjected, PromptRecord, OfficeInjected, OfficeRecord } from '../server/inject-state.js';
 import { createInjector, expectedView } from '../server/hook-inject.js';
 import { promptTargetOf, launchOf, partsOf } from '../server/recorded-prompt.js';
 import { t } from '../public/i18n.js';

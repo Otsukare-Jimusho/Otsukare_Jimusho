@@ -4,7 +4,13 @@ import assert from 'node:assert/strict';
 import type { InjectorAgent, InjectReply } from '../server/hook-inject.js';
 import type { Effective, OfficeEffective, PromptTarget } from '../server/instructions-overlay.js';
 // 테스트용 동료: 주입 필드 + 아무 필드
-type Agent = InjectorAgent & { status?: string; [k: string]: unknown };
+type Agent = InjectorAgent & {
+  status?: string; [k: string]: unknown;
+  injected?: RoomInjected | null; injectedRecord?: RoomRecord | null;
+  promptInjected?: PromptInjected | null; promptInjectedRecord?: PromptRecord | null;
+  officeInjected?: OfficeInjected | null; officeInjectedRecord?: OfficeRecord | null;
+};
+import type { RoomInjected, RoomRecord, PromptInjected, PromptRecord, OfficeInjected, OfficeRecord } from '../server/inject-state.js';
 import { createInjector } from '../server/hook-inject.js';
 
 const ROOM = { roomId: 'r_1', rulesRev: 1, name: '결제 모듈', rules: '커밋 전에 테스트를 돌려 주세요.' };

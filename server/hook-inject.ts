@@ -21,12 +21,13 @@ export type InjectorAgent = {
   id: string;
   sessionId?: string | null;
   recordedPrompt?: unknown;
-  injected?: RoomInjected | null;
-  injectedRecord?: RoomRecord | null;
-  promptInjected?: PromptInjected | null;
-  promptInjectedRecord?: PromptRecord | null;
-  officeInjected?: OfficeInjected | null;
-  officeInjectedRecord?: OfficeRecord | null;
+  // 이 모듈이 쓰는 값은 RoomInjected·RoomRecord 등이지만, 저장값을 그대로 들고 있는 동료도 받도록 unknown으로 둔다
+  injected?: unknown;
+  injectedRecord?: unknown;
+  promptInjected?: unknown;
+  promptInjectedRecord?: unknown;
+  officeInjected?: unknown;
+  officeInjectedRecord?: unknown;
 };
 // 이 모듈이 읽는 hook 페이로드 필드 (외부 JSON)
 export type InjectHookEvent = { hook_event_name?: unknown; session_id?: unknown; source?: unknown };
@@ -95,8 +96,8 @@ export function createInjector<A extends InjectorAgent = InjectorAgent>({ effect
     const sid = typeof ev.session_id === 'string' && ev.session_id ? ev.session_id : a.sessionId;
     if (event === 'SessionStart' && sid !== a.sessionId) restoreFor(a, sid);
     const r = overlay({
-      event: event as string, effective: effectiveFor(a), injected: a.injected ?? null,
-      officeEffective: officeFor(a) ?? null, officeInjected: a.officeInjected ?? null,
+      event: event as string, effective: effectiveFor(a), injected: (a.injected ?? null) as RoomInjected | null,
+      officeEffective: officeFor(a) ?? null, officeInjected: (a.officeInjected ?? null) as OfficeInjected | null,
       promptTarget: promptTargetFor(expectedView(a, ev, { sid, launch: launchFor(a) ?? null })) ?? null, promptInjected: a.promptInjected ?? null, lang: lang(),
     });
     if (!r || typeof r.text !== 'string' || !r.text) return { status: 204 };
