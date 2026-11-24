@@ -6,7 +6,7 @@ import { orderIds, shiftRoom, placeRoom, roomRoster, officeSummary, LOBBY_ID } f
 import { builtinRoomTemplates, userRoomTemplates, roomTemplateList, suggestRoomName, createRoomMsg, templateLocks, lockNames } from '../public/map-templates.js';
 import { checkRules } from '../public/room-ui.js';
 
-const withLang = (lang, fn) => { const before = getLang(); setLang(lang); try { fn(); } finally { setLang(before); } };
+const withLang = (lang: string, fn: () => void) => { const before = getLang(); setLang(lang); try { fn(); } finally { setLang(before); } };
 const ROOMS = [
   { id: 'r_c', name: 'C', order: 3, deletedAt: null },
   { id: LOBBY_ID, name: null, order: 0 },
@@ -53,7 +53,7 @@ test('방 소속(roster): 지운 방·없는 방·roomId 없음은 로비, 원�
     { id: 'a6', name: '여섯', roomId: 'r_gone', status: 'idle' }, // 없는 방 → 로비
     { id: 'a7', name: '일곱', status: 'offline' }, // roomId 없음 → 로비
   ];
-  const ids = (roomId, list = agents) => roomRoster(roomId, list, ROOMS).map((a) => a.id);
+  const ids = (roomId: string, list = agents) => roomRoster(roomId, list, ROOMS).map((a) => a.id);
   assert.deepEqual(ids('r_a'), ['a1', 'a2', 'a3'], '퇴근한 동료도 소속');
   assert.deepEqual(ids('r_b'), ['a4']);
   assert.deepEqual(ids(LOBBY_ID), ['a5', 'a6', 'a7']);

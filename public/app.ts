@@ -9,33 +9,96 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 // 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
 import * as questUi from './quest-ui.js';
 import { openBoardSettings, refreshBoardSettings, onBoardSettingsAck } from './board-settings-ui.js';
-import { countAlerts, cycleTargets, nextTarget, boardCounts, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
-const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
+import { countAlerts as countAlertsJs, cycleTargets, nextTarget, boardCounts, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
+import type { Engine, EngineLane, Pack } from './pack-engine.js';
+import type { Office, Bundle } from './room-ui.js';
+import type { PosLike } from './map.js';
+import type { Params } from './i18n.js';
+import type { QuestState, QuestDeps } from './quest-ui.js';
+import type { Send as BoardSend } from './board-settings-ui.js';
+// quest-ui의 QAgent.job은 string으로 적혀 있지만 서버의 agent.job은 Job 객체다 — 값은 그대로 넘기고 타입만 맞춘다
+const asQuestState = (state: AppState) => state as unknown as QuestState;
+const questsEnabled = (state: AppState) => { try { return !!questUi.questsEnabled?.(asQuestState(state)); } catch { return false; } };
+
+// xterm은 /vendor/의 전역 스크립트(index.html)다. 여기서 쓰는 만큼만 적는다
+type XTerm = {
+  cols: number; rows: number;
+  open(el: HTMLElement): void; loadAddon(addon: unknown): void; write(data: string): void; reset(): void; focus(): void; paste(text: string): void;
+  onData(cb: (d: string) => void): void; onResize(cb: (size: { cols: number; rows: number }) => void): void;
+  attachCustomKeyEventHandler(cb: (e: KeyboardEvent) => boolean): void;
+  hasSelection(): boolean; getSelection(): string; clearSelection(): void;
+};
+declare const Terminal: new (options: object) => XTerm;
+declare const FitAddon: { FitAddon: new () => { fit(): void } };
+
+// $()는 index.html에 있는 요소만 부르고, 원래 JS처럼 null·요소 종류를 다시 확인하지 않는다 → 쓰는 속성을 한 타입에 모은다
+//  closest·querySelector가 먼저 와야 그 결과도 El로 읽힌다 (교차 타입의 오버로드는 앞에서부터 고른다)
+type El = { closest(s: string): El | null; querySelector(s: string): El | null; dataset: Record<string, string> }
+  & HTMLElement & HTMLDialogElement & HTMLInputElement & { renderedHTML?: string; msg?: unknown };
+type HireForm = HTMLFormElement & { elements: HTMLFormControlsCollection & { name: HTMLInputElement; role: HTMLInputElement } };
+
+// 서버가 보내는 모양 중 이 화면이 읽는 필드 (나머지는 그대로 다른 모듈에 넘긴다)
+export type Job = { preset?: string; name?: string; prompt?: string };
+export type Agent = {
+  id: string; name: string; status: string; hero: string; role?: string; job?: Job; roomId?: string;
+  queue: { id: string; text: string }[]; queuePaused?: { reason: unknown } | null;
+  currentTask?: { id: string; text: string; tools: number; startedAt: number; subtasks?: { done?: boolean; subject?: string }[] } | null;
+  worktree?: { branch: string; path: string; repo?: string } | null; context?: { used?: number | null } | null;
+  action?: { kind?: string; text?: unknown } | null; monster?: string | null; subagents?: { type?: string }[];
+  waitingMessage?: unknown; waitingKind?: string; questOnly?: boolean; heldPersonal?: unknown;
+  [k: string]: unknown;
+};
+export type DoneTask = { id: string; agentId: string; result?: string; text: string; summary?: string; failReason?: string; files?: string[]; startedAt: number; endedAt: number; [k: string]: unknown };
+export type LogEntry = { t: number; icon?: string; level?: string; text?: unknown; agentId?: string | null; [k: string]: unknown };
+export type Room = { id: string; name?: string | null; [k: string]: unknown };
+export type Quest = { id: string; roomId: string; status: string; title?: string; text?: string; [k: string]: unknown };
+export type Board = { roomId: string; status?: string; [k: string]: unknown };
+export type SavedJob = { id: string; name: string; prompt: string };
+export type Msg = { type: string; [k: string]: unknown }; // 서버로 보내는 WS 명령
+type Pending = { requestId: string; text: string; createdAt?: number };
+export type AppState = {
+  jobPresets: string[]; jobs: SavedJob[]; agents: Map<string, Agent>; rooms: Room[]; office: Office | null; roomTemplates: { name?: string; [k: string]: unknown }[];
+  mapLayout: 'grid' | 'free'; officePos: PosLike | null; logs: LogEntry[]; doneTasks: DoneTask[]; selected: string | null; defaultCwd: string;
+  connected: boolean; drafts: Record<string, string>; pending: Record<string, Pending>;
+  orderView: string; panel: string; logAgent: boolean; unread: number; conn: { key: string; cls: string };
+  quiet: boolean; quests: Quest[]; boards: Board[]; features: { boards?: unknown; [k: string]: unknown }; boardSettings: { mode?: string; model?: string; [k: string]: unknown } | null;
+  bundles?: Bundle[]; limits?: Record<string, unknown>;
+};
+type Lane = EngineLane & {
+  action: HTMLElement; heroKey: string | null; monKey: string | null | undefined; fighting: boolean; active?: boolean; remove(): void;
+  refs: EngineLane['refs'] & { bar: HTMLElement; avatar: HTMLElement; plate: HTMLElement; bgChip: HTMLElement; mBar: HTMLElement; mPlate: HTMLElement };
+};
+type SceneGeo = { size: number[]; grassTop: number; houseRight: number; questBoard?: { rect: number[]; url: string } };
+// alerts.js(아직 JS)가 돌려주는 모양 중 이 화면이 읽는 필드
+type RoomAlerts = { questBlocked: number; questReview: number; questWarn: number; boardAlert: boolean; boardStopped: boolean };
+type Alerts = { needsYou: number; review: number; byRoom: Record<string, RoomAlerts>; reviewTasks: DoneTask[]; reviewQuests: { quest: Quest; tasks: DoneTask[] }[] };
+const countAlerts = countAlertsJs as (input: object) => Alerts;
+type WaitTarget = { kind: string; id: string; roomId: string };
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
-  const $ = (s) => document.querySelector(s);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmtTime = (ms) => new Date(ms).toLocaleTimeString(LOCALES[getLang()], { hour: '2-digit', minute: '2-digit', hour12: false });
-  const fmtDur = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const $ = (s: string) => document.querySelector(s) as El;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+  const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString(LOCALES[getLang() as keyof typeof LOCALES], { hour: '2-digit', minute: '2-digit', hour12: false });
+  const fmtDur = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
   // 상태 이름은 현재 언어로 읽는다 (label은 getter)
   const STATUS = Object.fromEntries(Object.entries({
     offline: '#6b7280', booting: '#93c5fd', idle: '#34d399', working: '#8ba8a0', waiting: '#fbbf24',
-  }).map(([k, color]) => [k, { color, get label() { return t(`status.${k}`); } }]));
+  }).map(([k, color]) => [k, { color, get label(): string { return t(`status.${k}`); } }]));
   // 직업(job)과 캐릭터(hero)는 따로 정한다 (server/jobs.js). 기본 직업은 언어별 이름, 사용자 직업은 적은 이름 그대로
-  const jobLabel = (job) => (job?.preset ? (hasKey(`class.${job.preset}`) ? t(`class.${job.preset}`) : job.preset) : job?.name || '');
+  const jobLabel = (job: Job | undefined) => (job?.preset ? (hasKey(`class.${job.preset}`) ? t(`class.${job.preset}`) : job.preset) : job?.name || '');
   // 그림·연출은 모두 활성 에셋 팩(public/pack-engine.js)이 정한다. 몬스터 = 지금 처리 중인 하위 작업(서버 describe.js의 계약 키)
-  let engine = null;
-  const portraitImg = (hero, alt = '') => engine?.portraitHTML(hero, alt) || '';
-  const thumbHTML = (hero) => `<span class="thumb">${portraitImg(hero)}</span>`;
+  let engine: Engine | null = null;
+  const portraitImg = (hero: string, alt = '') => engine?.portraitHTML(hero, alt) || '';
+  const thumbHTML = (hero: string) => `<span class="thumb">${portraitImg(hero)}</span>`;
 
-  function readLocal(key, fallback) {
-    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+  function readLocal<T>(key: string, fallback: T): T {
+    try { return JSON.parse(localStorage.getItem(key) as string) ?? fallback; } catch { return fallback; }
   }
   // 언어: 저장한 선택 → 브라우저 언어 → 영어
   setLang(normalizeLang(readLocal('jimusho.lang', null)) || normalizeLang(navigator.language) || 'en');
-  const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], mapLayout: 'grid', officePos: null, logs: [], doneTasks: [], selected: null, defaultCwd: '',
+  const state: AppState = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], mapLayout: 'grid', officePos: null, logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches),
@@ -49,9 +112,9 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       localStorage.setItem('jimusho.pending', JSON.stringify(state.pending));
     } catch { $('#order-feedback').textContent = t('order.draftUnsaved'); }
   }
-  const setHTML = (el, html) => { if (el.renderedHTML !== html) { el.innerHTML = html; el.renderedHTML = html; } };
-  const lanes = new Map(); // id -> { hero, monster, action, refs, pos, timers } (pack-engine이 연출에 사용)
-  let ws;
+  const setHTML = (el: HTMLElement & { renderedHTML?: string }, html: string) => { if (el.renderedHTML !== html) { el.innerHTML = html; el.renderedHTML = html; } };
+  const lanes = new Map<string, Lane>(); // id -> { hero, monster, action, refs, pos, timers } (pack-engine이 연출에 사용)
+  let ws: WebSocket | undefined;
 
   // ───────── 연결 ─────────
   function connect() {
@@ -60,15 +123,15 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     ws.onclose = () => { setConn('conn.lost', 'bad'); setTimeout(connect, 1500); };
     ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   }
-  const send = (msg) => {
+  const send = (msg: Msg) => {
     if (!state.connected || ws?.readyState !== 1) {
       if (!['resize', 'attach', 'ptyInput', 'setLang', 'boardAttach', 'boardPtyInput', 'boardResize'].includes(msg.type)) toast(t('toast.waitConn'));
       return false;
     }
-    try { ws.send(JSON.stringify(msg)); return true; }
+    try { ws!.send(JSON.stringify(msg)); return true; }
     catch { setConn('conn.lost', 'bad'); return false; }
   };
-  function setConn(key, cls) {
+  function setConn(key: string, cls: string) {
     state.connected = cls === 'ok';
     state.conn = { key, cls };
     const el = $('#conn'); el.textContent = t(key); el.className = `conn ${cls}`;
@@ -76,18 +139,18 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     refreshBoardSettings(state); // 열린 게시판 설정 창: 끊기면 읽기 전용, 다시 붙으면 snapshot 값으로
   }
   function renderConnection() {
-    document.querySelectorAll('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
-    const pending = state.pending[state.selected];
-    const order = document.querySelector('[data-act=order]');
+    document.querySelectorAll<HTMLButtonElement>('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
+    const pending = state.selected ? state.pending[state.selected] : undefined;
+    const order = document.querySelector<HTMLButtonElement>('[data-act=order]');
     if (order) { order.disabled = !state.connected || !!pending; order.textContent = t(pending ? 'order.pending' : 'order.submit'); }
-    const retry = document.querySelector('[data-act=retryOrder]');
+    const retry = document.querySelector<HTMLButtonElement>('[data-act=retryOrder]');
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
   }
 
-  const roomLabel = (id) => roomName(state.rooms.find((r) => r.id === id) || { id }) || id; // 방 id → 보일 이름 (모르는 방은 id)
+  const roomLabel = (id: string) => roomName(state.rooms.find((r) => r.id === id) || { id }) || id; // 방 id → 보일 이름 (모르는 방은 id)
   const BOARD_PREFIX = 'board:'; // 게시판 담당 터미널 id (contracts 4절)
-  const boardRoomOf = (id) => (typeof id === 'string' && id.startsWith(BOARD_PREFIX) ? id.slice(BOARD_PREFIX.length) : null);
-  function upsertById(list, item, key = 'id') {
+  const boardRoomOf = (id: unknown) => (typeof id === 'string' && id.startsWith(BOARD_PREFIX) ? id.slice(BOARD_PREFIX.length) : null);
+  function upsertById<T extends Record<string, unknown>>(list: T[], item: T, key = 'id') {
     const i = list.findIndex((x) => x?.[key] === item[key]);
     if (i < 0) list.push(item); else list[i] = item;
   }
@@ -98,7 +161,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if ($('#reviews-dialog').open) renderReviews();
   }
 
-  function onMessage(m) {
+  function onMessage(m: any) { // 서버 WS 메시지: 모양은 type마다 다르고 서버가 정한다
     switch (m.type) {
       case 'snapshot':
         setConn('conn.ok', 'ok');
@@ -114,7 +177,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
         state.bundles = m.bundles || []; state.limits = m.limits || {}; // 3단계: 규칙 묶음 · 서버 한도(effectiveTotal 등) — public/room-ui.js·bundle-ui.js
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
-        state.agents = new Map(m.agents.map((a) => [a.id, normalizeAgent(a, state.doneTasks)]));
+        state.agents = new Map(m.agents.map((a: Agent) => [a.id, normalizeAgent(a, state.doneTasks)]));
         state.logs = m.logs;
         state.doneTasks = m.doneTasks;
         if (state.selected && !state.agents.has(state.selected)) state.selected = null;
@@ -232,32 +295,32 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   };
   function renderStats() {
     const list = [...state.agents.values()]; // 게시판 담당은 동료 목록에 없다 → 작업 중 n/총원에 들지 않는다 (6.1)
-    $('#stat-active').textContent = list.filter((a) => a.status === 'working').length;
-    $('#stat-total').textContent = list.length;
-    $('#stat-done').textContent = state.doneTasks.filter((t) => t.result === 'done').length;
+    $('#stat-active').textContent = String(list.filter((a) => a.status === 'working').length);
+    $('#stat-total').textContent = String(list.length);
+    $('#stat-done').textContent = String(state.doneTasks.filter((t) => t.result === 'done').length);
     const { needsYou, review } = countAlerts(alertInput());
-    $('#waiting-count').textContent = needsYou;
+    $('#waiting-count').textContent = String(needsYou);
     $('#btn-waiting').disabled = !needsYou;
     $('#btn-waiting').classList.toggle('needs-attention', !!needsYou);
-    $('#review-count').textContent = review;
+    $('#review-count').textContent = String(review);
     $('#btn-reviews').disabled = !review;
   }
 
   // ───────── 파티: 카드 ✏️(정보 수정) · 일괄 해고/퇴근 ─────────
   // 일괄 처리 모드: null(평소) | 'fire' | 'dismiss'. 체크한 동료 id는 party.picked
-  const party = { mode: null, picked: new Set() };
+  const party: { mode: string | null; picked: Set<string> } = { mode: null, picked: new Set() };
   // 퇴근은 출근한(오프라인이 아닌) 동료만 대상
-  const partyEligible = (a) => party.mode !== 'dismiss' || a.status !== 'offline';
-  function setPartyMode(mode) {
+  const partyEligible = (a: Agent) => party.mode !== 'dismiss' || a.status !== 'offline';
+  function setPartyMode(mode: string | null | undefined) {
     party.mode = mode && party.mode !== mode ? mode : null;
     party.picked.clear();
     renderParty(); renderConnection();
   }
 
   function renderPartyTools() {
-    const T = (key, params) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     // 머리 오른쪽: 모드 버튼 두 개는 항상 같은 자리에 둔다 (누른 모드는 눌린 모양, 다시 누르면 취소)
-    const modeBtn = (mode, cls, key) => `<button class="btn small ${cls}" data-party="mode" data-mode="${mode}" aria-pressed="${party.mode === mode}" data-online>${T(key)}</button>`;
+    const modeBtn = (mode: string, cls: string, key: string) => `<button class="btn small ${cls}" data-party="mode" data-mode="${mode}" aria-pressed="${party.mode === mode}" data-online>${T(key)}</button>`;
     $('#party-tools').innerHTML = state.agents.size ? modeBtn('dismiss', '', 'party.dismissMode') + modeBtn('fire', 'danger', 'party.fireMode') : '';
     // 고르는 중에는 머리 아래 막대에 안내 한 줄 + 실행 버튼 한 줄을 둔다 (좁은 패널에서도 줄이 섞이지 않게)
     const bar = $('#party-bar');
@@ -274,7 +337,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // 한 명 해고 (worktree 동료는 폴더와 브랜치도 지울지 묻는다. 병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
-  function fireOne(a) {
+  function fireOne(a: Agent) {
     if (!confirm(t('ctl.fireConfirm', { name: a.name }))) return false;
     const cleanup = !!a.worktree && confirm(t('ctl.fireCleanupConfirm', { branch: a.worktree.branch, path: a.worktree.path }));
     send({ type: 'fire', id: a.id, cleanup });
@@ -282,49 +345,50 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // 고른 동료들을 한꺼번에 해고하거나 퇴근시킨다
-  function runPartyAction(ids) {
-    const list = ids.map((id) => state.agents.get(id)).filter((a) => a && partyEligible(a));
+  function runPartyAction(ids: string[]) {
+    const list = ids.map((id) => state.agents.get(id)).filter((a): a is Agent => !!a && partyEligible(a));
     if (!list.length) return;
     if (!(party.mode === 'fire' ? fireMany(list) : dismissMany(list))) return;
     party.mode = null; party.picked.clear();
     renderParty(); renderConnection();
   }
   // 여러 명 해고·퇴근·출근 (파티 일괄 처리와 지도 방 ⋯ 메뉴가 같이 쓴다). room: 방 일괄이면 확인 문구에 방 이름. 취소하면 false
-  const namesOf = (list) => list.map((a) => a.name).join(', ');
-  function fireMany(list, room = null) {
+  const namesOf = (list: Agent[]) => list.map((a) => a.name).join(', ');
+  function fireMany(list: Agent[], room: string | null = null) {
     if (list.length === 1 && !room) return fireOne(list[0]);
     const p = { count: list.length, names: namesOf(list), room };
     if (!confirm(t(room ? 'map.fireRoomConfirm' : 'party.fireManyConfirm', p))) return false;
     const wts = list.filter((a) => a.worktree);
-    const cleanup = wts.length > 0 && confirm(t('party.fireManyCleanupConfirm', { count: wts.length, names: wts.map((a) => `${a.name} (${a.worktree.branch})`).join('\n') }));
+    const cleanup = wts.length > 0 && confirm(t('party.fireManyCleanupConfirm', { count: wts.length, names: wts.map((a) => `${a.name} (${a.worktree!.branch})`).join('\n') }));
     for (const a of list) send({ type: 'fire', id: a.id, cleanup: cleanup && !!a.worktree });
     return true;
   }
-  function dismissMany(list, room = null) {
+  function dismissMany(list: Agent[], room: string | null = null) {
     const p = { count: list.length, names: namesOf(list), room };
     if (!confirm(t(room ? 'map.dismissRoomConfirm' : 'party.dismissManyConfirm', p))) return false;
     for (const a of list) send({ type: 'dismiss', id: a.id });
     return true;
   }
-  function summonMany(list, room) {
+  function summonMany(list: Agent[], room: string) {
     if (!confirm(t('map.summonRoomConfirm', { count: list.length, names: namesOf(list), room }))) return false;
     for (const a of list) send({ type: 'summon', id: a.id });
     return true;
   }
   // 지도 방 ⋯ 메뉴의 일괄 작업 (public/map.js roomBatchTargets가 대상을 고른다)
-  function roomBatch(kind, list, room) {
+  function roomBatch(kind: string, list: Agent[], room: string) {
     if (!state.connected) { toast(t('toast.waitConnInput')); return; }
-    const run = { summon: summonMany, dismiss: dismissMany, fire: fireMany }[kind];
+    const run = ({ summon: summonMany, dismiss: dismissMany, fire: fireMany } as Record<string, (list: Agent[], room: string) => boolean>)[kind];
     if (run?.(list, room)) { party.picked.clear(); renderParty(); renderConnection(); }
   }
 
   // 파티 패널 클릭 처리. 처리했으면 true
-  function handlePartyClick(e) {
-    const edit = e.target.closest('[data-edit-agent]');
+  function handlePartyClick(e: Event) {
+    const tg = (e.target as El) as El;
+    const edit = tg.closest('[data-edit-agent]');
     if (edit) { if (state.agents.has(edit.dataset.editAgent)) openHire(edit.dataset.editAgent); return true; }
-    const hold = e.target.closest('[data-release-hold]'); // 보류 풀기: 사람이 출근시킨 것으로 → questOnly 해제 (서버 11.1 #14)
+    const hold = tg.closest('[data-release-hold]'); // 보류 풀기: 사람이 출근시킨 것으로 → questOnly 해제 (서버 11.1 #14)
     if (hold) { if (state.agents.has(hold.dataset.releaseHold)) send({ type: 'summon', id: hold.dataset.releaseHold }); return true; }
-    const tool = e.target.closest('[data-party]');
+    const tool = tg.closest('[data-party]');
     if (tool) {
       const act = tool.dataset.party;
       if (act === 'mode') setPartyMode(tool.dataset.mode);
@@ -335,7 +399,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     }
     if (!party.mode) return false;
     // 고르는 중에는 카드(또는 체크박스)를 누르면 체크를 바꾼다
-    const card = e.target.closest('.card[data-id]');
+    const card = tg.closest('.card[data-id]');
     if (!card) return false;
     const a = state.agents.get(card.dataset.id);
     if (a && partyEligible(a)) {
@@ -382,7 +446,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   // 퀘스트로만 출근한 동료(11.19 questOnly): '📜 퀘스트로 출근 · 개인 의뢰 n건 보류' + [보류 풀기] = 기존 summon (11.13)
   //  heldPersonal이 아직 없는 서버면 건수 없이. 기능이 꺼져 있거나 고르는 중이면 그리지 않는다
-  function questOnlyHTML(a) {
+  function questOnlyHTML(a: Agent) {
     if (!a.questOnly || !questsEnabled(state) || party.mode) return '';
     const n = Number(a.heldPersonal) || 0;
     const text = n ? t('qb.shell.questOnlyHeld', { count: n }) : t('qb.shell.questOnly');
@@ -401,8 +465,9 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   // 유닛 영역(#field-zone)이 이미지의 어느 % 구간에 보이는지 계산해 그 안의 풀밭에 유닛을 세운다.
   // 배경 이미지 기준 위치(%)는 팩 scene에서 온다: grassTop = 풀밭이 시작되는 높이, houseRight = 길드 건물 오른쪽 끝
   // 언어별 배경(scene.byLang)이 있으면 그 그림의 크기·기준 위치를 쓴다 (그림 자체는 /pack/skin.css가 <html lang>으로 바꾼다)
-  const sceneGeo = () => engine?.scene?.byLang?.[getLang()] || engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
-  const geo = { zone: null, unitH: 7, plateH: 2.5 };
+  const sceneGeo = (): SceneGeo => (engine?.scene?.byLang as Record<string, SceneGeo> | undefined)?.[getLang()] || engine?.scene || { size: [2, 1], grassTop: 40, houseRight: 0 };
+  // maxSc 등은 layoutScene이 채운다 (slotsFor는 zone이 생긴 뒤에만 계산한다)
+  const geo = { zone: null, unitH: 7, plateH: 2.5 } as { zone: { l: number; r: number; t: number; b: number } | null; unitH: number; plateH: number; maxSc: number; minSc: number; scaleStep: number; w: number; h: number; centerX: number; edge: number };
 
   const MAX_ZOOM = 1.2; // 넓은 화면에서 아래 레터박스를 줄이려고 허용하는 최대 확대 (1 = 확대 없음)
   function layoutScene() {
@@ -427,7 +492,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     scene.style.top = `${top}px`;
     document.body.style.setProperty('--house-w', `${left + (sceneGeo().houseRight / 100) * w}px`);
 
-    const toX = (px) => ((px - left) / w) * 100, toY = (py) => ((py - top) / h) * 100;
+    const toX = (px: number) => ((px - left) / w) * 100, toY = (py: number) => ((py - top) / h) * 100;
     const u = Math.min(w / 100, docW * 0.0075); // CSS의 --u와 동일
     // 화면에 맞는 기본 배율을 정하고, 줄 수에 따른 완만한 축소는 slotsFor에서 적용한다.
     // 실제 배율은 인원수에 맞춰 slotsFor에서 정한다(다 안 들어가면 한 단계씩 줄임)
@@ -444,7 +509,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     renderField();
   }
 
-  function slotsFor(n) {
+  function slotsFor(n: number) {
     const z = geo.zone;
     if (!z || !n) return [];
     const xa = Math.max(z.l, sceneGeo().houseRight) + 3, xr = Math.min(z.r, 100) - Math.max(4, geo.edge || 0);
@@ -458,7 +523,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     const middleSlots = [0.25, 0.75].sort((a, b) =>
       Math.abs(heroL + (heroR - heroL) * a - centerX) - Math.abs(heroL + (heroR - heroL) * b - centerX));
     // 공간이 부족하면 기본 크기의 5%씩, 최대 20%까지만 축소한다.
-    let sc = geo.maxSc || 1, top, bot, perCol;
+    let sc = geo.maxSc || 1, top = 0, bot = 0, perCol;
     for (;;) {
       geo.unitH = ((70 * sc + 16) / geo.h) * 100; // 발 위로 올라가는 높이: 스프라이트(투명 여백 제외) + 체력바
       top = Math.max(z.t + geo.unitH + 1, sceneGeo().grassTop + 2);
@@ -476,7 +541,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     sc = Math.max(geo.maxSc * 0.7, sc * rowScale);
     // 발 위치는 위에서 계산한 고정 좌표를 유지하고 그림 크기만 줄인다.
     geo.unitH = ((70 * sc + 16) / geo.h) * 100;
-    $('#scene').style.setProperty('--s', sc);
+    $('#scene').style.setProperty('--s', String(sc));
     const rows = rowCounts.length;
     const rowGap = rows > 1 ? (bot - top) / (rows - 1) : 0;
     return rowCounts.flatMap((count, row) => Array.from({ length: count }, (_, col) => {
@@ -515,7 +580,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
         const action = document.createElement('div');
         action.className = 'action-text';
         scene.append(hero, monster, action);
-        const q = (el, s) => el.querySelector(s);
+        const q = (el: HTMLElement, s: string) => el.querySelector(s) as HTMLElement;
         lane = {
           hero, monster, action, heroKey: null, monKey: null, fighting: false, timers: new Set(),
           remove() { engine?.cancel(this); hero.remove(); monster.remove(); action.remove(); },
@@ -532,14 +597,14 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     });
   }
 
-  function place(el, x, y) {
-    el.style.setProperty('--x', x);
-    el.style.setProperty('--y', y);
-    el.style.setProperty('--z', Math.round(y * 10));
+  function place(el: HTMLElement, x: number, y: number) {
+    el.style.setProperty('--x', String(x));
+    el.style.setProperty('--y', String(y));
+    el.style.setProperty('--z', String(Math.round(y * 10)));
   }
 
-  function updateLane(lane, a) {
-    const { refs, hero, monster, action, pos } = lane;
+  function updateLane(lane: Lane, a: Agent) {
+    const { refs, hero, monster, action } = lane, pos = lane.pos!;
     const st = STATUS[a.status];
     place(hero, pos.hx, pos.hy);
     place(monster, pos.mx, pos.my);
@@ -560,15 +625,15 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     }
     engine?.applyState(lane, a);
     refs.plate.textContent = a.name;
-    hero.querySelector('.tag').textContent = st.label;
+    hero.querySelector('.tag')!.textContent = st.label;
     // HP = 남은 컨텍스트 (100 − 사용률). 아직 모르면 가득 찬 채 흐리게
     const used = a.context?.used;
     const hp = used == null ? 100 : 100 - used;
     refs.bar.style.width = `${hp}%`;
     refs.bar.style.background = hp > 50 ? '#4ade80' : hp > 20 ? '#facc15' : '#ef4444';
-    refs.bar.parentElement.classList.toggle('dim', used == null || a.status === 'offline');
+    refs.bar.parentElement!.classList.toggle('dim', used == null || a.status === 'offline');
     const hpText = used == null ? t('hero.hpUnknown') : t('hero.hp', { hp, used });
-    refs.bar.parentElement.title = hpText;
+    refs.bar.parentElement!.title = hpText;
     // 턴이 끝난 뒤에도 도는 백그라운드 작업: 이름표 옆 칩 (몬스터 자리는 비어 있을 수 있어 캐릭터에 붙인다)
     const chip = bgChipOf(a);
     refs.bgChip.hidden = !chip.count;
@@ -576,8 +641,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     refs.bgChip.title = chip.title;
     hero.title = t('hero.title', { name: a.name, cls: jobLabel(a.job), status: st.label, hp: hpText }) + (chip.count ? ` · ⚙️ ${chip.summary}` : '');
     hero.setAttribute('aria-label', hero.title);
-    hero.setAttribute('aria-pressed', a.id === state.selected);
-    refs.mBar.parentElement.hidden = true;
+    hero.setAttribute('aria-pressed', String(a.id === state.selected));
+    refs.mBar.parentElement!.hidden = true;
 
     const fighting = !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
     monster.classList.toggle('gone', !fighting);
@@ -600,7 +665,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   function renderQuest() {
-    const a = state.agents.get(state.selected);
+    const a = state.agents.get(state.selected as string);
     const title = $('#quest-title');
     if (a?.currentTask) {
       title.textContent = t('quest.current', { text: a.currentTask.text });
@@ -629,11 +694,11 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   // 게시판 오브젝트 (6.1): 길드 쪽(recept-bubble과 같은 층)의 게시판 담당 — 모습은 NPC 접수원, 이름은 '게시판 담당'.
   //  지금 방 필터의 게시판을 보인다(전체 = 로비). 누르면 그 방의 📜 퀘스트 보기로. 기능이 꺼지면 숨긴다
   //  index.html(dev7 소유)에 자리를 두지 않고 여기서 만든다
-  const BOARD_NPC_STATE = { working: ['thinking', 'qb.shell.npcThinking'], booting: ['thinking', 'qb.shell.npcBooting'], sleeping: ['sleep', 'qb.shell.npcSleeping'] };
+  const BOARD_NPC_STATE: Record<string, string[]> = { working: ['thinking', 'qb.shell.npcThinking'], booting: ['thinking', 'qb.shell.npcBooting'], sleeping: ['sleep', 'qb.shell.npcSleeping'] };
   function renderBoardNpc() {
     let el = $('#board-npc');
     if (!el) {
-      el = document.createElement('button');
+      el = document.createElement('button') as unknown as El;
       el.type = 'button'; el.id = 'board-npc'; el.className = 'board-npc hidden';
       $('#recept-bubble').after(el);
       el.addEventListener('click', () => { const r = el.dataset.roomId; if (r) goQuest(r); });
@@ -644,13 +709,13 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     el.classList.toggle('hidden', !b);
     if (!b) { el.dataset.roomId = ''; return; }
     const c = boardCounts(b);
-    const [kind, key] = c.alert ? ['alert', 'qb.shell.npcNeedsYou'] : c.stopped ? ['stopped', 'qb.shell.npcStopped'] : BOARD_NPC_STATE[b.status] || ['idle', 'qb.shell.npcIdle'];
+    const [kind, key] = c.alert ? ['alert', 'qb.shell.npcNeedsYou'] : c.stopped ? ['stopped', 'qb.shell.npcStopped'] : BOARD_NPC_STATE[b.status as string] || ['idle', 'qb.shell.npcIdle'];
     const label = t('qb.shell.npcLabel', { room: roomLabel(roomId), state: t(key) });
     const bubble = kind === 'alert' ? '❗' : kind === 'stopped' ? '🔴' : kind === 'sleep' ? '💤' : kind === 'thinking' ? t(key) : '';
     // 그 방 퀘스트 표시(D-U7): 방이 로비뿐이면 방 필터가 숨겨져 📜❗·📜▤를 볼 곳이 여기뿐이다 (게시판 상태는 말풍선이 보인다)
     const q = countAlerts(alertInput()).byRoom[roomId];
     const need = q ? q.questBlocked + q.questWarn : 0, review = q ? q.questReview : 0;
-    const marks = [need && ['blocked', '❗', t('qb.shell.badgeBlocked', { count: need })], review && ['review', '▤', t('qb.shell.badgeReview', { count: review })]].filter(Boolean);
+    const marks = [need && ['blocked', '❗', t('qb.shell.badgeBlocked', { count: need })], review && ['review', '▤', t('qb.shell.badgeReview', { count: review })]].filter(Boolean) as string[][];
     // 팩이 scene.questBoard를 주면 배경 속 게시판 자리에 그 그림을 덮어 그리고 그 자리를 누르게 한다. 없으면 📜 상자
     const art = sceneGeo().questBoard;
     el.classList.toggle('art', !!art);
@@ -664,7 +729,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   function renderSelection() {
-    const a = state.agents.get(state.selected);
+    const a = state.agents.get(state.selected as string);
     $('#selection-summary').innerHTML = a
       ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && bgChipOf(a).count ? `⚙️ ${bgChipOf(a).summary}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
@@ -674,7 +739,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   //  quest-ui 쪽 예외가 있어도 나머지 화면은 그대로 그린다
   function renderQuestBoard() {
     if (!questsEnabled(state) && $('#quest-dialog').open) $('#quest-dialog').close();
-    try { questUi.renderQuests?.(state); } catch (e) { console.error('renderQuests', e); }
+    try { questUi.renderQuests?.(asQuestState(state)); } catch (e) { console.error('renderQuests', e); }
   }
 
   // 퀘스트 팝업 제목 (D-U10): "📜 '<방>' 퀘스트" — 지금 방 필터의 게시판 (전체 = 로비)
@@ -687,16 +752,16 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     document.body.dataset.panel = state.panel;
     document.body.dataset.orderView = state.orderView;
     renderQuestTitle();
-    document.querySelectorAll('button[data-panel]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.panel === state.panel && (state.panel !== 'order' || button.dataset.view === state.orderView)));
-    document.querySelectorAll('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.orderView === state.orderView));
+    document.querySelectorAll<HTMLElement>('button[data-panel]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.panel === state.panel && (state.panel !== 'order' || button.dataset.view === state.orderView))));
+    document.querySelectorAll<HTMLElement>('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.orderView === state.orderView)));
     document.body.classList.toggle('quiet-motion', state.quiet);
-    $('#btn-motion').setAttribute('aria-pressed', state.quiet);
+    $('#btn-motion').setAttribute('aria-pressed', String(state.quiet));
     $('#btn-motion').textContent = t(state.quiet ? 'top.motionQuiet' : 'top.motionNormal');
   }
 
   function renderOrder() {
     const body = $('#order-body');
-    const a = state.agents.get(state.selected);
+    const a = state.agents.get(state.selected as string);
     $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
     $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
@@ -719,9 +784,9 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
         <div data-slot="detail"></div>`;
       $('#order-text').value = state.drafts[a.id] || '';
     }
-    const permission = body.querySelector('[data-slot=permission]');
-    const T = (key, params) => esc(t(key, params));
-    const request = (aria, title, message, hint, buttons) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
+    const permission = body.querySelector('[data-slot=permission]')!;
+    const T = (key: string, params?: Params) => esc(t(key, params));
+    const request = (aria: string, title: string, message: string, hint: string, buttons: string) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
     setHTML(permission, a.status === 'waiting' && a.waitingKind === 'trust'
       ? request('req.trustAria', 'req.trustTitle', 'req.trustTitle', 'req.trustHint', `<button class="btn primary" data-act="approve" data-online>${T('req.trustYes')}</button><button class="btn small" data-act="deny" data-online>${T('req.trustNo')}</button><button class="btn small" data-act="terminal" data-online>${T('req.permOpen')}</button>`)
       : a.status === 'waiting' && a.waitingKind === 'elicitation'
@@ -729,7 +794,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       : a.status === 'waiting' && a.waitingKind === 'question'
       ? request('req.questionAria', 'req.questionTitle', 'req.questionCheck', 'req.questionHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.questionOpen')}</button><button class="btn small" data-act="deny" data-online>${T('req.skip')}</button>`)
       : a.status === 'waiting' ? request('req.permAria', 'req.permTitle', 'req.checkTerminal', 'req.permHint', `<button class="btn primary" data-act="terminal" data-online>${T('req.permOpen')}</button><button class="btn small" data-act="approve" data-online>${T('req.approve')}</button><button class="btn small" data-act="deny" data-online>${T('req.deny')}</button>`) : '');
-    setHTML(body.querySelector('[data-slot=controls]'), `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn" data-act="edit" data-online>${T('ctl.edit')}</button>${a.worktree ? `<button class="btn" data-act="merge" data-online title="${esc(a.worktree.branch)}">${T('ctl.merge')}</button>` : ''}<button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
+    setHTML(body.querySelector('[data-slot=controls]')!, `${a.status === 'working' ? `<button class="btn warn" data-act="interrupt" data-online>${T('ctl.interrupt')}</button>` : ''}<button class="btn" data-act="${a.status === 'offline' ? 'summon' : 'dismiss'}" data-online>${T(a.status === 'offline' ? 'ctl.summon' : 'ctl.dismiss')}</button><button class="btn" data-act="edit" data-online>${T('ctl.edit')}</button>${a.worktree ? `<button class="btn" data-act="merge" data-online title="${esc(a.worktree.branch)}">${T('ctl.merge')}</button>` : ''}<button class="btn danger" data-act="fire" data-online>${T('ctl.fire')}</button>`);
     const subtasks = a.currentTask?.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.done).length;
     const taskMeta = a.currentTask ? [t('task.tools', { count: a.currentTask.tools }), subtasks.length && t('task.todos', { done: doneSubtasks, total: subtasks.length }), a.subagents?.length && t('task.summons', { count: a.subagents.length })].filter(Boolean).join(' · ') : '';
@@ -739,7 +804,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     html += bgJobsSectionHTML(a);
     if (a.queue.length && a.queuePaused) html += `<div class="task waiting queue-paused"><div class="t-head"><strong>${T('queue.paused')}</strong><button class="btn primary small" data-act="resumeQueue" data-online>${T('queue.resume')}</button></div><p class="hint">${T('queue.pausedHint', { reason: a.queuePaused.reason })}</p></div>`;
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
-    setHTML(body.querySelector('[data-slot=detail]'), html);
+    setHTML(body.querySelector('[data-slot=detail]')!, html);
     const tasks = state.doneTasks.filter((d) => d.agentId === a.id);
     const resultsBig = $('#results-dialog').open; // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
     const resultHTML = tasks.length ? tasks.map((d) => resultCardHTML(d, { open: resultsBig })).join('') : `<p class="hint">${T('result.empty')}</p>`;
@@ -749,16 +814,16 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
 
   // 의뢰 결과 카드 한 장. 의뢰 패널·결과 크게 보기·결과 검토 팝업이 같이 쓴다.
   // agentId를 주면 버튼이 '선택된 동료'가 아니라 그 동료를 대상으로 동작한다 (여러 동료의 결과를 한 화면에 모을 때)
-  const RESULT_KEYS = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
+  const RESULT_KEYS: Record<string, string> = { review: 'result.review', done: 'result.done', interrupted: 'result.interrupted', replaced: 'result.replaced', failed: 'result.failed' };
   // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
-  const summaryOf = (d) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
-  function resultCardHTML(d, { open = false, agentId = '' } = {}) {
-    const T = (key, params) => esc(t(key, params));
+  const summaryOf = (d: DoneTask) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
+  function resultCardHTML(d: DoneTask, { open = false, agentId = '' } = {}) {
+    const T = (key: string, params?: Params) => esc(t(key, params));
     const target = agentId ? ` data-agent-id="${esc(agentId)}"` : '';
     const files = (d.files || []).length
-      ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
+      ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files!.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
       : `<p class="hint">${T('result.noFiles')}</p>`;
-    return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
+    return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result as string] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
   }
 
   // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다 (동료별로 묶음)
@@ -776,7 +841,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // 퀘스트·게시판으로 가기: 방 필터를 그 방으로 → 📜 퀘스트 팝업 → 카드 강조 (길드 📜 · 확인 필요 순환 · 결과 검토 `열기` · 지도 📜 게시)
-  function goQuest(roomId, questId = null) {
+  function goQuest(roomId: string, questId: string | null = null) {
     if (!questsEnabled(state)) return false;
     roomFilter.select(roomId);
     renderQuestBoard(); applyView();
@@ -786,8 +851,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   function updateTimers() {
-    for (const el of document.querySelectorAll('[data-since]')) el.textContent = `⏱ ${fmtDur(Date.now() - Number(el.dataset.since))}`;
-    const a = state.agents.get(state.selected);
+    for (const el of document.querySelectorAll<HTMLElement>('[data-since]')) el.textContent = `⏱ ${fmtDur(Date.now() - Number(el.dataset.since))}`;
+    const a = state.agents.get(state.selected as string);
     $('#quest-meta').textContent = a?.currentTask ? t('quest.meta', { tools: a.currentTask.tools, time: fmtDur(Date.now() - a.currentTask.startedAt) }) : '';
   }
   setInterval(updateTimers, 1000);
@@ -796,7 +861,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     $('#new-logs').hidden = !state.unread;
     $('#new-logs').textContent = t('log.newCount', { count: state.unread });
   }
-  function appendLog(e) {
+  function appendLog(e: LogEntry) {
     const li = document.createElement('li');
     li.innerHTML = `<time>[${fmtTime(e.t)}]</time><span>${esc(e.icon)}</span><span class="${esc(e.level)}">${esc(tx(e.text, undefined, $('#log-dialog').open))}</span>`; // 크게 보기 창에서는 줄이지 않은 원문
     $('#log').appendChild(li);
@@ -809,45 +874,46 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   // 선택한 동료가 방 필터 밖이면 "선택한 동료만" 로그가 비는 까닭을 알린다 (public/room-filter.js)
   function renderLogNote() {
-    const note = roomFilter.logOutsideNote(state.logAgent, state.agents.get(state.selected));
+    const note = roomFilter.logOutsideNote(state.logAgent, state.agents.get(state.selected as string));
     $('#log-note').hidden = !note;
     $('#log-note').textContent = note ? t('filter.logOutside', note) : '';
   }
-  function addLog(e) {
+  function addLog(e: LogEntry) {
     const ul = $('#log');
     const following = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 32;
     state.logs.push(e); if (state.logs.length > 300) state.logs.shift();
     if ((!state.logAgent || e.agentId === state.selected) && roomFilter.logVisible(e)) {
       appendLog(e);
       const oldHeight = ul.scrollHeight;
-      while (ul.children.length > 300) ul.firstChild.remove();
+      while (ul.children.length > 300) ul.firstChild!.remove();
       if (following) ul.scrollTop = ul.scrollHeight;
       else { ul.scrollTop -= oldHeight - ul.scrollHeight; state.unread++; updateLogButton(); }
     }
     if (e.level === 'warn' || e.level === 'success') renderGuild();
   }
 
-  function toast(msg) {
+  let toastTimer: ReturnType<typeof setTimeout> | undefined; // toast·noticeToast가 같이 쓴다
+  function toast(msg: string) {
     const t = $('#toast');
     t.textContent = msg; t.classList.remove('notice');
     t.classList.remove('hidden');
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => t.classList.add('hidden'), 4000);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add('hidden'), 4000);
   }
 
   // 안내 토스트 + 버튼 하나 (오류 토스트와 색이 다르다). 버튼을 누르거나 시간이 지나면 닫힌다
-  function noticeToast(text, label, onAct, ms = 15000) {
+  function noticeToast(text: string, label: string | null, onAct: (() => void) | null, ms = 15000) {
     const el = $('#toast');
     el.innerHTML = `<span>${esc(text)}</span>${label ? ` <button type="button" class="btn small primary" data-toast-act>${esc(label)}</button>` : ''}`;
     el.classList.add('notice'); el.classList.remove('hidden');
     el.querySelector('[data-toast-act]')?.addEventListener('click', () => { el.classList.add('hidden'); onAct?.(); }, { once: true });
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => el.classList.add('hidden'), ms);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
   }
   // 6.7·D-B2: 상주 게시판이 권장 기준(boards.maxResident)을 넘으면 한 번 안내하고 `필요할 때만`(전역 onDemand)을 권한다.
   //  사용자가 고르기 전에는 바꾸지 않는다(Q2). 이미 onDemand거나 기능이 꺼져 있으면 버튼 없이 안내만
-  let residentReq = null;
-  function onBoardNotice(m) {
+  let residentReq: string | null = null;
+  function onBoardNotice(m: any) {
     if (m?.kind !== 'residentOver' || !questsEnabled(state)) return;
     const text = t('qb.shell.residentOver', { count: Number(m.count) || 0, max: Number(m.max) || 0 });
     const canSwitch = state.boardSettings?.mode !== 'onDemand';
@@ -856,7 +922,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       if (send({ type: 'setBoardSettings', patch: { mode: 'onDemand' }, requestId })) residentReq = requestId;
     });
   }
-  function onResidentAck(m) {
+  function onResidentAck(m: any) {
     if (!residentReq || m.requestId !== residentReq) return false;
     residentReq = null;
     if (m.ok) noticeToast(t('qb.shell.residentSwitched'), null, null, 5000);
@@ -865,23 +931,23 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // ───────── 상호작용 ─────────
-  function select(id) {
+  function select(id: string) {
     state.selected = id;
     renderAll();
     if (state.logAgent) renderLogs();
   }
 
-  let lastUnitClick = { id: null, at: 0 };
+  let lastUnitClick: { id: string | null; at: number } = { id: null, at: 0 };
   document.addEventListener('click', (e) => {
-    const panelButton = e.target.closest('button[data-panel]');
+    const panelButton = (e.target as El).closest('button[data-panel]');
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
-    const orderTab = e.target.closest('button[data-order-view]');
+    const orderTab = (e.target as El).closest('button[data-order-view]');
     if (orderTab) {
       state.orderView = orderTab.dataset.orderView; applyView(); return;
     }
     // 파티 패널의 ✏️(정보 수정)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
     if (handlePartyClick(e)) return;
-    const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
+    const card = (e.target as El).closest('.card[data-id], .hero[data-id], .monster[data-id]');
     if (card) {
       // 첫 클릭의 select()가 카드를 다시 그려 노드가 바뀌므로 dblclick 대신 같은 동료를 연달아 눌렀는지로 판정한다
       const id = card.dataset.id, now = Date.now();
@@ -897,17 +963,17 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       return;
     }
     // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
-    if (e.target.closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
-    if (e.target.closest('#btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
+    if ((e.target as El).closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
+    if ((e.target as El).closest('#btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
 
-    const btn = e.target.closest('[data-act]');
+    const btn = (e.target as El).closest('[data-act]');
     if (!btn) return;
     if (btn.dataset.act === 'openQuest') { // 결과 검토 모달의 퀘스트 카드 `열기` → 퀘스트 보기에서 그 카드로
       const q = state.quests.find((x) => x.id === btn.dataset.questId);
       if (q && goQuest(q.roomId, q.id)) $('#reviews-dialog').close();
       return;
     }
-    const id = btn.dataset.agentId || state.selected; // 결과 검토 팝업의 버튼은 카드 주인을 대상으로 한다
+    const id = btn.dataset.agentId || state.selected as string; // (선택이 없으면 get이 undefined → 아래에서 끝난다) 결과 검토 팝업의 버튼은 카드 주인을 대상으로 한다
     const a = state.agents.get(id);
     if (!a) return;
     switch (btn.dataset.act) {
@@ -928,16 +994,16 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   });
 
   document.addEventListener('input', (e) => {
-    if (e.target.id === 'order-text' && state.selected) {
-      state.drafts[state.selected] = e.target.value; persistDrafts();
+    if ((e.target as El).id === 'order-text' && state.selected) {
+      state.drafts[state.selected] = (e.target as El).value; persistDrafts();
       $('#order-feedback').textContent = t('order.draftSaved');
     }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && party.mode && !document.querySelector('dialog[open]')) { setPartyMode(null); return; }
-    const hero = e.target.closest('.hero[data-id], .card[data-id]');
-    if (hero && e.target === hero && ['Enter', ' '].includes(e.key)) { e.preventDefault(); hero.click(); return; }
-    if (e.target.id === 'order-text' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitOrder(); }
+    const hero = (e.target as El).closest('.hero[data-id], .card[data-id]');
+    if (hero && (e.target as El) === hero && ['Enter', ' '].includes(e.key)) { e.preventDefault(); hero.click(); return; }
+    if ((e.target as El).id === 'order-text' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitOrder(); }
   });
 
   function submitOrder() {
@@ -957,16 +1023,17 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
 
   // 누를 때마다 다음 대상(alerts.js cycleTargets: 방 순서 → 동료 → 퀘스트 → 게시판). 마지막에 고른 대상 다음부터
-  let lastWaitTarget = null;
+  let lastWaitTarget: WaitTarget | null = null;
   $('#btn-waiting').onclick = () => {
-    const targets = cycleTargets(alertInput());
+    const targets = cycleTargets(alertInput()) as WaitTarget[];
     if (!targets.length) return;
-    const cur = lastWaitTarget && targets.some((x) => x.kind === lastWaitTarget.kind && x.id === lastWaitTarget.id) ? lastWaitTarget
-      : state.agents.get(state.selected)?.status === 'waiting' ? { kind: 'agent', id: state.selected } : null;
-    const target = nextTarget(targets, cur);
+    const last = lastWaitTarget;
+    const cur = last && targets.some((x) => x.kind === last.kind && x.id === last.id) ? last
+      : state.agents.get(state.selected as string)?.status === 'waiting' ? { kind: 'agent', id: state.selected as string } : null;
+    const target = nextTarget(targets, cur) as WaitTarget;
     lastWaitTarget = target;
     if (target.kind !== 'agent') { goQuest(target.roomId, target.kind === 'quest' ? target.id : null); return; }
-    const next = state.agents.get(target.id);
+    const next = state.agents.get(target.id)!;
     roomFilter.showAgent(next); // 전장·로그를 그 동료가 있는 방으로 (어느 방 동료인지 바로 보이게)
     state.panel = 'order'; state.orderView = 'order'; select(next.id);
     $(`#field-zone [data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -984,7 +1051,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   // 지도: 방 카드 격자 (본체는 public/map.js)
   const map = createMap({
     send, getAgents: () => state.agents, getRooms: () => state.rooms, isConnected: () => state.connected,
-    portraitImg, heroName: (h) => engine?.heroName(h) || '', statusOf: (a) => STATUS[a.status] || STATUS.offline,
+    portraitImg, heroName: (h) => engine?.heroName(h as string) || '', statusOf: (a) => STATUS[a.status as string] || STATUS.offline,
     openHire: (roomId) => openHire(null, { roomId }),
     roomBatch, // 방 ⋯ 메뉴: 모두 출근·퇴근·해고
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
@@ -1005,7 +1072,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       },
     }),
     postQuest: (roomId) => { if (goQuest(roomId)) { try { questUi.openPost?.(roomId); } catch (e) { console.error('openPost', e); } } },
-    openBoardSettings: () => openBoardSettings({ send, state }),
+    openBoardSettings: () => openBoardSettings({ send: send as BoardSend, state }),
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
@@ -1026,17 +1093,17 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   function applyStatic() {
     document.documentElement.lang = getLang();
     document.title = t('app.title');
-    for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+    for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = t(el.dataset.i18n!);
     for (const [key, attr] of [['i18nPlaceholder', 'placeholder'], ['i18nAria', 'aria-label'], ['i18nTitle', 'title']]) {
-      for (const el of document.querySelectorAll(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) el.setAttribute(attr, t(el.dataset[key]));
+      for (const el of document.querySelectorAll<HTMLElement>(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) el.setAttribute(attr, t(el.dataset[key]!));
     }
     $('#btn-lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
     $('#conn').textContent = t(state.conn.key);
     const logo = $('#logo-img');
     logo.alt = loc(engine?.pack.ui?.logo?.alt) || t('app.logoAlt');
-    const a = state.agents.get(term.id);
+    const a = state.agents.get(term.id as string);
     if (a) $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
-    else if (boardRoomOf(term.id)) $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(boardRoomOf(term.id)) });
+    else if (boardRoomOf(term.id)) $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(boardRoomOf(term.id)!) });
     else $('#term-title').textContent = t('term.title');
   }
   $('#btn-lang').onclick = () => {
@@ -1053,10 +1120,10 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   };
   $('#new-logs').onclick = () => { $('#log').scrollTop = $('#log').scrollHeight; state.unread = 0; updateLogButton(); };
   $('#log').addEventListener('scroll', () => { if ($('#log').scrollHeight - $('#log').scrollTop - $('#log').clientHeight < 32) { state.unread = 0; updateLogButton(); } });
-  $('#log-filter').onchange = (e) => { state.logAgent = e.target.checked; renderLogs(); };
+  $('#log-filter').onchange = (e) => { state.logAgent = (e.target as El).checked; renderLogs(); };
   // 로그 지우기: '선택한 동료만'이 켜져 있으면 보이는 그 동료의 기록만, 아니면 전부 지운다 (서버 기록도 함께)
   $('#btn-log-clear').onclick = () => {
-    const a = state.logAgent ? state.agents.get(state.selected) : null;
+    const a = state.logAgent ? state.agents.get(state.selected as string) : null;
     if (state.logAgent && !a) return;
     if (!confirm(a ? t('log.clearAgentConfirm', { name: a.name }) : t('log.clearConfirm'))) return;
     send({ type: 'clearLogs', agentId: a ? a.id : null });
@@ -1068,20 +1135,21 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   //  - 캐릭터: 활성 팩의 heroes 아무거나. 직접 고르기 전에는 기본 직업에 어울리는 캐릭터(팩 aliases)를 추천한다
   // roomId: 새로 고용할 동료의 방 기본값 (지도 방 카드의 ＋ 고용 → 그 방, 그 밖 → 로비). 방 드롭다운은 public/room-ui.js
   //  방 필터를 걸어 둔 상태에서 파티·상단 고용 버튼을 누르면 그 방이 기본값이다. 그 방이 가득 찼으면 다른 방으로 몰래 바꾸지 않고 막는다
-  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby', questId: null };
+  const hire: { editId: string | null; job: { kind: string; id?: string | null }; hero: string | null | undefined; heroTouched: boolean; roomId: string; questId: string | null }
+    = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby', questId: null };
   const hireDefaultRoom = () => { const f = roomFilter.value(); return f && f !== 'all' ? f : LOBBY_ID; };
   // 그 방에 더 고용할 수 없으면 안내 문구, 아니면 null (서버도 room.err.full로 막는다)
-  function roomFullText(roomId) {
+  function roomFullText(roomId: string) {
     const max = roomAgentsMaxOf(state);
     if (!roomIsFull(roomId, state.rooms, state.agents.values(), { max })) return null;
     return t('toast.roomFull', { room: roomName(state.rooms.find((r) => r.id === roomId)), max });
   }
   // job·questId: 퀘스트 카드 `고용하기 (직업)` — 직업을 미리 고르고, hire 명령에 questId를 실어 그 퀘스트 참여자로 넣는다(11.13·11.19)
-  function openHire(editId = null, { roomId = hireDefaultRoom(), job = null, questId = null } = {}) {
+  function openHire(editId: string | null = null, { roomId = hireDefaultRoom(), job = null, questId = null }: { roomId?: string; job?: string | null; questId?: string | null } = {}) {
     if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
     const full = !editId && roomFullText(roomId);
     if (full) { toast(full); return; }
-    const f = $('#hire-form');
+    const f = $('#hire-form') as unknown as HireForm;
     if (editId || hire.editId) { f.reset(); hire.job = { kind: 'preset', id: null }; hire.hero = null; hire.heroTouched = false; } // 고용 ↔ 수정을 오가면 입력을 비운다
     hire.editId = editId;
     hire.roomId = roomId;
@@ -1118,8 +1186,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   function renderJobPicker() {
     if (hire.job.kind === 'saved' && !state.jobs.some((j) => j.id === hire.job.id)) hire.job = { kind: 'custom' }; // 다른 창에서 지운 직업
-    const on = (kind, id) => hire.job.kind === kind && (kind === 'custom' || hire.job.id === id);
-    const chip = (kind, id, label, extra = '') => `<span class="job-chip ${on(kind, id) ? 'on' : ''}"><button type="button" class="job-opt" aria-pressed="${on(kind, id)}" data-job-kind="${kind}"${id ? ` data-job-id="${esc(id)}"` : ''}>${esc(label)}</button>${extra}</span>`;
+    const on = (kind: string, id: string | null) => hire.job.kind === kind && (kind === 'custom' || hire.job.id === id);
+    const chip = (kind: string, id: string | null, label: string, extra = '') => `<span class="job-chip ${on(kind, id) ? 'on' : ''}"><button type="button" class="job-opt" aria-pressed="${on(kind, id)}" data-job-kind="${kind}"${id ? ` data-job-id="${esc(id)}"` : ''}>${esc(label)}</button>${extra}</span>`;
     const presets = state.jobPresets.map((k) => chip('preset', k, jobLabel({ preset: k }))).join('');
     const saved = state.jobs.map((j) => chip('saved', j.id, j.name,
       `<button type="button" class="job-del" data-del-job="${esc(j.id)}" aria-label="${esc(t('hire.deleteJob', { name: j.name }))}" title="${esc(t('hire.deleteJob', { name: j.name }))}">×</button>`)).join('');
@@ -1134,20 +1202,20 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   function renderCharacterPicker() {
     const keys = engine?.heroKeys() || [];
-    if (!hire.heroTouched && hire.job.kind === 'preset') hire.hero = engine?.heroKey(hire.job.id); // 기본 직업의 추천 캐릭터
-    if (!keys.includes(hire.hero)) hire.hero = keys[0] ?? null;
+    if (!hire.heroTouched && hire.job.kind === 'preset') hire.hero = engine?.heroKey(hire.job.id as string); // 기본 직업의 추천 캐릭터
+    if (!keys.includes(hire.hero as string)) hire.hero = keys[0] ?? null;
     $('#character-picker').innerHTML = keys.map((k) =>
-      `<button type="button" role="radio" aria-checked="${k === hire.hero}" class="char-opt ${k === hire.hero ? 'on' : ''}" data-hero="${esc(k)}"><span class="pick-art">${portraitImg(k)}</span><span class="char-name">${esc(engine.heroName(k))}</span></button>`).join('');
-    $('#character-stage').innerHTML = hire.hero ? `${engine.heroPoseHTML(hire.hero, 'idle')}<span class="char-name">${esc(engine.heroName(hire.hero))}</span>` : '';
+      `<button type="button" role="radio" aria-checked="${k === hire.hero}" class="char-opt ${k === hire.hero ? 'on' : ''}" data-hero="${esc(k)}"><span class="pick-art">${portraitImg(k)}</span><span class="char-name">${esc(engine!.heroName(k))}</span></button>`).join('');
+    $('#character-stage').innerHTML = hire.hero ? `${engine!.heroPoseHTML(hire.hero, 'idle')}<span class="char-name">${esc(engine!.heroName(hire.hero))}</span>` : '';
   }
   $('#job-picker').addEventListener('click', (e) => {
-    const del = e.target.closest('[data-del-job]');
+    const del = (e.target as El).closest('[data-del-job]');
     if (del) {
       const j = state.jobs.find((x) => x.id === del.dataset.delJob);
       if (j && confirm(t('hire.deleteJobConfirm', { name: j.name }))) send({ type: 'deleteJob', jobId: j.id });
       return;
     }
-    const opt = e.target.closest('.job-opt');
+    const opt = (e.target as El).closest('.job-opt');
     if (!opt) return;
     hire.job = { kind: opt.dataset.jobKind, id: opt.dataset.jobId };
     const saved = hire.job.kind === 'saved' && state.jobs.find((x) => x.id === hire.job.id);
@@ -1157,7 +1225,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if (hire.job.kind === 'custom') $('#job-name').focus();
   });
   $('#character-picker').addEventListener('click', (e) => {
-    const opt = e.target.closest('.char-opt');
+    const opt = (e.target as El).closest('.char-opt');
     if (!opt) return;
     hire.hero = opt.dataset.hero;
     hire.heroTouched = true;
@@ -1169,7 +1237,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if (!state.connected) { e.preventDefault(); toast(t('toast.waitConnInput')); return; }
     const full = !hire.editId && roomFullText(hire.roomId); // 창을 연 뒤 그 방이 찼으면 창을 닫지 않고 알린다
     if (full) { e.preventDefault(); toast(full); return; }
-    const f = new FormData(e.target);
+    const f = new FormData(e.target as HTMLFormElement);
     const custom = hire.job.kind !== 'preset';
     const profile = {
       name: f.get('name'), role: f.get('role'), hero: hire.hero,
@@ -1179,15 +1247,15 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if (hire.editId) send({ type: 'updateAgent', id: hire.editId, ...profile });
     else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on', roomId: hire.roomId, ...(hire.questId ? { questId: hire.questId } : {}) });
     hire.questId = null;
-    e.target.reset();
+    (e.target as HTMLFormElement).reset();
     hire.heroTouched = false;
   });
 
-  initRoomUI({ state, send, toast, hire }); // 방 드롭다운을 고용 창에 넣는다
+  initRoomUI({ state, send: send as (msg: object) => boolean, toast, hire }); // 방 드롭다운을 고용 창에 넣는다
 
   // 작업 폴더 찾아보기: 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄우고 고른 경로를 돌려준다 (server/pick-folder.js)
-  const folderPick = { reqId: null };
-  function setPicking(on) {
+  const folderPick: { reqId: string | null } = { reqId: null };
+  function setPicking(on: boolean) {
     const btn = $('#dir-pick');
     btn.toggleAttribute('data-unavailable', on); // 연결 상태가 바뀌어도 선택 창이 열린 동안은 계속 잠근다
     btn.disabled = on || !state.connected;
@@ -1199,7 +1267,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     setPicking(true);
     send({ type: 'pickFolder', path: $('#hire-cwd').value.trim() || state.defaultCwd, requestId: folderPick.reqId });
   };
-  function onFolderPicked(msg) {
+  function onFolderPicked(msg: any) {
     if (msg.requestId !== folderPick.reqId) return;
     folderPick.reqId = null;
     setPicking(false);
@@ -1210,21 +1278,28 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   // ───────── worktree 병합 창 ─────────
   // 동료 브랜치(jimusho/*)를 고른 브랜치에 병합한다. 서버가 커밋·바뀐 파일·커밋 안 된 변경·충돌 예측을 보내 주고(mergeInfo),
   // 충돌이 예상되면 그 동료에게 '대상 브랜치를 합치고 충돌을 해결해 줘' 의뢰를 맡길 수 있다.
+  // 서버 mergeInfo의 info (server/worktree.js)
+  type MergeInfo = {
+    target: string; branch: string; branches: string[]; branchMissing?: boolean; targetMissing?: boolean; targetDirty?: boolean; targetPath?: string;
+    ahead: number; behind?: number; fileCount: number; insertions: number; deletions: number; predicted?: boolean;
+    dirtyCount: number; dirty: { code: string; path: string }[]; conflicts?: string[];
+    commits: { hash: string; subject: string }[]; files: { add: number | null; del: number | null; path: string }[];
+  };
   const MERGE_BUSY = ['booting', 'working', 'waiting'];
-  const merge = { id: null, reqId: null, info: null, busy: false, commitDirty: true };
-  const newReq = (p) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const merge: { id: string | null; reqId: string | null; info: MergeInfo | null; busy: boolean; commitDirty: boolean } = { id: null, reqId: null, info: null, busy: false, commitDirty: true };
+  const newReq = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   // msg: 문자열 또는 메시지 객체 (언어를 바꾸면 다시 번역한다)
-  function setMergeStatus(msg, cls = '') {
+  function setMergeStatus(msg: unknown, cls = '') {
     const el = $('#merge-status');
     el.msg = msg; el.textContent = tx(msg); el.className = `merge-status ${cls}`;
   }
-  function requestMergeInfo(target) {
+  function requestMergeInfo(target: string) {
     merge.reqId = newReq('merge-info');
     merge.busy = true;
     renderMerge();
     if (!send({ type: 'mergePreview', id: merge.id, target, requestId: merge.reqId })) { merge.reqId = null; merge.busy = false; renderMerge(); }
   }
-  function openMerge(id) {
+  function openMerge(id: string) {
     if (!state.connected) return toast(t('toast.waitConn'));
     Object.assign(merge, { id, info: null, commitDirty: true });
     $('#merge-fire').checked = false;
@@ -1232,12 +1307,12 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     $('#merge-dialog').showModal();
     requestMergeInfo('');
   }
-  function onMergeInfo(msg) {
+  function onMergeInfo(msg: any) {
     if (msg.requestId !== merge.reqId) return;
     merge.reqId = null; merge.busy = false; merge.info = msg.info;
     renderMerge();
   }
-  function onMergeResult(msg) {
+  function onMergeResult(msg: any) {
     if (msg.requestId !== merge.reqId) return;
     merge.reqId = null; merge.busy = false;
     const r = msg.result;
@@ -1252,19 +1327,19 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     requestMergeInfo(merge.info?.target || '');
   }
   function renderMerge() {
-    const a = state.agents.get(merge.id);
+    const a = state.agents.get(merge.id as string);
     if (!a) return;
-    const T = (key, params) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     $('#merge-heading').textContent = t('merge.titleOf', { name: a.name });
     $('#merge-branch').textContent = a.worktree?.branch || '';
     const info = merge.info;
     const sel = $('#merge-target');
     const options = info ? [...(info.target && !info.branches.includes(info.target) ? [info.target] : []), ...info.branches] : [];
-    setHTML(sel, (info?.target ? '' : `<option value="">${T('merge.pickTarget')}</option>`) + options.map((b) => `<option value="${esc(b)}"${b === info.target ? ' selected' : ''}>${esc(b)}</option>`).join(''));
+    setHTML(sel, (info?.target ? '' : `<option value="">${T('merge.pickTarget')}</option>`) + options.map((b) => `<option value="${esc(b)}"${b === info!.target ? ' selected' : ''}>${esc(b)}</option>`).join(''));
     sel.disabled = merge.busy || !info;
     const busyAgent = MERGE_BUSY.includes(a.status);
-    const box = (cls, html) => `<div class="merge-box ${cls}">${html}</div>`;
-    const list = (items) => `<ul class="merge-list">${items.join('')}</ul>`;
+    const box = (cls: string, html: string) => `<div class="merge-box ${cls}">${html}</div>`;
+    const list = (items: string[]) => `<ul class="merge-list">${items.join('')}</ul>`;
     let html = '';
     if (!info) html = `<p class="hint">${T('merge.loading')}</p>`;
     else if (info.branchMissing) html = box('bad', `<p>${T('merge.branchMissing', { branch: info.branch })}</p>`);
@@ -1289,23 +1364,23 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     renderConnection();
   }
   $('#merge-body').addEventListener('change', (e) => {
-    if (e.target.id === 'merge-commit-dirty') { merge.commitDirty = e.target.checked; renderMerge(); }
+    if ((e.target as El).id === 'merge-commit-dirty') { merge.commitDirty = (e.target as El).checked; renderMerge(); }
   });
   $('#merge-body').addEventListener('click', (e) => {
-    if (!e.target.closest('[data-merge-act=resolve]') || !merge.info?.target) return;
-    const a = state.agents.get(merge.id);
+    if (!(e.target as El).closest('[data-merge-act=resolve]') || !merge.info?.target) return;
+    const a = state.agents.get(merge.id as string);
     if (send({ type: 'resolveConflicts', id: merge.id, target: merge.info.target })) {
       toast(t('merge.resolveSent', { name: a?.name || '' }));
       $('#merge-dialog').close();
     }
   });
-  $('#merge-target').onchange = (e) => { setMergeStatus(''); requestMergeInfo(e.target.value); };
+  $('#merge-target').onchange = (e) => { setMergeStatus(''); requestMergeInfo((e.target as El).value); };
   $('#merge-refresh').onclick = () => requestMergeInfo(merge.info?.target || '');
   $('#merge-close').onclick = () => $('#merge-dialog').close();
   $('#merge-dialog').addEventListener('close', () => { merge.id = null; merge.reqId = null; merge.busy = false; });
   $('#merge-submit').onclick = () => {
     const info = merge.info;
-    const a = state.agents.get(merge.id);
+    const a = state.agents.get(merge.id as string);
     if (!info?.target || !a || merge.busy) return;
     const fireAfter = $('#merge-fire').checked;
     if (fireAfter && !confirm(t('merge.fireConfirm', { name: a.name, branch: info.branch }))) return;
@@ -1317,7 +1392,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   };
 
   // 실시간 로그 크게 보기: 패널의 로그 영역(#log-wrap)을 모달로 옮겼다가 닫으면 되돌린다 (스크롤·필터·새 로그 상태 유지)
-  function moveLog(target) {
+  function moveLog(target: HTMLElement) {
     const ul = $('#log');
     // DOM을 옮기면 스크롤이 처음으로 돌아가므로 '맨 아래에서 떨어진 거리'를 기억해 되살린다
     const fromBottom = ul.scrollHeight - ul.scrollTop - ul.clientHeight;
@@ -1337,7 +1412,8 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   $('#log-dialog').addEventListener('close', () => moveLog($('.log-panel')));
 
   // ───────── 터미널 ─────────
-  const term = { id: null, xt: null, fit: null };
+  // xt·fit은 ensureXterm이 처음 쓰기 전에 만든다 (pty 메시지는 term.id가 있을 때만 = 만든 뒤)
+  const term = { id: null, xt: null, fit: null } as unknown as { id: string | null; xt: XTerm; fit: { fit(): void } };
   function ensureXterm() {
     if (term.xt) return;
     term.xt = new Terminal({ fontSize: 13, cursorBlink: true, theme: { background: '#000000' }, scrollback: 5000 });
@@ -1369,12 +1445,13 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     });
   }
   // 복사·붙여넣기 결과를 터미널 머리줄에 잠깐 보여 준다 (토스트는 모달 뒤에 가려진다)
-  function termFlash(key) {
+  let termFlashTimer: ReturnType<typeof setTimeout> | undefined;
+  function termFlash(key: string) {
     const el = $('#term-flash');
     el.textContent = t(key);
     el.hidden = false;
-    clearTimeout(termFlash.timer);
-    termFlash.timer = setTimeout(() => { el.hidden = true; }, 1500);
+    clearTimeout(termFlashTimer);
+    termFlashTimer = setTimeout(() => { el.hidden = true; }, 1500);
   }
   async function copyTermSelection() {
     const text = term.xt.getSelection();
@@ -1395,7 +1472,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   }
   // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기 — 고급). 서버→화면 pty·ptyReplay는 id 'board:<roomId>'로 온다.
   //  옛 서버·게시판 없음이면 응답이 없거나 빈 ptyReplay → 안내 한 줄만 남고 창은 그대로 닫을 수 있다
-  function openBoardTerminal(roomId) {
+  function openBoardTerminal(roomId: string) {
     if (!questsEnabled(state) || !roomId) return;
     $('#term-dialog').classList.remove('big');
     $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(roomId) });
@@ -1411,7 +1488,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       term.xt.focus();
     });
   }
-  function openTerminal(id, { big = false } = {}) {
+  function openTerminal(id: string, { big = false } = {}) {
     const a = state.agents.get(id);
     if (!a) return;
     if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
@@ -1433,25 +1510,27 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   // Esc는 Claude Code에서 '중단' 키라서, 모달이 닫히지 않고 터미널로 전달되게 한다
   $('#term-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
+  // quest-ui에 넘기는 콜백 — 아래 글자를 테스트가 검사하므로 콜백 인자는 이 타입으로 정하고, 넘길 때 quest-ui의 QuestDeps로 바꾼다
+  type AppQuestDeps = { selectAgent: (id: string) => void; openHire: (roomId: string, o?: { job?: string | null; questId?: string | null }) => void; confirm: (text: string) => boolean; [k: string]: unknown };
   applyStatic();
   // 퀘스트 보기를 붙인다(연결 전). quest-ui가 실패해도 나머지 화면은 그대로 (team-plan 4절)
   try {
     questUi.mountQuestView?.($('#quest-body'), {
-      send, t, tx, state, renderMarkdown, toast,
+      send, t, tx, state: asQuestState(state), renderMarkdown, toast,
       roomId: () => roomFilter.value(),
       selectAgent: (id) => { if (!state.agents.has(id)) return; $('#quest-dialog').close(); state.panel = 'order'; state.orderView = 'order'; select(id); }, // 하위 의뢰 줄 → 팝업을 닫고 그 동료의 의뢰 패널
       openHire: (roomId, { job, questId } = {}) => openHire(null, { roomId, job, questId }),
-      openBoardSettings: () => openBoardSettings({ send, state }),
+      openBoardSettings: () => openBoardSettings({ send: send as BoardSend, state }),
       openBoardTerminal,
       confirm: (text) => window.confirm(text),
-    });
+    } satisfies AppQuestDeps as QuestDeps);
   } catch (e) { console.error('mountQuestView', e); }
   applyView();
   renderConnection();
   // 에셋 팩을 먼저 불러온 뒤 연결한다 (그림·연출·장면 비율이 모두 팩에 있음)
   loadPack().catch((e) => {
     toast(e.message);
-    return { sprites: {}, heroes: { none: {} }, monsters: { none: { name: '' } }, states: {}, events: {}, ui: {} };
+    return { sprites: {}, heroes: { none: {} }, monsters: { none: { name: '' } }, states: {}, events: {}, ui: {} } as Pack;
   }).then((pack) => {
     engine = createEngine(pack, { scene: $('#scene'), isQuiet: () => state.quiet });
     engine.preload();

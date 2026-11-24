@@ -119,7 +119,7 @@ test('화면 문구(qb.shell.*)에 마크다운 백틱이 그대로 보이지 �
 
 test('Q3 제거(11.14, AC14): 지운 map.order*·log.roomOrder 키가 남아 있지 않고 지도에 방에 의뢰가 없다', async () => {
   for (const lang of LANGS) assert.deepEqual(dictKeys(lang).filter((k) => k.startsWith('map.order') || k === 'log.roomOrder'), [], lang);
-  const map = await readFile(resolve(root, 'public/map.js'), 'utf8');
+  const map = await readFile(src('public/map.js'), 'utf8');
   const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
   assert.doesNotMatch(map, /\broomOrderPlan\b|\borderRoom\b|map-order|onRoomOrderAccepted/, 'reorderRooms(방 순서)는 남는다');
   assert.doesNotMatch(html, /map-order/);

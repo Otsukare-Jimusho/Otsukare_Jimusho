@@ -8,8 +8,9 @@ import {
   attachedBundles, effectiveLength, bundleUsers, moveItem, exportFileName, roomTotals, maxTotal, totalMaxOf, TOTAL_MAX,
   chipModel, promptViewModel, historyText, locksSummaryText,
 } from '../public/room-ui.js';
+import type { Locks } from '../public/room-ui.js';
 
-const withLang = (lang, fn) => { const before = getLang(); try { setLang(lang); fn(); } finally { setLang(before); } };
+const withLang = (lang: string, fn: () => void) => { const before = getLang(); try { setLang(lang); fn(); } finally { setLang(before); } };
 const ROOMS = [
   { id: 'lobby', name: null, order: 0 },
   { id: 'r_a', name: '블로그팀', rules: '존댓말', rulesRev: 2, bundleIds: ['b_1', 'b_2'], order: 1 },
@@ -38,7 +39,7 @@ test('잠금 입력 정리·비교·개수: 프리셋은 정해진 순서, 규�
 
 test('잠금 검사: 프리셋 키 · 30줄 · 200자 · Tool / Tool(…) 모양 (서버 validateLocks와 같은 결과)', (t) => {
   const ok = [{ presets: ['noEdit'], rules: [] }, { presets: [], rules: ['Bash(git push *)', 'mcp__github__create_issue', 'Read(./.env)', 'WebFetch(domain:example.com)'] }];
-  const bad = [
+  const bad: [Locks, string][] = [
     [{ presets: ['nope'], rules: [] }, 'room.locksErrPreset'],
     [{ presets: [], rules: Array.from({ length: LOCK_RULES_MAX + 1 }, (_, i) => `T${i}`) }, 'room.locksErrTooMany'],
     [{ presets: [], rules: [`Bash(${'a'.repeat(200)})`] }, 'room.locksErrTooLong'],
@@ -48,7 +49,7 @@ test('잠금 검사: 프리셋 키 · 30줄 · 200자 · Tool / Tool(…) 모양
   ];
   for (const l of ok) assert.equal(checkLocks(l), null, JSON.stringify(l));
   for (const [l, k] of bad) assert.equal(checkLocks(l)?.k, k, JSON.stringify(l).slice(0, 60));
-  assert.equal(checkLocks({ presets: [], rules: ['git push'] }).line, 'git push', '어느 줄인지 알려 준다');
+  assert.equal(checkLocks({ presets: [], rules: ['git push'] })?.line, 'git push', '어느 줄인지 알려 준다');
   if (typeof rooms.validateLocks !== 'function') return t.skip('server/rooms.js에 아직 validateLocks가 없다');
   for (const l of ok) assert.ok(!rooms.validateLocks(l).error, `서버도 통과: ${JSON.stringify(l)}`);
   for (const [l] of bad) assert.ok(rooms.validateLocks(l).error, `서버도 거절: ${JSON.stringify(l).slice(0, 60)}`);
@@ -115,13 +116,13 @@ test('합계 한도: 사무소 규칙 + 방 규칙 + 묶음, 가장 긴 방, 저
   assert.deepEqual(totals.map((x) => x.room.id), ['lobby', 'r_a', 'r_b'], '지운 방 제외, 로비 포함');
   assert.equal(totals[0].total, office.length, '로비는 사무소 규칙만');
   assert.equal(totals[1].total, office.length + effectiveLength('존댓말', ['b_1', 'b_2'], BUNDLES));
-  assert.equal(maxTotal(totals).room.id, 'r_a');
-  assert.equal(maxTotal(totals, (x) => x.room.id === 'r_b').room.id, 'r_b');
+  assert.equal(maxTotal(totals)?.room.id, 'r_a');
+  assert.equal(maxTotal(totals, (x) => x.room.id === 'r_b')?.room.id, 'r_b');
   assert.equal(maxTotal([]), null);
   const over = roomTotals(ROOMS, BUNDLES, office, { bundle: { id: 'b_2', rules: 'x'.repeat(6000) } });
-  assert.ok(over.find((x) => x.room.id === 'r_b').total > 6000, '저장 전 묶음 본문으로 계산');
+  assert.ok(over.find((x) => x.room.id === 'r_b')!.total > 6000, '저장 전 묶음 본문으로 계산');
   const ov = roomTotals(ROOMS, BUNDLES, '', { override: { roomId: 'r_a', rules: 'abc', bundleIds: [] } });
-  assert.equal(ov.find((x) => x.room.id === 'r_a').total, 3, '저장 전 방 입력값으로 계산');
+  assert.equal(ov.find((x) => x.room.id === 'r_a')!.total, 3, '저장 전 방 입력값으로 계산');
   assert.equal(totalMaxOf({ limits: { effectiveTotal: 4000 } }), 4000);
   assert.equal(totalMaxOf({}), TOTAL_MAX);
 });
@@ -175,7 +176,8 @@ test('불러오기 문제 문구 (F6-1): dev3 parseAgentsMd issues kind마다', 
 
 test('불러오기 G3-F1: 묶음으로 고르지 않은 "## 절"은 규칙 칸에 되붙는다 (체크 0개·일부·전부·문제 절)', async () => {
   const { importedRulesText } = await import('../public/room-ui.js');
-  const { parseAgentsMd, rulesWithBundles, exportAgentsMd } = await import('../public/agents-md.js');
+  const { parseAgentsMd, rulesWithBundles, exportAgentsMd: exportMd } = await import('../public/agents-md.js');
+  const exportAgentsMd = exportMd as (o: object) => string; // agents-md.js가 아직 .js라 기본값에서 추론한 인자 타입이 좁다
   const md = '# 프로젝트\n공통 규칙\n\n## Build\nnpm run build\n\n## Test\nnpm test\n\n## 스타일\n들여쓰기 2칸';
   const p = parseAgentsMd(md);
   assert.equal(p.bundles.length, 3);

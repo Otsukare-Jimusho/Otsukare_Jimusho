@@ -14,7 +14,7 @@ const ROOMS = [
   { id: 'r_pay', name: '결제 모듈', rules: '테스트 먼저', rulesRev: 3, prevRules: '예전', order: 1, deletedAt: null },
   { id: 'r_old', name: '옛 방', rules: 'x', rulesRev: 1, order: 3, deletedAt: 123 },
 ];
-const withLang = (lang, fn) => { const before = getLang(); try { setLang(lang); fn(); } finally { setLang(before); } };
+const withLang = (lang: string, fn: () => void) => { const before = getLang(); try { setLang(lang); fn(); } finally { setLang(before); } };
 
 test('살아 있는 방: 로비 먼저, order 순, 삭제된 방 제외. rooms가 없으면 로비만', () => {
   assert.deepEqual(liveRooms(ROOMS).map((r) => r.id), ['lobby', 'r_pay', 'r_b']);

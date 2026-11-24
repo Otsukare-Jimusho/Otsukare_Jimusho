@@ -7,10 +7,10 @@ import { resolve } from 'node:path';
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = resolve(import.meta.dirname, '..', '..');
 // git core.autocrlf(Windows)로 CRLF 체크아웃돼도 \n 기준 정규식이 맞게 줄바꿈을 통일한다
-const lf = (s) => s.replace(/\r\n/g, '\n');
-const map = lf(await readFile(resolve(root, 'public/map.js'), 'utf8'));
-const app = lf(await readFile(resolve(root, 'public/app.js'), 'utf8'));
-const fn = (src, name) => src.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0] || '';
+const lf = (s: string) => s.replace(/\r\n/g, '\n');
+const map = lf(await readFile(resolve(root, 'public/map.ts'), 'utf8'));
+const app = lf(await readFile(resolve(root, 'public/app.ts'), 'utf8'));
+const fn = (src: string, name: string) => src.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0] || '';
 
 test('방 메뉴 `📜 퀘스트 게시판에 의뢰`: 기능이 꺼지면 숨기고, 동료 0명이어도 누를 수 있고, 못 누르면 이유를 보인다', () => {
   const post = fn(map, 'postItem');
@@ -20,7 +20,7 @@ test('방 메뉴 `📜 퀘스트 게시판에 의뢰`: 기능이 꺼지면 숨�
   assert.match(post, /map-menu-why/);
   assert.match(map, /\+ postItem\(r\.id\)/);
   assert.match(map, /else if \(act === 'post'\) \{ close\(\); deps\.postQuest\?\.\(roomId\); \}/, '지도를 닫고 app이 방 필터 → 보기 → 입력칸');
-  const getQ = app.match(/getQuestMap: \(\) => \(\{[\s\S]*?\n    \}\),/)[0];
+  const getQ = app.match(/getQuestMap: \(\) => \(\{[\s\S]*?\n    \}\),/)![0];
   assert.match(getQ, /qb\.shell\.mapPostOffline/);
   assert.match(getQ, /qb\.shell\.mapPostFull/);
   assert.match(getQ, /questUi\.waitingCount\?\.\(state\.quests, roomId\)/, '대기 수는 quest-ui와 같은 규칙(holdsSlot 제외)');
@@ -62,7 +62,7 @@ test('방 만들기 안내(A-17)·방 지우기 확인의 활성 퀘스트 수(E
 });
 
 test('📜는 퀘스트에만: 방 규칙 표시는 📏, 받는 지시 보기는 📄 (qa3 권고 b)', async () => {
-  const roomUi = lf(await readFile(resolve(root, 'public/room-ui.js'), 'utf8'));
+  const roomUi = lf(await readFile(resolve(root, 'public/room-ui.ts'), 'utf8'));
   const { t } = await import('../public/i18n.js');
   assert.match(map, /aria-label="\$\{esc\(t\('map\.rulesBadge'\)\)\}">📏<\/span>/);
   assert.match(map, /\$\{hasRules\(r\) \? '📏 ' : ''\}/, '방 옮기기 메뉴');

@@ -4,12 +4,13 @@
 //    성공 결과는 따로 오지 않는다 → 다음 bundles 방송에서 이름·rev가 바뀐 것을 보고 안내한다. 실패는 같은 requestId의 error
 //  - 이 파일 최상위에서는 DOM을 만지지 않는다
 import { t, tx } from './i18n.js';
+import type { Room, Limits } from './room-ui.js';
 import { checkName, checkRules, normalizeRules, RULES_MAX, NAME_MAX, bundleUsers, roomName, hasTemplateNamed, roomTotals, maxTotal, totalMaxOf } from './room-ui.js';
 
 export type Bundle = { id: string; name: string; rules?: string; rev?: number };
 // room-ui.js가 넘기는 ctx 중 여기서 쓰는 것
 export type BundleCtx = {
-  state: { bundles?: Bundle[]; rooms?: unknown[]; office?: { rules?: string } | null; connected?: boolean; [k: string]: unknown };
+  state: { bundles?: Bundle[]; rooms?: Room[]; office?: { rules?: string } | null; connected?: boolean; [k: string]: unknown } & NonNullable<Limits>;
   send: (msg: Record<string, unknown>) => boolean;
 };
 // room-ui.js가 .js인 동안은 기본값(null, () => true)에서 추론한 좁은 타입이라 여기서 쓰는 모양으로 적는다
