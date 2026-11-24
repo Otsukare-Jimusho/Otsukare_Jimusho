@@ -48,7 +48,7 @@ test('UI 스킨 CSS 변수를 만든다', () => {
   assert.match(css, /--scene-ar: 1774 \/ 887;/);
   // 영문 화면에서는 간판이 영어인 배경과 그 크기·배치 기준을 쓴다
   const p = loadPack(PACKS, 'quest-guild').pack;
-  assert.deepEqual(p.scene.byLang.en, { background: '/packs/quest-guild/ui/field-bg.en.png', size: [1774, 887], grassTop: 42, houseRight: 26 });
+  assert.deepEqual(p.scene.byLang.en, { background: '/packs/quest-guild/ui/field-bg.en.png', size: [1774, 887], grassTop: 42, houseRight: 26, questBoard: p.scene.questBoard });
   assert.match(css, /:root\[lang="en"\] \{\s*--skin-bg: url\("\/packs\/quest-guild\/ui\/field-bg\.en\.png"\);\s*--scene-ar: 1774 \/ 887;/);
 });
 
@@ -148,4 +148,32 @@ test('ui.room: 없으면 지금과 같고, 잘못된 항목만 빼고 경고한�
   assert.ok(wrong.warnings.some((w) => w.includes('ui.room')));
   const emptyNames = await make('emptyroom', { names: { ko: { map: ' ' } }, frame: 'x' });
   assert.equal(emptyNames.pack.ui.room, undefined);
+});
+
+test('scene.questBoard: 배경 속 게시판 그림과 자리(%)를 읽고, 잘못된 값은 경고하고 뺀다', async () => {
+  const p = loadPack(PACKS, 'quest-guild').pack;
+  assert.match(p.scene.questBoard.url, /^\/packs\/quest-guild\/ui\/quest-board\.png$/);
+  assert.equal(p.scene.questBoard.rect.length, 4);
+  assert.deepEqual(p.scene.byLang.en.questBoard, p.scene.questBoard, '언어별 배경은 적지 않으면 기본 게시판을 이어 쓴다');
+  const dir = await mkdtemp(join(tmpdir(), 'jimusho-packs-qb-'));
+  const make = async (id, qb) => {
+    await cp(join(PACKS, 'quest-guild'), join(dir, id), { recursive: true });
+    const m = JSON.parse(await readFile(join(dir, id, 'manifest.json'), 'utf8'));
+    m.id = id;
+    if (qb === undefined) delete m.scene.questBoard; else m.scene.questBoard = qb;
+    await writeFile(join(dir, id, 'manifest.json'), JSON.stringify(m));
+    return loadPack(dir, id);
+  };
+  const none = await make('noqb');
+  assert.equal(none.pack.scene.questBoard, undefined);
+  assert.deepEqual(none.warnings, []);
+  for (const bad of [{ src: 'ui/quest-board.png', rect: [1, 2, 3] }, { src: 'ui/quest-board.png', rect: [1, 2, 3, 101] }, { src: 'ui/quest-board.png' }, 'x']) {
+    const r = await make('badqb', bad);
+    assert.equal(r.ok, true);
+    assert.equal(r.pack.scene.questBoard, undefined);
+    assert.equal(r.warnings.length, 1, JSON.stringify(bad));
+  }
+  const missing = await make('missingqb', { src: 'ui/nope.png', rect: [1, 2, 3, 4] });
+  assert.equal(missing.pack.scene.questBoard, undefined);
+  assert.equal(missing.warnings.length, 1);
 });

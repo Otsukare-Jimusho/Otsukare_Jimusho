@@ -182,7 +182,20 @@ export function loadPack(packsDir, id) {
   const parseScene = (s, base, where) => {
     const bg = s.background ? fileUrl(packsDir, id, s.background, warnings, `${where}.background`) : base.background;
     const size = Array.isArray(s.size) && s.size.length === 2 ? s.size : base.size;
-    return { background: bg, size, grassTop: Number(s.grassTop ?? base.grassTop), houseRight: Number(s.houseRight ?? base.houseRight) };
+    const out = { background: bg, size, grassTop: Number(s.grassTop ?? base.grassTop), houseRight: Number(s.houseRight ?? base.houseRight) };
+    const qb = s.questBoard != null ? parseQuestBoard(s.questBoard, `${where}.questBoard`) : base.questBoard;
+    if (qb) out.questBoard = qb;
+    return out;
+  };
+  // scene.questBoard(선택): 배경 속 게시판 자리에 덮어 그릴 퀘스트 게시판 그림. rect = [x, y, 폭, 높이] (이미지 기준 %)
+  //  없으면 화면이 📜 상자를 그린다
+  const parseQuestBoard = (q, where) => {
+    const rect = q?.rect;
+    if (!isObj(q) || !Array.isArray(rect) || rect.length !== 4 || !rect.every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) {
+      warnings.push(t('pack.questBoard', { where })); return null;
+    }
+    const url = fileUrl(packsDir, id, q.src, warnings, where);
+    return url ? { url, rect: rect.map(Number) } : null;
   };
   let scene = null;
   if (isObj(m.scene)) {
