@@ -26,7 +26,9 @@ export const MCP_SERVER_NAME = 'jimusho-board';
 export const BOARD_MCP_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'board-mcp.js');
 const SECRET_RE = /^secret-[0-9a-f]{16,}$/;
 
-export function issueSecret(dir) {
+export type McpConfig = { mcpServers: Record<string, { command: string; args: string[] }> };
+
+export function issueSecret(dir: string): { secret: string; file: string } {
   revokeSecret(dir);
   mkdirSync(dir, { recursive: true });
   const secret = randomBytes(32).toString('hex');
@@ -35,8 +37,8 @@ export function issueSecret(dir) {
   return { secret, file };
 }
 
-export function revokeSecret(dir) {
-  let names = [];
+export function revokeSecret(dir: string): void {
+  let names: string[] = [];
   try { names = readdirSync(dir); } catch { return; }
   for (const n of names) {
     if (!SECRET_RE.test(n)) continue;
@@ -44,16 +46,16 @@ export function revokeSecret(dir) {
   }
 }
 
-export function consumeSecretFile(file) {
+export function consumeSecretFile(file: string | null | undefined): void {
   if (!file) return;
   try { unlinkSync(file); } catch { /* 이미 없다 */ }
 }
 
-export function mcpConfig({ secretFile, port, script = BOARD_MCP_SCRIPT, execPath = process.execPath } = {}) {
+export function mcpConfig({ secretFile, port, script = BOARD_MCP_SCRIPT, execPath = process.execPath }: { secretFile?: string | null; port?: number | string; script?: string; execPath?: string } = {}): McpConfig {
   return { mcpServers: { [MCP_SERVER_NAME]: { command: execPath, args: [script, '--secret-file', String(secretFile), '--port', String(port)] } } };
 }
 
-export function writeMcpConfig(dir, cfg) {
+export function writeMcpConfig(dir: string, cfg: unknown): string {
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'mcp.json');
   writeFileAtomic(file, JSON.stringify(cfg, null, 2));

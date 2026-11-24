@@ -23,7 +23,7 @@ import { createLockGuard as createLockGuardJs } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, tx, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
-import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, ROOM_AGENTS_MAX, roomFull as roomFullJs, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
+import { createRoomStore, locksOf, effectiveOf, officeEffectiveOf, roomIdOf, LOBBY_ID, NAME_MAX as ROOM_NAME_MAX, RULES_MAX as ROOM_RULES_MAX, TEMPLATES_MAX as ROOM_TEMPLATES_MAX, OFFICE_POS_ID, EFFECTIVE_TOTAL_MAX, BUNDLES_MAX, ROOM_BUNDLES_MAX, ROOM_AGENTS_MAX, roomFull, LOCK_RULES_MAX, LOCK_RULE_MAX } from './rooms.js';
 import { rulesPending, promptPending, officePending } from './inject-state.js';
 import { patchPtyKill } from './pty-safe-kill.js';
 import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js';
@@ -31,7 +31,7 @@ import { bgJobFrom, stoppedJobId, endedTaskIds, withoutJobs } from './bg-jobs.js
 import { createBoards, boardIdOf, roomIdOfBoard } from './boards.js';
 import { readBoardSettings, ensureBoardModelKey, featureEnabled, validatePatch, applyPatch, isValidModel } from './board-settings.js';
 import { boardSummonArgs, boardAddDirs, sameLocks } from './summon-args.js';
-import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig as mcpConfigJs, writeMcpConfig } from './board-secret.js';
+import { issueSecret as issueSecretIn, revokeSecret as revokeSecretIn, mcpConfig, writeMcpConfig } from './board-secret.js';
 import { boardPrompt, batchPrompt, BOARD_PROMPT_REV } from './board-prompt.js';
 import { createBoardApi, BOARD_API_PATH, BOARD_SECRET_HEADER } from './board-api.js';
 import { createQuestStore, QUEST_COMMANDS } from './quests.js';
@@ -47,9 +47,7 @@ import { sanitizePaste } from './sanitize-paste.js';
 //  그 모듈이 .ts로 바뀌면 이 캐스트를 지우고 원래 이름을 바로 쓴다
 const createInjector = createInjectorJs as unknown as (deps: object) => ReturnType<typeof createInjectorJs>;
 const createLockGuard = createLockGuardJs as unknown as (deps: object) => ReturnType<typeof createLockGuardJs>;
-const mcpConfig = mcpConfigJs as unknown as (o: { secretFile?: string; port: number }) => ReturnType<typeof mcpConfigJs>;
 const mergeWorktree = mergeWorktreeJs as unknown as (wt: Worktree, target: string, opts: { commitDirty?: boolean; commitMessage?: string; message?: string }) => ReturnType<typeof mergeWorktreeJs>;
-const roomFull = roomFullJs as unknown as (roomId: string, agents: Iterable<Agent>, store: RoomStore, except?: Agent | null) => boolean;
 
 const ptyKillPatch = patchPtyKill();
 if (!ptyKillPatch.applied && ptyKillPatch.reason !== 'platform') console.warn(t('console.ptyKillPatch', { reason: ptyKillPatch.reason, version: ptyKillPatch.version ?? '?' }));
@@ -132,7 +130,8 @@ export type Agent = {
 // 백그라운드 셸·Monitor (bg-jobs.js bgJobFrom). expiresAt: 제한 시간이 있는 작업(Monitor)
 export type BgJob = { id: string; tool?: string; label: string; startedAt?: number; expiresAt?: number };
 // 게시판 객체 (boards.js가 가진다)
-export type Board = NonNullable<ReturnType<ReturnType<typeof createBoards>['get']>>;
+// + index가 hook 경로(finishTask 등)에서 동료와 같이 다루는 필드
+export type Board = NonNullable<ReturnType<ReturnType<typeof createBoards>['get']>> & { currentTask?: Task | null };
 // 동료 또는 게시판 — 둘 다 PTY·hook을 가진다 (11.1 #1)
 export type Member = Agent | Board;
 // 동료 PTY 런타임 (출근 중에만 있다)
@@ -182,8 +181,8 @@ let questStore: ReturnType<typeof createQuestStore> | null = null;
 let boardApi: ReturnType<typeof createBoardApi> | null = null;
 let watchdog: ReturnType<typeof createWatchdog> | null = null;
 let startupSummons: Effect[] = []; // 11.9 재시작 대조가 돌려준 출근 effects — listen 뒤에 실행한다
-const boardById = (id: unknown): Board | undefined => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)) : undefined);
-const isBoard = (a: Member | null | undefined): boolean => !!a && boardById(a.id) === a;
+const boardById = (id: unknown): Board | undefined => (boardsMod && typeof id === 'string' && id.startsWith('board:') ? boardsMod.get(roomIdOfBoard(id)!) : undefined); // 'board:'로 시작하면 roomId가 있다
+const isBoard = (a: Member | null | undefined): a is Board => !!a && boardById(a.id) === a;
 // 비동기 콜백(타이머·onExit)이 늦게 와도 해고·삭제된 대상을 건드리지 않게 하는 생존 검사 (11.1 #2)
 const alive = (a: Member) => agents.has(a.id) || boardById(a.id) === a;
 // hook·hook-ack·status 요청의 대상 (11.1 #1). 동료가 먼저, 없으면 게시판
@@ -1234,7 +1233,7 @@ let folderPicking = false; // 폴더 선택 창이 열려 있는 동안 true
 // ───────────────────────── 방 ─────────────────────────
 const broadcastRooms = () => broadcast({ type: 'rooms', rooms: rooms.list() });
 // 그 방에 실제로 있는 동료 (삭제된 방이면 아직 roomId가 그 방인 동료)
-const roomMembers = (roomId: string) => [...agents.values()].filter((a) => (a.roomId ?? LOBBY_ID) === roomId); // roomId 없음 = 로비(예전 동료)
+const roomMembers = (roomId: string | undefined) => [...agents.values()].filter((a) => (a.roomId ?? LOBBY_ID) === roomId); // roomId 없음 = 로비(예전 동료)
 // 화면이 고른 방 → 실제로 둘 방 id. 없거나 지운 방이면 null
 function liveRoomId(roomId: unknown): string | null {
   if (roomId == null || roomId === '' || roomId === LOBBY_ID) return LOBBY_ID;
@@ -1274,11 +1273,11 @@ function logBundles(room: Room) {
 //  개수·목록은 화면(방 설정)과 같은 기준: 프리셋 수 + 직접 쓴 규칙 수, 프리셋은 이름(room.lockPreset.*), 규칙은 원문
 const LOCK_LOG_ITEMS = 6; // 목록에 보이는 항목 수 (넘으면 '…')
 function logLocks(room: Room) {
-  const locks = room.locks;
+  const locks = room.locks!; // 없으면 count 0 → 아래에서 바로 돌아간다
   const count = lockCountOf(locks);
   const extra = { roomId: room.id };
   if (!count) return log(null, '🔒', m('log.locksCleared', { room: room.name }), 'info', extra);
-  const items: Text[] = [...(locks.presets || []).map((p: string) => m(`room.lockPreset.${p}`)), ...(locks.rules || []).map((r: string) => clip(r, 40))];
+  const items: (Text | ReturnType<typeof clip>)[] = [...(locks.presets || []).map((p: string) => m(`room.lockPreset.${p}`)), ...(locks.rules || []).map((r: string) => clip(r, 40))];
   const shown = items.length > LOCK_LOG_ITEMS ? [...items.slice(0, LOCK_LOG_ITEMS), '…'] : items;
   log(null, '🔒', m('log.locks', { room: room.name, count, locks: shown }), 'info', extra);
 }
@@ -1656,7 +1655,7 @@ function spawnBoard(b: Board, launch: External) {
   });
   p.onExit(({ exitCode }) => {
     if (runtime.get(b.id) === rt) runtime.delete(b.id);
-    boardExit(roomId, { code: exitCode, byApp: rt.byApp });
+    boardsMod?.onExit(roomId, { code: exitCode, byApp: rt.byApp });
   });
 }
 
@@ -1691,12 +1690,11 @@ function refreshBoardsPending() {
 }
 
 // boards.onExit(roomId, { code, byApp }) — code는 boards.js 계약(74행)에 있지만 JS 기본값 추론에는 없다
-const boardExit = (roomId: string, info: { code: number | null; byApp: boolean }) => boardsMod?.onExit(roomId, info as { byApp: boolean });
 function killBoard(b: Board) {
   const r0 = runtime.get(b.id);
   const rt = r0?.board ? r0 : undefined;
   // boards는 kill 뒤 onExit(roomId, { byApp:true })가 돌아오기를 기다린다. PTY가 없으면 바로 돌려준다
-  if (!rt) { setImmediate(() => boardExit(b.roomId, { code: null, byApp: true })); return; }
+  if (!rt) { setImmediate(() => boardsMod?.onExit(b.roomId, { code: null, byApp: true })); return; }
   rt.byApp = true;
   rt.pty.kill();
 }
@@ -1802,12 +1800,12 @@ function handleBoard(ws: WebSocket, msg: External, err: ErrFn) {
       const data = String(msg.data ?? '');
       rt.pty.write(data);
       // 신뢰 창은 터미널에서 직접 고를 수도 있다 (Enter 직전의 커서로 판단)
-      if (boardsMod.publicBoard(roomId)?.waitingKind === 'trust') {
-        if (data === '\r') { const yes = trustCursor(screenText(rt.buffer)) === 'yes'; trustAnsweredBoard(rt); boardsMod.onTrust(roomId, yes); }
-        else if (data === '\x1b') { trustAnsweredBoard(rt); boardsMod.onTrust(roomId, false); }
+      if (boardsMod.publicBoard(roomId!)?.waitingKind === 'trust') { // rt가 있으면 roomId가 있다
+        if (data === '\r') { const yes = trustCursor(screenText(rt.buffer)) === 'yes'; trustAnsweredBoard(rt); boardsMod.onTrust(roomId!, yes); }
+        else if (data === '\x1b') { trustAnsweredBoard(rt); boardsMod.onTrust(roomId!, false); }
         return;
       }
-      boardsMod.onInput(roomId); // 사람이 직접 친 것 → 다음 턴은 외부 입력(E21)
+      boardsMod.onInput(roomId!); // 사람이 직접 친 것 → 다음 턴은 외부 입력(E21)
       return;
     }
     case 'boardResize': {
@@ -1821,11 +1819,11 @@ function handleBoard(ws: WebSocket, msg: External, err: ErrFn) {
       const pb = roomId ? boardsMod.publicBoard(roomId) : null;
       if (!pb || pb.status !== 'waiting' || pb.waitingKind !== 'trust') return;
       if (msg.accept) {
-        if (rt) acceptBoardTrust(boardsMod.get(roomId)!, rt, () => boardsMod!.onTrust(roomId, true));
+        if (rt) acceptBoardTrust(boardsMod.get(roomId!)!, rt, () => boardsMod!.onTrust(roomId!, true)); // pb가 있으면 roomId가 있다
         return;
       }
       if (rt) trustAnsweredBoard(rt);
-      boardsMod.onTrust(roomId, false); // 거부: boards가 down(trust) + kill
+      boardsMod.onTrust(roomId!, false); // 거부: boards가 down(trust) + kill
       return;
     }
     case 'boardControl': {
@@ -1888,7 +1886,7 @@ function setupBoards(purgedRoomIds: string[]) {
   // 퀘스트 저장소 (dev2). 바깥 세상은 world로, 파생 상태·막힘 재판정·❗는 dev6 makeStoreHooks로 준다
   const world = {
     lobbyId: LOBBY_ID,
-    roomExists: (roomId: string) => roomId === LOBBY_ID || (!!rooms.get(roomId) && !rooms.get(roomId).deletedAt),
+    roomExists: (roomId: string) => roomId === LOBBY_ID || (!!rooms.get(roomId) && !rooms.get(roomId)!.deletedAt),
     roomName: boardRoomName,
     roomMembers: roomMembersOf,
     // D-C7: 게시판이 일을 받을 수 있는가(down·offline이 아니다). dev2 promote가 본다 — 게시판이 서 있으면 게시는 posted로 기다린다(AC3-09)
@@ -2009,7 +2007,7 @@ function handle(ws: WebSocket, msg: External) {
       // 템플릿에서 만들면 rules·defaultCwd도 온다
       if (cwdMissing(msg.defaultCwd)) return err(m('room.err.cwdInvalid'));
       const res = roomChange(err, () => rooms.create(msg.name, { rules: msg.rules, defaultCwd: msg.defaultCwd, locks: msg.locks }));
-      if (res?.room.rules) logRules(res.room);
+      if (res?.room!.rules) logRules(res.room!); // 성공하면 room이 있다
       break;
     }
     case 'updateRoom': {
@@ -2024,14 +2022,14 @@ function handle(ws: WebSocket, msg: External) {
       if ('bundleIds' in msg) patch.bundleIds = msg.bundleIds;
       if ('integration' in msg) patch.integration = msg.integration;
       const res = roomChange(err, () => rooms.update(String(msg.roomId), patch), String(msg.roomId));
-      if (res?.ownRulesChanged) logRules(res.room);
-      if (res?.bundlesChanged) logBundles(res.room);
-      if (res?.locksChanged) logLocks(res.room);
+      if (res?.ownRulesChanged) logRules(res.room!); // 성공하면 room이 있다
+      if (res?.bundlesChanged) logBundles(res.room!);
+      if (res?.locksChanged) logLocks(res.room!);
       if (res?.integrationChanged) {
-        const integ = integrationOf(res.room);
+        const integ = integrationOf(res.room!);
         log(null, '🔀', integ.mode === 'git'
-          ? m('log.integMode', { room: res.room.name, target: integ.branch || m('room.integBranchAuto'), verify: integ.verify || '-' })
-          : m('log.integModeOff', { room: res.room.name }), 'info', { roomId: res.room.id });
+          ? m('log.integMode', { room: res.room!.name, target: integ.branch || m('room.integBranchAuto'), verify: integ.verify || '-' })
+          : m('log.integModeOff', { room: res.room!.name }), 'info', { roomId: res.room!.id });
       }
       break;
     }
@@ -2067,7 +2065,7 @@ function handle(ws: WebSocket, msg: External) {
     }
     case 'revertRoomRules': {
       const res = roomChange(err, () => rooms.revertRules(String(msg.roomId), { rev: revOf(msg.rev) }), String(msg.roomId));
-      if (res?.rulesChanged) logRules(res.room);
+      if (res?.rulesChanged) logRules(res.room!);
       break;
     }
     case 'updateOffice':

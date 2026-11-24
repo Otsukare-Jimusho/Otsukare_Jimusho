@@ -5,7 +5,7 @@ import { t as tr } from '../public/i18n.js';
 import { boardPrompt, batchPrompt, excerpt, BOARD_PROMPT_REV, EXCERPT_MAX } from '../server/board-prompt.js';
 import { sanitizePaste } from '../server/sanitize-paste.js';
 
-const T = (lang) => (k, v) => tr(k, v, lang);
+const T = (lang: string) => (k: string, v?: Record<string, unknown>) => tr(k, v, lang);
 
 test('boardPrompt: 두 언어 모두 원칙 1~10과 재배정·접기 규칙(D-Z19·Z22·Z23)을 담는다', () => {
   assert.equal(typeof BOARD_PROMPT_REV, 'number');

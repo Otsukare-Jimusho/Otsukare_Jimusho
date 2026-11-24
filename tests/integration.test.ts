@@ -23,7 +23,9 @@ const runInteg = (o: RunIntegrationOpts) => runIntegration(o) as Promise<Integra
 // 테스트용 가짜 검증: 필요한 필드만 채운다
 const verified = (v: Partial<VerifyResult>) => v as VerifyResult;
 // rooms.js는 아직 JS(반환 타입이 error | room 합집합으로 추론됨) → 테스트가 읽는 필드만
-type RoomUpd = { room: { id: string; integration?: unknown; history: { kind: string; before: unknown; after: unknown }[] }; integrationChanged?: boolean };
+// 성공한 결과 (rooms 이력은 방을 만들면 항상 있다)
+type RoomUpd = Partial<RoomUpdate> & { room: Room & { history: HistoryEntry[] } };
+import type { Room, RoomUpdate, HistoryEntry } from '../server/rooms.js';
 
 // ───────── 설정값 검사 ─────────
 test('validateIntegration: none·null은 저장하지 않고, git은 브랜치·검증 명령을 검사한다', () => {

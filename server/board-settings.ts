@@ -37,50 +37,61 @@
 //   테스트 하니스는 HARNESS_ENV로 '0'을 고정하고, 퀘스트 테스트만 startServer({ boards: true })로 켠다(11.16).
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const BOARD_MODEL_ALIASES = Object.freeze(['opus', 'sonnet', 'haiku']);
-export const BOARD_MODES = Object.freeze(['always', 'onDemand']);
+export type BoardMode = 'always' | 'onDemand';
+export type Range = readonly [min: number, max: number, int: boolean];
+export type BudgetKey = 'assignMin' | 'planMax' | 'turnMin' | 'ratio' | 'step';
+export type Budget = Record<BudgetKey, number>;
+export type ClearKey = 'clearAfterQuests' | 'clearAfterTurns';
+export type BoardSettings = { model: string; mode: BoardMode; maxResident: number | null; clearAfterQuests: number; clearAfterTurns: number; budget: Budget };
+// validatePatch를 통과한 부분 객체
+export type BoardSettingsPatch = Partial<Omit<BoardSettings, 'budget'>> & { budget?: Partial<Budget> };
+export type PatchResult = { ok: true; patch: BoardSettingsPatch } | { ok: false; error: string; field: string | null };
+type Obj = Record<string, unknown>;
+
+export const BOARD_MODEL_ALIASES: readonly string[] = Object.freeze(['opus', 'sonnet', 'haiku']);
+export const BOARD_MODES: readonly string[] = Object.freeze(['always', 'onDemand']);
 export const BOARD_DEFAULTS = Object.freeze({
   model: 'opus',
-  mode: 'always',
-  maxResident: null,
-  budget: Object.freeze({ assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 }),
+  mode: 'always' as BoardMode,
+  maxResident: null as number | null,
+  budget: Object.freeze<Budget>({ assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 }),
 });
 // D-B4 컨텍스트 정리 기준(고급, settings.json에서만). 화면 기본값(BOARD_DEFAULTS, dev8 board-settings-ui와 같아야 함)과 따로 둔다
 //   clearAfterQuests: 정리 뒤 끝난 퀘스트 n건 + 활성 0이면 /clear · clearAfterTurns: 정리 뒤 묶음 턴 n번이면 /clear
-export const CLEAR_DEFAULTS = Object.freeze({ clearAfterQuests: 3, clearAfterTurns: 40 });
-export const CLEAR_RANGES = Object.freeze({ clearAfterQuests: [1, 100, true], clearAfterTurns: [5, 1000, true] });
+export const CLEAR_DEFAULTS: Readonly<Record<ClearKey, number>> = Object.freeze({ clearAfterQuests: 3, clearAfterTurns: 40 });
+export const CLEAR_RANGES: Readonly<Record<ClearKey, Range>> = Object.freeze({ clearAfterQuests: [1, 100, true], clearAfterTurns: [5, 1000, true] });
 // [최소, 최대, 정수만]
-export const BUDGET_RANGES = Object.freeze({
+export const BUDGET_RANGES: Readonly<Record<BudgetKey, Range>> = Object.freeze({
   assignMin: [1, 500, true],
   planMax: [1, 50, true],
   turnMin: [1, 2000, true],
   ratio: [1, 10, false],
   step: [0.1, 5, false],
 });
-export const MAX_RESIDENT_RANGE = Object.freeze([1, 1000]);
+export const MAX_RESIDENT_RANGE: readonly [number, number] = Object.freeze([1, 1000] as const);
 
 const MODEL_RE = /^[A-Za-z0-9._:\-[\]]{1,100}$/;
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export function isValidModel(v) {
+export function isValidModel(v: unknown): v is string {
   return typeof v === 'string' && (v === 'default' || BOARD_MODEL_ALIASES.includes(v) || MODEL_RE.test(v));
 }
 
-function numberOk(v, [min, max, int]) {
+function numberOk(v: unknown, [min, max, int]: Range): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && (!int || Number.isInteger(v));
 }
-const residentOk = (v) => v === null || numberOk(v, [...MAX_RESIDENT_RANGE, true]);
+const residentOk = (v: unknown): v is number | null => v === null || numberOk(v, [...MAX_RESIDENT_RANGE, true]);
 
-export function readBoardSettings(settingsJson) {
+export function readBoardSettings(settingsJson: unknown): BoardSettings {
   const raw = isObj(settingsJson) && isObj(settingsJson.boards) ? settingsJson.boards : {};
   const budgetRaw = isObj(raw.budget) ? raw.budget : {};
-  const budget = {};
-  for (const [k, range] of Object.entries(BUDGET_RANGES)) {
+  const budget = {} as Budget;
+  for (const [k, range] of Object.entries(BUDGET_RANGES) as [BudgetKey, Range][]) {
     budget[k] = numberOk(budgetRaw[k], range) ? budgetRaw[k] : BOARD_DEFAULTS.budget[k];
   }
   return {
     model: isValidModel(raw.model) ? raw.model : BOARD_DEFAULTS.model,
-    mode: BOARD_MODES.includes(raw.mode) ? raw.mode : BOARD_DEFAULTS.mode,
+    mode: BOARD_MODES.includes(raw.mode as string) ? raw.mode as BoardMode : BOARD_DEFAULTS.mode,
     maxResident: residentOk(raw.maxResident) ? raw.maxResident : BOARD_DEFAULTS.maxResident,
     clearAfterQuests: numberOk(raw.clearAfterQuests, CLEAR_RANGES.clearAfterQuests) ? raw.clearAfterQuests : CLEAR_DEFAULTS.clearAfterQuests,
     clearAfterTurns: numberOk(raw.clearAfterTurns, CLEAR_RANGES.clearAfterTurns) ? raw.clearAfterTurns : CLEAR_DEFAULTS.clearAfterTurns,
@@ -88,7 +99,7 @@ export function readBoardSettings(settingsJson) {
   };
 }
 
-export function ensureBoardModelKey(settingsJson) {
+export function ensureBoardModelKey(settingsJson: unknown): { changed: boolean; settings: Obj } {
   const s = isObj(settingsJson) ? settingsJson : {};
   if (isObj(s.boards) && 'model' in s.boards) return { changed: false, settings: s };
   return { changed: true, settings: { ...s, boards: { ...(isObj(s.boards) ? s.boards : {}), model: BOARD_DEFAULTS.model } } };
@@ -98,31 +109,31 @@ const ERR = Object.freeze({
   badPatch: 'qb.boardSettings.badPatch', unknownKey: 'qb.boardSettings.unknownKey', badModel: 'qb.boardSettings.badModel',
   badMode: 'qb.boardSettings.badMode', badNumber: 'qb.boardSettings.badNumber',
 });
-const fail = (code, field) => ({ ok: false, error: ERR[code], field });
+const fail = (code: keyof typeof ERR, field: string | null): PatchResult => ({ ok: false, error: ERR[code], field });
 
-export function validatePatch(patch) {
+export function validatePatch(patch: unknown): PatchResult {
   if (!isObj(patch)) return fail('badPatch', null);
-  const out = {};
+  const out: BoardSettingsPatch = {};
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'model') {
       if (!isValidModel(v)) return fail('badModel', 'model');
       out.model = v;
     } else if (k === 'mode') {
-      if (!BOARD_MODES.includes(v)) return fail('badMode', 'mode');
-      out.mode = v;
+      if (!BOARD_MODES.includes(v as string)) return fail('badMode', 'mode');
+      out.mode = v as BoardMode;
     } else if (k === 'maxResident') {
       if (!residentOk(v)) return fail('badNumber', 'maxResident');
       out.maxResident = v;
     } else if (k in CLEAR_RANGES) {
-      if (!numberOk(v, CLEAR_RANGES[k])) return fail('badNumber', k);
-      out[k] = v;
+      if (!numberOk(v, CLEAR_RANGES[k as ClearKey])) return fail('badNumber', k);
+      out[k as ClearKey] = v;
     } else if (k === 'budget') {
       if (!isObj(v)) return fail('badNumber', 'budget');
-      const b = {};
+      const b: Partial<Budget> = {};
       for (const [bk, bv] of Object.entries(v)) {
         if (!(bk in BUDGET_RANGES)) return fail('unknownKey', `budget.${bk}`);
-        if (!numberOk(bv, BUDGET_RANGES[bk])) return fail('badNumber', `budget.${bk}`);
-        b[bk] = bv;
+        if (!numberOk(bv, BUDGET_RANGES[bk as BudgetKey])) return fail('badNumber', `budget.${bk}`);
+        b[bk as BudgetKey] = bv;
       }
       out.budget = b;
     } else {
@@ -132,25 +143,25 @@ export function validatePatch(patch) {
   return { ok: true, patch: out };
 }
 
-export function applyPatch(settingsJson, patch) {
+export function applyPatch(settingsJson: unknown, patch: BoardSettingsPatch | null | undefined): Obj {
   const s = isObj(settingsJson) ? settingsJson : {};
   const prev = isObj(s.boards) ? s.boards : {};
-  const next = { ...prev };
+  const next: Obj = { ...prev };
   for (const [k, v] of Object.entries(patch || {})) {
-    if (k === 'budget') next.budget = { ...(isObj(prev.budget) ? prev.budget : {}), ...v };
+    if (k === 'budget') next.budget = { ...(isObj(prev.budget) ? prev.budget : {}), ...(v as Partial<Budget>) };
     else next[k] = v;
   }
   return { ...s, boards: next };
 }
 
-export function resolveModel(roomId, boardsJson, settings) {
-  const own = isObj(boardsJson) && isObj(boardsJson.boards) ? boardsJson.boards[roomId]?.model : undefined;
+export function resolveModel(roomId: string, boardsJson: unknown, settings: unknown): string {
+  const own = isObj(boardsJson) && isObj(boardsJson.boards) ? (boardsJson.boards[roomId] as { model?: unknown } | undefined)?.model : undefined;
   if (isValidModel(own)) return own;
   const global = isObj(settings) ? settings.model : undefined;
   if (isValidModel(global)) return global;
   return 'default';
 }
 
-export function featureEnabled(env = process.env) {
+export function featureEnabled(env: Record<string, string | undefined> | null | undefined = process.env): boolean {
   return env?.JIMUSHO_BOARDS !== '0';
 }

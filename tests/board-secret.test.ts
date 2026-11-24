@@ -41,4 +41,4 @@ test('board-secret: 발급·무효화·mcp.json (비밀값은 설정 파일·명
   consumeSecretFile(path.join(dir, 'nope')); consumeSecretFile(null);
 });
 
-function statMode(f) { return statSync(f).mode; }
+function statMode(f: string) { return statSync(f).mode; }
