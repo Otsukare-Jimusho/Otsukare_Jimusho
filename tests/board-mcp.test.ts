@@ -10,42 +10,50 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOOL_SCHEMAS } from '../server/board-api.js';
 import { createMcpServer, errorText, parseArgs, TOOLS, AUTH_LOST } from '../hooks/board-mcp.js';
+import type { FetchLike } from '../hooks/board-mcp.js';
+import type { AddressInfo } from 'node:net';
+
+// 자식이 돌려준 JSON-RPC 응답(외부 JSON)
+type Rpc = any;
+type Call = { url?: string; method?: string; ok: boolean; tool?: string; args?: unknown; agentHeader?: string | string[] };
+type Behave = (tool: string, args: unknown) => { status: number; body: unknown } | 'hang';
+const connErr = (msg: string) => Object.assign(new Error(msg), { code: 'ECONNREFUSED' });
 import { issueSecret } from '../server/board-secret.js';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'board-mcp.js');
 
 // 가짜 /board/api: behave(tool, args, secretOk) → { status, body } | 'hang'
-async function fakeApi(secret, behave) {
-  const calls = [];
+async function fakeApi(secret: string, behave: Behave) {
+  const calls: Call[] = [];
   const srv = http.createServer((req, res) => {
     let b = '';
     req.on('data', (d) => (b += d));
     req.on('end', () => {
       const ok = req.headers['x-jimusho-board-secret'] === secret;
-      let j = {};
+      let j: { tool?: string; args?: unknown } = {};
       try { j = JSON.parse(b); } catch {}
       calls.push({ url: req.url, method: req.method, ok, tool: j.tool, args: j.args, agentHeader: req.headers['x-agent-id'] });
-      const r = ok ? behave(j.tool, j.args) : { status: 403, body: { ok: false, error: { code: 'auth' } } };
+      const r = ok ? behave(j.tool!, j.args) : { status: 403, body: { ok: false, error: { code: 'auth' } } };
       if (r === 'hang') return; // 응답하지 않는다(시간 초과 확인)
       res.writeHead(r.status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(r.body));
     });
   });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  return { port: srv.address().port, calls, close: () => { srv.closeAllConnections?.(); srv.close(); } };
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  return { port: (srv.address() as AddressInfo).port, calls, close: () => { srv.closeAllConnections?.(); srv.close(); } };
 }
 
-function startChild(args, env = {}) {
+function startChild(args: string[], env: Record<string, string> = {}) {
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) if (k.startsWith('JIMUSHO_')) delete clean[k];
   const p = spawn(process.execPath, [SCRIPT, ...args], { env: { ...clean, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '';
-  const waiters = new Map();
-  const lines = [];
+  const waiters = new Map<number, (msg: Rpc) => void>();
+  const lines: Rpc[] = [];
   p.stdout.setEncoding('utf8');
   p.stdout.on('data', (d) => {
     buf += d;
-    let i;
+    let i: number;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i); buf = buf.slice(i + 1);
       const msg = JSON.parse(line);
@@ -56,16 +64,16 @@ function startChild(args, env = {}) {
   let seq = 0;
   return {
     p, lines,
-    send(o) { p.stdin.write((typeof o === 'string' ? o : JSON.stringify(o)) + '\n'); },
-    rpc(method, params) { const id = ++seq; const pr = new Promise((r) => waiters.set(id, r)); this.send({ jsonrpc: '2.0', id, method, params }); return pr; },
-    async stop() { p.stdin.end(); await new Promise((r) => (p.exitCode != null ? r() : p.on('exit', r))); },
+    send(o: unknown) { p.stdin.write((typeof o === 'string' ? o : JSON.stringify(o)) + '\n'); },
+    rpc(method: string, params?: unknown): Promise<Rpc> { const id = ++seq; const pr = new Promise<Rpc>((r) => waiters.set(id, r)); this.send({ jsonrpc: '2.0', id, method, params }); return pr; },
+    async stop() { p.stdin.end(); await new Promise<void>((r) => (p.exitCode != null ? r() : p.on('exit', () => r()))); },
   };
 }
-const until = async (f, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
+const until = async (f: () => unknown, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
 
 test('tools/list = board-api TOOL_SCHEMAS 그대로 (hello는 내놓지 않는다)', () => {
   assert.deepEqual(TOOLS.map((t) => t.name).sort(), Object.keys(TOOL_SCHEMAS).sort());
-  for (const t of TOOLS) assert.deepEqual(t.inputSchema, TOOL_SCHEMAS[t.name].inputSchema);
+  for (const t of TOOLS) assert.deepEqual(t.inputSchema, TOOL_SCHEMAS[t.name as keyof typeof TOOL_SCHEMAS].inputSchema);
   assert.equal(TOOLS.some((t) => t.name === 'hello'), false);
   assert.deepEqual(parseArgs(['--secret-file', '/x/s', '--port', '4810']), { secretFile: '/x/s', port: 4810 });
 });
@@ -74,7 +82,7 @@ test('자식 프로세스: initialize → hello, tools/call 중계(비밀값 헤
   const dir = mkdtempSync(path.join(tmpdir(), 'board-mcp-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { secret, file } = issueSecret(dir);
-  const api = await fakeApi(secret, (tool) => {
+  const api = await fakeApi(secret, (tool: string) => {
     if (tool === 'hello') return { status: 200, body: { ok: true, result: { roomId: 'r1' } } };
     if (tool === 'roster') return { status: 200, body: { ok: true, result: { agents: [{ id: 'a1' }] } } };
     if (tool === 'assign') return { status: 200, body: { ok: false, error: { code: 'depsNotDone', message: 'dependency b is not reported yet', key: 'a', detail: { deps: ['b'] } } } };
@@ -95,11 +103,11 @@ test('자식 프로세스: initialize → hello, tools/call 중계(비밀값 헤
   assert.deepEqual(api.calls[0], { url: '/board/api', method: 'POST', ok: true, tool: 'hello', args: {}, agentHeader: undefined });
 
   const list = await c.rpc('tools/list', {});
-  assert.deepEqual(list.result.tools.map((x) => x.name).sort(), Object.keys(TOOL_SCHEMAS).sort());
+  assert.deepEqual(list.result.tools.map((x: { name: string }) => x.name).sort(), Object.keys(TOOL_SCHEMAS).sort());
 
   const r1 = await c.rpc('tools/call', { name: 'roster', arguments: { questId: 'q1' } });
   assert.deepEqual(r1.result, { content: [{ type: 'text', text: JSON.stringify({ agents: [{ id: 'a1' }] }) }], isError: false });
-  assert.deepEqual(api.calls.at(-1).args, { questId: 'q1' });
+  assert.deepEqual(api.calls.at(-1)!.args, { questId: 'q1' });
 
   const r2 = await c.rpc('tools/call', { name: 'assign', arguments: { questId: 'q1', planKey: 'a', rev: 3, bodyRev: 1 } });
   assert.equal(r2.result.isError, true);
@@ -152,7 +160,7 @@ test('자식 프로세스: 시간 초과(JIMUSHO_BOARD_MCP_TIMEOUT_MS)는 오류
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { secret, file } = issueSecret(dir);
   let hang = true;
-  const api = await fakeApi(secret, (tool) => (tool === 'roster' && hang ? 'hang' : { status: 200, body: { ok: true, result: { tool } } }));
+  const api = await fakeApi(secret, (tool: string) => (tool === 'roster' && hang ? 'hang' : { status: 200, body: { ok: true, result: { tool } } }));
   t.after(api.close);
   const c = startChild(['--secret-file', file, '--port', String(api.port)], { JIMUSHO_BOARD_MCP_TIMEOUT_MS: '300' });
   t.after(() => c.p.kill());
@@ -167,9 +175,9 @@ test('자식 프로세스: 시간 초과(JIMUSHO_BOARD_MCP_TIMEOUT_MS)는 오류
 });
 
 test('createMcpServer: 연결 실패는 unreachable, 비밀값 유지', async () => {
-  const fetch = async () => { const e = new Error('connect ECONNREFUSED'); e.code = 'ECONNREFUSED'; throw e; };
+  const fetch: FetchLike = async () => { throw connErr('connect ECONNREFUSED'); };
   const s = createMcpServer({ secret: 's', port: 1, fetch });
-  const r = await s.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'roster', arguments: {} } });
+  const r: Rpc = await s.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'roster', arguments: {} } });
   assert.match(r.result.content[0].text, /^unreachable/);
   assert.equal(s.authLost, false);
   assert.equal(errorText({ code: 'staleRev', message: 'rev changed' }), 'staleRev: rev changed');
@@ -177,12 +185,12 @@ test('createMcpServer: 연결 실패는 unreachable, 비밀값 유지', async ()
 });
 
 test('hello가 기동 때 실패하면 다음 도구 호출이 서버에 닿은 뒤 다시 보낸다(최대 3번, 403이면 안 보냄)', async () => {
-  const calls = [];
+  const calls: string[] = [];
   let up = false;
-  const fetch = async (_url, init) => {
-    const { tool } = JSON.parse(init.body);
+  const fetch: FetchLike = async (_url, init) => {
+    const { tool } = JSON.parse(init.body as string);
     calls.push(tool);
-    if (!up) { const e = new Error('connect ECONNREFUSED'); e.code = 'ECONNREFUSED'; throw e; }
+    if (!up) throw connErr('connect ECONNREFUSED');
     return { status: 200, json: async () => ({ ok: true, result: tool === 'hello' ? { roomId: 'r1' } : {} }) };
   };
   const s = createMcpServer({ secret: 's', port: 1, fetch });
@@ -197,8 +205,8 @@ test('hello가 기동 때 실패하면 다음 도구 호출이 서버에 닿은 
   assert.deepEqual(calls, ['hello', 'roster', 'hello', 'roster'], '성공한 뒤에는 다시 보내지 않는다');
 
   // 403이면 비밀값을 버리므로 hello도 다시 보내지 않는다
-  const calls2 = [];
-  const s2 = createMcpServer({ secret: 's', port: 1, fetch: async (_u, init) => { calls2.push(JSON.parse(init.body).tool); return { status: 403, json: async () => ({}) }; } });
+  const calls2: string[] = [];
+  const s2 = createMcpServer({ secret: 's', port: 1, fetch: async (_u, init) => { calls2.push(JSON.parse(init.body as string).tool); return { status: 403, json: async () => ({}) }; } });
   await s2.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   await until(() => calls2.length === 1);
   await s2.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'roster', arguments: {} } });

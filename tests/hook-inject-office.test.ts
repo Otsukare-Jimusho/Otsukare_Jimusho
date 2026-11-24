@@ -146,7 +146,7 @@ test('officeEffectiveOf: 지금 본문만(이력 없음), 빈 규칙이면 null,
   const eff = officeEffectiveOf(store);
   assert.deepEqual(eff, { rulesRev: 2, rules: '둘' });
   eff.rules = '바꿈';
-  assert.equal(officeEffectiveOf(store).rules, '둘');
+  assert.equal(officeEffectiveOf(store)!.rules, '둘');
   store.updateOffice({ rules: '' });
   assert.equal(officeEffectiveOf(store), null);
 });

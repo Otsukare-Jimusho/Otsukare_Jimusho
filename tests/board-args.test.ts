@@ -7,8 +7,8 @@ import { t } from '../public/i18n.js';
 const settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node emit.js' }] }] }, statusLine: { type: 'command', command: 'node statusline.js' } };
 const board = { sessionId: '11111111-2222-3333-4444-555555555555', hasHistory: false };
 const base = { settings, mcpConfigPath: '/data/boards/r1/mcp.json', prompt: 'BOARD PROMPT', name: '블로그팀 게시판' };
-const valueOf = (args, flag) => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
-const all = (args, flag) => args.flatMap((x, i) => (x === flag ? [args[i + 1]] : []));
+const valueOf = (args: string[], flag: string) => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
+const all = (args: string[], flag: string) => args.flatMap((x, i) => (x === flag ? [args[i + 1]] : []));
 
 test('AC13b: 허용 목록·strict MCP·dontAsk·프롬프트·이름·새 세션 — 정해진 순서', () => {
   const args = boardSummonArgs(board, base);
@@ -25,18 +25,18 @@ test('AC13b: 허용 목록·strict MCP·dontAsk·프롬프트·이름·새 세�
   // 기록이 있으면 resume
   assert.deepEqual(boardSummonArgs({ ...board, hasHistory: true }, base).slice(-2), ['--resume', board.sessionId]);
   // 입력 settings를 고치지 않는다
-  assert.equal(settings.permissions, undefined);
+  assert.equal((settings as { permissions?: unknown }).permissions, undefined);
 });
 
 test('AC13b·PM 결정: 게시판 deny = 방 잠금 + mcp__easel(빌트인 플러그인 MCP), 합산·중복 제거·정렬', () => {
   assert.deepEqual(BOARD_DENY_MCP, ['mcp__computer-use', 'mcp__easel']);
   const args = boardSummonArgs(board, { ...base, locks: ['Read(./.env)', 'mcp__easel', ' Bash ', 'Bash'] });
-  const s = JSON.parse(valueOf(args, '--settings'));
+  const s = JSON.parse(valueOf(args, '--settings')!);
   assert.deepEqual(s.permissions.deny, ['Bash', 'Read(./.env)', 'mcp__computer-use', 'mcp__easel']);
   assert.deepEqual(s.hooks, settings.hooks);
   assert.deepEqual(s.statusLine, settings.statusLine);
   // settings에 이미 deny가 있으면 지우지 않고 합친다
-  const s2 = JSON.parse(valueOf(boardSummonArgs(board, { ...base, settings: { ...settings, permissions: { deny: ['WebFetch'] } } }), '--settings'));
+  const s2 = JSON.parse(valueOf(boardSummonArgs(board, { ...base, settings: { ...settings, permissions: { deny: ['WebFetch'] } } }), '--settings')!);
   assert.deepEqual(s2.permissions.deny, ['WebFetch', 'mcp__computer-use', 'mcp__easel']);
 });
 
