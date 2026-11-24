@@ -1743,7 +1743,7 @@ const boardTrustMsg = (kind: TrustKind, cwd: string) => (kind === 'addDir' ? m('
 
 // 게시판 hook: 잠금 보조 가드(PreToolUse)만 응답하고, 나머지는 boards.onHook에 그대로 넘긴다.
 // 동료 onHook(과업·대기열·연출)은 거치지 않는다 → doneTasks·결과 검토·cue가 생기지 않는다(11.1 #4·#6)
-type HookReply = { status: number; body?: string; nonce?: string; warnLength?: number; blocked?: { rule: string; room: string } };
+type HookReply = { status: number; body?: string; nonce?: string | null; warnLength?: number; blocked?: { rule: string; room: string } };
 function boardHookRequest(b: Board, ev: External | null, res: http.ServerResponse) {
   let reply: HookReply = { status: 204 };
   try {
