@@ -7,7 +7,8 @@ import { dirname, join } from 'node:path';
 import { QB } from '../public/i18n-qb.js';
 import { t, setLang, hasKey, getLang } from '../public/i18n.js';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+// 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const HANGUL = /[가-힣]/;
 // ICU plural 안쪽 낱말({count, plural, one {item} …})을 빼고 바깥 자리 이름만 모은다

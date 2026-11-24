@@ -6,7 +6,8 @@ import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKey
 import { JOB_PRESETS } from '../server/jobs.js';
 import { QB } from '../public/i18n-qb.js';
 
-const root = resolve(import.meta.dirname, '..');
+// 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
+const root = resolve(import.meta.dirname, '..', '..');
 // 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
 const SOURCES = [
   'public/agents-md.js',

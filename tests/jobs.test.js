@@ -5,7 +5,7 @@ import { normalizeJob, jobLabel, jobPrompt, jobMonster, resolveHero, migrateAgen
 import { loadPack } from '../server/packs.js';
 import { t, tx } from '../public/i18n.js';
 
-const pack = loadPack(resolve(import.meta.dirname, '..', 'packs'), 'quest-guild').pack;
+const pack = loadPack(resolve(import.meta.dirname, '..', '..', 'packs'), 'quest-guild').pack;
 
 test('직업: 기본 직업과 사용자 직업을 정규화한다', () => {
   assert.deepEqual(normalizeJob({ preset: 'writer' }), { preset: 'writer' });

@@ -197,7 +197,7 @@ test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 
 
 test("app.js: 'rooms' 방송을 받으면 방 필터를 갱신한다 (G2-F1 회귀 방지)", async () => {
   const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
   const body = src.slice(src.indexOf("case 'rooms':"), src.indexOf('break;', src.indexOf("case 'rooms':")));
   assert.match(body, /roomFilter\.refresh\(\)/);
 });
@@ -233,13 +233,13 @@ test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·�
 
 test('지도: 방 카드 더블클릭이 deps.goRoom(방 필터 select)으로 이어지고 카드 안 버튼은 제외한다', async () => {
   const { readFile } = await import('node:fs/promises');
-  const map = await readFile(new URL('../public/map.js', import.meta.url), 'utf8');
+  const map = await readFile(new URL('../../public/map.js', import.meta.url), 'utf8');
   const h = map.slice(map.indexOf("addEventListener('dblclick'"), map.indexOf("menu.addEventListener('click'"));
   assert.match(h, /closest\('button/);
   assert.match(h, /closest\('\[data-room\]'\)/);
   assert.match(h, /deps\.goRoom\(card\.dataset\.room\)/);
   assert.match(h, /close\(\)/);
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /goRoom: \(roomId\) => roomFilter\.select\(roomId\)/);
 });
 
@@ -276,7 +276,7 @@ test('initRoomFilter.showAgent: 확인 필요 동료의 방으로 이동하고, 
 
 test('app.js: 헤더 "확인 필요" 버튼은 고른 동료의 방으로 방 필터를 옮긴다', async () => {
   const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
   const start = src.indexOf("$('#btn-waiting').onclick");
   const body = src.slice(start, src.indexOf('};', start));
   assert.match(body, /roomFilter\.showAgent\(next\)/);
