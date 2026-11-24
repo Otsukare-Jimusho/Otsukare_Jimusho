@@ -7,14 +7,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 명령
 
 ```bash
-npm start                                   # http://127.0.0.1:4777 (PORT로 변경)
-npm test                                    # node --test --test-force-exit tests/*.test.js
-node --test --test-force-exit tests/rooms.test.js          # 파일 하나
-node --test --test-force-exit --test-name-pattern '잠금' tests/*.test.js   # 이름으로 고르기
+npm run build                               # tsc → dist/ (server·hooks·public·scripts·tests, 픽스처 복사)
+npm start                                   # 빌드 후 node dist/server/index.js → http://127.0.0.1:4777 (PORT로 변경)
+npm test                                    # 빌드 후 node --test --test-force-exit dist/tests/*.test.js
+npm run build && node --test --test-force-exit dist/tests/rooms.test.js          # 파일 하나
+npm run build && node --test --test-force-exit --test-name-pattern '잠금' dist/tests/*.test.js   # 이름으로 고르기
+npx tsc -p . --noEmit                       # 타입 검사만 (.ts만 strict로 검사, 아직 .js인 파일은 checkJs false)
 ```
 
-- 린터·포매터·타입 검사는 아직 없다 (`feat/typescript` 브랜치에서 TS 전환 중).
-- 통합 테스트(`tests/helpers/server-harness.js`)는 server·public·hooks·packs를 임시 폴더에 복사해서 실제 `server/index.js`를 띄우고, 가짜 claude(`fake-claude.mjs`)로 출근시킨다. 물려받은 `JIMUSHO_*` 환경 변수는 버리고, 게시판 기능은 기본으로 끈다(`JIMUSHO_BOARDS=0`, 퀘스트 테스트만 `startServer({ boards: true })`). 시간 값은 `JIMUSHO_QUEST_*_MS`·`JIMUSHO_BOARD_*_MS`로 줄인다.
+- 실행·테스트는 항상 빌드한 `dist/`에서 한다. 소스 폴더에서 `node server/index.js`·`node --test tests/…`를 돌리면 경로가 틀린다. 서버는 `.js`를 `dist/public/`에서, html·css·이미지와 `data/`·`packs/`는 저장소 루트에서 찾는다. import 지정자는 `.ts`로 바꿔도 `'./x.js'` 그대로 쓴다(NodeNext). 소스 파일을 지웠으면 `rm -rf dist` 한 번(빌드는 dist를 비우지 않는다).
+- 통합 테스트(`tests/helpers/server-harness.js`)는 `copyApp()`으로 dist(server·public·hooks)와 원본 public 자산·packs를 임시 폴더에 복사해서 `dist/server/index.js`를 띄우고, 가짜 claude(`fake-claude.mjs`)로 출근시킨다. 물려받은 `JIMUSHO_*` 환경 변수는 버리고, 게시판 기능은 기본으로 끈다(`JIMUSHO_BOARDS=0`, 퀘스트 테스트만 `startServer({ boards: true })`). 시간 값은 `JIMUSHO_QUEST_*_MS`·`JIMUSHO_BOARD_*_MS`로 줄인다.
 - `public/i18n.js`(+ 퀘스트 게시판용 `i18n-qb.js`)의 ko·en 키와 치환자는 테스트로 맞는지 검사한다. 화면 문구를 추가하면 두 언어 모두 넣어야 한다.
 
 ## 이 저장소에서 작업할 때 지킬 것
