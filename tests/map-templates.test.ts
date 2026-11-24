@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang } from '../public/i18n.js';
-import { TEMPLATES, templateNames, planTemplate, resultText, templatesHtml, createTemplateRunner } from '../public/map-templates.js';
+import { TEMPLATES, templateNames, planTemplate, resultText, templatesHtml, createTemplateRunner, type CreateRoomMsg } from '../public/map-templates.js';
 import { LOBBY_ID } from '../public/map.js';
 
-const withLang = async (lang, fn) => { const before = getLang(); setLang(lang); try { await fn(); } finally { setLang(before); } };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const LOBBY = [{ id: LOBBY_ID, name: null, order: 0 }];
+type Room = { id: string; name: string | null; order: number; deletedAt?: number | null };
+const withLang = async (lang: string, fn: () => unknown) => { const before = getLang(); setLang(lang); try { await fn(); } finally { setLang(before); } };
+const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+const LOBBY: Room[] = [{ id: LOBBY_ID, name: null, order: 0 }];
 
 test('템플릿: 방 이름은 현재 언어로, 규칙은 넣지 않는다', () => withLang('ko', () => {
   assert.deepEqual(TEMPLATES.map((x) => x.id), ['devContent', 'planDevQa', 'researchWriting']);
@@ -19,12 +20,12 @@ test('템플릿: 방 이름은 현재 언어로, 규칙은 넣지 않는다', ()
 
 test('계획: 로비만 있으면 모두 만들고, 이미 있는 이름(대소문자 무시)은 건너뛴다', () => withLang('ko', () => {
   assert.deepEqual(planTemplate('planDevQa', LOBBY), { create: ['기획', '개발', 'QA'], skip: [] });
-  const rooms = [...LOBBY, { id: 'r_1', name: 'qa', order: 1, deletedAt: null }, { id: 'r_2', name: '기획', order: 2, deletedAt: 1 }];
-  const plan = planTemplate('planDevQa', rooms);
+  const rooms: Room[] = [...LOBBY, { id: 'r_1', name: 'qa', order: 1, deletedAt: null }, { id: 'r_2', name: '기획', order: 2, deletedAt: 1 }];
+  const plan = planTemplate('planDevQa', rooms)!;
   assert.deepEqual(plan.create, ['기획', '개발'], '지운 방의 이름은 다시 쓸 수 있다');
   assert.deepEqual(plan.skip, [{ name: 'QA', reason: 'map.errDup' }]);
   // 로비 이름과 겹쳐도 건너뛴다
-  assert.deepEqual(planTemplate('devContent', [{ id: LOBBY_ID, name: '개발팀', order: 0 }]).skip.map((s) => s.name), ['개발팀']);
+  assert.deepEqual(planTemplate('devContent', [{ id: LOBBY_ID, name: '개발팀', order: 0 }])!.skip.map((s) => s.name), ['개발팀']);
   assert.equal(planTemplate('nope', LOBBY), null);
 }));
 
@@ -45,13 +46,13 @@ test('버튼 HTML: 템플릿마다 버튼, 이름은 이스케이프, 연결이 
 }));
 
 // 가짜 서버: createRoom을 받으면 rooms에 추가 (reject에 든 이름은 거부)
-function fakeServer({ reject = [], online = Infinity } = {}) {
+function fakeServer({ reject = [] as string[], online = Infinity } = {}) {
   const rooms = [...LOBBY];
-  const sent = [];
+  const sent: CreateRoomMsg[] = [];
   let n = 0;
   return {
     rooms, sent,
-    send(msg) {
+    send(msg: CreateRoomMsg) {
       if (n++ >= online) return false;
       sent.push(msg);
       if (!reject.includes(msg.name)) rooms.push({ id: `r_${n}`, name: msg.name, order: n, deletedAt: null });
@@ -63,7 +64,7 @@ const fastWait = () => Promise.resolve();
 
 test('실행기: createRoom을 이름마다 보내고, 생긴 방만 성공으로 알린다', () => withLang('ko', async () => {
   const srv = fakeServer();
-  const notes = [];
+  const notes: string[] = [];
   const runner = createTemplateRunner({ send: srv.send, getRooms: () => srv.rooms, notify: (s) => notes.push(s), wait: fastWait });
   const res = await runner.run('planDevQa');
   assert.deepEqual(srv.sent, [{ type: 'createRoom', name: '기획' }, { type: 'createRoom', name: '개발' }, { type: 'createRoom', name: 'QA' }]);
@@ -78,7 +79,7 @@ test('실행기: createRoom을 이름마다 보내고, 생긴 방만 성공으�
 
 test('실행기: 서버가 거부한 방(방송에 안 나타남)은 시간이 지나면 실패로 알린다', () => withLang('ko', async () => {
   const srv = fakeServer({ reject: ['개발'] });
-  const notes = [];
+  const notes: string[] = [];
   let waited = 0;
   const runner = createTemplateRunner({ send: srv.send, getRooms: () => srv.rooms, notify: (s) => notes.push(s), timeoutMs: 300, pollMs: 100, wait: () => { waited++; return Promise.resolve(); } });
   const res = await runner.run('planDevQa');
@@ -89,9 +90,9 @@ test('실행기: 서버가 거부한 방(방송에 안 나타남)은 시간이 �
 
 test('실행기: 연결이 끊기면 나머지는 보내지 않고, 실행 중 다시 누르면 무시한다', () => withLang('ko', async () => {
   const srv = fakeServer({ online: 1 });
-  const notes = [];
+  const notes: string[] = [];
   // 방송을 기다리는 동안을 붙잡아 둔다 (연결이 끊겨 못 보낸 방은 기다리지 않으므로, 보낸 '기획'이 아직 안 보이게 한다)
-  let release;
+  let release!: (v?: unknown) => void;
   const gate = new Promise((r) => { release = r; });
   let visible = false;
   const runner = createTemplateRunner({ send: srv.send, getRooms: () => (visible ? srv.rooms : LOBBY), notify: (s) => notes.push(s), timeoutMs: 100, pollMs: 100, wait: () => gate });

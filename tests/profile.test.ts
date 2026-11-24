@@ -27,17 +27,17 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
   const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'profile-test', JIMUSHO_LANG: 'ko' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
-  let ws;
+  let ws: WebSocket | undefined;
   try {
     await Promise.race([
-      new Promise((ok) => { let out = ''; server.stdout.on('data', (d) => { out += d; if (out.includes('http://')) ok(); }); }),
+      new Promise<void>((ok) => { let out = ''; server.stdout.on('data', (d) => { out += d; if (out.includes('http://')) ok(); }); }),
       once(server, 'exit').then(([code]) => { throw new Error(`server exited ${code}: ${errors}`); }),
     ]);
     ws = new WebSocket(`ws://127.0.0.1:${port}`);
-    const messages = [];
-    ws.on('message', (raw) => messages.push(JSON.parse(raw)));
+    const messages: any[] = []; // 서버 WS 메시지 (모양은 서버가 정한다)
+    ws.on('message', (raw) => messages.push(JSON.parse(String(raw))));
     await once(ws, 'open');
-    const wait = async (pred, from = 0) => {
+    const wait = async (pred: (m: any) => unknown, from = 0): Promise<any> => {
       for (let i = 0; i < 300; i++) {
         const found = messages.slice(from).find(pred);
         if (found) return found;
@@ -45,11 +45,11 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
       }
       throw new Error(`Message missing. Last: ${JSON.stringify(messages.slice(-3))}`);
     };
-    const send = (v) => { const from = messages.length; ws.send(JSON.stringify(v)); return from; };
+    const send = (v: object) => { const from = messages.length; ws!.send(JSON.stringify(v)); return from; };
 
     const snap = await wait((m) => m.type === 'snapshot');
     assert.deepEqual(snap.jobPresets, ['researcher', 'analyst', 'developer', 'writer']);
-    const old = snap.agents.find((a) => a.id === 'old-1');
+    const old = snap.agents.find((a: any) => a.id === 'old-1');
     assert.deepEqual(old.job, { preset: 'analyst' });
     assert.equal(old.hero, 'mage');
 
@@ -61,7 +61,7 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
     // 고용한 창에는 새 에이전트 id를 따로 알려, 대시보드가 그 에이전트를 바로 선택하게 한다
     assert.equal((await wait((m) => m.type === 'hired', from)).id, hired.id);
     const jobs = (await wait((m) => m.type === 'jobs', from)).jobs;
-    assert.deepEqual(jobs.map((j) => j.name), ['번역가']);
+    assert.deepEqual(jobs.map((j: any) => j.name), ['번역가']);
 
     // 잘못된 값은 거절한다
     from = send({ type: 'hire', name: 'X', job: { name: ' ' }, hero: 'mage', cwd: join(dir, 'workspace') });
@@ -76,7 +76,7 @@ test('직업·캐릭터를 따로 골라 고용하고, 정보를 바꾸고, 직�
     assert.equal(updated.hero, 'scout');
     assert.equal(updated.role, '짧게');
     const saved = JSON.parse(await readFile(join(dir, 'data', 'agents.json'), 'utf8'));
-    assert.ok(saved.every((a) => !('cls' in a) && a.job && a.hero));
+    assert.ok(saved.every((a: any) => !('cls' in a) && a.job && a.hero));
 
     // 저장한 직업 삭제
     from = send({ type: 'deleteJob', jobId: jobs[0].id });

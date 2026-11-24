@@ -10,7 +10,7 @@ const ROOMS = [
   { id: 'r_blog', name: '블로그팀', rules: '', rulesRev: 0, order: 1, deletedAt: null },
   { id: 'r_old', name: '옛 방', rules: '옛 규칙', rulesRev: 1, order: 3, deletedAt: 1763520000000 },
 ];
-const withLang = (lang, fn) => { const before = getLang(); setLang(lang); try { fn(); } finally { setLang(before); } };
+const withLang = (lang: string, fn: () => void) => { const before = getLang(); setLang(lang); try { fn(); } finally { setLang(before); } };
 
 test('살아 있는 방만 로비 먼저, order 순. 서버 목록에 로비가 없어도 로비는 있다', () => {
   assert.deepEqual(liveRooms(ROOMS).map((r) => r.id), ['lobby', 'r_blog', 'r_pay']);
