@@ -1,27 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWatchdog, reconcileOnStart } from '../server/quest-observe.js';
-import { makeAgent, makeWorld, makeSub, makeQuest, makeStore, clock } from './quest-dev6-fakes.js';
+import type { Acc, ObsAgent, ObsQuest, ObsSub, ObsStore, WatchBoards } from '../server/quest-observe.js';
+import * as F from './quest-dev6-fakes.js';
+
+// dev6 가짜(JS)의 추론 타입은 null·[] 그대로라 좁다. 테스트가 쓰는 모양으로 넓힌다
+type TSub = ObsSub & { summary?: string; files?: string[] };
+type TQuest = Omit<ObsQuest, 'subs'> & { subs: TSub[]; participants: string[] };
+type TAgent = ObsAgent & { queue: NonNullable<ObsAgent['queue']> };
+type TWorld = { agents: Map<string, TAgent>; scheduled: Set<string>; agent: (id: string) => TAgent | undefined; isScheduled: (id: string) => boolean };
+const makeAgent = (id: string, over: Partial<TAgent> = {}) => F.makeAgent(id, over) as TAgent;
+const makeSub = (over: Partial<TSub> = {}) => F.makeSub(over) as TSub;
+const makeQuest = (over: Partial<TQuest> = {}) => F.makeQuest(over) as TQuest;
+const makeWorld = (agents: TAgent[] = []) => F.makeWorld(agents) as TWorld;
+// block 등의 info를 가짜의 JS 추론(null)이 아니라 ObsStore 모양으로 본다
+const makeStore = (quests: TQuest[] = [], world?: TWorld) => F.makeStore(quests, world) as ReturnType<typeof F.makeStore> & ObsStore;
+const { clock } = F;
 
 const ENV = { JIMUSHO_QUEST_PLAN_MS: '1000', JIMUSHO_QUEST_STALL_MS: '500', JIMUSHO_BOARD_WAIT_MS: '800' };
 
-function fakeBoards(over = {}) {
-  const state = { status: 'idle', transientUntil: null, inflight: null, ...over };
-  return {
+type BoardState = { status: string; transientUntil: number | null; inflight: unknown };
+function fakeBoards(over: Partial<BoardState> = {}) {
+  const state: BoardState = { status: 'idle', transientUntil: null, inflight: null, ...over };
+  const boards: WatchBoards & { state: BoardState } = {
     state,
     list: () => [{ roomId: 'r1' }],
     publicBoard: () => ({ roomId: 'r1', status: state.status, transientUntil: state.transientUntil }),
     inflight: () => state.inflight,
   };
+  return boards;
 }
-function setup({ quest = {}, agents = [], board = {}, withWatchable = false } = {}) {
+function setup({ quest = {}, agents = [], board = {}, withWatchable = false }: { quest?: Partial<TQuest>; agents?: TAgent[]; board?: Partial<BoardState>; withWatchable?: boolean } = {}) {
   const world = makeWorld(agents);
   const q = makeQuest(quest);
   const store = makeStore([q], world);
   const boards = fakeBoards(board);
   if (withWatchable) boards.watchable = () => !(boards.state.status === 'down' || boards.state.status === 'sleeping');
   const now = clock();
-  const emitted = [];
+  const emitted: Acc[] = [];
   const wd = createWatchdog({ store, boards, agent: world.agent, emit: (x) => emitted.push(x), now, env: ENV });
   return { q, store, boards, now, wd, emitted, world };
 }
@@ -33,7 +49,7 @@ test('AC16 시간 값은 env로 줄이고 간격은 그 1/4(50ms 이상)', () =>
 });
 
 test('AC16 start/stop은 주입한 setInterval/clearInterval을 쓴다', () => {
-  const log = [];
+  const log: unknown[][] = [];
   const wd = createWatchdog({ store: makeStore(), boards: fakeBoards(), env: ENV,
     setInterval: (fn, ms) => { log.push(['set', ms]); return 7; }, clearInterval: (h) => log.push(['clear', h]) });
   wd.start(); wd.start(); wd.stop(); wd.stop();
@@ -128,7 +144,7 @@ test('정체 판정: 출근 중 동료 큐의 queued·working은 움직이는 �
   const { now, wd, emitted, world } = setup({ quest: { subs: [makeSub({ id: 's_1' })] }, agents: [on] });
   for (let i = 0; i < 4; i++) { now.add(400); wd.tick(); }
   assert.equal(emitted.length, 0);
-  world.agents.get('a').status = 'offline';
+  world.agents.get('a')!.status = 'offline';
   world.scheduled.add('a'); // 출근 예정이라 memberOffline은 아니지만 "움직이는" 것도 아니다
   now.add(1); wd.tick(); now.add(500); wd.tick();
   assert.equal(emitted.length, 1);
@@ -182,7 +198,7 @@ test('AC11(c) 재시작 대조: 큐에 있으면 queued / 결과가 있으면 �
   const st = Object.fromEntries(q.subs.map((s) => [s.id, s.status + (s.failCode ? ':' + s.failCode : '')]));
   assert.deepEqual(st, { s_q: 'queued', s_r: 'reported', s_l: 'failed:lost', s_d: 'queued', s_p: 'queued', s_f: 'failed:overloaded' });
   assert.deepEqual(store.failCounts('q_1', 'k3'), { attempts: 0, total: 1 });
-  assert.equal(q.subs.find((s) => s.id === 's_r').summary, '보고');
+  assert.equal(q.subs.find((s) => s.id === 's_r')!.summary, '보고');
   assert.deepEqual(r.events.map((e) => [e.type, e.subId]).sort(), [['sub.completed', 's_r'], ['sub.failed', 's_f'], ['sub.failed', 's_l']]);
   assert.equal(q.status, 'in_progress', '대조 중에는 memberOffline 판정을 하지 않는다');
 });
@@ -194,7 +210,7 @@ test('AC11(b)·AC19-05 재시작 출근 대상: queued sub가 있고 출근 조�
 });
 
 test('reconcileOnStart: agents를 배열([...agents.values()])·객체로 넘겨도 Map과 같은 결과', () => {
-  const results = [];
+  const results: string[][] = [];
   for (const shape of ['map', 'array', 'object']) {
     const { world, q, store, doneTasks } = restartWorld();
     const agents = shape === 'map' ? world.agents : shape === 'array' ? [...world.agents.values()] : Object.fromEntries(world.agents);

@@ -200,6 +200,85 @@ import { randomBytes } from 'node:crypto';
 import { m } from '../public/i18n.js';
 import { writeFileAtomic } from './safe-write.js';
 import { validatePlan, diffPlan, newBudget, bumpPlanItems, budgetLimits, budgetLeft as calcLeft, budgetExhausted, assignCheck } from './quest-plan.js';
+import type { PlanItem, PlanError, Budget, BudgetCounts, BudgetKind } from './quest-plan.js';
+
+// ── 타입 (모양 설명은 위 머리 주석) ──
+export type Msg = ReturnType<typeof m>;
+export type StoredItem = PlanItem & { abandoned: boolean; depFailed: boolean };
+export type Sub = {
+  id: string; planKey: string; round: number; agentId: string | null; text: string; nonce: string | null; status: string; skipped?: boolean;
+  dispatchedAt?: number | null; taskId?: string | null; taskRev?: number; failCode?: string | null; cancelReason: string | null;
+  summary?: string; files?: string[]; cwd?: string | null; branch?: string | null; createdAt: number; endedAt: number | null;
+};
+export type BlockedInfo = Record<string, unknown>;
+export type FailCount = { attempts: number; total: number };
+export type TimelineEntry = { at: number; kind: string; by: string; [k: string]: unknown };
+export type QuestResultFile = { subId: string; path: string };
+export type Quest = {
+  id: string; roomId: string; title: string; titleBy: 'human' | 'board' | null; text: string; bodyRev: number; status: string;
+  blockedReason: string | null; blockedFrom: string | null; blockedInfo: BlockedInfo | null;
+  round: number; planFirst: boolean; participants: string[];
+  plan: { items: StoredItem[]; approved: boolean; rev: number; changed: string[] };
+  planSaved: boolean; history: { at: number; rev: number; items: StoredItem[] }[];
+  subs: Sub[]; budget: Budget; failures: Record<string, FailCount>; timeline: TimelineEntry[];
+  result: { markdown: string; files: QuestResultFile[] } | null;
+  suggestJobs: string[]; suggestParticipants: string[]; cancelReason: 'user' | 'roomDeleted' | null;
+  slotHeld: boolean; queuedAt: number; planningAt: number | null; rev: number; createdAt: number; updatedAt: number; endedAt: number | null;
+  postedTx?: Tx | null; // 열거하지 않는 속성(저장하지 않음)
+};
+export type QuestEvent = {
+  id: string; roomId: string; type: string; origin: 'human' | 'system'; questId: string; subId?: string; taskRev?: number;
+  at: number; tries: number; data?: Record<string, unknown>;
+};
+export type Effect =
+  | { t: 'enqueue'; agentId: string | null; questId: string; subId: string; nonce: string; text: string; requestId: string }
+  | { t: 'dequeue'; agentId: string | null; questId: string; subId: string }
+  | { t: 'cancelRunning'; agentId: string | null; questId: string; subId: string; taskId: string | null }
+  | { t: 'summon'; agentId: string | null; questId: string; questOnly: true }
+  | { t: 'clearDismissed'; agentId: string }
+  | { t: 'grantXp'; agentId: string | null; taskId: string }
+  | { t: 'log'; icon: string; msg: Msg; extra: { roomId: string; questId: string } }
+  | { t: 'broadcastQuest'; questId: string }
+  | { t: 'broadcastQuestRemoved'; questId: string };
+export type Result = {
+  ok: boolean; error?: Msg | PlanError; questId?: string; rev?: number; duplicate?: boolean;
+  subId?: string; existing?: boolean; budgetLeft?: BudgetCounts; depFailed?: string[];
+  events: QuestEvent[]; effects: Effect[];
+};
+type Ack = { ok: boolean; questId?: string; rev?: number };
+type Tx = { events: QuestEvent[]; effects: Effect[]; touched: Set<string>; rooms: Set<string>; immediate: boolean };
+export type QuestAgent = { id: string; name?: string | null; job?: string; status?: string | null; queuePaused?: unknown; dismissedByUser?: boolean };
+export type World = {
+  lobbyId: string;
+  roomExists(roomId: string): boolean;
+  roomName(roomId: string): string;
+  roomMembers(roomId: string): string[] | null | undefined;
+  boardReady(roomId: string): boolean;
+  agent(id: string): QuestAgent | null | undefined;
+};
+type Timer = unknown; // 테스트는 가짜 타이머를 넣는다. 핸들 모양은 넣은 쪽만 안다
+export type QuestStoreDeps = {
+  dataDir?: string | null;
+  now?: () => number;
+  setTimeout?: (fn: () => void, ms: number) => Timer;
+  clearTimeout?: (t: Timer) => void;
+  log?: (msg: string) => void;
+  settings?: () => { budget?: unknown } | null | undefined;
+  world?: Partial<World>;
+  deriveSub?: (sub: Sub, quest: Quest) => string | null | undefined;
+  deriveBlocked?: (quest: Quest) => { reason: string; info?: BlockedInfo | null } | null;
+  deriveWarnings?: (quest: Quest) => QuestWarning[];
+};
+export type QuestWarning = { kind: string; agentId?: string | null; name?: string | null }; // 카드 ❗ (D-W1)
+export type QuestCommandMsg = Record<string, any>; // WS로 온 JSON(외부 입력)
+// quest_update patch (board-api.js가 검증해서 만든다)
+export type BoardPatch = {
+  status?: string; result?: { markdown?: string; files?: QuestResultFile[] }; reason?: string; question?: string;
+  suggestJobs?: string[]; suggestParticipants?: string[]; info?: Record<string, unknown>; note?: string; title?: string; error?: string;
+};
+export type SubTerminalPatch = {
+  status?: string; failCode?: string; cancelReason?: string; summary?: unknown; files?: unknown; taskRev?: number; taskId?: string | null;
+};
 
 export const QUESTS_FILE = 'quests.json';
 export const ARCHIVE_FILE = 'quests-archive.json';
@@ -246,39 +325,41 @@ export const ERR = Object.freeze({
 
 const OPEN_SUB = 'queued'; // 저장값: 아직 종결 전(working·waiting은 저장하지 않고 deriveSub로 파생)
 const hex = (n = 4) => randomBytes(n).toString('hex');
-const strLen = (s) => Array.from(s).length;
-const clipText = (s, n) => (typeof s === 'string' ? (s.length > n ? s.slice(0, n) : s) : '');
-const isClosed = (q) => TERMINAL_STATUSES.includes(q.status);
-const fail = (key, p) => ({ ok: false, error: m(ERR[key], p), events: [], effects: [] });
-const toolFail = (code, extra) => ({ ok: false, error: { code, ...extra }, events: [], effects: [] });
+const strLen = (s: string) => Array.from(s).length;
+const clipText = (s: unknown, n: number) => (typeof s === 'string' ? (s.length > n ? s.slice(0, n) : s) : '');
+const isClosed = (q: Quest) => TERMINAL_STATUSES.includes(q.status);
+type ErrKey = keyof typeof ERR;
+const fail = (key: ErrKey, p?: Record<string, unknown>): Result => ({ ok: false, error: m(ERR[key], p), events: [], effects: [] });
+const toolFail = (code: string, extra?: Record<string, unknown>): Result => ({ ok: false, error: { code, ...extra }, events: [], effects: [] });
 // 사람 행동에서 나온 이벤트 (D-Z12)
 const HUMAN_EVENTS = new Set(['quest.note', 'quest.answer', 'plan.edited', 'plan.approved', 'plan.replan', 'sub.retry', 'sub.skipped',
   'budget.continued', 'nudge', 'roster.changed', 'quest.reopened', 'quest.retry', 'quest.edited']);
 
 // ── 저장 파일 정규화 (D-S1): 빠진 필드는 기본값으로 채우고, id·roomId·status를 읽을 수 없으면 버린다(null) ──
-const str = (v, d = '') => (typeof v === 'string' ? v : d);
-const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
-const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-function normalizeBudget(b, round) {
-  b = obj(b) || {};
+const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
+const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+// 저장 파일 JSON(외부 입력)을 읽는 도우미라 any로 돌려준다
+const obj = (v: unknown): any => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+function normalizeBudget(raw: unknown, round: number): Budget {
+  const b = obj(raw) || {};
   return {
     round: num(b.round, round), planItemsMax: num(b.planItemsMax), extensions: num(b.extensions),
     assign: { used: num(obj(b.assign)?.used) }, plan: { used: num(obj(b.plan)?.used) },
     turns: { used: num(obj(b.turns)?.used), human: num(obj(b.turns)?.human) },
   };
 }
-function normalizeItem(it) {
-  it = obj(it);
+function normalizeItem(raw: unknown): StoredItem | null {
+  const it = obj(raw);
   if (!it || typeof it.key !== 'string' || !it.key) return null;
   return { key: it.key, title: str(it.title), text: str(it.text), assignee: typeof it.assignee === 'string' ? it.assignee : null,
     deps: strs(it.deps), abandoned: !!it.abandoned, depFailed: !!it.depFailed };
 }
 const SUB_STORED = ['queued', 'reported', 'failed', 'cancelled', 'done'];
-function normalizeSub(s, round) {
-  s = obj(s);
+function normalizeSub(raw: unknown, round: number): Sub | null {
+  const s = obj(raw);
   if (!s || typeof s.id !== 'string' || !s.id) return null;
-  const out = { ...s, planKey: str(s.planKey), round: num(s.round, round), agentId: typeof s.agentId === 'string' ? s.agentId : null,
+  const out: Sub = { ...s, planKey: str(s.planKey), round: num(s.round, round), agentId: typeof s.agentId === 'string' ? s.agentId : null,
     text: str(s.text), nonce: typeof s.nonce === 'string' ? s.nonce : null, status: SUB_STORED.includes(s.status) ? s.status : 'failed',
     dispatchedAt: typeof s.dispatchedAt === 'number' ? s.dispatchedAt : null, taskId: typeof s.taskId === 'string' ? s.taskId : null,
     taskRev: num(s.taskRev), failCode: typeof s.failCode === 'string' ? s.failCode : null,
@@ -288,14 +369,14 @@ function normalizeSub(s, round) {
   if (!SUB_STORED.includes(s.status)) out.failCode = out.failCode || 'lost'; // 모르는 상태는 lost 실패로 본다
   return out;
 }
-export function normalizeQuest(q) {
-  q = obj(q);
+export function normalizeQuest(raw: unknown): Quest | null {
+  const q = obj(raw);
   if (!q || typeof q.id !== 'string' || !q.id || typeof q.roomId !== 'string' || !q.roomId || !QUEST_STATUSES.includes(q.status)) return null;
   const round = Math.max(1, num(q.round, 1));
   const plan = obj(q.plan) || {};
-  const items = (Array.isArray(plan.items) ? plan.items : []).map(normalizeItem).filter(Boolean);
+  const items = (Array.isArray(plan.items) ? plan.items : []).map(normalizeItem).filter((x: StoredItem | null) => x !== null);
   const createdAt = num(q.createdAt);
-  const out = {
+  const out: Quest = {
     ...q,
     title: str(q.title), titleBy: q.titleBy === 'human' || q.titleBy === 'board' ? q.titleBy : null, text: str(q.text),
     bodyRev: num(q.bodyRev, 1), round, planFirst: q.planFirst !== false, participants: strs(q.participants),
@@ -305,11 +386,11 @@ export function normalizeQuest(q) {
     plan: { items, approved: !!plan.approved, rev: num(plan.rev), changed: strs(plan.changed) },
     planSaved: typeof q.planSaved === 'boolean' ? q.planSaved : items.length > 0,
     history: Array.isArray(q.history) ? q.history.filter(obj).slice(-HISTORY_MAX) : [],
-    subs: (Array.isArray(q.subs) ? q.subs : []).map((s) => normalizeSub(s, round)).filter(Boolean),
+    subs: (Array.isArray(q.subs) ? q.subs : []).map((s: unknown) => normalizeSub(s, round)).filter((x: Sub | null) => x !== null),
     budget: normalizeBudget(q.budget, round),
-    failures: Object.fromEntries(Object.entries(obj(q.failures) || {}).filter(([, v]) => obj(v)).map(([k, v]) => [k, { attempts: num(v.attempts), total: num(v.total) }])),
+    failures: Object.fromEntries(Object.entries(obj(q.failures) || {}).filter(([, v]) => obj(v)).map(([k, v]: [string, any]) => [k, { attempts: num(v.attempts), total: num(v.total) }])),
     timeline: Array.isArray(q.timeline) ? q.timeline.filter(obj).slice(-TIMELINE_MAX) : [],
-    result: obj(q.result) ? { markdown: str(q.result.markdown), files: (Array.isArray(q.result.files) ? q.result.files : []).filter((f) => obj(f) && typeof f.subId === 'string' && typeof f.path === 'string') } : null,
+    result: obj(q.result) ? { markdown: str(q.result.markdown), files: (Array.isArray(q.result.files) ? q.result.files : []).filter((f: any) => obj(f) && typeof f.subId === 'string' && typeof f.path === 'string') } : null,
     suggestJobs: strs(q.suggestJobs), suggestParticipants: strs(q.suggestParticipants),
     cancelReason: q.cancelReason === 'user' || q.cancelReason === 'roomDeleted' ? q.cancelReason : null,
     slotHeld: !!q.slotHeld, queuedAt: num(q.queuedAt, createdAt), planningAt: typeof q.planningAt === 'number' ? q.planningAt : null,
@@ -323,82 +404,101 @@ export function normalizeQuest(q) {
   return out;
 }
 
-export function createQuestStore(deps = {}) {
+export type QuestStore = ReturnType<typeof createQuestStore>;
+export type PublicQuest = ReturnType<typeof publicQuestOf>;
+// publicQuest 반환 모양만 뽑기 위한 선언(실제 구현은 createQuestStore 안)
+declare function publicQuestOf(q: Quest): {
+  id: string; roomId: string; title: string; text: string; status: string;
+  blockedReason: string | null; blockedFrom: string | null; blockedInfo: BlockedInfo | null;
+  round: number; planFirst: boolean; participants: string[]; queuePos: number | null; holdsSlot: boolean;
+  plan: { items: (PlanItem & { changed: boolean; abandoned: boolean; depFailed: boolean })[]; approved: boolean; rev: number };
+  subs: { id: string; planKey: string; round: number; agentId: string | null; status: string; failCode: string | null; cancelReason: string | null;
+    skipped: boolean; summary: string; files: string[]; cwd: string | null; branch: string | null; taskId: string | null }[];
+  budgetLeft: BudgetCounts;
+  budget: { round: number; planItemsMax: number; extensions: number; used: BudgetCounts; human: number; limits: BudgetCounts };
+  alert: 'blocked' | 'reviewing' | null; warnings: QuestWarning[]; timeline: TimelineEntry[];
+  result: { markdown: string; files: QuestResultFile[] } | null;
+  suggestJobs: string[]; suggestParticipants: string[]; cancelReason: 'user' | 'roomDeleted' | null;
+  rev: number; bodyRev: number; createdAt: number; updatedAt: number; endedAt: number | null;
+};
+
+export function createQuestStore(deps: QuestStoreDeps = {}) {
   const now = deps.now || Date.now;
-  const setT = deps.setTimeout || setTimeout;
-  const clearT = deps.clearTimeout || clearTimeout;
+  const setT: (fn: () => void, ms: number) => Timer = deps.setTimeout || setTimeout;
+  const clearT = deps.clearTimeout || ((t: Timer) => clearTimeout(t as NodeJS.Timeout));
   const log = deps.log || (() => {});
   const file = deps.dataDir ? join(deps.dataDir, QUESTS_FILE) : null;
   const archiveFile = deps.dataDir ? join(deps.dataDir, ARCHIVE_FILE) : null;
   const cfg = () => deps.settings?.()?.budget;
   // world가 없으면 방 동료가 0명으로 보인다(참여자 검증·nonParticipants·suggestParticipants가 전부 빈다) → 한 번 경고
   if (!deps.world?.roomMembers) log('quests: deps.world.roomMembers가 없습니다. 방 동료가 0명으로 보입니다(index.js 연결 확인)');
-  const worldOf = (ctx) => ({ lobbyId: 'lobby', roomExists: () => true, roomName: (id) => id, roomMembers: () => [], agent: () => null,
+  const worldOf = (ctx?: Partial<World> | null): World => ({ lobbyId: 'lobby', roomExists: () => true, roomName: (id: string) => id, roomMembers: () => [], agent: () => null,
     boardReady: () => true, ...(deps.world || {}), ...(ctx || {}) });
 
-  let state = { version: 1, quests: [], outbox: {}, receipts: [] };
-  const recentCmds = new Map(); // `${questId}|${type}|${rev}` → ack (E22, 메모리만)
-  let saveTimer = null;
+  type OutboxEvent = { type: string; [k: string]: unknown }; // dev5 boards가 넣고 뺀다
+  let state: { version: number; quests: Quest[]; outbox: Record<string, OutboxEvent[]>; receipts: { key: string; ack: Ack }[] } = { version: 1, quests: [], outbox: {}, receipts: [] };
+  const recentCmds = new Map<string, Ack>(); // `${questId}|${type}|${rev}` → ack (E22, 메모리만)
+  let saveTimer: Timer = null;
 
   // ── 저장 ──
   function writeNow() {
     if (saveTimer) { clearT(saveTimer); saveTimer = null; }
     if (!file) return;
     try {
-      mkdirSync(deps.dataDir, { recursive: true });
+      mkdirSync(deps.dataDir as string, { recursive: true });
       writeFileAtomic(file, JSON.stringify(state));
-    } catch (e) { log('quests save failed: ' + e.message); }
+    } catch (e) { log('quests save failed: ' + (e as Error).message); }
   }
-  function schedule(immediate) {
+  function schedule(immediate?: boolean) {
     if (immediate) return writeNow();
     if (saveTimer) return;
     saveTimer = setT(() => { saveTimer = null; writeNow(); }, SAVE_DEBOUNCE_MS);
   }
-  function readJson(f, fallback) {
+  function readJson(f: string | null, fallback: unknown): any {
     if (!f || !existsSync(f)) return fallback;
     try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) {
-      log(`quests: ${f} 읽기 실패, .bad로 옮기고 빈 상태로 시작: ${e.message}`);
+      log(`quests: ${f} 읽기 실패, .bad로 옮기고 빈 상태로 시작: ${(e as Error).message}`);
       try { renameSync(f, f + '.bad'); } catch { /* 무시 */ }
       return fallback;
     }
   }
 
   // ── 조회 도우미 ──
-  const get = (id) => state.quests.find((q) => q.id === id) || null;
-  const inRoom = (roomId) => state.quests.filter((q) => q.roomId === roomId);
-  const findSub = (subId) => {
+  const get = (id: unknown) => state.quests.find((q) => q.id === id) || null;
+  const inRoom = (roomId: string) => state.quests.filter((q) => q.roomId === roomId);
+  const findSub = (subId: unknown): { quest: Quest; sub: Sub } | null => {
     for (const quest of state.quests) { const sub = quest.subs.find((s) => s.id === subId); if (sub) return { quest, sub }; }
     return null;
   };
   // 진행 슬롯(D-Z9·D-Z21): planning·in_progress·blocked·reviewing + 슬롯을 쥐고 대기 중인 것(D-Z10). posted에서 막힌 것은 안 셈
-  const holdsSlot = (q) => (RUNNING_STATUSES.includes(q.status) && !(q.status === 'blocked' && q.blockedFrom === 'posted')) || (q.status === 'posted' && q.slotHeld);
-  const runningCount = (roomId) => inRoom(roomId).filter(holdsSlot).length;
-  const planningCount = (roomId) => inRoom(roomId).filter((q) => q.status === 'planning').length;
-  const waitingList = (roomId) => inRoom(roomId).filter((q) => q.status === 'posted')
+  const holdsSlot = (q: Quest) => (RUNNING_STATUSES.includes(q.status) && !(q.status === 'blocked' && q.blockedFrom === 'posted')) || (q.status === 'posted' && q.slotHeld);
+  const runningCount = (roomId: string) => inRoom(roomId).filter(holdsSlot).length;
+  const planningCount = (roomId: string) => inRoom(roomId).filter((q) => q.status === 'planning').length;
+  const waitingList = (roomId: string) => inRoom(roomId).filter((q) => q.status === 'posted')
     .sort((a, b) => (b.slotHeld ? 1 : 0) - (a.slotHeld ? 1 : 0) || a.queuedAt - b.queuedAt);
-  const curSubs = (q) => q.subs.filter((s) => s.round === q.round);
-  const started = (s) => s.status === OPEN_SUB && !!s.dispatchedAt;
-  const unstarted = (s) => s.status === OPEN_SUB && !s.dispatchedAt;
+  const curSubs = (q: Quest) => q.subs.filter((s) => s.round === q.round);
+  const started = (s: Sub) => s.status === OPEN_SUB && !!s.dispatchedAt;
+  const unstarted = (s: Sub) => s.status === OPEN_SUB && !s.dispatchedAt;
 
   // ── 한 처리(트랜잭션) ──
-  function begin() { return { events: [], effects: [], touched: new Set(), rooms: new Set(), immediate: false }; }
-  function touchQ(tx, q, { bump = true } = {}) {
+  function begin(): Tx { return { events: [], effects: [], touched: new Set(), rooms: new Set(), immediate: false }; }
+  function touchQ(tx: Tx, q: Quest, { bump = true } = {}) {
     if (bump) q.rev++;
     q.updatedAt = now();
     tx.touched.add(q.id); tx.rooms.add(q.roomId);
   }
-  function event(tx, q, type, extra = {}) {
-    const ev = { id: 'e_' + hex(4), roomId: q.roomId, type, origin: HUMAN_EVENTS.has(type) ? 'human' : 'system', questId: q.id, at: now(), tries: 0, ...extra };
+  function event(tx: Tx, q: Quest, type: string, extra: { subId?: string; taskRev?: number; data?: Record<string, unknown> } = {}) {
+    const ev: QuestEvent = { id: 'e_' + hex(4), roomId: q.roomId, type, origin: HUMAN_EVENTS.has(type) ? 'human' : 'system', questId: q.id, at: now(), tries: 0, ...extra };
     tx.events.push(ev);
   }
-  function timeline(q, entry) {
+  function timeline(q: Quest, entry: { kind: string; by: string; [k: string]: unknown }) {
     q.timeline.push({ at: now(), ...entry });
     if (q.timeline.length > TIMELINE_MAX) q.timeline.splice(0, q.timeline.length - TIMELINE_MAX);
   }
-  function logLine(tx, q, key, p = {}) {
+  function logLine(tx: Tx, q: Quest, key: string, p: Record<string, unknown> = {}) {
     tx.effects.push({ t: 'log', icon: '📜', msg: m(key, { title: q.title || clipText(q.text, 40), ...p }), extra: { roomId: q.roomId, questId: q.id } });
   }
-  function finish(tx, extra = {}) {
+  function finish(tx: Tx, extra: Partial<Result> = {}): Result {
     for (const roomId of tx.rooms) promoteInto(tx, roomId);
     for (const id of tx.touched) tx.effects.push(get(id) ? { t: 'broadcastQuest', questId: id } : { t: 'broadcastQuestRemoved', questId: id });
     if (tx.touched.size || tx.immediate) schedule(tx.immediate);
@@ -406,7 +506,7 @@ export function createQuestStore(deps = {}) {
   }
 
   // ── 상태 전이 도우미 ──
-  function setStatus(tx, q, status) {
+  function setStatus(tx: Tx, q: Quest, status: string) {
     if (status === 'planning') q.planningAt = now();
     q.status = status;
     if (TERMINAL_STATUSES.includes(status)) { q.endedAt = now(); tx.immediate = true; q.slotHeld = false; }
@@ -415,7 +515,7 @@ export function createQuestStore(deps = {}) {
   }
   // planning으로 보낸다. 같은 게시판에 다른 planning이 있으면 posted 대기열 맨 앞, 슬롯 유지(D-Z10)
   //  fresh: 슬롯을 쥐지 않은 상태에서 다시 들어온다(retryQuest, D-Z26) → 계획 자리나 진행 슬롯이 없으면 일반 대기
-  function toPlanning(tx, q, { fresh = false } = {}) {
+  function toPlanning(tx: Tx, q: Quest, { fresh = false } = {}) {
     q.blockedReason = null; q.blockedFrom = null; q.blockedInfo = null;
     if (fresh && (planningCount(q.roomId) > 0 || runningCount(q.roomId) >= MAX_RUNNING)) {
       q.slotHeld = false; q.queuedAt = now();
@@ -430,7 +530,7 @@ export function createQuestStore(deps = {}) {
       setStatus(tx, q, 'planning');
     }
   }
-  function promoteInto(tx, roomId) {
+  function promoteInto(tx: Tx, roomId: string) {
     if (!worldOf().boardReady(roomId)) return; // D-C7: 게시판이 down·offline이면 올리지 않는다. 다시 출근하면 dev4가 promote(roomId)
     for (;;) {
       if (planningCount(roomId) > 0) return;
@@ -443,7 +543,7 @@ export function createQuestStore(deps = {}) {
       if (wasWaiting) event(tx, next, 'quest.promoted', { data: { title: next.title } });
     }
   }
-  function block(tx, q, reason, info = null) {
+  function block(tx: Tx, q: Quest, reason: string, info: BlockedInfo | null = null) {
     if (isClosed(q) || q.status === 'failed') return false;
     if (q.status === 'blocked') return false; // D-Z7: 사유는 하나, 지금 사유 유지
     q.blockedFrom = q.status; q.blockedReason = reason; q.blockedInfo = info;
@@ -454,19 +554,19 @@ export function createQuestStore(deps = {}) {
     return true;
   }
   // 방 동료 중 참여자가 아닌 동료 (noAdventurer blockedInfo.nonParticipants, dev6 deriveBlocked와 같은 정의)
-  const nonParticipantsOf = (q, w = worldOf()) => (w.roomMembers(q.roomId) || []).filter((id) => !q.participants.includes(id));
-  const noAdvInfo = (q, extra = {}) => ({ ...extra, suggestJobs: [...q.suggestJobs], nonParticipants: nonParticipantsOf(q) });
+  const nonParticipantsOf = (q: Quest, w = worldOf()) => (w.roomMembers(q.roomId) || []).filter((id) => !q.participants.includes(id));
+  const noAdvInfo = (q: Quest, extra: Record<string, unknown> = {}) => ({ ...extra, suggestJobs: [...q.suggestJobs], nonParticipants: nonParticipantsOf(q) });
   // 참여 0명 + 계획 저장됨 + 진행 중 sub 없음 → noAdventurer (D-Z1·D-C3)
-  const noAdventurerNow = (q) => !q.participants.length && q.planSaved && !q.subs.some(started);
+  const noAdventurerNow = (q: Quest) => !q.participants.length && q.planSaved && !q.subs.some(started);
   // 해제 뒤 남은 사유 재판정 (D-Z7·D-Z20): 참여 0명 → 턴 예산 → dev6 파생(repeatedFailure·noAdventurer·memberPaused·memberOffline)
   //  배정·계획 예산은 상한을 넘는 시도에서만 막으므로(D-Z25, budgetBlock) 여기서는 턴만 본다
-  function residual(q) {
+  function residual(q: Quest): { reason: string; info?: BlockedInfo | null } | null {
     if (noAdventurerNow(q)) return { reason: 'noAdventurer', info: noAdvInfo(q) };
     if (turnsExhausted(q)) return { reason: 'budget', info: budgetInfo(q, 'turns') };
     return deps.deriveBlocked?.(q) || null;
   }
-  const turnsExhausted = (q) => budgetExhausted(q.budget, cfg()).includes('turns');
-  function unblock(tx, q, reason) {
+  const turnsExhausted = (q: Quest) => budgetExhausted(q.budget, cfg()).includes('turns');
+  function unblock(tx: Tx, q: Quest, reason: string) {
     if (q.status !== 'blocked' || q.blockedReason !== reason) return false;
     const next = residual(q);
     if (next && next.reason) {
@@ -483,15 +583,15 @@ export function createQuestStore(deps = {}) {
     else setStatus(tx, q, from);
     return true;
   }
-  function budgetInfo(q, kind) {
+  function budgetInfo(q: Quest, kind: BudgetKind) {
     const limits = budgetLimits(q.budget, cfg());
     return { kind, used: { assign: q.budget.assign.used, plan: q.budget.plan.used, turns: q.budget.turns.used }, limits };
   }
   // 턴 예산: 증가 직후 used ≥ 상한이면 blocked(budget) (D-Z4). 배정·계획은 budgetBlock(D-Z25)
-  function checkTurns(tx, q) {
+  function checkTurns(tx: Tx, q: Quest) {
     if (turnsExhausted(q)) block(tx, q, 'budget', budgetInfo(q, 'turns'));
   }
-  function newRound(tx, q) {
+  function newRound(tx: Tx, q: Quest) {
     for (const s of curSubs(q)) if (unstarted(s)) cancelSubRec(tx, q, s, 'removed');
     q.round++;
     q.budget = newBudget(q.round);
@@ -500,15 +600,15 @@ export function createQuestStore(deps = {}) {
     q.plan.approved = false;
     for (const it of q.plan.items) { it.abandoned = false; it.depFailed = false; }
   }
-  function cancelSubRec(tx, q, s, reason, { dequeue = true } = {}) {
+  function cancelSubRec(tx: Tx, q: Quest, s: Sub, reason: string, { dequeue = true } = {}) {
     if (s.status !== OPEN_SUB) return;
     if (dequeue && !s.dispatchedAt) tx.effects.push({ t: 'dequeue', agentId: s.agentId, questId: q.id, subId: s.id });
     s.status = 'cancelled'; s.cancelReason = reason; s.endedAt = now();
   }
   // abandon 연쇄 (D-Z19): key에 (간접) 의존하는 지금 차수 항목을 depFailed로
-  function cascadeDepFailed(tx, q, key) {
-    const out = [];
-    const walk = (k) => {
+  function cascadeDepFailed(tx: Tx, q: Quest, key: string) {
+    const out: string[] = [];
+    const walk = (k: string) => {
       for (const it of q.plan.items) {
         if (it.depFailed || !it.deps.includes(k)) continue;
         it.depFailed = true; out.push(it.key);
@@ -520,8 +620,8 @@ export function createQuestStore(deps = {}) {
     walk(key);
     return out;
   }
-  function restoreDepFailed(q, key) {
-    const walk = (k) => {
+  function restoreDepFailed(q: Quest, key: string) {
+    const walk = (k: string) => {
       for (const it of q.plan.items) {
         if (!it.depFailed || !it.deps.includes(k)) continue;
         it.depFailed = false; walk(it.key);
@@ -529,7 +629,7 @@ export function createQuestStore(deps = {}) {
     };
     walk(key);
   }
-  function addParticipants(tx, q, ids) {
+  function addParticipants(tx: Tx, q: Quest, ids: string[]) {
     const added = ids.filter((id) => !q.participants.includes(id));
     if (!added.length) return [];
     q.participants.push(...added);
@@ -538,11 +638,11 @@ export function createQuestStore(deps = {}) {
     if (q.status === 'blocked' && q.blockedReason === 'noAdventurer') unblock(tx, q, 'noAdventurer'); // byBoard도 add로는 풀린다(D-Z3)
     return added;
   }
-  function removeParticipants(tx, q, ids, reason) {
+  function removeParticipants(tx: Tx, q: Quest, ids: string[], reason: string) {
     const removed = ids.filter((id) => q.participants.includes(id));
     if (!removed.length) return [];
     q.participants = q.participants.filter((id) => !removed.includes(id));
-    for (const s of q.subs) if (removed.includes(s.agentId) && unstarted(s)) {
+    for (const s of q.subs) if (s.agentId !== null && removed.includes(s.agentId) && unstarted(s)) {
       cancelSubRec(tx, q, s, reason);
       if (reason !== 'removed') event(tx, q, 'sub.cancelled', { subId: s.id, data: { planKey: s.planKey, reason } });
     }
@@ -554,7 +654,8 @@ export function createQuestStore(deps = {}) {
     }
     return removed;
   }
-  function validateParticipants(list, roomId, w, { allowEmpty }) {
+  function validateParticipants(list: unknown, roomId: string, w: World, { allowEmpty }: { allowEmpty: boolean }):
+    { error: ErrKey; p?: Record<string, unknown>; list?: undefined } | { list: string[]; error?: undefined; p?: undefined } {
     if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) return { error: 'invalid' };
     const uniq = [...new Set(list)];
     const members = w.roomMembers(roomId) || [];
@@ -566,14 +667,16 @@ export function createQuestStore(deps = {}) {
   }
 
   // ── 공개 모양 ──
-  function publicQuest(q) {
+  function publicQuest(q: Quest): PublicQuest;
+  function publicQuest(q: Quest | null | undefined): PublicQuest | null;
+  function publicQuest(q: Quest | null | undefined): PublicQuest | null {
     if (!q) return null;
     const left = calcLeft(q.budget, cfg());
     const limits = budgetLimits(q.budget, cfg());
     const wl = q.status === 'posted' ? waitingList(q.roomId) : [];
     // deriveSub는 저장값 위의 파생 상태: queued의 working·waiting, 그리고 다시 열려 도는 reported의 working·waiting(5.3).
     // null이면 저장값(queued는 dispatchedAt로 queued/working)
-    const subStatus = (s) => deps.deriveSub?.(s, q) ?? (s.status === OPEN_SUB ? (s.dispatchedAt ? 'working' : 'queued') : s.status);
+    const subStatus = (s: Sub) => deps.deriveSub?.(s, q) ?? (s.status === OPEN_SUB ? (s.dispatchedAt ? 'working' : 'queued') : s.status);
     return {
       id: q.id, roomId: q.roomId, title: q.title, text: q.text, status: q.status,
       blockedReason: q.blockedReason, blockedFrom: q.blockedFrom, blockedInfo: q.blockedInfo,
@@ -596,64 +699,65 @@ export function createQuestStore(deps = {}) {
     };
   }
   function publicList() {
-    const out = [];
+    const out: Quest[] = [];
     const rooms = [...new Set(state.quests.map((q) => q.roomId))];
     for (const roomId of rooms) {
       const list = inRoom(roomId);
       out.push(...list.filter((q) => !isClosed(q)));
-      out.push(...list.filter(isClosed).sort((a, b) => b.endedAt - a.endedAt).slice(0, PUBLIC_ENDED_PER_ROOM));
+      out.push(...list.filter(isClosed).sort((a, b) => (b.endedAt as number) - (a.endedAt as number)).slice(0, PUBLIC_ENDED_PER_ROOM));
     }
-    return out.map(publicQuest);
+    return out.map((q) => publicQuest(q));
   }
 
   // 버린 원본 보존 (D-S2): { version, dropped: [{ at, raw }] }에 덧붙인다. 파일이 깨져 있으면 새로 시작한다
-  function keepDropped(list) {
+  function keepDropped(list: unknown[]) {
     if (!deps.dataDir) return;
     const f = join(deps.dataDir, DROPPED_FILE);
-    let prev = [];
+    let prev: unknown[] = [];
     try { const d = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; if (Array.isArray(d?.dropped)) prev = d.dropped; } catch { /* 새로 시작 */ }
     const all = [...prev, ...list.map((raw) => ({ at: now(), raw }))].slice(-DROPPED_MAX);
-    try { mkdirSync(deps.dataDir, { recursive: true }); writeFileAtomic(f, JSON.stringify({ version: 1, dropped: all })); } catch (e) { log('quests: 버린 원본 보존 실패: ' + e.message); }
+    try { mkdirSync(deps.dataDir, { recursive: true }); writeFileAtomic(f, JSON.stringify({ version: 1, dropped: all })); } catch (e) { log('quests: 버린 원본 보존 실패: ' + (e as Error).message); }
   }
   // ── 아카이브 (11.11) ──
   function readArchive() {
     const arc = readJson(archiveFile, null);
-    const quests = Array.isArray(arc?.quests) ? arc.quests.filter((x) => x && typeof x === 'object' && typeof x.roomId === 'string') : [];
+    const quests: Quest[] = Array.isArray(arc?.quests) ? arc.quests.filter((x: any) => x && typeof x === 'object' && typeof x.roomId === 'string') : [];
     return { version: 1, quests };
   }
   function archive() {
     const t = now();
-    const moved = [];
+    const moved: Quest[] = [];
     for (const roomId of [...new Set(state.quests.map((q) => q.roomId))]) {
-      const ended = inRoom(roomId).filter(isClosed).sort((a, b) => b.endedAt - a.endedAt);
-      ended.forEach((q, i) => { if (i >= RECENT_ENDED_PER_ROOM || t - q.endedAt >= ARCHIVE_AFTER_MS) moved.push(q); });
+      const ended = inRoom(roomId).filter(isClosed).sort((a, b) => (b.endedAt as number) - (a.endedAt as number));
+      ended.forEach((q, i) => { if (i >= RECENT_ENDED_PER_ROOM || t - (q.endedAt as number) >= ARCHIVE_AFTER_MS) moved.push(q); });
     }
     if (!moved.length) return [];
     const arc = readArchive();
     arc.quests.push(...moved);
     for (const roomId of new Set(moved.map((q) => q.roomId))) {
-      const list = arc.quests.filter((q) => q.roomId === roomId).sort((a, b) => b.endedAt - a.endedAt);
+      const list = arc.quests.filter((q) => q.roomId === roomId).sort((a, b) => (b.endedAt as number) - (a.endedAt as number));
       const drop = new Set(list.slice(ARCHIVE_PER_ROOM));
       if (drop.size) arc.quests = arc.quests.filter((q) => !drop.has(q));
     }
     const ids = new Set(moved.map((q) => q.id));
     state.quests = state.quests.filter((q) => !ids.has(q.id));
     if (archiveFile) {
-      try { mkdirSync(deps.dataDir, { recursive: true }); writeFileAtomic(archiveFile, JSON.stringify(arc)); } catch (e) { log('quests archive failed: ' + e.message); }
+      try { mkdirSync(deps.dataDir as string, { recursive: true }); writeFileAtomic(archiveFile, JSON.stringify(arc)); } catch (e) { log('quests archive failed: ' + (e as Error).message); }
     }
     writeNow();
     return [...ids];
   }
 
   // ── 명령 공통 ──
-  function receipt(key) { return state.receipts.find((r) => r.key === key); }
-  function remember(key, ack) {
+  function receipt(key: string) { return state.receipts.find((r) => r.key === key); }
+  function remember(key: string, ack: Ack) {
     state.receipts.push({ key, ack });
     if (state.receipts.length > RECEIPTS_MAX) state.receipts.splice(0, state.receipts.length - RECEIPTS_MAX);
   }
-  const ackOf = (r, q) => ({ ok: r.ok, questId: q?.id, rev: q?.rev });
+  const ackOf = (r: Result, q: Quest | null | undefined): Ack => ({ ok: r.ok, questId: q?.id, rev: q?.rev });
 
-  const COMMANDS = {
+  type Cmd = (msg: QuestCommandMsg, w: World, q: Quest) => Result;
+  const COMMANDS: Record<string, Cmd> = {
     postQuest(msg, w) {
       const roomId = msg.roomId;
       if (typeof roomId !== 'string' || !w.roomExists(roomId)) return fail('roomGone');
@@ -667,7 +771,7 @@ export function createQuestStore(deps = {}) {
       if (waitingList(roomId).filter((q) => !q.slotHeld).length >= MAX_WAITING) return fail('full', { running: MAX_RUNNING, waiting: MAX_WAITING });
       const tx = begin();
       const t = now();
-      const q = {
+      const q: Quest = {
         id: 'q_' + hex(4), roomId, title, titleBy: title ? 'human' : null, text, bodyRev: 1, status: 'posted',
         blockedReason: null, blockedFrom: null, blockedInfo: null, round: 1, planFirst: msg.planFirst !== false,
         participants: v.list, plan: { items: [], approved: false, rev: 0, changed: [] }, planSaved: false, history: [],
@@ -742,7 +846,7 @@ export function createQuestStore(deps = {}) {
       const it = q.plan.items.find((x) => x.key === msg.key);
       if (!it) return fail('invalid');
       if (curSubs(q).some((s) => s.planKey === it.key && s.status !== 'failed' && s.status !== 'cancelled')) return fail('started');
-      let items;
+      let items: StoredItem[];
       if (msg.remove) {
         items = q.plan.items.filter((x) => x !== it);
         if (!items.length) return fail('planInvalid', { reason: 'planEmpty' });
@@ -766,7 +870,7 @@ export function createQuestStore(deps = {}) {
     },
     setQuestParticipants(msg, w, q) {
       if (isClosed(q)) return fail('badState');
-      const add = msg.add ?? []; const remove = msg.remove ?? [];
+      const add: unknown = msg.add ?? []; const remove: unknown = msg.remove ?? [];
       if (!Array.isArray(add) || !Array.isArray(remove)) return fail('invalid');
       const members = w.roomMembers(q.roomId) || [];
       if (add.some((id) => typeof id !== 'string' || !members.includes(id))) return fail('participantsForeign');
@@ -886,26 +990,26 @@ export function createQuestStore(deps = {}) {
       return finish(tx);
     },
   };
-  const needText = (msg) => (typeof msg.text === 'string' ? msg.text.trim() : '');
-  const keyOf = (q, msg) => {
+  const needText = (msg: QuestCommandMsg): string => (typeof msg.text === 'string' ? msg.text.trim() : '');
+  const keyOf = (q: Quest, msg: QuestCommandMsg): string | null => {
     if (typeof msg.planKey === 'string') return msg.planKey;
     const s = q.subs.find((x) => x.id === msg.subId);
     return s && s.round === q.round ? s.planKey : null;
   };
-  function pushHistory(q) {
+  function pushHistory(q: Quest) {
     if (!q.planSaved) return;
     q.history.push({ at: now(), rev: q.plan.rev, items: structuredClone(q.plan.items) });
     if (q.history.length > HISTORY_MAX) q.history.splice(0, q.history.length - HISTORY_MAX);
   }
 
-  function command(type, msg = {}, ctx) {
+  function command(type: string, msg: QuestCommandMsg = {}, ctx?: Partial<World> | null): Result {
     if (!QUEST_COMMANDS.includes(type) || !msg || typeof msg !== 'object') return fail('invalid');
     const w = worldOf(ctx);
     const requestId = typeof msg.requestId === 'string' && msg.requestId ? msg.requestId.slice(0, 100) : null;
     const rkey = requestId && (type === 'postQuest' ? `post|${msg.roomId}|${requestId}` : `${type}|${requestId}`);
     if (rkey) { const r = receipt(rkey); if (r) return { ...r.ack, duplicate: true, events: [], effects: [] }; }
     if (type === 'postQuest') {
-      const r = COMMANDS.postQuest(msg, w);
+      const r = COMMANDS.postQuest(msg, w, null!); // postQuest는 퀘스트 없이 부른다
       if (r.ok && rkey) remember(rkey, ackOf(r, get(r.questId)));
       return r;
     }
@@ -914,7 +1018,8 @@ export function createQuestStore(deps = {}) {
     if (type !== 'cancelQuest' && type !== 'renameQuest' && !w.roomExists(q.roomId)) return fail('roomGone');
     const ckey = `${q.id}|${type}|${msg.rev}`;
     if (type !== 'addQuestNote') {
-      if (recentCmds.has(ckey)) return { ...recentCmds.get(ckey), duplicate: true, events: [], effects: [] };
+      const dup = recentCmds.get(ckey);
+      if (dup) return { ...dup, duplicate: true, events: [], effects: [] };
       if (msg.rev !== q.rev) return fail('staleRev');
     }
     const r = COMMANDS[type](msg, w, q);
@@ -922,7 +1027,7 @@ export function createQuestStore(deps = {}) {
       const ack = ackOf(r, q);
       if (type !== 'addQuestNote') {
         recentCmds.set(ckey, ack);
-        if (recentCmds.size > RECEIPTS_MAX) recentCmds.delete(recentCmds.keys().next().value);
+        if (recentCmds.size > RECEIPTS_MAX) recentCmds.delete(recentCmds.keys().next().value!);
       }
       if (rkey) remember(rkey, ack);
       return { ...r, questId: q.id, rev: q.rev };
@@ -931,15 +1036,16 @@ export function createQuestStore(deps = {}) {
   }
 
   // ── 게시판 도구 (dev3) ──
-  const PLAN_STATES = (q) => q.status === 'planning' || (q.status === 'blocked' && ['question', 'planApproval', 'noAdventurer'].includes(q.blockedReason));
-  function toolQuest(questId, rev) {
+  const PLAN_STATES = (q: Quest) => q.status === 'planning' || (q.status === 'blocked' && q.blockedReason !== null && ['question', 'planApproval', 'noAdventurer'].includes(q.blockedReason));
+  function toolQuest(questId: string, rev?: number): { q: Quest; err?: undefined } | { q?: undefined; err: Result } {
     const q = get(questId);
     if (!q) return { err: toolFail('noSuchQuest') };
     if (isClosed(q)) return { err: toolFail('questClosed') };
     if (rev !== undefined && rev !== q.rev) return { err: toolFail('staleRev', { rev: q.rev }) };
     return { q };
   }
-  function applyPlan(questId, items, { rev, humanTurn } = {}) {
+  // items는 board-api가 validatePlan으로 한 번 거른 값이지만 여기서도 다시 검증한다
+  function applyPlan(questId: string, items: unknown, { rev, humanTurn }: { rev?: number; humanTurn?: boolean } = {}) {
     const { q, err } = toolQuest(questId, rev); if (err) return err;
     if (!PLAN_STATES(q)) return toolFail('badState', { status: q.status });
     const v = validatePlan(items, { participants: q.participants });
@@ -970,14 +1076,14 @@ export function createQuestStore(deps = {}) {
     }
     return finish(tx, { budgetLeft: calcLeft(q.budget, cfg()) });
   }
-  function createSub(questId, { planKey, agentId, text, rev } = {}, ctx) {
+  function createSub(questId: string, { planKey, agentId, text, rev }: { planKey?: string; agentId?: string | null; text?: unknown; rev?: number } = {}, ctx?: Partial<World> | null) {
     const { q, err } = toolQuest(questId, rev); if (err) return err;
     const it = q.plan.items.find((x) => x.key === planKey);
     if (it && (it.abandoned || it.depFailed)) return toolFail('itemAbandoned', { key: planKey });
     // D-Z22: 담당이 계획과 다르면(참여 동료) 계획 담당을 새 담당으로 바꾼다. 판정은 바꾼 모양으로 한다
     const reassign = it && agentId != null && it.assignee !== agentId && q.participants.includes(agentId);
     const view = reassign ? { ...q, plan: { ...q.plan, items: q.plan.items.map((x) => (x === it ? { ...x, assignee: agentId } : x)) } } : q;
-    const chk = assignCheck(view, planKey, agentId ?? null, { bodyRev: q.bodyRev, cfg: cfg() }); // board-api가 게시판의 bodyRev를 먼저 검사했다
+    const chk = assignCheck(view, planKey as string, agentId ?? null, { bodyRev: q.bodyRev, cfg: cfg() }); // board-api가 게시판의 bodyRev를 먼저 검사했다
     if (!chk.ok) return { ok: false, error: chk.error, events: [], effects: [] };
     if (chk.existingSubId) return { ok: true, subId: chk.existingSubId, existing: true, budgetLeft: calcLeft(q.budget, cfg()), events: [], effects: [] };
     const w = worldOf(ctx);
@@ -985,10 +1091,10 @@ export function createQuestStore(deps = {}) {
     if (reassign) { // history에 남기고 plan.edited는 보내지 않는다(게시판이 한 일)
       pushHistory(q);
       const from = it.assignee;
-      it.assignee = agentId; q.plan.rev++; if (!q.plan.changed.includes(planKey)) q.plan.changed.push(planKey); // D-Z27
+      it.assignee = agentId; q.plan.rev++; if (!q.plan.changed.includes(it.key)) q.plan.changed.push(it.key); // D-Z27 (it.key === planKey)
       timeline(q, { kind: 'edit', by: 'board', key: planKey, assignee: agentId, from });
     }
-    const sub = { id: 's_' + hex(4), planKey, round: q.round, agentId: chk.agentId, text: String(text ?? ''), nonce: 'n_' + hex(4),
+    const sub: Sub & { nonce: string } = { id: 's_' + hex(4), planKey: planKey as string, round: q.round, agentId: chk.agentId, text: String(text ?? ''), nonce: 'n_' + hex(4),
       status: OPEN_SUB, dispatchedAt: null, taskId: null, taskRev: 0, failCode: null, cancelReason: null, summary: '', files: [],
       cwd: null, branch: null, createdAt: now(), endedAt: null };
     q.subs.push(sub);
@@ -1001,7 +1107,7 @@ export function createQuestStore(deps = {}) {
     touchQ(tx, q); // 배정 예산이 상한에 닿아도 여기서는 막지 않는다(D-Z25: 넘는 시도에서 budgetBlock)
     return finish(tx, { subId: sub.id, existing: false, budgetLeft: calcLeft(q.budget, cfg()) });
   }
-  function cancelSub(questId, subId, { planKey, abandon, rev } = {}) {
+  function cancelSub(questId: string, subId: string | null, { planKey, abandon, rev }: { planKey?: string; abandon?: boolean; rev?: number } = {}) {
     const { q, err } = toolQuest(questId, rev); if (err) return err;
     const tx = begin();
     if (abandon) {
@@ -1011,7 +1117,7 @@ export function createQuestStore(deps = {}) {
       if (subs.some((s) => started(s) || s.status === 'reported' || s.status === 'done')) return toolFail('subStarted', { key: planKey });
       for (const s of subs) if (s.status === OPEN_SUB) cancelSubRec(tx, q, s, 'removed');
       it.abandoned = true;
-      const chained = cascadeDepFailed(tx, q, planKey);
+      const chained = cascadeDepFailed(tx, q, it.key); // it.key === planKey
       timeline(q, { kind: 'status', by: 'board', abandon: planKey, depFailed: chained });
       touchQ(tx, q);
       return finish(tx, { depFailed: chained });
@@ -1024,7 +1130,7 @@ export function createQuestStore(deps = {}) {
     touchQ(tx, q);
     return finish(tx);
   }
-  function boardUpdate(questId, patch = {}, { rev } = {}, ctx) {
+  function boardUpdate(questId: string, patch: BoardPatch = {}, { rev }: { rev?: number } = {}, ctx?: Partial<World> | null) {
     const { q, err } = toolQuest(questId, rev); if (err) return err;
     const w = worldOf(ctx);
     const tx = begin();
@@ -1066,14 +1172,14 @@ export function createQuestStore(deps = {}) {
   }
 
   // ── 서버 전이 ──
-  function withQuest(questId, fn) {
+  function withQuest(questId: string, fn: (tx: Tx, q: Quest) => unknown) {
     const q = get(questId);
     if (!q) return fail('notFound');
     const tx = begin();
     fn(tx, q);
     return finish(tx);
   }
-  function subTerminal(subId, { status, failCode, cancelReason, summary, files, taskRev, taskId } = {}) {
+  function subTerminal(subId: string, { status, failCode, cancelReason, summary, files, taskRev, taskId }: SubTerminalPatch = {}) {
     const found = findSub(subId);
     if (!found) return fail('notFound');
     const { quest: q, sub: s } = found;
@@ -1088,7 +1194,7 @@ export function createQuestStore(deps = {}) {
     }
     const wasReported = s.status === 'reported';
     if (status === 'reported') {
-      if (wasReported && !(taskRev > s.taskRev)) { touchQ(tx, q, { bump: false }); return finish(tx); }
+      if (wasReported && !((taskRev as number) > (s.taskRev as number))) { touchQ(tx, q, { bump: false }); return finish(tx); }
       s.status = 'reported'; s.endedAt = now();
       if (typeof taskRev === 'number') s.taskRev = taskRev;
       timeline(q, { kind: 'report', by: 'system', subId: s.id, agentId: s.agentId });
@@ -1099,7 +1205,7 @@ export function createQuestStore(deps = {}) {
       s.status = 'failed'; s.failCode = failCode ?? null; s.endedAt = now();
       if (s.round === q.round) {
         const c = q.failures[s.planKey] || { attempts: 0, total: 0 };
-        q.failures[s.planKey] = { attempts: c.attempts + (ATTEMPT_EXEMPT.includes(failCode) ? 0 : 1), total: c.total + 1 };
+        q.failures[s.planKey] = { attempts: c.attempts + (ATTEMPT_EXEMPT.includes(failCode as string) ? 0 : 1), total: c.total + 1 };
       }
       event(tx, q, 'sub.failed', { subId: s.id, data: { planKey: s.planKey, round: s.round, agentId: s.agentId, failCode: s.failCode } });
     } else if (status === 'cancelled') {
@@ -1110,7 +1216,7 @@ export function createQuestStore(deps = {}) {
     touchQ(tx, q);
     return finish(tx);
   }
-  function onHired(agentId, roomId, questId) {
+  function onHired(agentId: string, roomId: string, questId?: string | null) {
     const tx = begin();
     for (const q of inRoom(roomId)) {
       if (isClosed(q) || q.participants.includes(agentId)) continue;
@@ -1121,7 +1227,7 @@ export function createQuestStore(deps = {}) {
     }
     return finish(tx);
   }
-  function dropMember(agentId, roomId, cancelReason) {
+  function dropMember(agentId: string, roomId: string, cancelReason: string) {
     const tx = begin();
     for (const q of inRoom(roomId)) {
       if (isClosed(q) || !q.participants.includes(agentId)) continue;
@@ -1130,7 +1236,7 @@ export function createQuestStore(deps = {}) {
     }
     return finish(tx);
   }
-  function roomDeleted(roomId) {
+  function roomDeleted(roomId: string) {
     const tx = begin();
     for (const q of inRoom(roomId)) {
       if (isClosed(q)) continue;
@@ -1143,7 +1249,7 @@ export function createQuestStore(deps = {}) {
     tx.rooms.delete(roomId);
     return finish(tx);
   }
-  function purgeRoom(roomId) {
+  function purgeRoom(roomId: string) {
     const ids = inRoom(roomId).map((q) => q.id);
     state.quests = state.quests.filter((q) => q.roomId !== roomId);
     delete state.outbox[roomId];
@@ -1151,7 +1257,7 @@ export function createQuestStore(deps = {}) {
       const arc = readArchive();
       const before = arc.quests.length;
       arc.quests = arc.quests.filter((q) => q.roomId !== roomId);
-      if (arc.quests.length !== before) try { writeFileAtomic(archiveFile, JSON.stringify(arc)); } catch (e) { log('quests archive failed: ' + e.message); }
+      if (arc.quests.length !== before) try { writeFileAtomic(archiveFile, JSON.stringify(arc)); } catch (e) { log('quests archive failed: ' + (e as Error).message); }
     }
     writeNow();
     return ids;
@@ -1161,8 +1267,8 @@ export function createQuestStore(deps = {}) {
     load() {
       const d = readJson(file, null);
       if (d && typeof d === 'object') {
-        const quests = [];
-        const dropped = [];
+        const quests: Quest[] = [];
+        const dropped: unknown[] = [];
         for (const raw of Array.isArray(d.quests) ? d.quests : []) {
           const x = normalizeQuest(raw);
           if (x) quests.push(x);
@@ -1172,11 +1278,11 @@ export function createQuestStore(deps = {}) {
           }
         }
         if (dropped.length) keepDropped(dropped);
-        const outbox = {};
+        const outbox: Record<string, OutboxEvent[]> = {};
         if (d.outbox && typeof d.outbox === 'object') for (const [roomId, list] of Object.entries(d.outbox)) {
-          if (Array.isArray(list)) outbox[roomId] = list.filter((e) => e && typeof e === 'object' && typeof e.type === 'string');
+          if (Array.isArray(list)) outbox[roomId] = list.filter((e: any) => e && typeof e === 'object' && typeof e.type === 'string');
         }
-        const receipts = Array.isArray(d.receipts) ? d.receipts.filter((r) => r && typeof r.key === 'string' && r.ack && typeof r.ack === 'object') : [];
+        const receipts = Array.isArray(d.receipts) ? d.receipts.filter((r: any) => r && typeof r.key === 'string' && r.ack && typeof r.ack === 'object') : [];
         state = { version: 1, quests, outbox, receipts };
       }
       return archive();
@@ -1187,34 +1293,35 @@ export function createQuestStore(deps = {}) {
     close() { writeNow(); },
     get,
     byRoom: inRoom,
-    activeByRoom: (roomId) => inRoom(roomId).filter((q) => !isClosed(q) && q.status !== 'failed'),
+    activeByRoom: (roomId: string) => inRoom(roomId).filter((q) => !isClosed(q) && q.status !== 'failed'),
     findSub,
-    outboxOf(roomId) { return (state.outbox[roomId] ||= []); },
+    outboxOf(roomId: string) { return (state.outbox[roomId] ||= []); },
     publicQuest,
     publicList,
-    budgetLeft: (q) => calcLeft(q.budget, cfg()),
+    budgetLeft: (q: Quest) => calcLeft(q.budget, cfg()),
     command,
     applyPlan, createSub, cancelSub, boardUpdate,
-    promote(roomId) { const tx = begin(); tx.rooms.add(roomId); return finish(tx); },
-    block(questId, reason, info) {
+    promote(roomId: string) { const tx = begin(); tx.rooms.add(roomId); return finish(tx); },
+    block(questId: string, reason: string, info?: BlockedInfo | null) {
       if (!BLOCK_REASONS.includes(reason)) return fail('invalid');
       if (reason === 'repeatedFailure' && info) { // D-Z23·D-U3: { planKey, subId } 둘 다 싣는다
         if (!info.planKey && info.subId) info = { ...info, planKey: findSub(info.subId)?.sub.planKey ?? null };
         if (!info.subId && info.planKey) {
           const x = get(questId);
-          const last = x ? curSubs(x).filter((s) => s.planKey === info.planKey).pop() : null;
+          const key = info.planKey;
+          const last = x ? curSubs(x).filter((s) => s.planKey === key).pop() : null;
           info = { ...info, subId: last?.id ?? null };
         }
       }
       return withQuest(questId, (tx, q) => block(tx, q, reason, info ?? null));
     },
-    unblock(questId, reason) { return withQuest(questId, (tx, q) => unblock(tx, q, reason)); },
+    unblock(questId: string, reason: string) { return withQuest(questId, (tx, q) => unblock(tx, q, reason)); },
     // D-Z25: 배정·계획 예산을 넘는 시도가 거부됐을 때 dev3 board-api가 부른다 → blocked(budget). 이미 blocked면 사유 유지(D-Z7)
-    budgetBlock(questId, kind) {
+    budgetBlock(questId: string, kind: string) {
       if (kind !== 'assign' && kind !== 'plan') return fail('invalid');
       return withQuest(questId, (tx, q) => block(tx, q, 'budget', budgetInfo(q, kind)));
     },
-    countTurn(roomId, map = {}) {
+    countTurn(roomId: string, map: Record<string, string> = {}) {
       const tx = begin();
       for (const [questId, kind] of Object.entries(map)) {
         const q = get(questId);
@@ -1226,12 +1333,12 @@ export function createQuestStore(deps = {}) {
       }
       return finish(tx);
     },
-    markDispatched(subId) {
+    markDispatched(subId: string) {
       const f = findSub(subId); if (!f) return;
       f.sub.dispatchedAt = now();
       schedule(true);
     },
-    linkTask(subId, { taskId, cwd, branch } = {}) {
+    linkTask(subId: string, { taskId, cwd, branch }: { taskId?: string | null; cwd?: string | null; branch?: string | null } = {}) {
       const f = findSub(subId); if (!f) return fail('notFound');
       const tx = begin();
       if (taskId) f.sub.taskId = taskId;
@@ -1242,7 +1349,7 @@ export function createQuestStore(deps = {}) {
       return finish(tx);
     },
     subTerminal,
-    failCounts(questId, planKey) { const q = get(questId); return { attempts: 0, total: 0, ...(q?.failures?.[planKey] || {}) }; },
+    failCounts(questId: string, planKey: string): FailCount { const q = get(questId); return { attempts: 0, total: 0, ...(q?.failures?.[planKey] || {}) }; },
     onHired, dropMember, roomDeleted, purgeRoom,
   };
 }

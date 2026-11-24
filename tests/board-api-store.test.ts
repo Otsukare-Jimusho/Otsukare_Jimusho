@@ -4,28 +4,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createQuestStore } from '../server/quests.js';
 import { createBoardApi } from '../server/board-api.js';
+import type { ApiResponse, RosterAgent } from '../server/board-api.js';
+import type { QuestAgent, Effect } from '../server/quests.js';
 
-function setup({ rooms = { R: ['a', 'b', 'c'], R2: ['x'] }, cfg, humanOnly = false } = {}) {
+function setup({ rooms = { R: ['a', 'b', 'c'], R2: ['x'] }, cfg, humanOnly = false }: { rooms?: Record<string, string[]>; cfg?: unknown; humanOnly?: boolean } = {}) {
   let t = 1_000_000;
-  const agents = {};
+  const agents: Record<string, QuestAgent & RosterAgent> = {};
   for (const ids of Object.values(rooms)) for (const id of ids) agents[id] = { id, name: id.toUpperCase(), job: 'dev', status: 'idle', queuePaused: false, dismissedByUser: false, queue: [] };
-  const world = { lobbyId: 'lobby', roomExists: (id) => id in rooms, roomName: (id) => `room-${id}`, roomMembers: (id) => rooms[id] || [], agent: (id) => agents[id] || null };
+  const world = { lobbyId: 'lobby', roomExists: (id: string) => id in rooms, roomName: (id: string) => `room-${id}`, roomMembers: (id: string) => rooms[id] || [], agent: (id: string) => agents[id] || null };
   const store = createQuestStore({ dataDir: null, now: () => t, world, setTimeout: () => ({}), clearTimeout: () => {}, settings: () => ({ budget: cfg }) });
-  const boards = { authenticate: (s) => ({ sR: 'R', sR2: 'R2' })[s] ?? null, inflight: () => ({ batchId: 'b_1', calls: 0 }), noteCall() {}, onHello() {}, humanOnly: () => humanOnly };
+  const boards = { authenticate: (s: string) => ({ sR: 'R', sR2: 'R2' } as Record<string, string>)[s] ?? null, inflight: () => ({ batchId: 'b_1', calls: 0 }), noteCall() {}, onHello() {}, humanOnly: () => humanOnly };
   const api = createBoardApi({ store, boards, rosterOf: (roomId) => (rooms[roomId] || []).map((id) => agents[id]), now: () => t, settings: () => ({ budget: cfg }) });
-  const call = (tool, args, secret = 'sR') => api.handle({ secret, tool, args });
+  const call = (tool: string, args: Record<string, unknown>, secret = 'sR') => api.handle({ secret, tool, args });
   let n = 0;
-  const post = (extra = {}) => {
+  const post = (extra: Record<string, unknown> = {}) => {
     const r = store.command('postQuest', { roomId: 'R', text: '할 일', participants: ['a', 'b', 'c'], planFirst: true, requestId: `r${++n}`, ...extra });
     assert.equal(r.ok, true, JSON.stringify(r.error));
-    return r.questId ?? r.quest?.id;
+    return r.questId!;
   };
-  const q = (id) => store.get(id);
+  const q = (id: string) => store.get(id)!; // 이 테스트의 퀘스트는 지우지 않는다
   return { store, api, call, post, q, agents };
 }
 const ITEMS = [{ key: 'k1', title: '조사', assignee: 'a' }, { key: 'k2', title: '초안', assignee: 'b', deps: ['k1'] }, { key: 'k3', title: '검토', assignee: 'c', deps: ['k2'] }];
-const ok = (r) => { assert.equal(r.body.ok, true, JSON.stringify(r.body.error)); return r.body.result; };
-const code = (r) => r.body.error?.code;
+const ok = (r: ApiResponse) => { assert.ok(r.body.ok, JSON.stringify(r.body)); return r.body.result; };
+const code = (r: ApiResponse) => (r.body.ok ? undefined : r.body.error.code);
 
 test('통합 AC9b-01·AC9b-02·AC4-01·AC4-03: 계획 → 승인 전 assign 거부 → 승인 → assign 멱등 → 의존', () => {
   const env = setup();
@@ -43,7 +45,7 @@ test('통합 AC9b-01·AC9b-02·AC4-01·AC4-03: 계획 → 승인 전 assign 거�
   const r1 = ok(a1);
   assert.equal(r1.existing, false);
   assert.equal(r1.budgetLeft.assign, 19);
-  assert.ok(a1.effects.some((e) => e.t === 'enqueue' && e.agentId === 'a' && e.subId === r1.subId), 'enqueue effect');
+  assert.ok((a1.effects as Effect[]).some((e) => e.t === 'enqueue' && e.agentId === 'a' && e.subId === r1.subId), 'enqueue effect');
   const staleRev = env.q(id).rev - 1;
   const r2 = ok(env.call('assign', { questId: id, planKey: 'k1', bodyRev: env.q(id).bodyRev, rev: staleRev }));
   assert.deepEqual([r2.subId, r2.existing, r2.budgetLeft.assign], [r1.subId, true, 19], '같은 키는 옛 rev여도 existing');
@@ -127,7 +129,7 @@ test('통합 AC6-01·AC6-03·AC12-2·AC12-7: quest_update', () => {
   assert.equal(code(env.call('quest_update', { questId: id, rev: env.q(id).rev, status: 'reviewing', result: { markdown: 'x', files: ['etc/passwd'] } })), 'badResultFile');
   ok(env.call('quest_update', { questId: id, rev: env.q(id).rev, status: 'reviewing', result: { markdown: '결과', files: ['out/report.md'] } }));
   assert.equal(env.q(id).status, 'reviewing');
-  assert.equal(env.q(id).result.markdown, '결과');
+  assert.equal(env.q(id).result!.markdown, '결과');
 });
 
 test('통합 AC18-20: cancel_sub abandon → 뒤 항목 depFailed, assign은 depAbandoned', () => {
@@ -136,7 +138,7 @@ test('통합 AC18-20: cancel_sub abandon → 뒤 항목 depFailed, assign은 dep
   ok(env.call('quest_plan', { questId: id, rev: env.q(id).rev, items: ITEMS }));
   ok(env.call('cancel_sub', { questId: id, rev: env.q(id).rev, planKey: 'k1', abandon: true }));
   const items = env.q(id).plan.items;
-  assert.equal(items.find((x) => x.key === 'k1').abandoned, true);
+  assert.equal(items.find((x) => x.key === 'k1')!.abandoned, true);
   assert.equal(code(env.call('assign', { questId: id, planKey: 'k2', bodyRev: env.q(id).bodyRev, rev: env.q(id).rev })), 'depAbandoned');
   assert.equal(code(env.call('assign', { questId: id, planKey: 'k1', bodyRev: env.q(id).bodyRev, rev: env.q(id).rev })), 'itemAbandoned');
 });
@@ -145,7 +147,7 @@ test('통합 AC19-07: roster 참여 동료 상세 · 비참여 이름·직업만
   const env = setup();
   const id = env.post({ participants: ['a'] });
   const r = ok(env.call('roster', { questId: id }));
-  assert.deepEqual(r.agents.map((a) => a.id), ['a']);
+  assert.deepEqual(r.agents.map((a: RosterAgent) => a.id), ['a']);
   assert.deepEqual(r.nonParticipants, [{ id: 'b', name: 'B', job: 'dev' }, { id: 'c', name: 'C', job: 'dev' }]);
   const list = ok(env.call('quest_list', {}));
   assert.equal(list.quests[0].id, id);

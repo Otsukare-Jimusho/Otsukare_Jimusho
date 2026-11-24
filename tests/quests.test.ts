@@ -5,66 +5,80 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createQuestStore, QUEST_COMMANDS, BLOCK_REASONS, SAVE_DEBOUNCE_MS, ARCHIVE_AFTER_MS } from '../server/quests.js';
+import type { Quest, Sub, Result, Msg, QuestAgent, QuestStoreDeps, QuestCommandMsg } from '../server/quests.js';
+import type { PlanError } from '../server/quest-plan.js';
 
 // ── 하니스 ──
-function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = null, derive = null, deriveSub: deriveSubFn = null, cfg } = {}) {
+type SetupOpts = {
+  rooms?: Record<string, string[]>; dataDir?: string | null; cfg?: unknown;
+  derive?: QuestStoreDeps['deriveBlocked'] | null; deriveSub?: QuestStoreDeps['deriveSub'] | null;
+};
+type Timer = { fn: () => void; at: number };
+function setup({ rooms = { R: ['a', 'b', 'c'], E: [], R2: ['x'] }, dataDir = null, derive = null, deriveSub: deriveSubFn = null, cfg }: SetupOpts = {}) {
   let t = 1_000_000;
-  const timers = [];
-  const agents = {};
+  const timers: Timer[] = [];
+  const agents: Record<string, QuestAgent> = {};
   for (const ids of Object.values(rooms)) for (const id of ids) agents[id] = { id, name: id.toUpperCase(), job: 'dev', status: 'idle', queuePaused: false, dismissedByUser: false };
   const board = { ready: true };
   const world = {
     lobbyId: 'lobby',
     boardReady: () => board.ready,
-    roomExists: (id) => id in rooms,
-    roomName: (id) => `room-${id}`,
-    roomMembers: (id) => rooms[id] || [],
-    agent: (id) => agents[id] || null,
+    roomExists: (id: string) => id in rooms,
+    roomName: (id: string) => `room-${id}`,
+    roomMembers: (id: string) => rooms[id] || [],
+    agent: (id: string) => agents[id] || null,
   };
   const store = createQuestStore({
     dataDir, now: () => t, world,
-    setTimeout: (fn, ms) => { const h = { fn, at: t + ms }; timers.push(h); return h; },
-    clearTimeout: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
+    setTimeout: (fn: () => void, ms: number) => { const h = { fn, at: t + ms }; timers.push(h); return h; },
+    clearTimeout: (h: unknown) => { const i = timers.indexOf(h as Timer); if (i >= 0) timers.splice(i, 1); },
     settings: () => ({ budget: cfg }),
-    deriveBlocked: derive ? (q) => derive(q) : undefined,
-    deriveSub: deriveSubFn ? (sub, q) => deriveSubFn(sub, q) : undefined,
+    deriveBlocked: derive ? (q: Quest) => derive(q) : undefined,
+    deriveSub: deriveSubFn ? (sub: Sub, q: Quest) => deriveSubFn(sub, q) : undefined,
   });
-  const tick = (ms) => { t += ms; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.fn(); } };
-  return { store, rooms, agents, world, board, tick, advance: (ms) => { t += ms; }, timers };
+  const tick = (ms: number) => { t += ms; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.fn(); } };
+  return { store, rooms, agents, world, board, tick, advance: (ms: number) => { t += ms; }, timers };
 }
+type Env = ReturnType<typeof setup>;
+// 오류 키(사람용 m(…))·오류 code(게시판 도구용)
+const ek = (r: Result) => (r.error as Msg).k;
+const ec = (r: Result) => (r.error as PlanError).code;
 let reqN = 0;
-function post(env, extra = {}) {
+function post(env: Env, extra: QuestCommandMsg = {}) {
   const r = env.store.command('postQuest', { roomId: 'R', text: '할 일', participants: ['a', 'b', 'c'], planFirst: true, requestId: 'r' + ++reqN, ...extra });
   assert.equal(r.ok, true, JSON.stringify(r.error));
-  return r;
+  return r as Result & { questId: string }; // ok면 questId가 있다
 }
-const q = (env, id) => env.store.get(id);
-const rev = (env, id) => q(env, id).rev;
-const cmd = (env, type, questId, extra = {}) => env.store.command(type, { questId, rev: rev(env, questId), ...extra });
+const q = (env: Env, id: unknown) => env.store.get(id)!;
+const rev = (env: Env, id: unknown) => q(env, id).rev;
+const cmd = (env: Env, type: string, questId: unknown, extra: QuestCommandMsg = {}) => env.store.command(type, { questId, rev: rev(env, questId), ...extra });
 const ITEMS = [{ key: 'k1', title: '조사', assignee: 'a' }, { key: 'k2', title: '초안', assignee: 'b', deps: ['k1'] }, { key: 'k3', title: '검토', assignee: 'c', deps: ['k2'] }];
-function plan(env, id, items = ITEMS, humanTurn = false) {
-  const r = env.store.applyPlan(id, items, { rev: rev(env, id), humanTurn });
+function plan(env: Env, id: string | undefined, items: unknown = ITEMS, humanTurn = false) {
+  const r = env.store.applyPlan(id!, items, { rev: rev(env, id), humanTurn });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   return r;
 }
-function approve(env, id) { const r = cmd(env, 'approvePlan', id); assert.equal(r.ok, true, JSON.stringify(r.error)); return r; }
-function assign(env, id, planKey, agentId) {
-  return env.store.createSub(id, { planKey, agentId, text: `${planKey} 해 줘`, rev: rev(env, id) });
+function approve(env: Env, id: string) { const r = cmd(env, 'approvePlan', id); assert.equal(r.ok, true, JSON.stringify(r.error)); return r; }
+function assign(env: Env, id: string, planKey: string, agentId?: string | null) {
+  return env.store.createSub(id, { planKey, agentId, text: `${planKey} 해 줘`, rev: rev(env, id) }) as Result & { subId: string }; // 실패면 subId 없음(테스트가 ok를 본다)
 }
-function running(env, opts = {}) { // planning → 계획 → 승인 → in_progress
+function running(env: Env, opts: QuestCommandMsg = {}): string { // planning → 계획 → 승인 → in_progress
   const { questId } = post(env, opts);
   plan(env, questId); approve(env, questId);
   return questId;
 }
-const types = (r) => r.events.map((e) => `${e.type}:${e.origin}`);
-const fx = (r, t) => r.effects.filter((e) => e.t === t);
+// blockedInfo 모양은 사유마다 다르다(머리 주석). 테스트는 필드를 골라 비교만 한다
+const bi = (env: Env, id: unknown) => q(env, id).blockedInfo as Record<string, any>;
+const types = (r: Result) => r.events.map((e) => `${e.type}:${e.origin}`);
+// 효과 모양은 t마다 다르다. 테스트는 필드를 골라 비교만 한다
+const fx = (r: Result, t: string) => r.effects.filter((e) => e.t === t) as Record<string, any>[];
 
 test('계약 모양: 메서드·상수', () => {
   const { store } = setup();
   for (const k of ['load', 'flushNow', 'touch', 'archive', 'close', 'get', 'byRoom', 'activeByRoom', 'findSub', 'outboxOf',
     'publicQuest', 'publicList', 'budgetLeft', 'command', 'applyPlan', 'createSub', 'cancelSub', 'boardUpdate', 'promote',
     'block', 'unblock', 'countTurn', 'markDispatched', 'linkTask', 'subTerminal', 'failCounts', 'onHired', 'dropMember',
-    'roomDeleted', 'purgeRoom']) assert.equal(typeof store[k], 'function', k);
+    'roomDeleted', 'purgeRoom']) assert.equal(typeof (store as Record<string, unknown>)[k], 'function', k);
   assert.equal(QUEST_COMMANDS.length, 17);
   assert.equal(BLOCK_REASONS.length, 9);
 });
@@ -98,7 +112,7 @@ test('AC3-04·05·04b 방당 진행 3 + 대기 10, 14번째 거부, 다른 방�
   for (let i = 0; i < 10; i++) { const r = post(env); waiting.push(r.questId); assert.deepEqual(types(r), ['quest.posted:system']); }
   waiting.forEach((id, i) => { assert.equal(q(env, id).status, 'posted'); assert.equal(env.store.publicQuest(q(env, id)).queuePos, i + 1); });
   const r = env.store.command('postQuest', { roomId: 'R', text: 'x', participants: ['a'], requestId: 'over' });
-  assert.equal(r.ok, false); assert.equal(r.error.k, 'qb.quests.err.full');
+  assert.equal(r.ok, false); assert.equal(ek(r), 'qb.quests.err.full');
   assert.equal(env.store.byRoom('R').length, 13); assert.deepEqual(r.events, []);
   const rb = env.store.command('postQuest', { roomId: 'R2', text: 'x', participants: ['x'], requestId: 'b' });
   assert.equal(rb.ok, true);
@@ -123,15 +137,15 @@ test('AC3-07·AC8-01 동료 0명 방: planning → 계획(담당 null) 저장 �
 });
 test('AC3-08·11·12 입력 검증', () => {
   const env = setup();
-  const p = (o) => env.store.command('postQuest', { roomId: 'R', text: '할 일', participants: ['a'], requestId: 'v' + ++reqN, ...o });
-  assert.equal(p({ participants: [] }).error.k, 'qb.quests.err.participantsEmpty');
-  assert.equal(p({ participants: ['x'] }).error.k, 'qb.quests.err.participantsForeign');
-  assert.equal(p({ participants: ['nobody'] }).error.k, 'qb.quests.err.participantsForeign');
+  const p = (o: QuestCommandMsg) => env.store.command('postQuest', { roomId: 'R', text: '할 일', participants: ['a'], requestId: 'v' + ++reqN, ...o });
+  assert.equal(ek(p({ participants: [] })), 'qb.quests.err.participantsEmpty');
+  assert.equal(ek(p({ participants: ['x'] })), 'qb.quests.err.participantsForeign');
+  assert.equal(ek(p({ participants: ['nobody'] })), 'qb.quests.err.participantsForeign');
   const d = p({ participants: ['a', 'a', 'b'] }); assert.equal(d.ok, true); assert.deepEqual(q(env, d.questId).participants, ['a', 'b']);
-  assert.equal(p({ text: '   ' }).error.k, 'qb.quests.err.textRequired');
-  assert.equal(p({ text: 'x'.repeat(20001) }).error.k, 'qb.quests.err.textTooLong');
-  assert.equal(p({ title: 'x'.repeat(81) }).error.k, 'qb.quests.err.titleTooLong');
-  assert.equal(p({ roomId: 'gone' }).error.k, 'qb.quests.err.roomGone');
+  assert.equal(ek(p({ text: '   ' })), 'qb.quests.err.textRequired');
+  assert.equal(ek(p({ text: 'x'.repeat(20001) })), 'qb.quests.err.textTooLong');
+  assert.equal(ek(p({ title: 'x'.repeat(81) })), 'qb.quests.err.titleTooLong');
+  assert.equal(ek(p({ roomId: 'gone' })), 'qb.quests.err.roomGone');
 });
 test('AC3-14·15·AC19-06 dismissedByUser: 넣어 게시하면 clearDismissed, 빼면 유지', () => {
   const env = setup();
@@ -181,7 +195,7 @@ test('AC6-01 reviewing: result.files는 하위 보고 파일만', () => {
   assert.equal(r.ok, true);
   const p = env.store.publicQuest(q(env, id));
   assert.equal(p.status, 'reviewing'); assert.equal(p.alert, 'reviewing');
-  assert.deepEqual(p.result.files, [{ subId: s1, path: 'a.md' }]);
+  assert.deepEqual(p.result!.files, [{ subId: s1, path: 'a.md' }]);
   assert.equal(fx(r, 'log').length, 1);
 });
 test('AC7-01·03 confirmQuest: reported만 done + grantXp, 다른 상태는 거부', () => {
@@ -204,7 +218,7 @@ test('AC7-01·03 confirmQuest: reported만 done + grantXp, 다른 상태는 거�
 });
 
 // ── AC8 noAdventurer ──
-const deriveNoAdv = (x) => (!x.participants.length && x.planSaved ? { reason: 'noAdventurer', info: {} } : null);
+const deriveNoAdv = (x: Quest) => (!x.participants.length && x.planSaved ? { reason: 'noAdventurer', info: {} } : null);
 test('AC8-02·03·AC19-14 고용 → 자동 참여 → blockedFrom(planning)으로, roster.changed(human)', () => {
   const env = setup({ derive: deriveNoAdv });
   const id = env.store.command('postQuest', { roomId: 'E', text: 't', participants: [], requestId: 'h1' }).questId;
@@ -243,7 +257,7 @@ test('AC8-10·11·12 게시판이 건 noAdventurer(byBoard): 자동 해제 X, re
   const id = post(env, { participants: ['a', 'b'] }).questId;
   plan(env, id, [{ key: 'k1', title: '1', assignee: 'a' }]); approve(env, id);
   env.store.boardUpdate(id, { status: 'blocked', reason: 'noAdventurer', suggestJobs: ['개발자'], info: { byBoard: true } }, { rev: rev(env, id) });
-  assert.equal(q(env, id).blockedInfo.byBoard, true);
+  assert.equal(bi(env, id).byBoard, true);
   assert.deepEqual(q(env, id).suggestJobs, ['개발자']);
   cmd(env, 'setQuestParticipants', id, { remove: ['b'] });
   assert.equal(q(env, id).blockedReason, 'noAdventurer');
@@ -286,7 +300,7 @@ test('AC9-07·AC18-22 skipSub: cancelled(removed)+skipped, 뒤 항목 의존 충
   env.store.block(id, 'repeatedFailure', { subId: s, planKey: 'k1', count: 2 });
   const r = cmd(env, 'skipSub', id, { subId: s });
   assert.equal(r.ok, true); assert.deepEqual(types(r), ['sub.skipped:human']);
-  const sub = q(env, id).subs.find((x) => x.id === s);
+  const sub = q(env, id).subs.find((x) => x.id === s)!;
   assert.equal(sub.status, 'cancelled'); assert.equal(sub.cancelReason, 'removed'); assert.equal(sub.skipped, true);
   assert.equal(q(env, id).status, 'in_progress');
   assert.equal(assign(env, id, 'k2').ok, true); // k1에 의존하는 k2 배정 가능
@@ -360,7 +374,7 @@ test('AC9b-03·04·05·AC18-06 editPlanItem: 담당 바꾸기·빼기, history, 
   assert.equal(q(env, id).plan.items[1].assignee, 'b'); assert.equal(q(env, id).blockedReason, 'planApproval');
   assert.equal(q(env, id).history.length, 1);
   assert.deepEqual(env.store.publicQuest(q(env, id)).plan.items.map((x) => x.changed), [false, true]);
-  assert.equal(cmd(env, 'editPlanItem', id, { key: 'k1', assignee: 'c' }).error.k, 'qb.quests.err.notParticipant');
+  assert.equal(ek(cmd(env, 'editPlanItem', id, { key: 'k1', assignee: 'c' })), 'qb.quests.err.notParticipant');
   cmd(env, 'editPlanItem', id, { key: 'k2', remove: true });
   assert.equal(q(env, id).plan.items.length, 1); assert.equal(q(env, id).budget.planItemsMax, 2);
 });
@@ -369,13 +383,13 @@ test('AC9b-11 빼기가 다른 항목 deps를 깨면 거부, 계획·history 그
   const id = post(env).questId; plan(env, id);
   const before = structuredClone(q(env, id).plan);
   const r = cmd(env, 'editPlanItem', id, { key: 'k1', remove: true });
-  assert.equal(r.ok, false); assert.equal(r.error.k, 'qb.quests.err.planInvalid'); assert.deepEqual(r.events, []);
+  assert.equal(r.ok, false); assert.equal(ek(r), 'qb.quests.err.planInvalid'); assert.deepEqual(r.events, []);
   assert.deepEqual(q(env, id).plan, before); assert.equal(q(env, id).history.length, 0);
 });
 test('AC9b-07·08·AC20-04 requestReplan: 글 필수, planning, plan.replan(human)', () => {
   const env = setup();
   const id = post(env).questId; plan(env, id);
-  assert.equal(cmd(env, 'requestReplan', id, { text: '  ' }).error.k, 'qb.quests.err.textRequired');
+  assert.equal(ek(cmd(env, 'requestReplan', id, { text: '  ' })), 'qb.quests.err.textRequired');
   const r = cmd(env, 'requestReplan', id, { text: '나눠서' });
   assert.deepEqual(types(r), ['plan.replan:human']); assert.equal(q(env, id).status, 'planning');
   assert.equal(cmd(env, 'reopenQuest', id, { text: '' }).ok, false);
@@ -434,12 +448,12 @@ test('AC10-01·02 취소: 미시작 dequeue, 진행 중 cancelRunning, 전부 ca
 });
 test('AC10-03·04 취소 가능 상태 (failed 포함 D-Z18), done·cancelled 거부', () => {
   const env = setup();
-  const ok = (id) => assert.equal(cmd(env, 'cancelQuest', id).ok, true);
+  const ok = (id: string) => assert.equal(cmd(env, 'cancelQuest', id).ok, true);
   const f = running(env); env.store.boardUpdate(f, { status: 'failed' }, { rev: rev(env, f) }); assert.equal(q(env, f).status, 'failed'); ok(f);
   const rv = running(env); env.store.boardUpdate(rv, { status: 'reviewing', result: { markdown: 'm' } }, { rev: rev(env, rv) }); ok(rv);
   const p = post(env).questId;
   ok(p);
-  assert.equal(cmd(env, 'cancelQuest', p).error.k, 'qb.quests.err.badState');
+  assert.equal(ek(cmd(env, 'cancelQuest', p)), 'qb.quests.err.badState');
 });
 test('AC10d 취소된 퀘스트에 늦은 보고: 보고·파일만 저장, 이벤트 없음', () => {
   const env = setup();
@@ -482,11 +496,11 @@ test('AC18-08·D-Z25 배정 예산: 상한에 닿아도 그대로, 넘는 시도
   assert.equal(assign(env, id, 'k0').ok, true);
   assert.equal(q(env, id).status, 'in_progress'); // 30/30 닿기만 함
   const over = assign(env, id, 'k1');
-  assert.equal(over.ok, false); assert.equal(over.error.code, 'budgetAssign');
+  assert.equal(over.ok, false); assert.equal(ec(over), 'budgetAssign');
   env.store.budgetBlock(id, 'assign'); // dev3 board-api가 거부 때 부른다
   assert.equal(q(env, id).blockedReason, 'budget');
-  assert.equal(q(env, id).blockedInfo.kind, 'assign');
-  assert.equal(q(env, id).blockedInfo.used.assign, 30); assert.equal(q(env, id).blockedInfo.limits.assign, 30);
+  assert.equal(bi(env, id).kind, 'assign');
+  assert.equal(bi(env, id).used.assign, 30); assert.equal(bi(env, id).limits.assign, 30);
   cmd(env, 'continueBudget', id);
   assert.equal(q(env, id).status, 'in_progress'); // 상한 45로 늘어 재판정에 안 걸림
   assert.equal(assign(env, id, 'k1').ok, true);
@@ -497,7 +511,7 @@ test('AC18-10·11 continueBudget: extensions+1, 선형 +50%, 횟수 제한 없�
   const limits = [];
   for (let n = 0; n < 5; n++) {
     while (q(env, id).status !== 'blocked') env.store.countTurn('R', { [id]: 'system' });
-    limits.push(q(env, id).blockedInfo.limits.turns);
+    limits.push(bi(env, id).limits.turns);
     const r = cmd(env, 'continueBudget', id);
     assert.deepEqual(types(r), ['budget.continued:human']);
     assert.equal(q(env, id).status, 'in_progress');
@@ -536,7 +550,7 @@ test('AC18-20·21 abandon → 연쇄 depFailed + sub.cancelled(system), retrySub
   const id = running(env);
   const r = env.store.cancelSub(id, null, { rev: rev(env, id), abandon: true, planKey: 'k1' });
   assert.equal(r.ok, true); assert.deepEqual(r.depFailed, ['k2', 'k3']);
-  assert.deepEqual(r.events.map((e) => [e.type, e.origin, e.data.reason]), [['sub.cancelled', 'system', 'depFailed'], ['sub.cancelled', 'system', 'depFailed']]);
+  assert.deepEqual(r.events.map((e) => [e.type, e.origin, e.data!.reason]), [['sub.cancelled', 'system', 'depFailed'], ['sub.cancelled', 'system', 'depFailed']]);
   const p = env.store.publicQuest(q(env, id));
   assert.deepEqual(p.plan.items.map((x) => [x.abandoned, x.depFailed]), [[true, false], [false, true], [false, true]]);
   assert.equal(assign(env, id, 'k1').ok, false);
@@ -594,8 +608,8 @@ test('AC19-09·AC13e 이동한 동료: dropMember는 참여에서 빼고 미시�
 // ── AC20 말하기 ──
 test('AC20-01·02·05·06·07 addQuestNote: 상태·차수·예산 불변, quest.note(human), done·cancelled 거부, failed·question은 받음', () => {
   const env = setup();
-  const snap = (id) => { const x = q(env, id); return JSON.stringify([x.status, x.blockedReason, x.round, x.budget]); };
-  const ids = {};
+  const snap = (id: string) => { const x = q(env, id); return JSON.stringify([x.status, x.blockedReason, x.round, x.budget]); };
+  const ids: Record<string, string> = {};
   ids.in_progress = running(env);
   const qq = running(env); env.store.boardUpdate(qq, { status: 'blocked', reason: 'question', question: '?' }, { rev: rev(env, qq) }); ids.question = qq;
   ids.planning = post(env).questId;
@@ -610,7 +624,7 @@ test('AC20-01·02·05·06·07 addQuestNote: 상태·차수·예산 불변, quest
     assert.equal(snap(id), before, name); assert.equal(q(env, id).timeline.length, tl + 1, name);
   }
   cmd(env, 'cancelQuest', ids.posted);
-  assert.equal(env.store.command('addQuestNote', { questId: ids.posted, text: 'x', requestId: 'n-x' }).error.k, 'qb.quests.err.badState');
+  assert.equal(ek(env.store.command('addQuestNote', { questId: ids.posted, text: 'x', requestId: 'n-x' })), 'qb.quests.err.badState');
 });
 test('AC20-03 answerQuest만 question을 푼다', () => {
   const env = setup();
@@ -630,8 +644,8 @@ test('REV-01·02 옛 rev 거부, 같은 rev 재전송은 한 번만 처리', () 
   const r2 = env.store.command('approvePlan', { questId: id, rev: r0 });
   assert.equal(r2.ok, true); assert.equal(r2.duplicate, true); assert.deepEqual(r2.events, []); assert.deepEqual(r2.effects, []);
   const r3 = env.store.command('renameQuest', { questId: id, rev: r0, title: 'x' });
-  assert.equal(r3.ok, false); assert.equal(r3.error.k, 'qb.quests.err.staleRev');
-  assert.equal(env.store.applyPlan(id, ITEMS, { rev: r0 }).error.code, 'staleRev');
+  assert.equal(r3.ok, false); assert.equal(ek(r3), 'qb.quests.err.staleRev');
+  assert.equal(ec(env.store.applyPlan(id, ITEMS, { rev: r0 })), 'staleRev');
 });
 
 // ── 저장 (11.11) ──
@@ -652,7 +666,7 @@ test('AC5-12 저장: 디바운스 200ms, 종결·dispatched는 즉시, load로 �
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).quests[0].status, 'cancelled');
     const env2 = setup({ dataDir: dir });
     env2.store.load();
-    assert.equal(env2.store.get(id).status, 'cancelled');
+    assert.equal(env2.store.get(id)!.status, 'cancelled');
     env2.advance(ARCHIVE_AFTER_MS + SAVE_DEBOUNCE_MS);
     assert.deepEqual(env2.store.archive(), [id]);
     assert.equal(env2.store.get(id), null);
@@ -676,7 +690,7 @@ test('subTerminal: 보고 → sub.completed, 다시 보고(taskRev+1) → sub.up
   const s = assign(env, id, 'k1').subId; env.store.markDispatched(s);
   const r1 = env.store.subTerminal(s, { status: 'reported', summary: 'x'.repeat(5000), taskRev: 1 });
   assert.deepEqual(types(r1), ['sub.completed:system']);
-  assert.equal(q(env, id).subs[0].summary.length, 4000);
+  assert.equal(q(env, id).subs[0].summary!.length, 4000);
   const r2 = env.store.subTerminal(s, { status: 'reported', summary: 'y', taskRev: 2 });
   assert.deepEqual(types(r2), ['sub.updated:system']); assert.equal(r2.events[0].taskRev, 2);
   assert.deepEqual(env.store.subTerminal(s, { status: 'reported', taskRev: 2 }).events, []);
@@ -708,7 +722,7 @@ test('D-Z23 repeatedFailure blockedInfo.planKey (subId만 와도 채운다)', ()
   const id = running(env);
   const s = assign(env, id, 'k1').subId;
   env.store.block(id, 'repeatedFailure', { subId: s, count: 2 });
-  assert.equal(q(env, id).blockedInfo.planKey, 'k1');
+  assert.equal(bi(env, id).planKey, 'k1');
 });
 test('D-Z24 boardUpdate failed는 planning·in_progress·blocked에서만', () => {
   const env = setup();
@@ -726,7 +740,7 @@ test('D-Z23 repeatedFailure 중 그 항목 assign은 거부(needsDecision), 다�
   env.store.subTerminal(s, { status: 'failed', failCode: 'x' });
   env.store.block(id, 'repeatedFailure', { subId: s, count: 2 });
   const r = assign(env, id, 'k1');
-  assert.equal(r.ok, false); assert.equal(r.error.code, 'needsDecision');
+  assert.equal(r.ok, false); assert.equal(ec(r), 'needsDecision');
   assert.equal(q(env, id).subs.length, 1);
 });
 test('D-U3 repeatedFailure blockedInfo: planKey만 와도 subId를 채운다', () => {
@@ -763,17 +777,17 @@ test('반려1 noAdventurer nonParticipants = 방 동료 − 참여자 (remove·d
   plan(env, id, [{ key: 'k1', title: '1', assignee: 'a' }]); approve(env, id);
   cmd(env, 'setQuestParticipants', id, { remove: ['a'] });
   assert.equal(q(env, id).blockedReason, 'noAdventurer');
-  assert.deepEqual(q(env, id).blockedInfo.nonParticipants, ['a', 'b']);
+  assert.deepEqual(bi(env, id).nonParticipants, ['a', 'b']);
   const id2 = post(env, { participants: ['a'] }).questId;
   plan(env, id2, [{ key: 'k1', title: '1', assignee: 'a' }]); approve(env, id2);
   env.rooms.R.splice(0, 1); // a가 방을 떠남
   env.store.dropMember('a', 'R', 'moved');
-  assert.deepEqual(q(env, id2).blockedInfo.nonParticipants, ['b']);
+  assert.deepEqual(bi(env, id2).nonParticipants, ['b']);
   const id3 = post(env, { participants: ['b'] }).questId;
   plan(env, id3, [{ key: 'k1', title: '1', assignee: 'b' }]); approve(env, id3);
   env.store.boardUpdate(id3, { status: 'blocked', reason: 'noAdventurer', suggestJobs: ['개발자'], suggestParticipants: ['b'], info: { byBoard: true } }, { rev: rev(env, id3) });
-  assert.deepEqual(q(env, id3).blockedInfo.nonParticipants, []);
-  assert.equal(q(env, id3).blockedInfo.byBoard, true);
+  assert.deepEqual(bi(env, id3).nonParticipants, []);
+  assert.equal(bi(env, id3).byBoard, true);
 });
 test('반려2 approvePlan 뒤 재판정: 계획 확인 중 참여자를 모두 빼고 승인 → noAdventurer', () => {
   const env = setup();
@@ -782,7 +796,7 @@ test('반려2 approvePlan 뒤 재판정: 계획 확인 중 참여자를 모두 �
   assert.equal(q(env, id).blockedReason, 'planApproval'); // 이미 blocked라 사유 유지(D-Z7)
   approve(env, id);
   assert.equal(q(env, id).blockedReason, 'noAdventurer'); assert.equal(q(env, id).blockedFrom, 'in_progress');
-  assert.deepEqual(q(env, id).blockedInfo.nonParticipants, ['a', 'b', 'c']);
+  assert.deepEqual(bi(env, id).nonParticipants, ['a', 'b', 'c']);
 });
 test('D-Z20 approvePlan 뒤 턴 예산 소진이면 budget', () => {
   const env = setup();
@@ -790,13 +804,13 @@ test('D-Z20 approvePlan 뒤 턴 예산 소진이면 budget', () => {
   for (let i = 0; i < 40; i++) env.store.countTurn('R', { [id]: 'system' }); // blocked 중이라 사유 유지
   assert.equal(q(env, id).blockedReason, 'planApproval');
   approve(env, id);
-  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(q(env, id).blockedInfo.kind, 'turns');
+  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(bi(env, id).kind, 'turns');
 });
 test('D-Z25 계획 예산: budgetBlock(plan) → blocked(budget, kind plan)', () => {
   const env = setup();
   const id = post(env).questId;
   env.store.budgetBlock(id, 'plan');
-  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(q(env, id).blockedInfo.kind, 'plan');
+  assert.equal(q(env, id).blockedReason, 'budget'); assert.equal(bi(env, id).kind, 'plan');
   assert.equal(env.store.budgetBlock(id, 'turns').ok, false);
 });
 test('D-Z26 retryQuest: 계획 자리가 없으면 일반 대기(holdsSlot 없음), 진행 슬롯이 꽉 차도 대기', () => {
@@ -809,10 +823,10 @@ test('D-Z26 retryQuest: 계획 자리가 없으면 일반 대기(holdsSlot 없�
   assert.equal(q(env, F).status, 'planning');
   // 진행 슬롯 3 꽉 참
   const env2 = setup();
-  const G = running(env2); env2.store.boardUpdate(G, { status: 'failed' }, { rev: env2.store.get(G).rev });
+  const G = running(env2); env2.store.boardUpdate(G, { status: 'failed' }, { rev: env2.store.get(G)!.rev });
   for (let i = 0; i < 3; i++) { const id = post(env2).questId; plan(env2, id); }
   cmd(env2, 'retryQuest', G);
-  assert.equal(env2.store.get(G).status, 'posted'); assert.equal(env2.store.get(G).slotHeld, false);
+  assert.equal(env2.store.get(G)!.status, 'posted'); assert.equal(env2.store.get(G)!.slotHeld, false);
 });
 test('D-Z27 plan.changed는 다음 quest_plan까지 누적, reported 항목 skipSub 거부', () => {
   const env = setup();
@@ -826,7 +840,7 @@ test('D-Z27 plan.changed는 다음 quest_plan까지 누적, reported 항목 skip
   approve(env, id);
   const s = assign(env, id, 'k1').subId; env.store.markDispatched(s);
   env.store.subTerminal(s, { status: 'reported', taskRev: 1 });
-  assert.equal(cmd(env, 'skipSub', id, { planKey: 'k1' }).error.k, 'qb.quests.err.badState');
+  assert.equal(ek(cmd(env, 'skipSub', id, { planKey: 'k1' })), 'qb.quests.err.badState');
 });
 test('D-E1 이벤트 data 필드', () => {
   const env = setup();
@@ -871,7 +885,7 @@ test('AC12-7 suggestParticipants: 같은 방 비참여 동료는 남고, 참여�
   assert.deepEqual(env.store.publicQuest(q(env, id)).suggestParticipants, ['b', 'c']);
 });
 test('world가 없으면 경고 로그를 한 번 남긴다', () => {
-  const logs = [];
+  const logs: string[] = [];
   createQuestStore({ log: (s) => logs.push(s) });
   assert.equal(logs.length, 1); assert.match(logs[0], /roomMembers/);
 });
@@ -892,17 +906,17 @@ test('D-S1 필드가 빠진 quests.json도 시작이 죽지 않고 기본값으�
       receipts: [{ key: 'k', ack: { ok: true } }, null, { key: 1 }],
     }));
     writeFileSync(join(dir, 'quests-archive.json'), JSON.stringify({ quests: [null, 5, { id: 'old', roomId: 'R' }] }));
-    const logs = [];
+    const logs: string[] = [];
     const store = createQuestStore({ dataDir: dir, now: () => 1, log: (m) => logs.push(m),
       world: { roomExists: () => true, roomMembers: () => ['a'], agent: () => null } });
     store.load();
-    assert.deepEqual(store.publicList().map((x) => x.id).sort(), ['q_min', 'q_part']);
+    assert.deepEqual(store.publicList().map((x) => x!.id).sort(), ['q_min', 'q_part']);
     assert.equal(logs.filter((m) => m.includes('버렸습니다')).length, 6);
-    const min = store.get('q_min');
+    const min = store.get('q_min')!;
     assert.deepEqual(min.budget, { round: 1, planItemsMax: 0, extensions: 0, assign: { used: 0 }, plan: { used: 0 }, turns: { used: 0, human: 0 } });
     assert.deepEqual(min.plan, { items: [], approved: false, rev: 0, changed: [] });
     assert.deepEqual([min.subs, min.timeline, min.participants], [[], [], []]);
-    const part = store.get('q_part');
+    const part = store.get('q_part')!;
     assert.deepEqual(part.plan.items.map((x) => x.key), ['k1']);
     assert.deepEqual(part.subs.map((x) => [x.id, x.status, x.failCode]), [['s1', 'failed', 'lost']]);
     assert.deepEqual(part.participants, ['a']);
@@ -912,12 +926,12 @@ test('D-S1 필드가 빠진 quests.json도 시작이 죽지 않고 기본값으�
     // 정규화 뒤 명령·전이·영구 삭제(손상 아카이브 포함)가 동작한다
     assert.equal(store.command('addQuestNote', { questId: 'q_min', text: '메모', requestId: 'm' }).ok, true);
     assert.equal(store.countTurn('R', { q_min: 'system' }).ok, true);
-    assert.equal(store.get('q_min').budget.turns.used, 1);
+    assert.equal(store.get('q_min')!.budget.turns.used, 1);
     assert.deepEqual(store.purgeRoom('R').sort(), ['q_min', 'q_part']);
     // D-S2: 버린 원본 6개가 quests.dropped.json에 보존되고, 다시 load하면 덧붙는다
     const dropped = JSON.parse(readFileSync(join(dir, 'quests.dropped.json'), 'utf8')).dropped;
     assert.equal(dropped.length, 6);
-    assert.deepEqual(dropped.map((x) => x.raw).slice(0, 4), [null, 42, 'str', { roomId: 'R', status: 'posted' }]);
+    assert.deepEqual(dropped.map((x: { raw: unknown }) => x.raw).slice(0, 4), [null, 42, 'str', { roomId: 'R', status: 'posted' }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('D-S1 quests.json이 JSON이지만 모양이 다르면(배열·quests 없음) 빈 상태', async () => {

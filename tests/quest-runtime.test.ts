@@ -3,10 +3,21 @@ import assert from 'node:assert/strict';
 import {
   pickQueueIndex, cancelMatch, summonAllowed, heldPersonal, questOnlyIdleDue, questIdleMs, QUEST_IDLE_MS, onMembershipChange,
 } from '../server/quest-runtime.js';
-import { makeAgent, makeWorld, makeSub, makeQuest, makeStore } from './quest-dev6-fakes.js';
+import * as F from './quest-dev6-fakes.js';
+import type { ObsAgent, ObsQuest, ObsSub } from '../server/quest-observe.js';
+import type { QuestRuntime, MemberStore } from '../server/quest-runtime.js';
 
-const P = (id) => ({ id, text: '개인 ' + id });
-const S = (id) => ({ id, text: '[퀘스트 …]', questRef: { questId: 'q_1', subId: 's_' + id, nonce: 'n_00000000' } });
+// dev6 가짜(JS)의 추론 타입은 null·[] 그대로라 좁다. 테스트가 쓰는 모양으로 넓힌다
+type TSub = ObsSub & { cancelReason?: string | null };
+type TQuest = Omit<ObsQuest, 'subs'> & { subs: TSub[]; participants: string[] };
+type TAgent = ObsAgent & { queue: NonNullable<ObsAgent['queue']> };
+const makeAgent = (id: string, over: Partial<TAgent> = {}) => F.makeAgent(id, over) as TAgent;
+const makeSub = (over: Partial<TSub> = {}) => F.makeSub(over) as TSub;
+const makeQuest = (over: Partial<TQuest> = {}) => F.makeQuest(over) as TQuest;
+const { makeWorld, makeStore } = F;
+
+const P = (id: string) => ({ id, text: '개인 ' + id });
+const S = (id: string) => ({ id, text: '[퀘스트 …]', questRef: { questId: 'q_1', subId: 's_' + id, nonce: 'n_00000000' } });
 
 test('pickQueueIndex: 평소엔 맨 앞(0), 큐가 비면 -1', () => {
   assert.equal(pickQueueIndex(makeAgent('a', { queue: [P('1'), S('2')] }), {}), 0);
@@ -32,9 +43,9 @@ test('AC10b-01·AC10b-03 cancelMatch: currentTask.id === taskId일 때만 일치
   const rt = { cancelSub: { subId: 's_1', taskId: 't1' } };
   assert.deepEqual(cancelMatch(makeAgent('a', { currentTask: { id: 't1' } }), rt), { match: true, subId: 's_1', taskId: 't1' });
   assert.deepEqual(cancelMatch(makeAgent('a', { currentTask: { id: 'tP' } }), rt), { match: false, subId: 's_1', taskId: 't1' }, 'Esc가 늦게 와 이미 다음 과업 P');
-  assert.equal(cancelMatch(makeAgent('a', { currentTask: null }), rt).match, false);
+  assert.equal(cancelMatch(makeAgent('a', { currentTask: null }), rt)!.match, false);
   assert.equal(cancelMatch(makeAgent('a', { currentTask: { id: 't1' } }), {}), null);
-  assert.equal(cancelMatch(makeAgent('a', { currentTask: { id: undefined } }), { cancelSub: { subId: 's' } }).match, false, 'taskId가 없으면 일치로 보지 않는다');
+  assert.equal(cancelMatch(makeAgent('a', { currentTask: { id: undefined } }), { cancelSub: { subId: 's' } })!.match, false, 'taskId가 없으면 일치로 보지 않는다');
 });
 
 test('AC4-06·AC19-02·AC19-04·AC19-12 summonAllowed: 참여 동료 && !dismissedByUser && !queuePaused', () => {
@@ -48,7 +59,7 @@ test('AC4-06·AC19-02·AC19-04·AC19-12 summonAllowed: 참여 동료 && !dismiss
 
 test('A-12 questOnly 유휴 퇴근: 퀘스트 항목 0 + idle이 idleMs 이어지면 true, 중간에 일하면 다시 센다', () => {
   const a = makeAgent('a', { status: 'idle', queue: [P('1')] });
-  const rt = { questOnly: true };
+  const rt: QuestRuntime = { questOnly: true };
   assert.equal(questOnlyIdleDue(a, rt, 1000, 600), false);
   assert.equal(rt.questIdleSince, 1000);
   assert.equal(questOnlyIdleDue(a, rt, 1599, 600), false);
@@ -86,8 +97,8 @@ test('AC19-19·AC13e 이동·복원 → 미시작 sub cancelled(moved) + dequeue
     const { world, q, store } = memberWorld();
     const r = onMembershipChange(['a'], new Map([['a', 'r1']]), new Map([['a', 'r2']]), store, { agent: world.agent, cause });
     assert.deepEqual(store.calls.filter((c) => c[0] === 'dropMember'), [['dropMember', 'a', 'r1', 'moved']], cause);
-    assert.equal(q.subs.find((s) => s.id === 's_wait').cancelReason, 'moved');
-    assert.equal(q.subs.find((s) => s.id === 's_run').status, 'queued', '진행 중은 끝까지');
+    assert.equal(q.subs.find((s) => s.id === 's_wait')!.cancelReason, 'moved');
+    assert.equal(q.subs.find((s) => s.id === 's_run')!.status, 'queued', '진행 중은 끝까지');
     assert.deepEqual(r.effects.filter((f) => f.t === 'dequeue'), [{ t: 'dequeue', agentId: 'a', questId: 'q_1', subId: 's_wait' }]);
     assert.deepEqual(r.events, [{ type: 'roster.changed', origin: 'human', roomId: 'r1', questId: 'q_1' }]);
     assert.deepEqual(q.participants, ['b']);
@@ -98,7 +109,7 @@ test('AC19-19 해고·영구 삭제 → cancelled(fired)', () => {
   for (const cause of ['fire', 'purge']) {
     const { world, q, store } = memberWorld();
     onMembershipChange(['a'], new Map([['a', 'r1']]), new Map(), store, { agent: world.agent, cause });
-    assert.equal(q.subs.find((s) => s.id === 's_wait').cancelReason, 'fired', cause);
+    assert.equal(q.subs.find((s) => s.id === 's_wait')!.cancelReason, 'fired', cause);
   }
 });
 
@@ -107,8 +118,8 @@ test('AC10-05·AC19-19 [D-Z14] 방 삭제 → store.roomDeleted 한 번(퀘스�
   const r = onMembershipChange(['a', 'b'], new Map([['a', 'r1'], ['b', 'r1']]), new Map([['a', 'lobby'], ['b', 'lobby']]), store, { agent: world.agent, cause: 'deleteRoom', roomId: 'r1' });
   assert.deepEqual(store.calls.map((c) => c[0]), ['roomDeleted']);
   assert.equal(q.status, 'cancelled');
-  assert.equal(q.subs.find((s) => s.id === 's_wait').cancelReason, 'quest');
-  assert.equal(q.subs.find((s) => s.id === 's_run').status, 'queued', '진행 중 sub는 건드리지 않음');
+  assert.equal(q.subs.find((s) => s.id === 's_wait')!.cancelReason, 'quest');
+  assert.equal(q.subs.find((s) => s.id === 's_run')!.status, 'queued', '진행 중 sub는 건드리지 않음');
   assert.equal(r.effects.filter((f) => f.t === 'dequeue').length, 2);
 });
 
@@ -139,7 +150,7 @@ test('AC8-04·AC19-09 noAdventurer 방으로 옮겨 온 동료는 자동 참여�
   const c = makeAgent('c', { roomId: 'r1' });
   const q = makeQuest({ participants: [], subs: [] });
   const store = makeStore([q], makeWorld([c]));
-  store.block(q.id, 'noAdventurer', {});
+  (store as MemberStore).block(q.id, 'noAdventurer', {}); // 가짜의 JS 추론은 info를 null로만 본다
   onMembershipChange(['c'], new Map([['c', 'r2']]), new Map([['c', 'r1']]), store, { agent: () => c, cause: 'move' });
   assert.deepEqual(q.participants, []);
   assert.equal(q.blockedReason, 'noAdventurer');

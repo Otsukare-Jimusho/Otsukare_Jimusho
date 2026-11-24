@@ -70,6 +70,59 @@
 // ──────────────────────────────────────────────────────────────────────────────────
 
 import { validatePlan, diffPlan, budgetLeft, budgetLimits, assignCheck, isLiveSub, isStartedSub } from './quest-plan.js';
+import type { QuestLike, ItemLike, SubLike, PlanItem } from './quest-plan.js';
+import type { BoardPatch } from './quests.js';
+
+// ── 타입 ──
+// board-api가 읽는 퀘스트 필드 (dev2 저장 Quest와 테스트 가짜 모두 받도록 느슨하게)
+export type ApiSub = SubLike & { id: string; files?: string[] };
+export type ApiQuest = Omit<QuestLike, 'status' | 'plan' | 'subs'> & {
+  id: string; roomId: string; status: string; title?: string; rev: number; updatedAt?: number;
+  plan?: { items?: ItemLike[]; approved?: boolean }; subs?: ApiSub[];
+};
+type StoreResult = {
+  ok?: boolean; error?: unknown; quest?: ApiQuest | null; subId?: string; sub?: { id: string }; existing?: boolean;
+  events?: readonly unknown[]; effects?: readonly unknown[];
+} | null | undefined;
+// 메서드 모양: 실제 createQuestStore 결과와 테스트 가짜 둘 다 받는다
+export type BoardApiStore = {
+  get(id: string): ApiQuest | null | undefined;
+  byRoom(roomId: string): ApiQuest[] | null | undefined;
+  activeByRoom(roomId: string): ApiQuest[] | null | undefined;
+  publicQuest(q: ApiQuest): unknown;
+  applyPlan(questId: string, items: PlanItem[], opts: { rev?: number; humanTurn?: boolean }): StoreResult;
+  createSub(questId: string, opts: { planKey: string; agentId: string | null; text: string; rev?: number }): StoreResult;
+  cancelSub(questId: string, subId: string | null, opts: { rev?: number; abandon?: boolean; planKey?: string }): StoreResult;
+  boardUpdate(questId: string, patch: BoardPatch, opts: { rev?: number }): StoreResult;
+  budgetBlock?(questId: string, kind: string): StoreResult;
+};
+export type BoardApiBoards = {
+  authenticate(secret: string): string | null | undefined;
+  onHello?(roomId: string): void;
+  noteCall?(roomId: string): void;
+  inflight(roomId: string): unknown;
+  humanOnly?(roomId: string, questId: string): boolean;
+};
+export type RosterAgent = {
+  id: string; name?: string; job?: string; status?: string; queue?: ({ questRef?: unknown } | null)[]; queuePaused?: unknown;
+  hp?: number | null; cwd?: string | null; branch?: string | null;
+};
+export type BoardApiDeps = {
+  store: BoardApiStore; boards: BoardApiBoards;
+  rosterOf?: (roomId: string) => (RosterAgent | null | undefined)[] | null | undefined;
+  now?: () => number;
+  settings?: () => { budget?: unknown } | null | undefined;
+  integrate?: ((x: { roomId: string; quest: ApiQuest; sub: ApiSub }) => { ok?: boolean; error?: unknown; result?: Record<string, unknown> } | null | undefined) | null;
+  assignGate?: ((x: { roomId: string; quest: ApiQuest; planKey: string }) => { ok?: boolean; keys?: string[] } | null | undefined) | null;
+};
+type Args = Record<string, any>; // 게시판 MCP 도구 인자(외부 입력 JSON). handle이 하나씩 검증한다
+export type ApiError = { code: string; message: string; [k: string]: unknown };
+// 응답 본문은 게시판 LLM에게 가는 JSON
+export type ApiResponse = {
+  status: number;
+  body: { ok: true; result: Record<string, any> } | { ok: false; error: ApiError };
+  events?: readonly unknown[]; effects?: readonly unknown[];
+};
 
 export const BOARD_API_PATH = '/board/api';
 export const BOARD_SECRET_HEADER = 'x-jimusho-board-secret';
@@ -90,7 +143,7 @@ const FAILABLE = ['planning', 'in_progress', 'blocked'];
 const RECENT_ENDED = 5;
 
 // 게시판 LLM이 읽는 짧은 영문 (사람 화면 문구가 아니다)
-const MESSAGES = {
+const MESSAGES: Record<string, string> = {
   auth: 'board secret rejected',
   unknownTool: 'unknown tool',
   badArgs: 'invalid arguments',
@@ -134,29 +187,29 @@ const MESSAGES = {
   depsNotIntegrated: 'dependencies are reported but not merged into the integration branch yet; integrate them first (detail = keys)',
 };
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const isStr = (v) => typeof v === 'string';
-const ok = (result, extra) => ({ status: 200, body: { ok: true, result }, ...(extra?.events?.length ? { events: extra.events } : {}), ...(extra?.effects?.length ? { effects: extra.effects } : {}) });
-const fail = (code, extra) => ({ status: 200, body: { ok: false, error: { code, message: MESSAGES[code] ?? code, ...extra } } });
-const failErr = (e) => {
+const isObj = (v: unknown): v is Record<string, any> => v != null && typeof v === 'object' && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const ok = (result: Record<string, unknown>, extra?: { events?: readonly unknown[]; effects?: readonly unknown[] } | null): ApiResponse => ({ status: 200, body: { ok: true, result }, ...(extra?.events?.length ? { events: extra.events } : {}), ...(extra?.effects?.length ? { effects: extra.effects } : {}) });
+const fail = (code: string, extra?: Record<string, unknown>): ApiResponse => ({ status: 200, body: { ok: false, error: { code, message: MESSAGES[code] ?? code, ...extra } } });
+const failErr = (e: unknown) => {
   const o = isObj(e) ? e : { code: isStr(e) ? e : 'badArgs' };
   const { code, ...rest } = o;
   return fail(code, rest);
 };
 
-export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.now, settings = () => ({}), integrate: integrateFn = null, assignGate = null } = {}) {
+export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.now, settings = () => ({}), integrate: integrateFn = null, assignGate = null }: BoardApiDeps = {} as BoardApiDeps) {
   const cfg = () => settings()?.budget;
-  const left = (q) => budgetLeft(q?.budget, cfg());
-  const roundOf = (q) => q.round ?? 1;
+  const left = (q: ApiQuest | null | undefined) => budgetLeft(q?.budget, cfg());
+  const roundOf = (q: ApiQuest) => q.round ?? 1;
 
-  function questOf(roomId, questId) {
+  function questOf(roomId: string, questId: unknown) {
     if (!isStr(questId)) return null;
     const q = store.get(questId);
     return q && q.roomId === roomId ? q : null;
   }
 
   // store 변경 결과 → 응답. 성공이면 최신 quest의 rev·budgetLeft를 싣는다
-  function fromStore(r, questId, result = {}) {
+  function fromStore(r: StoreResult, questId: string, result: Record<string, unknown> = {}) {
     if (!r || r.ok === false) return failErr(r?.error ?? 'badArgs');
     const q = r.quest ?? store.get(questId);
     return ok({ ...result, rev: q?.rev, budgetLeft: left(q) }, r);
@@ -164,14 +217,14 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
 
   // D-Z25: 예산 소진으로 거부할 때 blocked(budget)으로 바꾼다. 이미 blocked(budget)이면 부르지 않는다.
   // 다른 사유로 blocked면 store가 지금 사유를 유지한다(D-Z7) — 거부만으로 시도는 멈춘다
-  function budgetBlocked(q, kind, res) {
+  function budgetBlocked(q: ApiQuest, kind: string, res: ApiResponse): ApiResponse {
     if ((q.status === 'blocked' && q.blockedReason === 'budget') || !store.budgetBlock) return res;
     const r = store.budgetBlock(q.id, kind);
     return { ...res, ...(r?.events?.length ? { events: r.events } : {}), ...(r?.effects?.length ? { effects: r.effects } : {}) };
   }
 
-  function roster(roomId, args) {
-    let participants;
+  function roster(roomId: string, args: Args) {
+    let participants: Set<string>;
     if (args.questId !== undefined) {
       const q = questOf(roomId, args.questId);
       if (!q) return fail('noSuchQuest');
@@ -179,12 +232,12 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     } else {
       participants = new Set((store.activeByRoom(roomId) ?? []).flatMap((q) => q.participants ?? []));
     }
-    const all = (rosterOf(roomId) ?? []).filter((a) => a && isStr(a.id));
+    const all = (rosterOf(roomId) ?? []).filter((a): a is RosterAgent => !!a && isStr(a.id));
     // 로비 30명 상한(부록 A-3): 참여 동료 → 출근 중 → 나머지, 같은 묶음 안에서는 원래 순서
-    const rank = (a) => (participants.has(a.id) ? 0 : 2) + (a.status && a.status !== 'offline' ? 0 : 1);
+    const rank = (a: RosterAgent) => (participants.has(a.id) ? 0 : 2) + (a.status && a.status !== 'offline' ? 0 : 1);
     const picked = all.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).slice(0, LOBBY_ROSTER_MAX).sort((x, y) => x.i - y.i).map((x) => x.a);
-    const agents = [];
-    const nonParticipants = [];
+    const agents: Record<string, unknown>[] = [];
+    const nonParticipants: Record<string, unknown>[] = [];
     for (const a of picked) {
       if (participants.has(a.id)) {
         const queue = Array.isArray(a.queue) ? a.queue : [];
@@ -197,7 +250,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return ok({ agents, nonParticipants, total: all.length, shown: picked.length });
   }
 
-  function questList(roomId) {
+  function questList(roomId: string) {
     const list = store.byRoom(roomId) ?? [];
     const active = list.filter((q) => !ENDED.includes(q.status));
     const ended = list.filter((q) => ENDED.includes(q.status)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, RECENT_ENDED);
@@ -205,14 +258,14 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return ok({ quests });
   }
 
-  function questGet(roomId, args) {
+  function questGet(roomId: string, args: Args) {
     const q = questOf(roomId, args.questId);
     if (!q) return fail('noSuchQuest');
     return ok({ quest: store.publicQuest(q), rev: q.rev, bodyRev: q.bodyRev ?? 0 });
   }
 
-  function questPlan(roomId, q, args) {
-    if (!(q.status === 'planning' || (q.status === 'blocked' && PLAN_STATES_BLOCKED.includes(q.blockedReason)))) return fail('badStatus', { detail: q.status === 'blocked' ? `blocked(${q.blockedReason})` : q.status });
+  function questPlan(roomId: string, q: ApiQuest, args: Args) {
+    if (!(q.status === 'planning' || (q.status === 'blocked' && PLAN_STATES_BLOCKED.includes(q.blockedReason as string)))) return fail('badStatus', { detail: q.status === 'blocked' ? `blocked(${q.blockedReason})` : q.status });
     const v = validatePlan(args.items, { participants: q.participants ?? [] });
     if (!v.ok) return failErr(v.error);
     const prev = q.plan?.items?.length ? q.plan.items : null;
@@ -223,7 +276,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return fromStore(store.applyPlan(q.id, v.items, { rev: args.rev, humanTurn }), q.id, { changed });
   }
 
-  function assign(roomId, q, args) {
+  function assign(roomId: string, q: ApiQuest, args: Args) {
     if (!isStr(args.planKey)) return fail('badArgs', { detail: 'planKey' });
     if (args.text != null && !isStr(args.text)) return fail('badArgs', { detail: 'text' });
     const ac = assignCheck(q, args.planKey, args.agentId ?? null, { bodyRev: args.bodyRev, cfg: cfg() });
@@ -234,13 +287,13 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     // 작업 방식 git: 앞 항목(deps)이 통합 브랜치에 들어가기 전에는 배정하지 않는다(index.js assignGate)
     const gate = assignGate?.({ roomId, quest: q, planKey: args.planKey });
     if (gate && gate.ok === false) return fail('depsNotIntegrated', { detail: gate.keys ?? [] });
-    const item = q.plan.items.find((it) => it.key === args.planKey);
+    const item = q.plan!.items!.find((it) => it.key === args.planKey)!; // assignCheck가 항목이 있음을 확인했다
     const text = args.text?.trim() || item.text || item.title;
     const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
     return fromStore(r, q.id, { subId: r?.subId ?? r?.sub?.id ?? null, existing: r?.existing === true });
   }
 
-  function cancelSub(roomId, q, args) {
+  function cancelSub(roomId: string, q: ApiQuest, args: Args) {
     if (args.abandon === true) {
       if (!isStr(args.planKey)) return fail('badArgs', { detail: 'planKey' });
       if (!(q.plan?.items ?? []).some((it) => it.key === args.planKey)) return fail('noSuchItem', { key: args.planKey });
@@ -258,9 +311,9 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return fromStore(store.cancelSub(q.id, sub.id, { rev: args.rev }), q.id);
   }
 
-  function questUpdate(roomId, q, args) {
+  function questUpdate(roomId: string, q: ApiQuest, args: Args) {
     if (ENDED.includes(q.status)) return fail('questClosed', { detail: q.status });
-    const patch = {};
+    const patch: BoardPatch = {};
     if (args.status !== undefined) {
       if (!BOARD_STATUSES.includes(args.status)) return fail('badStatus', { detail: args.status });
       patch.status = args.status;
@@ -281,11 +334,12 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
       const r = args.result;
       if (!isObj(r) || (r.markdown != null && !isStr(r.markdown)) || (r.files != null && !(Array.isArray(r.files) && r.files.every(isStr)))) return fail('badArgs', { detail: 'result' });
       // 같은 경로를 여러 sub가 보고했으면 나중 sub(지금 차수 우선)를 쓴다
-      const owner = new Map();
+      const owner = new Map<string, string>();
       for (const s of q.subs ?? []) for (const f of Array.isArray(s.files) ? s.files : []) owner.set(f, s.id);
-      const bad = (r.files ?? []).filter((f) => !owner.has(f));
+      const files: string[] = r.files ?? [];
+      const bad = files.filter((f) => !owner.has(f));
       if (bad.length) return fail('badResultFile', { detail: bad });
-      patch.result = { markdown: r.markdown ?? '', files: [...new Set(r.files ?? [])].map((path) => ({ subId: owner.get(path), path })) };
+      patch.result = { markdown: r.markdown ?? '', files: [...new Set(files)].map((path) => ({ subId: owner.get(path)!, path })) };
     } else if (args.result !== undefined) return fail('badArgs', { detail: 'result' });
     // 5.2: failed는 planning·in_progress·blocked에서만
     if (patch.status === 'failed' && !FAILABLE.includes(q.status)) return fail('badStatus', { detail: q.status });
@@ -295,14 +349,14 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     }
     if (args.suggestJobs !== undefined) {
       if (!Array.isArray(args.suggestJobs) || !args.suggestJobs.every(isStr)) return fail('badArgs', { detail: 'suggestJobs' });
-      patch.suggestJobs = [...new Set(args.suggestJobs.map((j) => j.trim()).filter(Boolean))].slice(0, SUGGEST_JOBS_MAX);
+      patch.suggestJobs = [...new Set((args.suggestJobs as string[]).map((j) => j.trim()).filter(Boolean))].slice(0, SUGGEST_JOBS_MAX);
     }
     if (args.suggestParticipants !== undefined) {
       // AC12-7: 같은 방 비참여 동료가 아닌 id는 오류 없이 뺀다
       const room = new Set((rosterOf(roomId) ?? []).map((a) => a?.id));
       const part = new Set(q.participants ?? []);
-      const ids = Array.isArray(args.suggestParticipants) ? args.suggestParticipants : [];
-      patch.suggestParticipants = [...new Set(ids.filter((id) => isStr(id) && room.has(id) && !part.has(id)))];
+      const ids: unknown[] = Array.isArray(args.suggestParticipants) ? args.suggestParticipants : [];
+      patch.suggestParticipants = [...new Set(ids.filter((id): id is string => isStr(id) && room.has(id) && !part.has(id)))];
     }
     if (args.note !== undefined) {
       if (!isStr(args.note) || !args.note.trim()) return fail('badArgs', { detail: 'note' });
@@ -318,7 +372,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
 
   // integrate({ questId, subId, rev }): 보고된 sub의 동료 브랜치를 방 통합 브랜치에 합치도록 서버에 요청한다(작업 방식 git).
   //  퀘스트 상태는 바꾸지 않는다(rev 그대로). 결과는 나중에 이벤트로 온다
-  function integrate(roomId, q, args) {
+  function integrate(roomId: string, q: ApiQuest, args: Args) {
     if (!isStr(args.subId)) return fail('badArgs', { detail: 'subId' });
     const sub = (q.subs ?? []).find((s) => s.id === args.subId);
     if (!sub) return fail('noSuchSub');
@@ -329,9 +383,9 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return ok({ ...(r.result ?? {}), rev: q.rev, budgetLeft: left(q) });
   }
 
-  const WRITE = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate, integrate };
+  const WRITE: Record<string, (roomId: string, q: ApiQuest, args: Args) => ApiResponse> = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate, integrate };
 
-  function handle({ secret, tool, args } = {}) {
+  function handle({ secret, tool, args }: { secret?: unknown; tool?: unknown; args?: unknown } = {}): ApiResponse {
     const roomId = isStr(secret) && secret ? boards.authenticate(secret) : null;
     if (!roomId) return { status: 403, body: { ok: false, error: { code: 'auth', message: MESSAGES.auth } } };
     if (tool === HELLO_TOOL) {
@@ -344,7 +398,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     if (tool === 'roster') return roster(roomId, a);
     if (tool === 'quest_list') return questList(roomId);
     if (tool === 'quest_get') return questGet(roomId, a);
-    const fn = WRITE[tool];
+    const fn = WRITE[tool as string];
     if (!fn) return fail('unknownTool', { detail: tool });
     if (!boards.inflight(roomId)) return fail('notBatchTurn'); // E21
     const q = questOf(roomId, a.questId);
@@ -361,7 +415,7 @@ export const ERROR_MESSAGES = MESSAGES;
 
 // ── MCP 도구 inputSchema (dev1 hooks/board-mcp.js가 import해 tools/list에 그대로 쓴다. hello는 내놓지 않는다) ──
 // 인자 이름·필수 여부의 단일 출처. 검증은 handle이 다시 한다(스키마는 안내용)
-const S = { str: { type: 'string' }, int: { type: 'integer' } };
+const S: Record<string, { type: string }> = { str: { type: 'string' }, int: { type: 'integer' } };
 const planItem = {
   type: 'object',
   properties: {
@@ -373,7 +427,8 @@ const planItem = {
   },
   required: ['key', 'title'],
 };
-export const TOOL_SCHEMAS = Object.freeze({
+export type ToolSchema = { description: string; inputSchema: { type: string; properties: Record<string, unknown>; required: string[] } };
+export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchema>> = Object.freeze({
   roster: {
     description: 'Participants of a quest with status and queue; other room members only as nonParticipants (not assignable).',
     inputSchema: { type: 'object', properties: { questId: S.str }, required: [] },
