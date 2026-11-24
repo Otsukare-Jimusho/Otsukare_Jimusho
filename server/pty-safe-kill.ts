@@ -18,7 +18,7 @@
 //  - agent 출력은 서버 stderr로 흘리지 않는다(AttachConsole failed 스택 소음 제거, 3.8)
 // claude 종료 자체는 ClosePseudoConsole(_ptyNative.kill)이 하므로 그대로다.
 import { createRequire } from 'node:module';
-import { fork as forkDefault } from 'node:child_process';
+import { fork as forkDefault, type ChildProcess } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
 const TIMEOUT_MS = 5000; // node-pty 원래 타임아웃과 같다
@@ -28,18 +28,33 @@ const SETTLE_MS = 50; // 타임아웃 때 쌓인 종료 콜백이 먼저 돌 시
 export const KNOWN_VERSIONS = ['1.1.0'];
 
 // 감싼 함수가 읽는 설정 — 다시 부르면 바꿀 수 있다(테스트에서 실패하는 fork·짧은 타임아웃을 넣으려고)
-const cfg = { fork: forkDefault, path: null, timeoutMs: TIMEOUT_MS };
+export type ForkFn = (path: string, args: string[], opts: { silent: boolean }) => ChildProcess;
+// node-pty 내부(lib/windowsPtyAgent)의 쓰는 부분만. 타입 정의가 없는 비공개 구조다
+type ProcessList = () => Promise<number[]>;
+type AgentInstance = { _innerPid: number; _exitCode?: number };
+type AgentProto = {
+  _getConsoleProcessList: ProcessList & { jimushoSafe?: boolean };
+  kill: unknown; _$onProcessExit: unknown;
+};
+export type PtyAgentModule = { WindowsPtyAgent?: { prototype?: AgentProto } };
+export type PatchResult = { applied: true; version: string } | { applied: false; reason: 'platform' | 'version' | 'shape' | 'load'; version?: string };
+export type PatchOptions = {
+  platform?: string; mod?: PtyAgentModule | null; agentPath?: string | null; version?: string | null;
+  fork?: ForkFn; timeoutMs?: number;
+};
+
+const cfg: { fork: ForkFn; path: string | null; timeoutMs: number } = { fork: forkDefault, path: null, timeoutMs: TIMEOUT_MS };
 
 // → { applied: true, version } | { applied: false, reason, version? }  — reason이 있으면 부르는 쪽이 경고 로그를 남긴다
 //   reason: 'platform'(Windows 아님 — 경고 불필요) · 'version' · 'shape' · 'load'
-export function patchPtyKill({ platform = process.platform, mod = null, agentPath = null, version = null, fork = forkDefault, timeoutMs = TIMEOUT_MS } = {}) {
+export function patchPtyKill({ platform = process.platform, mod = null, agentPath = null, version = null, fork = forkDefault, timeoutMs = TIMEOUT_MS }: PatchOptions = {}): PatchResult {
   if (platform !== 'win32') return { applied: false, reason: 'platform' };
   let m = mod;
   let path = agentPath;
   let v = version;
   try {
-    v ??= require('node-pty/package.json').version;
-    m ??= require('node-pty/lib/windowsPtyAgent');
+    v ??= require('node-pty/package.json').version as string;
+    m ??= require('node-pty/lib/windowsPtyAgent') as PtyAgentModule;
     path ??= require.resolve('node-pty/lib/conpty_console_list_agent');
   } catch {
     return { applied: false, reason: 'load' };
@@ -56,16 +71,16 @@ export function patchPtyKill({ platform = process.platform, mod = null, agentPat
   return { applied: true, version: v };
 }
 
-function safeConsoleProcessList() {
+function safeConsoleProcessList(this: AgentInstance): Promise<number[]> {
   const self = this; // 이 pty의 WindowsPtyAgent — 다른 동료 pty와 섞이지 않게 이 인스턴스의 종료 여부로만 판단한다
   const innerPid = self._innerPid;
   const exited = () => self._exitCode !== undefined;
   return new Promise((resolve) => {
     let done = false;
-    let timer = null;
-    let poll = null;
-    let agent = null;
-    const finish = (list) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let agent: ChildProcess | null = null;
+    const finish = (list: number[]) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -84,18 +99,19 @@ function safeConsoleProcessList() {
       setTimeout(() => finish(exited() ? [] : [innerPid]), SETTLE_MS);
     }, cfg.timeoutMs);
     try {
-      agent = cfg.fork(cfg.path, [String(innerPid)], { silent: true });
+      agent = cfg.fork(cfg.path as string, [String(innerPid)], { silent: true });
     } catch {
       return noList();
     }
-    agent.stdout?.resume();
-    agent.stderr?.resume();
-    agent.on('message', (msg) => {
-      const list = Array.isArray(msg?.consoleProcessList) ? msg.consoleProcessList : [];
-      finish(list.filter((pid) => pid !== agent.pid));
+    const a = agent;
+    a.stdout?.resume();
+    a.stderr?.resume();
+    a.on('message', (msg: { consoleProcessList?: unknown } | null) => {
+      const list: number[] = Array.isArray(msg?.consoleProcessList) ? msg.consoleProcessList : [];
+      finish(list.filter((pid) => pid !== a.pid));
     });
-    agent.on('error', noList);
-    agent.on('exit', () => setImmediate(noList)); // 'message'가 exit보다 늦게 올 수 있어 한 틱 미룬다
+    a.on('error', noList);
+    a.on('exit', () => setImmediate(noList)); // 'message'가 exit보다 늦게 올 수 있어 한 틱 미룬다
   });
 }
 safeConsoleProcessList.jimushoSafe = true;

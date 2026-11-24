@@ -6,24 +6,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { startServer, sleep } from './helpers/server-harness.js';
+import type { Agent, DoneTask, Subagent } from "../server/index.js";
+// 하네스(JS)가 돌려주는 서버·기록 모양
+type Harness = Awaited<ReturnType<typeof startServer>>;
+type Run = { argv?: string[] } | null | undefined;
+type Msg = { type: string; [k: string]: any };
 // 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
-const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
+const sidOf = (run: Run): string => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
-const notification = (id) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n</task-notification>`;
-const fighting = (a) => !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
+const notification = (id: string) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n</task-notification>`;
+const fighting = (a: Agent) => !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
 
-async function setup(h, name) {
+async function setup(h: Harness, name: string) {
   const { id, run } = await h.hire({ name });
   const sid = sidOf(run);
-  const hook = async (ev) => {
+  const hook = async (ev: Record<string, unknown>): Promise<Agent> => {
     const from = h.messages.length;
     await h.postHook(id, { session_id: sid, ...ev });
     return h.agentAfter(id, () => true, from);
   };
-  const doneOf = () => (h.messages.filter((x) => x.type === 'doneTasks').at(-1)?.doneTasks || []).filter((t) => t.agentId === id);
-  const logs = (k) => h.messages.filter((x) => x.type === 'log' && x.entry.agentId === id && x.entry.text?.k === k).length;
+  const doneOf = (): DoneTask[] => (h.messages.filter((x: Msg) => x.type === 'doneTasks').at(-1)?.doneTasks || []).filter((t: DoneTask) => t.agentId === id);
+  const logs = (k: string) => h.messages.filter((x: Msg) => x.type === 'log' && x.entry.agentId === id && x.entry.text?.k === k).length;
   // 사람 의뢰 → 백그라운드 서브에이전트 하나 띄우고 메인 턴 끝
-  const launch = async (prompt, sub) => {
+  const launch = async (prompt: string, sub: string) => {
     await hook({ hook_event_name: 'UserPromptSubmit', prompt });
     await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: '조사', prompt: 'x', run_in_background: true } });
     await hook({ hook_event_name: 'SubagentStart', agent_id: sub, agent_type: 'general-purpose' });
@@ -42,9 +47,9 @@ test('소환수가 남으면 Stop에도 과업을 유지하고, 서브의 도구
     let a = await launch('조사해 줘', 'sub1');
     assert.equal(a.status, 'working');
     assert.ok(fighting(a), '전투 화면 유지');
-    assert.equal(a.currentTask.text, '조사해 줘');
+    assert.equal(a.currentTask!.text, '조사해 줘');
     assert.ok(a.monster);
-    assert.equal(a.action.icon, '🧚');
+    assert.equal(a.action!.icon, '🧚');
     assert.equal(a.subagents.length, 1);
     assert.equal(doneOf().length, 0, '아직 결과 검토에 올리지 않음');
     assert.equal(logs('log.waitingSummons'), 1);
@@ -57,9 +62,9 @@ test('소환수가 남으면 Stop에도 과업을 유지하고, 서브의 도구
     // 서브의 도구 사용 → 공격·몬스터 교체·도구 수 반영
     a = await hook({ hook_event_name: 'PreToolUse', agent_id: 'sub1', agent_type: 'general-purpose', tool_name: 'Read', tool_input: { file_path: join(run.cwd, 'a.md') } });
     assert.equal(a.monster, 'investigation');
-    assert.equal(a.currentTask.tools, 2);
+    assert.equal(a.currentTask!.tools, 2);
     a = await hook({ hook_event_name: 'PreToolUse', agent_id: 'sub1', agent_type: 'general-purpose', tool_name: 'Write', tool_input: { file_path: join(run.cwd, 'notes.md') }, cwd: run.cwd });
-    assert.deepEqual(a.currentTask.files, ['notes.md']);
+    assert.deepEqual(a.currentTask!.files, ['notes.md']);
     await hook({ hook_event_name: 'PostToolUse', agent_id: 'sub1', tool_name: 'Write' });
 
     // 서브 종료 → 아직 과업 유지(완료 알림 턴을 기다림)
@@ -68,9 +73,9 @@ test('소환수가 남으면 Stop에도 과업을 유지하고, 서브의 도구
     assert.equal(a.subagents.length, 0);
 
     // 완료 알림 → 같은 과업으로 이어서, 새 과업 로그 없음
-    const taskId = a.currentTask.id;
+    const taskId = a.currentTask!.id;
     a = await hook({ hook_event_name: 'UserPromptSubmit', prompt: notification('sub1') });
-    assert.equal(a.currentTask.id, taskId);
+    assert.equal(a.currentTask!.id, taskId);
     assert.equal(logs('log.taskReceived'), 1);
     a = await hook({ hook_event_name: 'Stop', last_assistant_message: '최종: 조사 끝' });
     assert.equal(a.status, 'idle');
@@ -105,10 +110,10 @@ test('SubagentStop을 놓쳐도 완료 알림의 task-id로 소환수를 빼고 
     // 기다리는 중 사람이 새 일을 맡김 → 앞 과업은 지금까지의 결과로 review, 새 과업 시작
     await launch('둘째 일', 'subB');
     a = await hook({ hook_event_name: 'UserPromptSubmit', prompt: '셋째 일' });
-    assert.equal(a.currentTask.text, '셋째 일');
-    const second = doneOf().find((t) => t.text === '둘째 일');
-    assert.equal(second.result, 'review');
-    assert.equal(second.summary, '서브에이전트를 기다리는 중이에요');
+    assert.equal(a.currentTask!.text, '셋째 일');
+    const second = doneOf().find((t: DoneTask) => t.text === '둘째 일');
+    assert.equal(second!.result, 'review');
+    assert.equal(second!.summary, '서브에이전트를 기다리는 중이에요');
     assert.equal(h.errors, '');
   } finally {
     await h.close();
@@ -122,7 +127,7 @@ test('안전장치: 마지막 소환수가 끝났는데 완료 알림 턴이 오
     await launch('조사해 줘', 'subC');
     let a = await hook({ hook_event_name: 'SubagentStop', agent_id: 'subC' });
     assert.ok(fighting(a));
-    a = await h.agentAfter(id, (x) => x.status === 'idle' && x.currentTask == null);
+    a = await h.agentAfter(id, (x: Agent) => x.status === 'idle' && x.currentTask == null);
     assert.equal(doneOf()[0].result, 'review');
     assert.equal(doneOf()[0].summary, '서브에이전트를 기다리는 중이에요');
     assert.equal(logs('log.summonsLost'), 1);
@@ -156,7 +161,7 @@ test('포그라운드 소환수는 붙잡지 않고, Stop 때 남아 있으면 �
     await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일2' });
     a = await hook({ hook_event_name: 'Stop', last_assistant_message: '끝2' });
     assert.equal(a.status, 'idle');
-    assert.deepEqual(doneOf().map((t) => `${t.text}:${t.result}`), ['일2:review', '일1:review']);
+    assert.deepEqual(doneOf().map((t: DoneTask) => `${t.text}:${t.result}`), ['일2:review', '일1:review']);
 
     // PreToolUse Agent 없이 온 SubagentStart(재개·팀원·내부 에이전트): 소환수로는 남기되 과업은 붙잡지 않는다
     await hook({ hook_event_name: 'UserPromptSubmit', prompt: '일3' });
@@ -174,8 +179,8 @@ test('포그라운드 소환수는 붙잡지 않고, Stop 때 남아 있으면 �
     await hook({ hook_event_name: 'SubagentStart', agent_id: 'fg1' });
     a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기다리는 중' }); // fg1의 SubagentStop 누락
     assert.equal(a.status, 'working');
-    assert.equal(a.currentTask.text, '일4');
-    assert.deepEqual(a.subagents.map((s) => s.id).sort(), ['bg1', 'mate']);
+    assert.equal(a.currentTask!.text, '일4');
+    assert.deepEqual(a.subagents.map((s: Subagent) => s.id).sort(), ['bg1', 'mate']);
     assert.equal(h.errors, '');
   } finally {
     await h.close();
@@ -206,8 +211,8 @@ test('거절·중단된 소환 호출의 표시는 다음 소환에 붙지 않�
   const h = await startServer({});
   try {
     const { id, hook, doneOf } = await setup(h, '거절');
-    const bgOf = (sub) => h.agent(id).subagents.find((s) => s.id === sub)?.bg;
-    const spawnFg = async (sub, toolUseId) => {
+    const bgOf = (sub: string) => h.agent(id).subagents.find((s: Subagent) => s.id === sub)?.bg;
+    const spawnFg = async (sub: string, toolUseId?: string) => {
       await hook({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: toolUseId, tool_input: { prompt: 'fg' } });
       await hook({ hook_event_name: 'SubagentStart', agent_id: sub });
     };
@@ -258,8 +263,8 @@ test('run_in_background 없이 띄웠어도 결과가 비동기 실행이면 백
   const h = await startServer({});
   try {
     const { id, hook, doneOf } = await setup(h, '기본값');
-    const bgOf = (sub) => h.agent(id).subagents.find((s) => s.id === sub)?.bg;
-    const asyncRes = (agentId) => ({ isAsync: true, status: 'async_launched', ...(agentId ? { agentId } : {}), description: '기획서' });
+    const bgOf = (sub: string) => h.agent(id).subagents.find((s: Subagent) => s.id === sub)?.bg;
+    const asyncRes = (agentId?: string) => ({ isAsync: true, status: 'async_launched', ...(agentId ? { agentId } : {}), description: '기획서' });
 
     // 실제 순서: PreToolUse(키 없음) → SubagentStart → PostToolUse(isAsync, agentId) → Stop
     await hook({ hook_event_name: 'UserPromptSubmit', prompt: '기획해 줘' });
@@ -270,7 +275,7 @@ test('run_in_background 없이 띄웠어도 결과가 비동기 실행이면 백
     assert.equal(bgOf('a7c4'), true);
     let a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기획자가 작업을 시작했습니다' });
     assert.equal(a.status, 'working', '과업을 붙잡는다');
-    assert.deepEqual(a.subagents.map((s) => s.id), ['a7c4'], '소환수가 남는다');
+    assert.deepEqual(a.subagents.map((s: Subagent) => s.id), ['a7c4'], '소환수가 남는다');
     assert.equal(doneOf().length, 0);
 
     // 결과에 agentId가 없어도 tool_use_id로 찾는다
@@ -293,7 +298,7 @@ test('run_in_background 없이 띄웠어도 결과가 비동기 실행이면 백
     assert.equal(bgOf('fg4'), false);
     a = await hook({ hook_event_name: 'Stop', last_assistant_message: '기다리는 중' });
     assert.equal(a.status, 'working');
-    assert.deepEqual(a.subagents.map((s) => s.id).sort(), ['a7c4', 'b2', 'c3']);
+    assert.deepEqual(a.subagents.map((s: Subagent) => s.id).sort(), ['a7c4', 'b2', 'c3']);
     assert.equal(h.errors, '');
   } finally {
     await h.close();
