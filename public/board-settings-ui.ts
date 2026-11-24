@@ -21,56 +21,70 @@
 import { t, tx, hasKey } from './i18n.js';
 
 // server/board-settings.js와 같은 값 (tests/board-settings-ui.test.js가 비교한다)
+export type BoardMode = 'always' | 'onDemand';
+export type BudgetKey = 'assignMin' | 'planMax' | 'turnMin' | 'ratio' | 'step';
+export type Budget = Record<BudgetKey, number>;
+export type SettingsValues = { model: string; mode: BoardMode; maxResident: number | null; budget: Budget };
+type Range = readonly [min: number, max: number, int: boolean];
+// app.js 상태 중 여기서 읽는 것 (서버 snapshot에서 오므로 모양은 settingsView가 확인한다)
+export type BoardSettingsState = { features?: unknown; boardSettings?: unknown; connected?: boolean };
+export type SettingsView = { readOnly: boolean; reason: 'envOff' | 'oldServer' | null; offline: boolean; values: SettingsValues; loaded: boolean };
+export type SettingsForm = Partial<Record<'model' | 'mode' | 'maxResident' | BudgetKey, unknown>>;
+export type SettingsPatch = { model?: string; mode?: BoardMode; maxResident?: number | null; budget?: Partial<Budget> };
+export type PatchResult = { ok: true; patch: SettingsPatch } | { ok: false; error: string; field: string };
+export type Translate = (key: string, params?: Record<string, unknown>) => string;
+export type Send = (msg: Record<string, unknown>) => boolean;
+
 export const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
-export const MODES = ['always', 'onDemand'];
-export const DEFAULTS = { model: 'opus', mode: 'always', maxResident: null, budget: { assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 } };
-export const BUDGET_RANGES = { assignMin: [1, 500, true], planMax: [1, 50, true], turnMin: [1, 2000, true], ratio: [1, 10, false], step: [0.1, 5, false] };
-export const MAX_RESIDENT_RANGE = [1, 1000];
+export const MODES: BoardMode[] = ['always', 'onDemand'];
+export const DEFAULTS: SettingsValues = { model: 'opus', mode: 'always', maxResident: null, budget: { assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 } };
+export const BUDGET_RANGES: Record<BudgetKey, Range> = { assignMin: [1, 500, true], planMax: [1, 50, true], turnMin: [1, 2000, true], ratio: [1, 10, false], step: [0.1, 5, false] };
+export const MAX_RESIDENT_RANGE: [number, number] = [1, 1000];
 const MODEL_RE = /^[A-Za-z0-9._:\-[\]]{1,100}$/;
-const BUDGET_KEYS = Object.keys(BUDGET_RANGES);
-const MODE_KEYS = { always: 'qb.shell.bsModeAlways', onDemand: 'qb.shell.bsModeOnDemand' };
+const BUDGET_KEYS = Object.keys(BUDGET_RANGES) as BudgetKey[];
+const MODE_KEYS: Record<BoardMode, string> = { always: 'qb.shell.bsModeAlways', onDemand: 'qb.shell.bsModeOnDemand' };
 const ACK_WAIT_MS = 8000;
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
 
-export function settingsView(state = {}) {
+export function settingsView(state: BoardSettingsState = {}): SettingsView {
   const f = state.features;
   const known = isObj(f) && typeof f.boards === 'boolean';
   const s = isObj(state.boardSettings) ? state.boardSettings : null;
   const b = isObj(s?.budget) ? s.budget : {};
-  const values = {
+  const values: SettingsValues = {
     model: typeof s?.model === 'string' ? s.model : DEFAULTS.model,
-    mode: MODES.includes(s?.mode) ? s.mode : DEFAULTS.mode,
-    maxResident: Number.isInteger(s?.maxResident) ? s.maxResident : null,
-    budget: Object.fromEntries(BUDGET_KEYS.map((k) => [k, typeof b[k] === 'number' ? b[k] : DEFAULTS.budget[k]])),
+    mode: MODES.includes(s?.mode as BoardMode) ? s!.mode as BoardMode : DEFAULTS.mode,
+    maxResident: Number.isInteger(s?.maxResident) ? s!.maxResident as number : null,
+    budget: Object.fromEntries(BUDGET_KEYS.map((k) => [k, typeof b[k] === 'number' ? b[k] : DEFAULTS.budget[k]])) as Budget,
   };
   const reason = !known ? 'oldServer' : f.boards !== true ? 'envOff' : null;
   return { readOnly: !!reason || !state.connected, reason, offline: !state.connected, values, loaded: !!s };
 }
 
-export function formPatch(current, form = {}) {
-  const patch = {};
-  const str = (v) => String(v ?? '').trim();
+export function formPatch(current: SettingsValues, form: SettingsForm = {}): PatchResult {
+  const patch: SettingsPatch = {};
+  const str = (v: unknown) => String(v ?? '').trim();
   const model = str(form.model);
   if (model !== current.model) {
     if (!(model === 'default' || MODEL_ALIASES.includes(model) || MODEL_RE.test(model))) return { ok: false, error: 'qb.boardSettings.badModel', field: 'model' };
     patch.model = model;
   }
   if (form.mode !== undefined && form.mode !== current.mode) {
-    if (!MODES.includes(form.mode)) return { ok: false, error: 'qb.boardSettings.badMode', field: 'mode' };
-    patch.mode = form.mode;
+    if (!MODES.includes(form.mode as BoardMode)) return { ok: false, error: 'qb.boardSettings.badMode', field: 'mode' };
+    patch.mode = form.mode as BoardMode;
   }
-  const num = (raw, [min, max, int]) => {
+  const num = (raw: string, [min, max, int]: Range) => {
     if (!/^-?\d+(\.\d+)?$/.test(raw)) return null;
     const n = Number(raw);
     return n >= min && n <= max && (!int || Number.isInteger(n)) ? n : null;
   };
   const mr = str(form.maxResident);
-  const maxResident = mr === '' ? null : num(mr, [...MAX_RESIDENT_RANGE, true]);
+  const maxResident = mr === '' ? null : num(mr, [...MAX_RESIDENT_RANGE, true] as const);
   if (mr !== '' && maxResident === null) return { ok: false, error: 'qb.boardSettings.badNumber', field: 'maxResident' };
   if (maxResident !== current.maxResident) patch.maxResident = maxResident;
-  const budget = {};
+  const budget: Partial<Budget> = {};
   for (const k of BUDGET_KEYS) {
     if (form[k] === undefined) continue;
     const n = num(str(form[k]), BUDGET_RANGES[k]);
@@ -81,11 +95,11 @@ export function formPatch(current, form = {}) {
   return { ok: true, patch };
 }
 
-export function settingsHTML(view, tr = t, ui = {}) {
+export function settingsHTML(view: SettingsView, tr: Translate = t, ui: { status?: string; field?: string | null; saving?: boolean } = {}): string {
   const v = view.values, ro = view.readOnly;
   const dis = ro ? ' disabled' : '';
-  const T = (k, p) => esc(tr(k, p));
-  const field = (name, key, value, [min, max, int], hintKey) => `<label class="bs-field"><span>${T(key)}</span>`
+  const T = (k: string, p?: Record<string, unknown>) => esc(tr(k, p));
+  const field = (name: string, key: string, value: unknown, [min, max, int]: Range, hintKey?: string) => `<label class="bs-field"><span>${T(key)}</span>`
     + `<input name="${name}" type="number" inputmode="${int ? 'numeric' : 'decimal'}" min="${min}" max="${max}" step="${int ? 1 : 0.1}" value="${esc(value)}"${dis}${ui.field === name ? ' aria-invalid="true"' : ''}>`
     + (hintKey ? `<small>${T(hintKey)}</small>` : '') + '</label>';
   const notice = view.reason === 'envOff' ? T('qb.shell.bsEnvOff') : view.reason === 'oldServer' ? T('qb.shell.bsOldServer') : view.offline ? T('qb.shell.bsOffline') : '';
@@ -119,46 +133,46 @@ export function settingsHTML(view, tr = t, ui = {}) {
 }
 
 // ───────── DOM ─────────
-const ui = { send: null, state: null, dirty: false, saving: null, status: '', field: null, timer: null };
-const dlg = () => (typeof document !== 'undefined' ? document.getElementById('board-settings-dialog') : null);
+const ui: { send: Send | null | undefined; state: BoardSettingsState | null; dirty: boolean; saving: string | null; status: string; field: string | null; timer: ReturnType<typeof setTimeout> | undefined } = { send: null, state: null, dirty: false, saving: null, status: '', field: null, timer: undefined };
+const dlg = () => (typeof document !== 'undefined' ? document.getElementById('board-settings-dialog') as HTMLDialogElement | null : null);
 
-function readForm(form) {
+function readForm(form: HTMLFormElement): SettingsForm {
   const fd = new FormData(form);
-  const out = {};
-  for (const k of ['model', 'mode', 'maxResident', ...BUDGET_KEYS]) if (fd.has(k)) out[k] = fd.get(k);
+  const out: SettingsForm = {};
+  for (const k of ['model', 'mode', 'maxResident', ...BUDGET_KEYS] as const) if (fd.has(k)) out[k] = fd.get(k);
   return out;
 }
 function render() {
   const d = dlg();
   if (!d || !ui.state) return;
   d.innerHTML = settingsHTML(settingsView(ui.state), t, { status: ui.status, field: ui.field, saving: !!ui.saving });
-  const form = d.querySelector('[data-bs-form]');
+  const form = d.querySelector<HTMLFormElement>('[data-bs-form]')!;
   form.addEventListener('input', () => { ui.dirty = true; });
   form.addEventListener('submit', (e) => { e.preventDefault(); save(form); });
   form.addEventListener('click', (e) => {
-    const act = e.target.closest('[data-bs-act]')?.dataset.bsAct;
+    const act = (e.target as Element).closest<HTMLElement>('[data-bs-act]')?.dataset.bsAct;
     if (act === 'close') d.close();
     if (act === 'defaults') { // 칸에만 채운다 — 저장을 눌러야 적용
-      const set = (n, v) => { const el = form.elements[n]; if (el && !el.length) el.value = v ?? ''; };
+      const set = (n: string, v: unknown) => { const el = form.elements.namedItem(n) as HTMLInputElement | RadioNodeList | null; if (el && !(el as RadioNodeList).length) el.value = String(v ?? ''); };
       set('model', DEFAULTS.model); set('maxResident', DEFAULTS.maxResident);
       for (const k of BUDGET_KEYS) set(k, DEFAULTS.budget[k]);
-      for (const r of form.querySelectorAll('input[name=mode]')) r.checked = r.value === DEFAULTS.mode;
+      for (const r of form.querySelectorAll<HTMLInputElement>('input[name=mode]')) r.checked = r.value === DEFAULTS.mode;
       ui.dirty = true;
     }
   });
 }
-function setStatus(text, field = null) {
+function setStatus(text: string, field: string | null = null) {
   ui.status = text; ui.field = field;
   const el = dlg()?.querySelector('[data-bs-status]');
   if (el) el.textContent = text;
   for (const inp of dlg()?.querySelectorAll('[aria-invalid]') || []) inp.removeAttribute('aria-invalid');
   if (field) dlg()?.querySelector(`[name="${field}"]`)?.setAttribute('aria-invalid', 'true');
 }
-function save(form) {
-  const view = settingsView(ui.state);
+function save(form: HTMLFormElement) {
+  const view = settingsView(ui.state!);
   if (view.readOnly) return;
   const r = formPatch(view.values, readForm(form));
-  if (!r.ok) { setStatus(t(r.error), r.field); dlg()?.querySelector(`[name="${r.field}"]`)?.focus(); return; }
+  if (!r.ok) { setStatus(t(r.error), r.field); dlg()?.querySelector<HTMLElement>(`[name="${r.field}"]`)?.focus(); return; }
   if (!Object.keys(r.patch).length) { setStatus(t('qb.shell.bsNoChange')); return; }
   const requestId = `bs_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   if (!ui.send?.({ type: 'setBoardSettings', patch: r.patch, requestId })) { setStatus(t('qb.shell.bsOffline')); return; }
@@ -174,7 +188,7 @@ function save(form) {
   }, ACK_WAIT_MS);
 }
 
-export function openBoardSettings({ send, state } = {}) {
+export function openBoardSettings({ send, state }: { send?: Send; state?: BoardSettingsState } = {}) {
   try {
     const d = dlg();
     if (!d || !state) return;
@@ -183,11 +197,11 @@ export function openBoardSettings({ send, state } = {}) {
     if (!view.reason && state.connected) send?.({ type: 'getBoardSettings' });
     render();
     if (!d.open) d.showModal();
-    d.querySelector('input:not([disabled]), [data-bs-act=close]')?.focus();
+    d.querySelector<HTMLElement>('input:not([disabled]), [data-bs-act=close]')?.focus();
   } catch (e) { console.error('openBoardSettings', e); }
 }
 
-export function refreshBoardSettings(state) {
+export function refreshBoardSettings(state?: BoardSettingsState) {
   try {
     const d = dlg();
     if (!d?.open) return;
@@ -197,15 +211,15 @@ export function refreshBoardSettings(state) {
   } catch (e) { console.error('refreshBoardSettings', e); }
 }
 
-export function onBoardSettingsAck(msg) {
+export function onBoardSettingsAck(msg: { requestId?: string; ok?: boolean; error?: unknown; field?: string } | null | undefined) {
   try {
     if (!msg || msg.requestId !== ui.saving) return;
     clearTimeout(ui.timer);
     ui.saving = null;
     if (msg.ok) { ui.dirty = false; ui.status = t('qb.shell.bsSaved'); ui.field = null; render(); return; }
     // error: validatePatch 키('qb.boardSettings.*') 또는 'err.saveFailed'(dev4). 사전에 없는 키면 일반 문구
-    const err = typeof msg.error === 'string' ? { k: msg.error } : msg.error;
-    setStatus(err?.k && hasKey(err.k) ? tx(err) : t('qb.shell.bsFailed'), msg.field || null);
+    const err = (typeof msg.error === 'string' ? { k: msg.error } : msg.error) as { k?: unknown } | null | undefined;
+    setStatus(typeof err?.k === 'string' && hasKey(err.k) ? tx(err) : t('qb.shell.bsFailed'), msg.field || null);
     dlg()?.querySelector('[data-bs-act=save]')?.removeAttribute('disabled');
   } catch (e) { console.error('onBoardSettingsAck', e); }
 }

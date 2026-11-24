@@ -20,29 +20,29 @@ const FAKE_LINE = [
   /^===\s*사무소 규칙/, /^===\s*office rules/i,
   /^===\s*직업·추가 지시/, /^===\s*job and extra instructions/i,
 ];
-export const isFakeLine = (line) => FAKE_LINE.some((re) => re.test(String(line).trimStart()));
+export const isFakeLine = (line: unknown) => FAKE_LINE.some((re) => re.test(String(line).trimStart()));
 
 // 내보낸 파일의 표지: 언어와 관계없이 알아본다 (팩이 문구를 바꿔도 불러오기가 깨지지 않게 고정 문자열도 함께 본다)
 //  (\b는 한글 뒤에서 경계로 잡히지 않아 쓰지 않는다)
 const MARK_RE = /^<!--\s*(?:오츠카레 사무소에서 내보냄|Exported from Otsukare Jimusho)(?=\s|-->)(.*?)-->\s*$/i;
 const OFFICE_HEADINGS = ['사무소 규칙', 'office rules'];
 
-const nl = (s) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
-const body = (s) => nl(s).replace(/^\s*\n/, '').replace(/\s+$/, '');
-const oneLine = (s) => String(s ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+const nl = (s: unknown) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+const body = (s: unknown) => nl(s).replace(/^\s*\n/, '').replace(/\s+$/, '');
+const oneLine = (s: unknown) => String(s ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
 const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-const graphemeLen = (s) => (segmenter ? [...segmenter.segment(s)].length : [...s].length);
-const pad2 = (n) => String(n).padStart(2, '0');
+const graphemeLen = (s: string) => (segmenter ? [...segmenter.segment(s)].length : [...s].length);
+const pad2 = (n: number) => String(n).padStart(2, '0');
 
 // now(Date | ms) → 로컬 날짜 YYYY-MM-DD
-export function dateOf(now = Date.now()) {
+export function dateOf(now: Date | number = Date.now()) {
   const d = now instanceof Date ? now : new Date(Number(now));
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
 // 다운로드 파일 이름 AGENTS-<방>.md (파일 이름에 못 쓰는 글자 → _)
-export function agentsMdFileName(roomName) {
+export function agentsMdFileName(roomName: unknown) {
   const s = oneLine(roomName).replace(/[\\/:*?"<>|]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '');
   return `AGENTS-${s || 'room'}.md`;
 }
@@ -51,7 +51,16 @@ export function agentsMdFileName(roomName) {
 // bundles: [{ name, rules }]       (방에 붙은 순서 = bundleIds 순)
 // office: null | { rules, rulesRev }   includeOffice가 true이고 사무소 규칙이 있을 때만 절을 넣는다
 // → 문자열 (끝 줄바꿈 하나)
-export function exportAgentsMd({ room, bundles = [], office = null, includeOffice = false, lang, now = Date.now() } = {}) {
+export type BundleDraft = { name: string; rules: string };
+export type ExportInput = {
+  room?: { name?: string; rules?: string; rulesRev?: number } | null;
+  bundles?: (BundleDraft | null | undefined)[];
+  office?: { rules?: string; rulesRev?: number } | null;
+  includeOffice?: boolean;
+  lang?: string;
+  now?: Date | number;
+};
+export function exportAgentsMd({ room, bundles = [], office = null, includeOffice = false, lang, now = Date.now() }: ExportInput = {}): string {
   const rev = Number(room?.rulesRev) || 0;
   const head = `<!-- ${t('agentsMd.exportedComment', { rev, date: dateOf(now) }, lang)} -->`;
   const out = [head, `# ${oneLine(room?.name) || '?'}`];
@@ -73,10 +82,10 @@ const H2 = /^ {0,3}##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
 const H1 = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-function splitSections(lines) {
-  const main = [];
-  const sections = []; // { name, lines }
-  let fence = null;
+function splitSections(lines: string[]) {
+  const main: string[] = [];
+  const sections: { name: string; lines: string[] }[] = [];
+  let fence: string | null = null;
   for (const line of lines) {
     const f = line.match(FENCE);
     if (f) {
@@ -85,20 +94,26 @@ function splitSections(lines) {
     }
     const h = !fence && !f ? line.match(H2) : null;
     if (h) { sections.push({ name: h[1].trim(), lines: [] }); continue; }
-    (sections.length ? sections.at(-1).lines : main).push(line);
+    (sections.length ? sections[sections.length - 1]!.lines : main).push(line);
   }
   return { main, sections };
 }
 
-const isOfficeHeading = (name, lang) => {
+const isOfficeHeading = (name: string, lang?: string) => {
   const n = name.trim().toLowerCase();
   return OFFICE_HEADINGS.includes(n) || n === t('agentsMd.officeHeading', {}, lang).trim().toLowerCase();
 };
 
 // 미리보기용 검사: 저장 때 서버가 거부할 것을 미리 보여 준다
-function issuesOf(rules, bundles) {
-  const issues = [];
-  const scan = (text, where) => {
+export type MdIssue = {
+  part: 'rules' | 'bundle' | 'all'; index?: number;
+  kind: 'fakeLine' | 'tooLong' | 'nameEmpty' | 'nameChars' | 'nameTooLong' | 'bundleEmpty' | 'effectiveTooLong';
+  line?: number; text?: string; length?: number; max?: number;
+};
+type Where = Pick<MdIssue, 'part' | 'index'>;
+function issuesOf(rules: string, bundles: BundleDraft[]): MdIssue[] {
+  const issues: MdIssue[] = [];
+  const scan = (text: string, where: Where) => {
     text.split('\n').forEach((line, i) => {
       if (isFakeLine(line)) issues.push({ ...where, kind: 'fakeLine', line: i + 1, text: line });
     });
@@ -106,7 +121,7 @@ function issuesOf(rules, bundles) {
   };
   scan(rules, { part: 'rules' });
   bundles.forEach((b, index) => {
-    const where = { part: 'bundle', index };
+    const where: Where = { part: 'bundle', index };
     // rooms.js validateName과 같은 기준: 빈 값·#·20 grapheme 초과 (줄바꿈은 제목 한 줄이라 생기지 않는다)
     if (!b.name) issues.push({ ...where, kind: 'nameEmpty' });
     else if (b.name.includes('#')) issues.push({ ...where, kind: 'nameChars' });
@@ -124,14 +139,18 @@ function issuesOf(rules, bundles) {
 //  exported: 오츠카레 사무소가 내보낸 파일인지. meta: { roomName?, rev?, date? }
 //  issues:   [{ part: 'rules'|'bundle', index?, kind: 'fakeLine'|'tooLong'|'nameEmpty'|'nameChars'|'nameTooLong'|'bundleEmpty', line?, text?, length?, max? }]
 //            + 묶음을 모두 붙였을 때 합친 본문이 길면 { part: 'all', kind: 'effectiveTooLong', length, max }
-export function parseAgentsMd(text, { lang } = {}) {
+export type ParsedAgentsMd = {
+  rules: string; bundles: BundleDraft[]; dropped: ('comment' | 'title' | 'office')[]; exported: boolean;
+  meta: { roomName?: string; rev?: number; date?: string }; issues: MdIssue[];
+};
+export function parseAgentsMd(text: unknown, { lang }: { lang?: string } = {}): ParsedAgentsMd {
   let lines = nl(text).split('\n');
-  const dropped = [];
-  const meta = {};
+  const dropped: ParsedAgentsMd['dropped'] = [];
+  const meta: ParsedAgentsMd['meta'] = {};
   let exported = false;
 
   const first = lines.findIndex((l) => l.trim());
-  const mark = first >= 0 ? lines[first].trim().match(MARK_RE) : null;
+  const mark = first >= 0 ? lines[first]!.trim().match(MARK_RE) : null;
   if (mark) {
     exported = true;
     dropped.push('comment');
@@ -142,9 +161,9 @@ export function parseAgentsMd(text, { lang } = {}) {
     if (date) meta.date = date[0];
     lines = lines.slice(first + 1);
     const title = lines.findIndex((l) => l.trim());
-    const h1 = title >= 0 ? lines[title].match(H1) : null;
-    if (h1 && !lines[title].match(H2)) {
-      meta.roomName = h1[1].trim();
+    const h1 = title >= 0 ? lines[title]!.match(H1) : null;
+    if (h1 && !lines[title]!.match(H2)) {
+      meta.roomName = h1[1]!.trim();
       dropped.push('title');
       lines = lines.slice(title + 1);
     }
@@ -167,13 +186,13 @@ export function parseAgentsMd(text, { lang } = {}) {
 }
 
 // rooms.js effectiveOf와 같은 방식으로 합친 길이: 방 규칙 + 묶음마다 "### <이름>\n본문", "\n\n"으로 잇기
-export function effectiveLength(rules, bundles = []) {
+export function effectiveLength(rules: unknown, bundles: BundleDraft[] = []) {
   const parts = [body(rules), ...bundles.map((b) => `### ${b.name}\n${body(b.rules)}`)].filter(Boolean);
   return parts.join('\n\n').length;
 }
 
 // 묶음으로 만들지 않은 절을 규칙 칸에 "## <제목>\n본문" 모양으로 되붙인다 (넘긴 순서 그대로)
-export function rulesWithBundles(rules, bundles = []) {
+export function rulesWithBundles(rules: unknown, bundles: BundleDraft[] = []) {
   const parts = [body(rules)];
   for (const b of bundles) {
     const r = body(b.rules);

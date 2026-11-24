@@ -39,7 +39,7 @@ test('AC14-03 같은 키의 자리 이름이 ko·en에서 같다 (plural 안쪽 
   assert.deepEqual(Object.keys(QB.ko).filter((k) => slots(QB.ko[k]) !== slots(QB.en[k])).map((k) => `${k}: ${slots(QB.ko[k])} | ${slots(QB.en[k])}`), []);
 });
 test('AC14-04 화면 코드가 부르는 qb.* 키는 사전에 있다', () => {
-  const files = readdirSync(join(root, 'public')).filter((f) => f.endsWith('.js') && f !== 'i18n-qb.js').map((f) => `public/${f}`);
+  const files = readdirSync(join(root, 'public')).filter((f) => /\.(js|ts)$/.test(f) && f !== 'i18n-qb.ts').map((f) => `public/${f}`);
   const missing = [];
   for (const f of files) for (const m of read(f).matchAll(/['"`](qb\.[A-Za-z0-9_.]+[A-Za-z0-9_])['"`]/g)) if (!(m[1] in QB.ko)) missing.push(`${f}: ${m[1]}`);
   assert.deepEqual(missing, []);

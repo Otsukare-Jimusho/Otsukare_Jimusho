@@ -6,11 +6,18 @@
 
 import { QB } from './i18n-qb.js'; // 퀘스트·게시판 문구(qb.*)는 담당별 구역으로 나눈 별도 파일 — 아래에서 사전에 합친다
 
-export const LANGS = ['ko', 'en'];
+export type Lang = 'ko' | 'en';
+export const LANGS: Lang[] = ['ko', 'en'];
 export const LANG_NAMES = { ko: '한국어', en: 'English' };
 export const LOCALES = { ko: 'ko-KR', en: 'en-US' };
 
-const DICT = {
+// 메시지 객체 { k: 키, p: 값 } · 줄인 글 { c, f } · 팩 등의 다국어 값 { ko, en }
+export type Params = Record<string, unknown>;
+export type Msg = { k: string; p?: Params };
+export type Clip = { c: string; f: string };
+type Dict = Record<string, string>;
+
+const DICT: Record<Lang, Dict> = {
   ko: {
     'app.title': '오츠카레 사무소',
     'app.logoAlt': '오츠카레 사무소 (Otukare! Jimusho)',
@@ -1140,51 +1147,51 @@ const DICT = {
 
 for (const lang of LANGS) Object.assign(DICT[lang], QB[lang]); // qb.* 키 합치기 (겹침 검사는 tests/i18n.test.js)
 
-let current = 'en';
+let current: Lang = 'en';
 
-export const normalizeLang = (l) => {
+export const normalizeLang = (l: unknown): Lang | null => {
   const s = String(l || '').toLowerCase();
   return LANGS.find((x) => s === x || s.startsWith(`${x}-`)) || null;
 };
 export const getLang = () => current;
-export function setLang(l) {
+export function setLang(l: unknown): Lang {
   current = normalizeLang(l) || current;
   return current;
 }
 
 // 메시지 객체 만들기 (서버 → 화면)
-export const m = (k, p) => (p ? { k, p } : { k });
-export const isMsg = (v) => !!v && typeof v === 'object' && typeof v.k === 'string';
+export const m = (k: string, p?: Params): Msg => (p ? { k, p } : { k });
+export const isMsg = (v: unknown): v is Msg => !!v && typeof v === 'object' && typeof (v as Msg).k === 'string';
 // 줄인 글: 길면 { c: 줄인 글, f: 원문 } — 보통은 c를 보여 주고, 원문 보기(실시간 로그 크게 보기)에서는 f를 보여 준다
 export const CLIP_MAX = 4000; // 원문도 너무 길면 이만큼만 남긴다 (로그 300개가 메모리·전송에 부담되지 않게)
-export function clip(s, n = 60) {
+export function clip(s: unknown, n = 60): string | Clip {
   if (s == null) return '';
   const full = String(s).trim();
   const c = full.replace(/\s+/g, ' ');
   if (c.length <= n) return c;
   return { c: c.slice(0, n - 1) + '…', f: full.length > CLIP_MAX ? full.slice(0, CLIP_MAX - 1) + '…' : full };
 }
-const isClip = (v) => !!v && typeof v === 'object' && typeof v.c === 'string' && typeof v.f === 'string';
+const isClip = (v: unknown): v is Clip => !!v && typeof v === 'object' && typeof (v as Clip).c === 'string' && typeof (v as Clip).f === 'string';
 
 // '{count, plural, one {…} other {…}}' 형태의 간단한 복수형과 '{name}' 치환을 지원한다
-function format(str, params, lang, full) {
-  return str.replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key, one, other) => (Number(params[key]) === 1 ? one : other))
-    .replace(/\{(\w+)\}/g, (all, key) => (key in params ? tx(params[key], lang, full) : all));
+function format(str: string, params: Params, lang: string, full: boolean): string {
+  return str.replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key: string, one: string, other: string) => (Number(params[key]) === 1 ? one : other))
+    .replace(/\{(\w+)\}/g, (all, key: string) => (key in params ? tx(params[key], lang, full) : all));
 }
 
 // 팩이 바꾸는 문구 (ui.room.names → 로비 기본 이름·지도 제목·지도 버튼). { ko: { key: '…' }, en: {…} }
 //  사전보다 먼저 본다. 팩이 그 언어 값을 주지 않으면 사전 값 그대로 (public/pack-engine.js roomTerms)
-let overrides = {};
-export function setOverrides(o) { overrides = o && typeof o === 'object' ? o : {}; }
+let overrides: Record<string, Dict | undefined> = {};
+export function setOverrides(o: unknown) { overrides = o && typeof o === 'object' ? o as Record<string, Dict> : {}; }
 
 // full: true면 clip()으로 줄인 값을 원문으로 보여 준다
-export function t(key, params = {}, lang = current, full = false) {
-  const str = overrides[lang]?.[key] ?? DICT[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
+export function t(key: string, params: Params | null = {}, lang: string = current, full = false): string {
+  const str = overrides[lang]?.[key] ?? (DICT as Record<string, Dict | undefined>)[lang]?.[key] ?? DICT.en[key] ?? DICT.ko[key];
   return str == null ? key : format(str, params || {}, lang, full);
 }
 
 // 화면에 보일 값: 메시지 객체 → 번역, 줄인 글 → 줄인 글(full이면 원문), 배열 → 각각 번역해 ' · '로 이음, 그 밖의 값 → 문자열
-export function tx(v, lang = current, full = false) {
+export function tx(v: unknown, lang: string = current, full = false): string {
   if (v == null) return '';
   if (Array.isArray(v)) return v.map((x) => tx(x, lang, full)).join(' · ');
   if (isMsg(v)) return t(v.k, v.p, lang, full);
@@ -1193,11 +1200,12 @@ export function tx(v, lang = current, full = false) {
 }
 
 // 팩 등 외부에서 온 다국어 값: 문자열 또는 { ko, en, ... }
-export function loc(v, lang = current) {
+export function loc(v: unknown, lang: string = current): string {
   if (v == null) return '';
   if (typeof v !== 'object') return String(v);
-  return String(v[lang] ?? v.en ?? v.ko ?? Object.values(v)[0] ?? '');
+  const o = v as Record<string, unknown>;
+  return String(o[lang] ?? o.en ?? o.ko ?? Object.values(o)[0] ?? '');
 }
 
-export const hasKey = (key) => key in DICT.en;
-export const dictKeys = (lang) => Object.keys(DICT[lang] || {});
+export const hasKey = (key: string) => key in DICT.en;
+export const dictKeys = (lang: string) => Object.keys((DICT as Record<string, Dict | undefined>)[lang] || {});
