@@ -502,10 +502,10 @@ test('머리에는 방 제목 없이 게시판 담당 줄만 (D-U12, 패널 제�
   assert.match(html, /게시판 담당 🟢 대기/);
 });
 
-test('index.html: 퀘스트 보기 버튼·컨테이너는 기본으로 숨겨져 있다', async () => {
+test('index.html: 퀘스트 보기는 팝업(#quest-dialog) 안 · 컨테이너는 기본으로 숨김 · 의뢰 패널에 📜 탭 없음', async () => {
   const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
-  assert.match(html, /<button[^>]*id="order-view-quest"[^>]*\bhidden\b/);
-  assert.match(html, /<div class="quest-body" id="quest-body" hidden>/);
+  assert.ok(!html.includes('id="order-view-quest"'), '의뢰 패널의 퀘스트 보기 전환 버튼은 없다 (길드 📜를 누른다)');
+  assert.match(html, /<dialog id="quest-dialog" class="modal term-modal quest-modal">[\s\S]*?<div class="quest-body" id="quest-body" hidden><\/div>\s*<\/dialog>/);
   assert.match(html, /href="\/quest\.css"/);
   assert.match(html, /<dialog id="board-settings-dialog"/);
 });

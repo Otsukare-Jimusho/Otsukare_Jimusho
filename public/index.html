@@ -69,14 +69,12 @@
 
     <div class="panel frame order-panel">
       <div class="order-heading"><h2><span data-i18n="order.title"></span> <span class="target" id="order-target"></span></h2>
-        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button><button class="btn small" id="order-view-quest" data-order-view="quest" aria-pressed="false" hidden>📜</button><button class="btn small" id="btn-results-expand" data-i18n="log.expand" data-i18n-aria="result.expandLabel" data-i18n-title="log.expandTitle"></button></div>
+        <div class="order-tabs" data-i18n-aria="order.switch"><button class="btn small" data-order-view="order" aria-pressed="true" data-i18n="tabs.order"></button><button class="btn small" data-order-view="results" aria-pressed="false" data-i18n="tabs.results"></button><button class="btn small" id="btn-results-expand" data-i18n="log.expand" data-i18n-aria="result.expandLabel" data-i18n-title="log.expandTitle"></button></div>
       </div>
       <div class="order-body" id="order-body">
         <p class="hint" data-i18n="order.pickAgent"></p>
       </div>
       <div class="results-body" id="results-body"></div>
-      <!-- 퀘스트 보기(기획서 6.2): 게시판 기능이 꺼져 있으면(snapshot.features 없음 포함) 숨김 -->
-      <div class="quest-body" id="quest-body" hidden></div>
       <p class="order-feedback" id="order-feedback" role="status" aria-live="polite"></p>
     </div>
 
@@ -166,6 +164,16 @@
       <button class="btn small" id="reviews-close" data-i18n="common.close"></button>
     </div>
     <div class="log-modal-body results-body" id="reviews-body"></div>
+  </dialog>
+
+  <!-- 퀘스트 보기 팝업(기획서 6.2): 길드의 📜 게시판 담당을 누르면 지금 방 게시판을 크게 연다. 내용은 public/quest-ui.js가 #quest-body에 그린다.
+       게시판 기능이 꺼져 있으면(snapshot.features 없음 포함) #quest-body를 숨기고 팝업도 닫는다 -->
+  <dialog id="quest-dialog" class="modal term-modal quest-modal">
+    <div class="term-head">
+      <span class="log-modal-title" id="quest-dialog-title"></span>
+      <button class="btn small" id="quest-close" data-i18n="common.close"></button>
+    </div>
+    <div class="quest-body" id="quest-body" hidden></div>
   </dialog>
 
   <!-- 지도 모달: 팩 ui.map 배경 위 방 카드 격자. 내용은 public/map.js가 #map-body에 그린다.

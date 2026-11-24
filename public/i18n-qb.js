@@ -124,7 +124,6 @@ export const QB = {
     'qb.observe.orphanDropped': '{name}의 대기열에서 없어진 퀘스트 항목 {n}건을 뺐어요',
 
     // ── dev7 ── 퀘스트 보기 화면 (public/quest-ui.js)
-    'qb.questUi.tab': '퀘스트',
     'qb.questUi.board.label': '게시판 담당',
     'qb.questUi.board.offline': '퇴근',
     'qb.questUi.board.booting': '출근 중',
@@ -532,7 +531,6 @@ export const QB = {
     'qb.observe.orphanDropped': 'Removed {n} item(s) for missing quests from {name}\'s queue',
 
     // ── dev7 ── quest view (public/quest-ui.js)
-    'qb.questUi.tab': 'Quests',
     'qb.questUi.board.label': 'Board keeper',
     'qb.questUi.board.offline': 'Off duty',
     'qb.questUi.board.booting': 'Clocking in',

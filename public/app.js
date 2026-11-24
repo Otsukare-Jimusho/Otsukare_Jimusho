@@ -665,31 +665,23 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
-  // 퀘스트 보기(public/quest-ui.js, dev7). 기능이 꺼지면(옛 서버·JIMUSHO_BOARDS=0) 보기 전환을 의뢰로 되돌린다.
+  // 퀘스트 보기(public/quest-ui.js, dev7) — 길드 📜를 누르면 여는 팝업(#quest-dialog). 기능이 꺼지면(옛 서버·JIMUSHO_BOARDS=0) 팝업을 닫는다.
   //  quest-ui 쪽 예외가 있어도 나머지 화면은 그대로 그린다
   function renderQuestBoard() {
-    if (state.orderView === 'quest' && !questsEnabled(state)) state.orderView = 'order';
+    if (!questsEnabled(state) && $('#quest-dialog').open) $('#quest-dialog').close();
     try { questUi.renderQuests?.(state); } catch (e) { console.error('renderQuests', e); }
   }
 
-  // 의뢰 패널 제목 (D-U10): 퀘스트 보기면 "📜 '<방>' 퀘스트"(동료 이름 대신), 아니면 원래 제목 → 고른 동료
-  function renderOrderHeading() {
-    const quest = state.orderView === 'quest';
-    const title = document.querySelector('.order-heading [data-i18n="order.title"]');
-    if (title) title.hidden = quest;
-    if (quest) {
-      const f = roomFilter.value();
-      $('#order-target').textContent = t('qb.shell.questPanelTitle', { room: roomLabel(!f || f === 'all' ? LOBBY_ID : f) });
-    } else {
-      const a = state.agents.get(state.selected);
-      $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
-    }
+  // 퀘스트 팝업 제목 (D-U10): "📜 '<방>' 퀘스트" — 지금 방 필터의 게시판 (전체 = 로비)
+  function renderQuestTitle() {
+    const f = roomFilter.value();
+    $('#quest-dialog-title').textContent = t('qb.shell.questPanelTitle', { room: roomLabel(!f || f === 'all' ? LOBBY_ID : f) });
   }
 
   function applyView() {
     document.body.dataset.panel = state.panel;
     document.body.dataset.orderView = state.orderView;
-    renderOrderHeading();
+    renderQuestTitle();
     document.querySelectorAll('button[data-panel]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.panel === state.panel && (state.panel !== 'order' || button.dataset.view === state.orderView)));
     document.querySelectorAll('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.orderView === state.orderView));
     document.body.classList.toggle('quiet-motion', state.quiet);
@@ -700,7 +692,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   function renderOrder() {
     const body = $('#order-body');
     const a = state.agents.get(state.selected);
-    if (state.orderView !== 'quest') $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : ''; // 퀘스트 보기 제목은 renderOrderHeading
+    $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
     $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
       body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;
@@ -778,12 +770,12 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     renderConnection();
   }
 
-  // 퀘스트·게시판으로 가기: 방 필터를 그 방으로 → 📜 퀘스트 보기 → 카드 강조 (확인 필요 순환 · 결과 검토 `열기`)
+  // 퀘스트·게시판으로 가기: 방 필터를 그 방으로 → 📜 퀘스트 팝업 → 카드 강조 (길드 📜 · 확인 필요 순환 · 결과 검토 `열기` · 지도 📜 게시)
   function goQuest(roomId, questId = null) {
     if (!questsEnabled(state)) return false;
     roomFilter.select(roomId);
-    state.panel = 'order'; state.orderView = 'quest';
     renderQuestBoard(); applyView();
+    if (!$('#quest-dialog').open) $('#quest-dialog').showModal();
     if (questId) { try { questUi.focusQuest?.(questId); } catch (e) { console.error('focusQuest', e); } }
     return true;
   }
@@ -880,7 +872,6 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
     if (orderTab) {
-      if (orderTab.dataset.orderView === 'quest' && !questsEnabled(state)) return; // 숨긴 버튼이 눌려도 무시
       state.orderView = orderTab.dataset.orderView; applyView(); return;
     }
     // 파티 패널의 ✏️(정보 수정)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
@@ -1336,6 +1327,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
   $('#results-close').onclick = () => $('#results-dialog').close();
   $('#results-dialog').addEventListener('close', () => { $('.order-panel').insertBefore($('#results-body'), $('#order-feedback')); renderOrder(); });
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
+  $('#quest-close').onclick = () => $('#quest-dialog').close();
   $('#log-close').onclick = () => $('#log-dialog').close();
   $('#log-dialog').addEventListener('close', () => moveLog($('.log-panel')));
 
@@ -1442,7 +1434,7 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     questUi.mountQuestView?.($('#quest-body'), {
       send, t, tx, state, renderMarkdown, toast,
       roomId: () => roomFilter.value(),
-      selectAgent: (id) => { if (!state.agents.has(id)) return; state.panel = 'order'; state.orderView = 'order'; select(id); },
+      selectAgent: (id) => { if (!state.agents.has(id)) return; $('#quest-dialog').close(); state.panel = 'order'; state.orderView = 'order'; select(id); }, // 하위 의뢰 줄 → 팝업을 닫고 그 동료의 의뢰 패널
       openHire: (roomId, { job, questId } = {}) => openHire(null, { roomId, job, questId }),
       openBoardSettings: () => openBoardSettings({ send, state }),
       openBoardTerminal,
