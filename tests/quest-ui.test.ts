@@ -7,26 +7,29 @@ import {
   participantDefaults, postCheck, renameMessage, MODEL_RE, planGroups, timelineLine, trustActionable, trustMessage, jobLabel, postSig, budgetView, cardActions, actionMessages, noteAllowed, planRows, blockedLines, boardLine, boardRoomId, artifactHref,
 } from '../public/quest-ui.js';
 import { DYNAMIC_KEYS } from '../public/quest-ui.js';
+import type { CardAction, PlanGroup, QAgent, QBoard, Quest, QuestState, TimelineEntry, Vars } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
 import { QB } from '../public/i18n-qb.js';
 
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = resolve(import.meta.dirname, '..', '..');
 
-const makeT = (lang) => (key, p = {}) => i18nT(key, p, lang);
+const makeT = (lang: string) => (key: string, p: Vars = {}) => i18nT(key, p, lang);
 const tKo = makeT('ko'), tEn = makeT('en');
 
-const agent = (id, extra = {}) => ({ id, name: id.toUpperCase(), job: 'dev', roomId: 'r1', status: 'idle', queue: [], ...extra });
-const quest = (extra = {}) => ({
+const agent = (id: string, extra: Partial<QAgent> = {}): QAgent => ({ id, name: id.toUpperCase(), job: 'dev', roomId: 'r1', status: 'idle', queue: [], ...extra });
+const quest = (extra: Partial<Quest> = {}) => ({
   id: 'q1', roomId: 'r1', title: '신기능 소개 글', text: '다음 주 신기능 소개 글', status: 'in_progress', blockedReason: null, blockedInfo: null,
   round: 1, planFirst: true, participants: ['ann', 'bo', 'cy'], queuePos: null,
   plan: { items: [], approved: true, rev: 1 }, subs: [], budgetLeft: { assign: 23, plan: 3, turns: 38 },
   budget: { used: { assign: 7, plan: 0, turns: 2 }, limits: { assign: 30, plan: 3, turns: 40 } },
   alert: null, timeline: [], result: null, suggestJobs: [], suggestParticipants: [], rev: 5, bodyRev: 1, createdAt: 1, updatedAt: 1, ...extra,
 });
-const ids = (acts) => acts.map((a) => `${a.kind[0]}:${a.id}`);
-const board = (extra = {}) => ({ roomId: 'r1', status: 'idle', waitingKind: null, waitingMessage: null, downReason: null, transientUntil: null, model: 'opus', modelPending: false, dirsPending: false, readScopeLimited: false, turnsToday: 12, hp: 78, ...extra });
-const stateOf = (quests, extra = {}) => ({
+// 접은 묶음 줄만 꺼낸다 (줄 하나면 실패)
+const group = (g: PlanGroup | undefined) => { assert.equal(g?.kind, 'group'); return g as Extract<PlanGroup, { kind: 'group' }>; };
+const ids = (acts: CardAction[]) => acts.map((a) => `${a.kind[0]}:${a.id}`);
+const board = (extra: Partial<QBoard> = {}): QBoard => ({ roomId: 'r1', status: 'idle', waitingKind: null, waitingMessage: null, downReason: null, transientUntil: null, model: 'opus', modelPending: false, dirsPending: false, readScopeLimited: false, turnsToday: 12, hp: 78, ...extra });
+const stateOf = (quests: Quest[], extra: Partial<QuestState> = {}): QuestState => ({
   features: { boards: true }, connected: true, rooms: [{ id: 'r1', name: '블로그팀' }],
   agents: new Map(['ann', 'bo', 'cy'].map((id) => [id, agent(id)])), boards: [board()], quests, ...extra,
 });
@@ -47,7 +50,7 @@ test('DOM 없이도 공개 함수는 던지지 않는다 (mount 전·null root·
   const v = mountQuestView(null, {});
   assert.doesNotThrow(() => v.render());
   const fakeRoot = { hidden: true, innerHTML: '', addEventListener() {}, removeEventListener() {}, querySelector: () => null };
-  const v2 = mountQuestView(fakeRoot, { send() {}, t: tKo, state: {}, storage: null, roomId: () => 'r1' });
+  const v2 = mountQuestView(fakeRoot as unknown as HTMLElement, { send() {}, t: tKo, state: {}, storage: null, roomId: () => 'r1' });
   renderQuests({}); // 옛 서버: 숨김 그대로
   assert.equal(fakeRoot.hidden, true);
   assert.equal(fakeRoot.innerHTML, '');
@@ -103,10 +106,10 @@ test('상태별 버튼 표 (6.2) + failed 취소 (D-Z18)', () => {
 
 test('글이 필요한 버튼은 입력이 비면 비활성, 보내지도 않는다 (AC20)', () => {
   const rv = quest({ status: 'reviewing' });
-  assert.equal(cardActions(rv, { hasText: false }).find((a) => a.id === 'reopen').disabled, true);
-  assert.equal(cardActions(rv, { hasText: true }).find((a) => a.id === 'reopen').disabled, false);
+  assert.equal(cardActions(rv, { hasText: false }).find((a) => a.id === 'reopen')!.disabled, true);
+  assert.equal(cardActions(rv, { hasText: true }).find((a) => a.id === 'reopen')!.disabled, false);
   const pa = quest({ status: 'blocked', blockedReason: 'planApproval' });
-  assert.equal(cardActions(pa, { hasText: false }).find((a) => a.id === 'replan').disabled, true);
+  assert.equal(cardActions(pa, { hasText: false }).find((a) => a.id === 'replan')!.disabled, true);
   assert.deepEqual(actionMessages(rv, { id: 'reopen' }, { text: '  ' }), []);
   assert.deepEqual(actionMessages(pa, { id: 'replan' }, { text: '' }), []);
   assert.deepEqual(actionMessages(pa, { id: 'replan' }, { text: ' 더 짧게 ' }), [{ type: 'requestReplan', questId: 'q1', rev: 5, text: '더 짧게' }]);
@@ -126,7 +129,7 @@ test('게시판에 말하기는 어느 상태에서나 addQuestNote (blocked·qu
 });
 
 test('결정 필요 사유별 주 버튼 (5.1)', () => {
-  const B = (blockedReason, extra = {}) => quest({ status: 'blocked', blockedReason, ...extra });
+  const B = (blockedReason: string, extra: Partial<Quest> = {}) => quest({ status: 'blocked', blockedReason, ...extra });
   assert.deepEqual(ids(cardActions(B('planApproval'), { hasText: true })), ['p:approve', 's:replan', 's:cancel']);
   assert.deepEqual(ids(cardActions(B('question'), { hasText: true })), ['p:answer', 's:cancel']);
   assert.deepEqual(ids(cardActions(B('repeatedFailure', { blockedInfo: { planKey: 'b', count: 2 } }))), ['p:retrySub', 's:skipSub', 's:cancel']);
@@ -154,7 +157,7 @@ test('memberPaused·memberOffline이 섞이면 `모두 재개`와 `출근시키�
   assert.deepEqual(actionMessages(q, acts[2]), [{ type: 'setQuestParticipants', questId: 'q1', rev: 5, add: [], remove: ['cy'] }]);
   const lines = blockedLines(q, { agents: [agent('bo'), agent('cy')], t: tKo });
   assert.equal(tKo(...lines.reason), '동료 대기열이 멈춰 있어요 (BO)');
-  assert.equal(tKo(...lines.also), '출근하지 못한 동료 (CY — 직접 퇴근시킴)'); // D-U1 Q10
+  assert.equal(tKo(...lines.also!), '출근하지 못한 동료 (CY — 직접 퇴근시킴)'); // D-U1 Q10
   const off = quest({ status: 'blocked', blockedReason: 'memberOffline', blockedInfo: { paused: [], offline: ['cy'] } });
   assert.deepEqual(ids(cardActions(off)), ['p:summonAll', 's:dropOffline', 's:cancel']);
 });
@@ -172,7 +175,7 @@ test('계획 줄: 의존 대기 ⏳, 달라짐 ✎, 다른 항목이 기대면 �
   assert.deepEqual(rows.map((r) => [r.num, r.removable, r.removeBlockedBy.join(''), r.changed, r.waitDeps.join('')]), [
     ['①', false, '③', false, ''], ['②', false, '③', true, ''], ['③', true, '', false, '①②'],
   ]);
-  assert.equal(blockedLines(q).todo[1].count, 2); // 승인하면 2건이 바로 시작
+  assert.equal(blockedLines(q).todo![1].count, 2); // 승인하면 2건이 바로 시작
   // 앞 항목이 보고되면 대기가 풀린다
   const q2 = { ...q, status: 'in_progress', blockedReason: null, subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'reported' }] };
   assert.deepEqual(planRows(q2)[2].waitDeps, ['②']);
@@ -221,7 +224,7 @@ test('게시 영역: 동료 상태 표시, 직접 퇴근 미선택, n/N, 지난 
     ['ann', agent('ann')], ['bo', agent('bo', { queuePaused: { reason: 'x' } })],
     ['cy', agent('cy', { status: 'offline' })], ['dan', agent('dan', { status: 'offline', dismissedByUser: true })],
   ]);
-  const m = questViewModel(stateOf([], { agents }), 'r1', { memory: { selected: ['ann', 'bo'], known: ['ann', 'bo', 'cy'] } });
+  const m = questViewModel(stateOf([], { agents }), 'r1', { memory: { selected: ['ann', 'bo'], known: ['ann', 'bo', 'cy'] } })!;
   assert.deepEqual(m.post.members.map((x) => [x.id, x.checked, x.tag[0]]), [['ann', true, 'online'], ['bo', true, 'paused'], ['cy', false, 'offline'], ['dan', false, 'dismissed']]);
   const html = questViewHTML(m, tKo);
   assert.match(html, /DAN 🌙 <small>직접 퇴근 — 체크하면 맡길 때 출근<\/small>/);
@@ -230,7 +233,7 @@ test('게시 영역: 동료 상태 표시, 직접 퇴근 미선택, n/N, 지난 
   assert.match(html, /\(2\/4\)/);
   assert.match(html, /지난 선택<\/small> <button class="btn small" data-q-act="pickAll">전원 선택/);
   // 빈 방: 안내, 게시 가능(본문만 있으면)
-  const empty = questViewModel(stateOf([], { agents: new Map() }), 'r1', { post: { text: '조사' } });
+  const empty = questViewModel(stateOf([], { agents: new Map() }), 'r1', { post: { text: '조사' } })!;
   assert.equal(empty.post.check.ok, true);
   assert.match(questViewHTML(empty, tKo), /이 방에 동료가 없어요/);
 });
@@ -251,7 +254,7 @@ test('결과 확인: 최종 산출물·마크다운·하위 보고·다운로드
 test('묶음 줄·카드 순서·끝난 것 접기, 실패 카드는 보인다', () => {
   const qs = [quest({ id: 'a', status: 'done', createdAt: 1 }), quest({ id: 'b', status: 'blocked', blockedReason: 'budget', createdAt: 2 }),
     quest({ id: 'c', status: 'posted', queuePos: 1, createdAt: 3 }), quest({ id: 'd', status: 'failed', createdAt: 4 }), quest({ id: 'e', status: 'reviewing', createdAt: 5 })];
-  const m = questViewModel(stateOf(qs), 'r1');
+  const m = questViewModel(stateOf(qs), 'r1')!;
   assert.deepEqual(m.counts, { needs: 1, active: 0, review: 1, waiting: 1, ended: 2 });
   const html = questViewHTML(m, tKo);
   const order = [...html.matchAll(/data-quest="(\w)"/g)].map((x) => x[1]);
@@ -278,13 +281,13 @@ test('HTML은 이스케이프하고, 타임라인은 최근 100개만', () => {
 });
 
 test('문구: 쓰는 키가 ko·en 사전에 모두 있고 두 언어 키·치환자가 같다', async () => {
-  const mine = (lang) => Object.keys(QB[lang]).filter((k) => k.startsWith('qb.questUi.')).sort();
+  const mine = (lang: 'ko' | 'en') => Object.keys(QB[lang]).filter((k) => k.startsWith('qb.questUi.')).sort();
   assert.deepEqual(mine('en'), mine('ko'));
   assert.ok(mine('ko').length > 100);
   for (const k of DYNAMIC_KEYS) assert.ok(k in QB.ko, `동적 키 목록에 사전에 없는 키: ${k}`);
   const shortKeys = Object.keys(QB.ko).filter((k) => k.startsWith('qb.questUi.')).map((k) => k.slice('qb.questUi.'.length)).filter((k) => k.includes('.'));
   // 여러 상태를 그려 보고 번역 안 된 키가 남지 않는지
-  const all = [];
+  const all: Quest[] = [];
   const reasons = ['planApproval', 'question', 'noAdventurer', 'repeatedFailure', 'memberPaused', 'memberOffline', 'budget', 'boardStalled', 'boardWaiting'];
   reasons.forEach((r, i) => all.push(quest({ id: `b${i}`, status: 'blocked', blockedReason: r, blockedInfo: { paused: ['bo'], offline: [{ id: 'cy', why: 'crash' }], question: '왜?', planKey: 'a' }, suggestJobs: ['dev'] })));
   ['posted', 'planning', 'in_progress', 'reviewing', 'done', 'failed', 'cancelled'].forEach((s, i) => all.push(quest({ id: `s${i}`, status: s, queuePos: 2, warnings: [{ agentId: 'bo', kind: 'memberPaused', name: 'Bo' }, { agentId: 'cy', kind: 'memberOffline' }, { agentId: 'ann', kind: 'memberWaiting' }],
@@ -293,7 +296,7 @@ test('문구: 쓰는 키가 ko·en 사전에 모두 있고 두 언어 키·치�
     for (const t of [tKo, tEn]) {
       const st = stateOf(all, { boards: [board({ status, waitingKind: 'trust', modelSource: 'room' })] });
       const html = questViewHTML(questViewModel(st, 'r1', { ended: true, menu: 'board', expanded: new Map(all.map((q) => [q.id, true])), timeline: new Set() }), t, { has: { hire: true, terminal: true, settings: true } });
-      assert.ok(!html.includes('qb.questUi.'), html.match(/qb\.questUi\.[\w.]+/)?.[0]);
+      assert.ok(!html.includes('qb.questUi.'), html.match(/qb\.questUi\.[\w.]+/)?.[0] ?? '');
       // 접두사가 빠진 키(예: 'note.send')가 그대로 보이면 안 된다
       for (const k of shortKeys) assert.ok(!html.includes(`>${k}<`) && !html.includes(`"${k}"`), `번역 안 된 키: ${k}`);
     }
@@ -305,7 +308,7 @@ test('문구: 쓰는 키가 ko·en 사전에 모두 있고 두 언어 키·치�
   // 게시 불가 사유
   for (const reason of ['offline', 'noPick', 'full', 'bodyLong', 'titleLong']) assert.notEqual(tKo(`qb.questUi.post.no.${reason}`, { max: 10 }), `qb.questUi.post.no.${reason}`);
   // 코드의 고정 키
-  const code = await readFile(resolve(root, 'public/quest-ui.js'), 'utf8');
+  const code = await readFile(resolve(root, 'public/quest-ui.ts'), 'utf8');
   for (const [, k] of code.matchAll(/'(qb\.questUi\.[\w.]+)'/g)) assert.ok(k in QB.ko, `사전에 없는 키: ${k}`);
 });
 
@@ -321,13 +324,13 @@ test('QA 반려 수정: 제목 바꾸기(renameQuest, 종결 제외), 모델 id 
   assert.match(editing, /data-q-act="renameSave"/);
   for (const ok of ['opus', 'claude-opus-4-1', 'us.anthropic.claude:1', 'm[1m]', 'a'.repeat(100)]) assert.ok(MODEL_RE.test(ok), ok);
   for (const bad of ['', 'a'.repeat(101), 'a b', 'a/b', 'a;b']) assert.ok(!MODEL_RE.test(bad), bad);
-  const m = questViewModel(stateOf([quest({ status: 'failed' })]), 'r1');
+  const m = questViewModel(stateOf([quest({ status: 'failed' })]), 'r1')!;
   assert.equal(m.cards[0].expanded, true);
   assert.match(questViewHTML(m, tKo), />다시 시도</);
 });
 
 test('PM 결정: D-U2 게시판 확인 대기(trust 밖)는 `터미널 보기`, D-U4 슬롯 쥔 posted는 대기에 안 셈, 결과의 종결 표시', () => {
-  const st = (kind) => stateOf([], { boards: [board({ status: 'waiting', waitingKind: kind })] });
+  const st = (kind: string) => stateOf([], { boards: [board({ status: 'waiting', waitingKind: kind })] });
   const perm = questViewHTML(questViewModel(st('permission'), 'r1'), tKo, { has: { terminal: true } });
   assert.match(perm, /class="btn small primary" data-q-act="boardTerminal">터미널 보기/);
   assert.ok(!perm.includes('trustYes'));
@@ -356,10 +359,11 @@ test('같은 항목 접기: 제목·내용·의존이 같은 항목 2개 이상�
   const q = quest({ status: 'blocked', blockedReason: 'planApproval', plan: { rev: 1, approved: false, items },
     subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'reported' }] });
   const groups = planGroups(planRows(q, { agents: [agent('ann'), agent('bo'), agent('cy')] }));
+  const g1 = group(groups[0]);
   assert.deepEqual(groups.map((g) => (g.kind === 'row' ? g.row.key : `${g.id}×${g.count}`)), ['a×3', 'c', 'e']);
-  assert.equal(groups[0].nums, '①②④');
-  assert.deepEqual(groups[0].names, ['ANN', 'BO', 'CY']);
-  assert.equal(groups[0].reported, 1);
+  assert.equal(g1.nums, '①②④');
+  assert.deepEqual(g1.names, ['ANN', 'BO', 'CY']);
+  assert.equal(g1.reported, 1);
   const folded = questViewHTML(questViewModel(stateOf([q]), 'r1'), tKo);
   assert.match(folded, /①②④<\/span> <span class="qv-item-title" title="3줄">자기소개 써 오기<\/span> <span class="qv-same">전원 동일 ×3<\/span> <small>ANN, BO, CY<\/small> <span class="qv-sub st-reported">보고 1\/3/);
   assert.ok(!folded.includes('data-plan-key="a"'));
@@ -369,13 +373,13 @@ test('같은 항목 접기: 제목·내용·의존이 같은 항목 2개 이상�
   assert.match(questViewHTML(questViewModel(stateOf([q]), 'r1'), tEn), /same for all ×3/);
   // qa3 제안: 접힌 줄에 실패·승인 대기 수
   const q2 = { ...q, subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'failed' }, { id: 's2', planKey: 'b', round: 1, agentId: 'bo', status: 'waiting' }, { id: 's3', planKey: 'd', round: 1, agentId: 'cy', status: 'failed' }] };
-  const g2 = planGroups(planRows(q2, { agents: [agent('ann'), agent('bo'), agent('cy')] }))[0];
+  const g2 = group(planGroups(planRows(q2, { agents: [agent('ann'), agent('bo'), agent('cy')] }))[0]);
   assert.deepEqual([g2.reported, g2.failed, g2.waiting], [0, 2, 1]);
   const h2 = questViewHTML(questViewModel(stateOf([q2]), 'r1'), tKo);
   assert.match(h2, /<span class="qv-sub st-failed">실패 2<\/span> <span class="qv-sub st-waiting">승인 대기 1<\/span>/);
   // PM·qa3: 접음·앞 항목 중단 수
   const q3 = { ...q, subs: [], plan: { ...q.plan, items: items.map((it) => (it.key === 'a' ? { ...it, abandoned: true } : it.key === 'b' || it.key === 'd' ? { ...it, depFailed: true } : it)) } };
-  const g3 = planGroups(planRows(q3))[0];
+  const g3 = group(planGroups(planRows(q3))[0]);
   assert.deepEqual([g3.abandoned, g3.depFailed], [1, 2]);
   const h3 = questViewHTML(questViewModel(stateOf([q3]), 'r1'), tKo);
   assert.match(h3, /<span class="qv-sub st-cancelled">접음 1<\/span> <span class="qv-sub st-failed">앞 항목 중단 2<\/span>/);
@@ -385,9 +389,10 @@ test('타임라인: dev2 TimelineEntry 모양을 사람이 읽는 한 줄로 (ki
   const q = quest({ plan: { rev: 1, items: [{ key: 'a', title: '기능 조사', deps: [] }, { key: 'b', title: '스크린샷', deps: [] }] },
     subs: [{ id: 's1', planKey: 'a', round: 1, agentId: 'ann', status: 'reported' }, { id: 's2', planKey: 'b', round: 1, agentId: 'bo', status: 'cancelled' }] });
   const agents = [agent('ann'), agent('bo'), agent('cy')];
-  const ctx = { q, agents, statusLabel: (st) => tKo(`qb.questUi.status.${st}`), reasonLabel: (r) => tKo(`qb.questUi.reason.${r}`) };
-  const L = (e) => tKo(...timelineLine(e, ctx));
-  const cases = [
+  const ctx = { q, agents, statusLabel: (st: unknown) => tKo(`qb.questUi.status.${st}`), reasonLabel: (r: unknown) => tKo(`qb.questUi.reason.${r}`) };
+  const L = (e: TimelineEntry) => tKo(...timelineLine(e, ctx));
+  // from·depFailed처럼 화면이 읽지 않는 필드도 그대로 온다
+  const cases: [TimelineEntry & Vars, string][] = [
     [{ kind: 'posted', by: 'human' }, '게시'],
     [{ kind: 'note', by: 'human', text: '다크 모드로' }, '말하기: 다크 모드로'],
     [{ kind: 'answer', by: 'human', text: '네' }, '답: 네'],
@@ -414,12 +419,12 @@ test('타임라인: dev2 TimelineEntry 모양을 사람이 읽는 한 줄로 (ki
     [{ kind: 'status', by: 'system', status: 'reviewing' }, '→ 검토 대기'],
     [{ kind: 'mystery', text: '알 수 없음' }, '알 수 없음'],
   ];
-  for (const [e, want] of cases) assert.equal(L(e), want, e.kind);
+  for (const [e, want] of cases) assert.equal(L(e), want, e.kind ?? '');
   // 카드 안에서도 그대로 보이고 번역 안 된 키가 없다 (ko·en)
   const qq = { ...q, timeline: cases.map(([e]) => ({ at: 1, ...e })) };
   for (const t of [tKo, tEn]) {
     const html = questViewHTML(questViewModel(stateOf([qq]), 'r1', { timeline: new Set(['q1']) }), t);
-    assert.ok(!html.includes('qb.questUi.'), html.match(/qb\.questUi\.[\w.]+/)?.[0]);
+    assert.ok(!html.includes('qb.questUi.'), html.match(/qb\.questUi\.[\w.]+/)?.[0] ?? '');
   }
   assert.match(questViewHTML(questViewModel(stateOf([qq]), 'r1', { timeline: new Set(['q1']) }), tKo), /<li class="by-board"><time>[\d:]+<\/time> ➡ ① 기능 조사 → ANN에게 배정<\/li>/);
 });
@@ -436,9 +441,9 @@ test('방 소속: 없는 방·삭제된 방에 남은 동료는 로비 동료로
   const agents = new Map([['ann', agent('ann')], ['gone', agent('gone', { roomId: 'r9' })], ['old', agent('old', { roomId: 'rx' })], ['lob', agent('lob', { roomId: undefined })]]);
   const rooms = [{ id: 'r1', name: '블로그팀' }, { id: 'rx', name: '옛 방', deletedAt: 1 }];
   const st = stateOf([], { agents, rooms });
-  assert.deepEqual(questViewModel(st, 'lobby').post.members.map((m) => m.id), ['gone', 'old', 'lob']);
-  assert.deepEqual(questViewModel(st, 'r1').post.members.map((m) => m.id), ['ann']);
-  assert.deepEqual(questViewModel(st, 'rx').post.members, []);
+  assert.deepEqual(questViewModel(st, 'lobby')!.post.members.map((m) => m.id), ['gone', 'old', 'lob']);
+  assert.deepEqual(questViewModel(st, 'r1')!.post.members.map((m) => m.id), ['ann']);
+  assert.deepEqual(questViewModel(st, 'rx')!.post.members, []);
 });
 
 test('폴더 신뢰 승인·거절: waiting·trust일 때만 그리고 보낼 수 있다 (qa1, D-U2)', () => {
@@ -466,7 +471,7 @@ test('걸어 보기 수정: 질문 카드 답하기 1개, 직업 이름 번역, 
   assert.equal(jobLabel('바리스타', tKo), '바리스타');
   const na = quest({ status: 'blocked', blockedReason: 'noAdventurer', participants: [], suggestJobs: ['researcher', '바리스타'] });
   const hn = questViewHTML(questViewModel(stateOf([na], { agents: new Map() }), 'r1'), tKo, { has: { hire: true } });
-  assert.ok(!/필요: researcher|고용하기 \(researcher\)/.test(hn), hn.match(/필요:[^<]*/)?.[0]);
+  assert.ok(!/필요: researcher|고용하기 \(researcher\)/.test(hn), hn.match(/필요:[^<]*/)?.[0] ?? '');
   assert.ok(hn.includes(`필요: ${tKo('class.researcher')} / 바리스타`));
   assert.ok(hn.includes(`고용하기 (${tKo('class.researcher')})`));
   assert.match(questViewHTML(questViewModel(stateOf([na], { agents: new Map() }), 'r1'), tEn), new RegExp(`Needed: ${tEn('class.researcher')}`));
@@ -489,7 +494,7 @@ test('걸어 보기 수정: 질문 카드 답하기 1개, 직업 이름 번역, 
 
 test('✎ 지난 계획과 달라짐은 계획 확인(blocked planApproval) 중에만 (D-U11)', () => {
   const items = [{ key: 'a', title: 'A', deps: [], changed: true }, { key: 'b', title: 'B', deps: [] }];
-  const at = (extra) => questViewHTML(questViewModel(stateOf([quest({ plan: { rev: 2, items }, ...extra })]), 'r1', { ended: true, expanded: new Map([['q1', true]]) }), tKo);
+  const at = (extra: Partial<Quest>) => questViewHTML(questViewModel(stateOf([quest({ plan: { rev: 2, items }, ...extra })]), 'r1', { ended: true, expanded: new Map([['q1', true]]) }), tKo);
   assert.match(at({ status: 'blocked', blockedReason: 'planApproval' }), /✎ 지난 계획과 달라짐/);
   for (const extra of [{ status: 'in_progress' }, { status: 'reviewing' }, { status: 'done' }, { status: 'blocked', blockedReason: 'budget' }]) {
     assert.ok(!at(extra).includes('지난 계획과 달라짐'), JSON.stringify(extra));

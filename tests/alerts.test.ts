@@ -9,9 +9,9 @@ const rooms = [
   { id: 'r1', name: '개발', order: 1 },
   { id: 'gone', name: '지운 방', order: 3, deletedAt: 1 },
 ];
-const agent = (id, status, roomId) => ({ id, status, roomId });
-const quest = (id, roomId, status, extra = {}) => ({ id, roomId, status, subs: [], createdAt: 0, ...extra });
-const task = (id, agentId, result = 'review') => ({ id, agentId, result });
+const agent = (id: string, status: string, roomId?: string) => ({ id, status, roomId });
+const quest = (id: string, roomId: string, status: string, extra: Record<string, unknown> = {}) => ({ id, roomId, status, subs: [], createdAt: 0, ...extra });
+const task = (id: string, agentId: string, result = 'review') => ({ id, agentId, result });
 
 test('옛 서버: boards·quests가 없으면 기존 집계와 같다', () => {
   const agents = new Map([['a', agent('a', 'waiting')], ['b', agent('b', 'idle')]]);
@@ -110,9 +110,9 @@ test('확인 필요 순환: 방 순서 → 같은 방 안에서 동료 → 퀘�
   assert.deepEqual(seq, ['agent:a0', 'agent:ag', 'board:lobby', 'agent:a1', 'quest:q1a', 'quest:q1b', 'board:r1', 'agent:a2', 'quest:qx']);
   assert.equal(seq.length, countAlerts(state).needsYou, '순환 대상 수 = 확인 필요 숫자');
   const targets = cycleTargets(state);
-  assert.equal(nextTarget(targets, null).id, 'a0');
-  assert.equal(nextTarget(targets, { kind: 'agent', id: 'a1' }).id, 'q1a');
-  assert.equal(nextTarget(targets, { kind: 'quest', id: 'qx' }).id, 'a0', '끝이면 처음으로');
-  assert.equal(nextTarget(targets, { kind: 'board', id: 'r2' }).id, 'a0', '목록에 없으면 처음');
+  assert.equal(nextTarget(targets, null)?.id, 'a0');
+  assert.equal(nextTarget(targets, { kind: 'agent', id: 'a1' })?.id, 'q1a');
+  assert.equal(nextTarget(targets, { kind: 'quest', id: 'qx' })?.id, 'a0', '끝이면 처음으로');
+  assert.equal(nextTarget(targets, { kind: 'board', id: 'r2' })?.id, 'a0', '목록에 없으면 처음');
   assert.equal(nextTarget([], null), null);
 });

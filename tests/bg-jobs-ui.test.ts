@@ -7,11 +7,11 @@ import { bgJobsOf, bgChipOf, bgJobsSectionHTML } from '../public/bg-jobs-ui.js';
 import { setLang } from '../public/i18n.js';
 import { startServer } from './helpers/server-harness.js';
 // 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
-const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
+const sidOf = (run: { argv?: string[] } | null | undefined) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 setLang('ko');
-const job = (id, label, extra = {}) => ({ id, tool: 'Bash', label, startedAt: 1000, ...extra });
-const idle = (bgJobs, extra = {}) => ({ status: 'idle', currentTask: null, bgJobs, ...extra });
+const job = (id: string, label: string, extra: Record<string, unknown> = {}) => ({ id, tool: 'Bash', label, startedAt: 1000, ...extra });
+const idle = (bgJobs: unknown, extra: Record<string, unknown> = {}) => ({ status: 'idle', currentTask: null, bgJobs, ...extra });
 
 test('칩: 작업 수·툴팁 목록을 보여 주고, 없거나 퇴근 중이면 숨긴다', () => {
   const c = bgChipOf(idle([job('b1', '개발 서버'), job('m1', '로그 감시', { tool: 'Monitor' })]));
@@ -54,7 +54,7 @@ test('app.js·style.css: 칩은 이름표 옆에 있고, 몬스터 자리(행동
   assert.match(app, /refs\.bgChip\.hidden = !chip\.count/);
   // 쉬는 중 행동 설명(몬스터 자리)은 부팅·대기열만 다룬다
   const idleLine = app.split('\n').find((l) => l.includes("action.textContent = a.status === 'booting'"));
-  assert.ok(idleLine && !/bg|lane\.bg/.test(idleLine), idleLine);
+  assert.ok(idleLine && !/bg|lane\.bg/.test(idleLine), idleLine ?? '행동 설명 줄 없음');
   assert.match(css, /\.hero \.name-row \{[^}]*position: absolute;[^}]*top: 100%/);
   assert.match(css, /\.hero \.bg-chip \{[^}]*left: 100%/, '이름표 오른쪽 바깥에 붙인다 (이름표는 가운데 그대로)');
   assert.match(css, /\.hero \.bg-chip\[hidden\] \{ display: none; \}/);
@@ -65,7 +65,7 @@ test('서버 → 화면: hook에 따라 칩이 나타나고 사라진다', { tim
   try {
     const { id, run } = await h.hire({ name: '칩' });
     const sid = sidOf(run);
-    const hook = async (ev) => {
+    const hook = async (ev: Record<string, unknown>) => {
       const from = h.messages.length;
       await h.postHook(id, { session_id: sid, ...ev });
       return h.agentAfter(id, () => true, from);
