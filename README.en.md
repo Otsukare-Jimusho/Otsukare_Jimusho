@@ -137,6 +137,8 @@ npm start          # → http://localhost:4777
 2. Click the **guild building** on the left to hire a companion. Choose a name, job, character, and working folder.
 3. Write a task in the quest box below and press `＋ Send quest` to start the battle.
 
+→ For a screen-by-screen walkthrough, see the [User Guide](docs/USER_GUIDE.en.md).
+
 | Environment variable | Description |
 |---|---|
 | `PORT` | Server port (default `4777`) |
