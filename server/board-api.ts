@@ -80,10 +80,11 @@ export type ApiQuest = Omit<QuestLike, 'status' | 'plan' | 'subs'> & {
   id: string; roomId: string; status: string; title?: string; rev: number; updatedAt?: number;
   plan?: { items?: ItemLike[]; approved?: boolean }; subs?: ApiSub[];
 };
-type StoreResult = {
-  ok?: boolean; error?: unknown; quest?: ApiQuest | null; subId?: string; sub?: { id: string }; existing?: boolean;
-  events?: readonly unknown[]; effects?: readonly unknown[];
-} | null | undefined;
+// events·effects는 index.js가 그대로 실행한다(quests.js QuestEvent·Effect를 받는 느슨한 모양)
+export type ApiEvent = { type: string; [k: string]: unknown };
+export type ApiEffect = { t: string; agentId?: string; [k: string]: unknown };
+type Fx = { events?: ApiEvent[]; effects?: ApiEffect[] };
+type StoreResult = (Fx & { ok?: boolean; error?: unknown; quest?: ApiQuest | null; subId?: string; sub?: { id: string }; existing?: boolean }) | null | undefined;
 // 메서드 모양: 실제 createQuestStore 결과와 테스트 가짜 둘 다 받는다
 export type BoardApiStore = {
   get(id: string): ApiQuest | null | undefined;
@@ -91,7 +92,7 @@ export type BoardApiStore = {
   activeByRoom(roomId: string): ApiQuest[] | null | undefined;
   publicQuest(q: ApiQuest): unknown;
   applyPlan(questId: string, items: PlanItem[], opts: { rev?: number; humanTurn?: boolean }): StoreResult;
-  createSub(questId: string, opts: { planKey: string; agentId: string | null; text: string; rev?: number }): StoreResult;
+  createSub(questId: string, opts: { planKey: string; agentId: string; text: string; rev?: number }): StoreResult;
   cancelSub(questId: string, subId: string | null, opts: { rev?: number; abandon?: boolean; planKey?: string }): StoreResult;
   boardUpdate(questId: string, patch: BoardPatch, opts: { rev?: number }): StoreResult;
   budgetBlock?(questId: string, kind: string): StoreResult;
@@ -121,7 +122,7 @@ export type ApiError = { code: string; message: string; [k: string]: unknown };
 export type ApiResponse = {
   status: number;
   body: { ok: true; result: Record<string, any> } | { ok: false; error: ApiError };
-  events?: readonly unknown[]; effects?: readonly unknown[];
+  events?: ApiEvent[]; effects?: ApiEffect[];
 };
 
 export const BOARD_API_PATH = '/board/api';
@@ -189,7 +190,7 @@ const MESSAGES: Record<string, string> = {
 
 const isObj = (v: unknown): v is Record<string, any> => v != null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
-const ok = (result: Record<string, unknown>, extra?: { events?: readonly unknown[]; effects?: readonly unknown[] } | null): ApiResponse => ({ status: 200, body: { ok: true, result }, ...(extra?.events?.length ? { events: extra.events } : {}), ...(extra?.effects?.length ? { effects: extra.effects } : {}) });
+const ok = (result: Record<string, unknown>, extra?: Fx | null): ApiResponse => ({ status: 200, body: { ok: true, result }, ...(extra?.events?.length ? { events: extra.events } : {}), ...(extra?.effects?.length ? { effects: extra.effects } : {}) });
 const fail = (code: string, extra?: Record<string, unknown>): ApiResponse => ({ status: 200, body: { ok: false, error: { code, message: MESSAGES[code] ?? code, ...extra } } });
 const failErr = (e: unknown) => {
   const o = isObj(e) ? e : { code: isStr(e) ? e : 'badArgs' };
@@ -289,7 +290,8 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     if (gate && gate.ok === false) return fail('depsNotIntegrated', { detail: gate.keys ?? [] });
     const item = q.plan!.items!.find((it) => it.key === args.planKey)!; // assignCheck가 항목이 있음을 확인했다
     const text = args.text?.trim() || item.text || item.title;
-    const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId, text, rev: args.rev });
+    // 새 배정이면 assignCheck가 담당을 정했다(없으면 noAssignee로 거부)
+    const r = store.createSub(q.id, { planKey: args.planKey, agentId: ac.agentId as string, text, rev: args.rev });
     return fromStore(r, q.id, { subId: r?.subId ?? r?.sub?.id ?? null, existing: r?.existing === true });
   }
 

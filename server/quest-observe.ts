@@ -158,7 +158,8 @@ export type Finished = {
   taskId?: string | null; result?: string; error?: unknown; summary?: unknown; files?: unknown; held?: boolean; questRef?: QuestRef | null;
 };
 export type ObserveCtx = DeriveCtx & {
-  finished?: Finished | null; notStarted?: { subId?: string } | null; roomOf?: (agent: ObsAgent) => string; lobbyId?: string;
+  finished?: Finished | null; notStarted?: { subId?: string } | null; lobbyId?: string;
+  roomOf?(agent: ObsAgent): string; // 메서드 모양: index.js의 더 자세한 Agent 인자도 받는다
 };
 export type Alert = { kind: string; agentId: string | null | undefined; name: string | null };
 type Memo = Map<string, string> | null | undefined;

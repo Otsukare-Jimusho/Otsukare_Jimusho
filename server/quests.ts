@@ -231,17 +231,17 @@ export type QuestEvent = {
   at: number; tries: number; data?: Record<string, unknown>;
 };
 export type Effect =
-  | { t: 'enqueue'; agentId: string | null; questId: string; subId: string; nonce: string; text: string; requestId: string }
-  | { t: 'dequeue'; agentId: string | null; questId: string; subId: string }
-  | { t: 'cancelRunning'; agentId: string | null; questId: string; subId: string; taskId: string | null }
-  | { t: 'summon'; agentId: string | null; questId: string; questOnly: true }
+  | { t: 'enqueue'; agentId: string; questId: string; subId: string; nonce: string; text: string; requestId: string }
+  | { t: 'dequeue'; agentId: string; questId: string; subId: string }
+  | { t: 'cancelRunning'; agentId: string; questId: string; subId: string; taskId: string | null }
+  | { t: 'summon'; agentId: string; questId: string; questOnly: true }
   | { t: 'clearDismissed'; agentId: string }
-  | { t: 'grantXp'; agentId: string | null; taskId: string }
+  | { t: 'grantXp'; agentId: string; taskId: string }
   | { t: 'log'; icon: string; msg: Msg; extra: { roomId: string; questId: string } }
   | { t: 'broadcastQuest'; questId: string }
   | { t: 'broadcastQuestRemoved'; questId: string };
 export type Result = {
-  ok: boolean; error?: Msg | PlanError; questId?: string; rev?: number; duplicate?: boolean;
+  ok: boolean; error?: Msg | PlanError; questId?: string; quest?: Quest; rev?: number; duplicate?: boolean;
   subId?: string; existing?: boolean; budgetLeft?: BudgetCounts; depFailed?: string[];
   events: QuestEvent[]; effects: Effect[];
 };
@@ -261,7 +261,7 @@ export type QuestStoreDeps = {
   dataDir?: string | null;
   now?: () => number;
   setTimeout?: (fn: () => void, ms: number) => Timer;
-  clearTimeout?: (t: Timer) => void;
+  clearTimeout?(t: Timer): void; // 메서드 모양: 전역 clearTimeout(좁은 인자)도 받는다
   log?: (msg: string) => void;
   settings?: () => { budget?: unknown } | null | undefined;
   world?: Partial<World>;
@@ -479,6 +479,8 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
   const curSubs = (q: Quest) => q.subs.filter((s) => s.round === q.round);
   const started = (s: Sub) => s.status === OPEN_SUB && !!s.dispatchedAt;
   const unstarted = (s: Sub) => s.status === OPEN_SUB && !s.dispatchedAt;
+  // 효과(enqueue·dequeue 등)를 내는 sub는 createSub가 만든 것이라 담당이 늘 있다. 담당 null은 skipSub 표시용 sub(cancelled)뿐
+  const who = (s: Sub) => s.agentId as string;
 
   // ── 한 처리(트랜잭션) ──
   function begin(): Tx { return { events: [], effects: [], touched: new Set(), rooms: new Set(), immediate: false }; }
@@ -602,7 +604,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
   }
   function cancelSubRec(tx: Tx, q: Quest, s: Sub, reason: string, { dequeue = true } = {}) {
     if (s.status !== OPEN_SUB) return;
-    if (dequeue && !s.dispatchedAt) tx.effects.push({ t: 'dequeue', agentId: s.agentId, questId: q.id, subId: s.id });
+    if (dequeue && !s.dispatchedAt) tx.effects.push({ t: 'dequeue', agentId: who(s), questId: q.id, subId: s.id });
     s.status = 'cancelled'; s.cancelReason = reason; s.endedAt = now();
   }
   // abandon 연쇄 (D-Z19): key에 (간접) 의존하는 지금 차수 항목을 depFailed로
@@ -959,7 +961,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
       const tx = begin();
       for (const s of q.subs) {
         if (s.status !== OPEN_SUB) continue;
-        if (s.dispatchedAt) tx.effects.push({ t: 'cancelRunning', agentId: s.agentId, questId: q.id, subId: s.id, taskId: s.taskId ?? null });
+        if (s.dispatchedAt) tx.effects.push({ t: 'cancelRunning', agentId: who(s), questId: q.id, subId: s.id, taskId: s.taskId ?? null });
         cancelSubRec(tx, q, s, 'quest');
       }
       q.cancelReason = 'user';
@@ -973,7 +975,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
       const tx = begin();
       for (const s of q.subs) if (s.status === 'reported') {
         s.status = 'done';
-        if (s.taskId) tx.effects.push({ t: 'grantXp', agentId: s.agentId, taskId: s.taskId });
+        if (s.taskId) tx.effects.push({ t: 'grantXp', agentId: who(s), taskId: s.taskId });
       }
       setStatus(tx, q, 'done');
       logLine(tx, q, 'qb.quests.log.done');
@@ -1100,8 +1102,8 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     q.subs.push(sub);
     q.budget = { ...q.budget, assign: { used: q.budget.assign.used + 1 } };
     const header = `[퀘스트 ${q.id} · ${sub.id} · ${sub.nonce} · '${w.roomName(q.roomId)}' 게시판]`;
-    tx.effects.push({ t: 'enqueue', agentId: sub.agentId, questId: q.id, subId: sub.id, nonce: sub.nonce, text: `${header}\n${sub.text}`, requestId: 'quest:' + sub.id });
-    tx.effects.push({ t: 'summon', agentId: sub.agentId, questId: q.id, questOnly: true });
+    tx.effects.push({ t: 'enqueue', agentId: who(sub), questId: q.id, subId: sub.id, nonce: sub.nonce, text: `${header}\n${sub.text}`, requestId: 'quest:' + sub.id });
+    tx.effects.push({ t: 'summon', agentId: who(sub), questId: q.id, questOnly: true });
     timeline(q, { kind: 'assign', by: 'board', subId: sub.id, agentId: sub.agentId, key: planKey });
     if (q.status === 'planning') setStatus(tx, q, 'in_progress');
     touchQ(tx, q); // 배정 예산이 상한에 닿아도 여기서는 막지 않는다(D-Z25: 넘는 시도에서 budgetBlock)
@@ -1179,7 +1181,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     fn(tx, q);
     return finish(tx);
   }
-  function subTerminal(subId: string, { status, failCode, cancelReason, summary, files, taskRev, taskId }: SubTerminalPatch = {}) {
+  function subTerminal(subId: string | null | undefined, { status, failCode, cancelReason, summary, files, taskRev, taskId }: SubTerminalPatch = {}) {
     const found = findSub(subId);
     if (!found) return fail('notFound');
     const { quest: q, sub: s } = found;
