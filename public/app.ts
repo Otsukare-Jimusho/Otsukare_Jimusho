@@ -13,7 +13,12 @@ import { countAlerts as countAlertsJs, cycleTargets, nextTarget, boardCounts, AC
 import type { Engine, EngineLane, Pack } from './pack-engine.js';
 import type { Office, Bundle } from './room-ui.js';
 import type { PosLike } from './map.js';
-const questsEnabled = (state: AppState) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
+import type { Params } from './i18n.js';
+import type { QuestState, QuestDeps } from './quest-ui.js';
+import type { Send as BoardSend } from './board-settings-ui.js';
+// quest-ui의 QAgent.job은 string으로 적혀 있지만 서버의 agent.job은 Job 객체다 — 값은 그대로 넘기고 타입만 맞춘다
+const asQuestState = (state: AppState) => state as unknown as QuestState;
+const questsEnabled = (state: AppState) => { try { return !!questUi.questsEnabled?.(asQuestState(state)); } catch { return false; } };
 
 // xterm은 /vendor/의 전역 스크립트(index.html)다. 여기서 쓰는 만큼만 적는다
 type XTerm = {
@@ -46,7 +51,7 @@ export type Agent = {
 export type DoneTask = { id: string; agentId: string; result?: string; text: string; summary?: string; failReason?: string; files?: string[]; startedAt: number; endedAt: number; [k: string]: unknown };
 export type LogEntry = { t: number; icon?: string; level?: string; text?: unknown; agentId?: string | null; [k: string]: unknown };
 export type Room = { id: string; name?: string | null; [k: string]: unknown };
-export type Quest = { id: string; roomId: string; status?: string; title?: string; text?: string; [k: string]: unknown };
+export type Quest = { id: string; roomId: string; status: string; title?: string; text?: string; [k: string]: unknown };
 export type Board = { roomId: string; status?: string; [k: string]: unknown };
 export type SavedJob = { id: string; name: string; prompt: string };
 export type Msg = { type: string; [k: string]: unknown }; // 서버로 보내는 WS 명령
@@ -313,7 +318,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   }
 
   function renderPartyTools() {
-    const T = (key: string, params?: object) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     // 머리 오른쪽: 모드 버튼 두 개는 항상 같은 자리에 둔다 (누른 모드는 눌린 모양, 다시 누르면 취소)
     const modeBtn = (mode: string, cls: string, key: string) => `<button class="btn small ${cls}" data-party="mode" data-mode="${mode}" aria-pressed="${party.mode === mode}" data-online>${T(key)}</button>`;
     $('#party-tools').innerHTML = state.agents.size ? modeBtn('dismiss', '', 'party.dismissMode') + modeBtn('fire', 'danger', 'party.fireMode') : '';
@@ -734,7 +739,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   //  quest-ui 쪽 예외가 있어도 나머지 화면은 그대로 그린다
   function renderQuestBoard() {
     if (!questsEnabled(state) && $('#quest-dialog').open) $('#quest-dialog').close();
-    try { questUi.renderQuests?.(state); } catch (e) { console.error('renderQuests', e); }
+    try { questUi.renderQuests?.(asQuestState(state)); } catch (e) { console.error('renderQuests', e); }
   }
 
   // 퀘스트 팝업 제목 (D-U10): "📜 '<방>' 퀘스트" — 지금 방 필터의 게시판 (전체 = 로비)
@@ -780,7 +785,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       $('#order-text').value = state.drafts[a.id] || '';
     }
     const permission = body.querySelector('[data-slot=permission]')!;
-    const T = (key: string, params?: object) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     const request = (aria: string, title: string, message: string, hint: string, buttons: string) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
     setHTML(permission, a.status === 'waiting' && a.waitingKind === 'trust'
       ? request('req.trustAria', 'req.trustTitle', 'req.trustTitle', 'req.trustHint', `<button class="btn primary" data-act="approve" data-online>${T('req.trustYes')}</button><button class="btn small" data-act="deny" data-online>${T('req.trustNo')}</button><button class="btn small" data-act="terminal" data-online>${T('req.permOpen')}</button>`)
@@ -813,7 +818,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   // 실패한 과업은 실패 이유를 첫 줄로 보여 준다 (예전 기록은 summary에 이미 문장이 들어 있다)
   const summaryOf = (d: DoneTask) => [d.failReason && t('result.failedBecause', { reason: d.failReason }), d.summary].filter(Boolean).join('\n\n') || t('result.noSummary');
   function resultCardHTML(d: DoneTask, { open = false, agentId = '' } = {}) {
-    const T = (key: string, params?: object) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     const target = agentId ? ` data-agent-id="${esc(agentId)}"` : '';
     const files = (d.files || []).length
       ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files!.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
@@ -1024,7 +1029,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     if (!targets.length) return;
     const last = lastWaitTarget;
     const cur = last && targets.some((x) => x.kind === last.kind && x.id === last.id) ? last
-      : state.agents.get(state.selected as string)?.status === 'waiting' ? { kind: 'agent', id: state.selected } : null;
+      : state.agents.get(state.selected as string)?.status === 'waiting' ? { kind: 'agent', id: state.selected as string } : null;
     const target = nextTarget(targets, cur) as WaitTarget;
     lastWaitTarget = target;
     if (target.kind !== 'agent') { goQuest(target.roomId, target.kind === 'quest' ? target.id : null); return; }
@@ -1058,7 +1063,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       settings: !!state.features && typeof state.features.boards === 'boolean', // 새 서버면 꺼져 있어도 창(읽기 전용 안내)을 연다
       byRoom: countAlerts(alertInput()).byRoom,
       board: { mode: state.boardSettings?.mode, model: state.boardSettings?.model },
-      activeQuests: (roomId) => state.quests.filter((q) => q.roomId === roomId && ACTIVE_QUEST.has(q.status as string)).length,
+      activeQuests: (roomId) => state.quests.filter((q) => q.roomId === roomId && ACTIVE_QUEST.has(q.status)).length,
       post: (roomId) => {
         if (!state.connected) return { off: true, reasonKey: 'qb.shell.mapPostOffline' };
         const max = questUi.WAIT_MAX ?? 10;
@@ -1067,7 +1072,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       },
     }),
     postQuest: (roomId) => { if (goQuest(roomId)) { try { questUi.openPost?.(roomId); } catch (e) { console.error('openPost', e); } } },
-    openBoardSettings: () => openBoardSettings({ send, state }),
+    openBoardSettings: () => openBoardSettings({ send: send as BoardSend, state }),
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
@@ -1088,9 +1093,9 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   function applyStatic() {
     document.documentElement.lang = getLang();
     document.title = t('app.title');
-    for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+    for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = t(el.dataset.i18n!);
     for (const [key, attr] of [['i18nPlaceholder', 'placeholder'], ['i18nAria', 'aria-label'], ['i18nTitle', 'title']]) {
-      for (const el of document.querySelectorAll<HTMLElement>(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) el.setAttribute(attr, t(el.dataset[key]));
+      for (const el of document.querySelectorAll<HTMLElement>(`[data-${key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}]`)) el.setAttribute(attr, t(el.dataset[key]!));
     }
     $('#btn-lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
     $('#conn').textContent = t(state.conn.key);
@@ -1324,7 +1329,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   function renderMerge() {
     const a = state.agents.get(merge.id as string);
     if (!a) return;
-    const T = (key: string, params?: object) => esc(t(key, params));
+    const T = (key: string, params?: Params) => esc(t(key, params));
     $('#merge-heading').textContent = t('merge.titleOf', { name: a.name });
     $('#merge-branch').textContent = a.worktree?.branch || '';
     const info = merge.info;
@@ -1505,20 +1510,20 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   // Esc는 Claude Code에서 '중단' 키라서, 모달이 닫히지 않고 터미널로 전달되게 한다
   $('#term-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
-  // quest-ui.js(아직 JS)에 넘기는 콜백 — 인자 타입만 정해 둔다
-  type QuestDeps = { selectAgent: (id: string) => void; openHire: (roomId: string, o?: { job?: string | null; questId?: string | null }) => void; confirm: (text: string) => boolean; [k: string]: unknown };
+  // quest-ui에 넘기는 콜백 — 아래 글자를 테스트가 검사하므로 콜백 인자는 이 타입으로 정하고, 넘길 때 quest-ui의 QuestDeps로 바꾼다
+  type AppQuestDeps = { selectAgent: (id: string) => void; openHire: (roomId: string, o?: { job?: string | null; questId?: string | null }) => void; confirm: (text: string) => boolean; [k: string]: unknown };
   applyStatic();
   // 퀘스트 보기를 붙인다(연결 전). quest-ui가 실패해도 나머지 화면은 그대로 (team-plan 4절)
   try {
     questUi.mountQuestView?.($('#quest-body'), {
-      send, t, tx, state, renderMarkdown, toast,
+      send, t, tx, state: asQuestState(state), renderMarkdown, toast,
       roomId: () => roomFilter.value(),
       selectAgent: (id) => { if (!state.agents.has(id)) return; $('#quest-dialog').close(); state.panel = 'order'; state.orderView = 'order'; select(id); }, // 하위 의뢰 줄 → 팝업을 닫고 그 동료의 의뢰 패널
       openHire: (roomId, { job, questId } = {}) => openHire(null, { roomId, job, questId }),
-      openBoardSettings: () => openBoardSettings({ send, state }),
+      openBoardSettings: () => openBoardSettings({ send: send as BoardSend, state }),
       openBoardTerminal,
       confirm: (text) => window.confirm(text),
-    } satisfies QuestDeps);
+    } satisfies AppQuestDeps as QuestDeps);
   } catch (e) { console.error('mountQuestView', e); }
   applyView();
   renderConnection();

@@ -938,8 +938,10 @@ function onSettingsClick(e: Event) {
 
 // ── AGENTS.md 내보내기 · 불러오기 (public/agents-md.js, dev3 — 순수 함수. 필요할 때만 불러온다) ──
 export type ImportIssue = { kind?: string; part?: string; index?: number; line?: number; text?: unknown; length?: number; max?: number };
-export type ParsedMd = { rules?: string; bundles?: { name?: string; rules?: string }[]; dropped?: string[]; issues?: ImportIssue[] };
-type JoinFn = (rules: string, bundles: { name?: string; rules?: string }[]) => string;
+// 절 하나 (agents-md.js BundleDraft와 같은 모양)
+type MdBundle = { name: string; rules: string };
+export type ParsedMd = { rules?: string; bundles?: MdBundle[]; dropped?: string[]; issues?: ImportIssue[] };
+type JoinFn = (rules: string, bundles: MdBundle[]) => string;
 // 필요한 함수만 (public/agents-md.js)
 type AgentsMd = { exportAgentsMd?: (o: object) => string; parseAgentsMd?: (text: string, o: { lang?: string }) => ParsedMd; rulesWithBundles: JoinFn };
 async function agentsMd() {
