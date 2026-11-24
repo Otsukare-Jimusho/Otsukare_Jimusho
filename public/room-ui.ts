@@ -17,31 +17,59 @@ const EXAMPLES = ['conclusion', 'polite', 'planFirst', 'dont'];
 const BLANK = '___';
 const NAME_BAD = new RegExp(`[\r\n${String.fromCharCode(0x2028, 0x2029)}#]`); // 줄바꿈 문자(LS/PS 포함)와 # (server/rooms.js와 같음)
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 서버가 보내는 모양 (snapshot·rooms·agents 메시지, 업무 계획 3.5·3.6). 화면이 읽는 필드만 적는다
+export type Locks = { presets?: string[]; rules?: string[] };
+export type Integration = { mode?: string; branch?: string | null; verify?: string | null };
+export type HistoryEntry = { kind?: unknown; at?: number | null; rev?: number | null; rules?: unknown; before?: unknown; after?: unknown; op?: string | null; name?: string | null };
+export type Room = {
+  id: string; name?: string | null; order?: number; deletedAt?: number | null;
+  rules?: string; rulesRev?: number; prevRules?: string | null; history?: (HistoryEntry | null)[];
+  defaultCwd?: string | null; locks?: Locks; bundleIds?: string[]; integration?: Integration | null;
+};
+export type Office = { rules?: string; rulesRev?: number; prevRules?: string | null; history?: (HistoryEntry | null)[] };
+export type Bundle = { id: string; name: string; rules?: string; rev?: number };
+type Injected = { text?: string; rulesRev?: number; roomId?: string | null };
+export type Agent = {
+  id?: string; name?: string; status?: string; roomId?: string | null; cwd?: string; worktree?: { repo?: string } | null;
+  job?: { preset?: string; prompt?: string; name?: string } | null; role?: string;
+  rulesPending?: boolean; promptPending?: boolean; officePending?: boolean; locksPending?: boolean; locks?: string[];
+  promptState?: string; recordedPrompt?: { text?: string } | null;
+  injected?: Injected | null; officeInjected?: Injected | null; promptInjected?: { parts?: Agent; text?: string } | null;
+};
+export type Limits = { limits?: { roomAgents?: number; effectiveTotal?: number } } | null | undefined;
+// app.js가 initRoomUI로 넘기는 것
+export type RoomCtx = {
+  state: { connected?: boolean; rooms?: Room[]; agents: Map<string, Agent>; office?: Office | null; bundles?: Bundle[]; roomTemplates?: { name?: string }[]; defaultCwd?: string } & Limits & object;
+  send: (msg: object) => boolean; toast: (text: string) => void; hire: { roomId: string; editId?: string | null };
+};
+// $로 찾는 요소: 입력란·선택·창·버튼을 같은 $로 찾으므로 쓰는 속성을 합친 모양 (+ 다시 그리기 캐시). 없으면 null이지만 대부분 있다고 보고 쓴다
+type El = HTMLInputElement & HTMLDialogElement & { renderedHTML?: string; renderedFor?: string | null; renderedShown?: string };
+
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
 const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-const graphemeCount = (s) => (segmenter ? [...segmenter.segment(s)].length : [...s].length);
-const fmtNum = (n) => Number(n).toLocaleString('en-US');
+const graphemeCount = (s: string) => (segmenter ? [...segmenter.segment(s)].length : [...s].length);
+const fmtNum = (n: unknown) => Number(n).toLocaleString('en-US');
 
 // ───────── 순수 함수 (테스트 대상) ─────────
-const LOBBY = { id: LOBBY_ID, name: null, order: 0 };
+const LOBBY: Room = { id: LOBBY_ID, name: null, order: 0 };
 // 살아 있는 방 목록(로비 먼저, order 순). 서버가 아직 rooms를 보내지 않으면 로비만
-export function liveRooms(rooms) {
+export function liveRooms(rooms: Room[] | null | undefined): Room[] {
   const list = (Array.isArray(rooms) ? rooms : []).filter((r) => r && !r.deletedAt);
   if (!list.some((r) => r.id === LOBBY_ID)) list.unshift(LOBBY);
   return list.sort((a, b) => (a.id === LOBBY_ID ? -1 : b.id === LOBBY_ID ? 1 : (a.order ?? 0) - (b.order ?? 0)));
 }
-export const roomName = (room) => (!room || room.id === LOBBY_ID ? room?.name || t('room.lobby') : room.name);
+export const roomName = (room: Room | null | undefined): string => (!room || room.id === LOBBY_ID ? room?.name || t('room.lobby') : room.name as string);
 // 동료가 실제로 있는 방: 없거나, 없는 방이거나, 삭제된 방이면 로비 (server/rooms.js roomIdOf와 같은 규칙)
-export function roomOfAgent(agent, rooms) {
+export function roomOfAgent(agent: Agent | null | undefined, rooms: Room[] | null | undefined): Room {
   const room = agent?.roomId && (rooms || []).find((r) => r.id === agent.roomId);
   return room && !room.deletedAt ? room : (rooms || []).find((r) => r.id === LOBBY_ID) || LOBBY;
 }
-export const membersOf = (roomId, agents) => [...agents].filter((a) => (a.roomId || LOBBY_ID) === roomId);
+export const membersOf = (roomId: string, agents: Iterable<Agent>) => [...agents].filter((a) => (a.roomId || LOBBY_ID) === roomId);
 // 방 하나에 둘 수 있는 동료 수 (server/rooms.js ROOM_AGENTS_MAX, limits.roomAgents). 로비는 한도 없음
 export const ROOM_AGENTS_MAX = 8;
-export const roomAgentsMaxOf = (state) => Number(state?.limits?.roomAgents) || ROOM_AGENTS_MAX;
+export const roomAgentsMaxOf = (state: Limits) => Number(state?.limits?.roomAgents) || ROOM_AGENTS_MAX;
 // 그 방이 가득 찼는지 (소속은 roomOfAgent 기준 — 서버 roomFull과 같다). except: 옮기는 동료 자신은 세지 않는다
-export function roomIsFull(roomId, rooms, agents, { max = ROOM_AGENTS_MAX, except = null } = {}) {
+export function roomIsFull(roomId: string, rooms: Room[] | null | undefined, agents: Iterable<Agent>, { max = ROOM_AGENTS_MAX, except = null as Agent | null } = {}) {
   if (roomId === LOBBY_ID) return false;
   let n = 0;
   for (const a of agents) if (a !== except && roomOfAgent(a, rooms).id === roomId) n++;
@@ -49,16 +77,16 @@ export function roomIsFull(roomId, rooms, agents, { max = ROOM_AGENTS_MAX, excep
 }
 
 // 규칙 입력 정리: 서버 validateRules와 같은 정규화 (줄바꿈 \n, 앞뒤 공백 제거)
-export const normalizeRules = (text) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
+export const normalizeRules = (text: unknown) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
 // 화면에서 먼저 막는 검사. 서버도 같은 검사를 한다. 통과하면 null, 아니면 메시지 키
-export function checkName(name) {
+export function checkName(name: unknown) {
   const v = String(name ?? '').trim();
   if (!v) return 'room.err.nameEmpty';
   if (NAME_BAD.test(v)) return 'room.err.nameChars';
   if (graphemeCount(v) > NAME_MAX) return 'room.err.nameTooLong';
   return null;
 }
-export function checkRules(text) {
+export function checkRules(text: unknown) {
   const rules = normalizeRules(text);
   if (rules.length > RULES_MAX) return 'room.err.rulesTooLong';
   if (rules.split('\n').some((l) => FAKE_LINE.some((re) => re.test(l.trimStart())))) return 'room.err.rulesFake';
@@ -67,17 +95,17 @@ export function checkRules(text) {
 
 // 저장 후 안내: 이 방 동료를 일하는(출근한) 동료와 퇴근한 동료로 나눈다
 //  roomId가 OFFICE_ID면 모든 동료 (사무소 규칙은 로비 포함 전원에게 간다)
-export function applySummary(roomId, agents) {
+export function applySummary(roomId: string, agents: Iterable<Agent>) {
   const list = roomId === OFFICE_ID ? [...agents] : membersOf(roomId, agents);
   const off = list.filter((a) => a.status === 'offline').length;
   return { total: list.length, active: list.length - off, off };
 }
 // kind: 'save' | 'revert'(직전 버전) | 'revertRev'(이력의 그 버전 → 새 rev, from = 고른 버전)
-export function summaryText(kind, roomId, agents, rev, from) {
+export function summaryText(kind: string, roomId: string, agents: Iterable<Agent>, rev?: number, from?: number) {
   const s = applySummary(roomId, agents);
   const head = kind === 'revert' ? t('room.reverted', { rev }) : kind === 'revertRev' ? t('room.revertedTo', { from, rev }) : t('room.saved');
   if (!s.total) return `${head} ${t(roomId === OFFICE_ID ? 'room.savedNobodyOffice' : 'room.savedNobody')}`;
-  const parts = [];
+  const parts: string[] = [];
   if (s.active) parts.push(t('room.savedActive', { count: s.active }));
   if (s.off) parts.push(t('room.savedOff', { count: s.off }));
   return `${head} ${t('room.savedApplied', { count: s.total, detail: parts.join(', ') })}`;
@@ -87,30 +115,30 @@ export function summaryText(kind, roomId, agents, rev, from) {
 //   | 'prompt'(바뀐 직업·추가 지시 대기) | 'promptRevert'(원래 지시로 되돌림 대기) — 1.5
 //   | 'office'(새 사무소 규칙 대기) | 'officeRelease'(사무소 규칙 해제 대기) — 2단계
 //   ↻는 rulesPending || promptPending || officePending. 여럿이면 칩 문구는 방 규칙 → 지시 → 사무소 순으로 하나, 툴팁은 pendings 전부
-export const promptPendingKind = (agent) => (!agent?.promptPending ? null : agent.promptState === 'current' ? 'promptRevert' : 'prompt');
-export const officePendingKind = (agent, office) => (!agent?.officePending ? null : office?.rules ? 'office' : 'officeRelease');
+export const promptPendingKind = (agent: Agent | null | undefined) => (!agent?.promptPending ? null : agent.promptState === 'current' ? 'promptRevert' : 'prompt');
+export const officePendingKind = (agent: Agent | null | undefined, office: Office | null | undefined) => (!agent?.officePending ? null : office?.rules ? 'office' : 'officeRelease');
 //   | 'locks'(잠금이 출근 때와 다름 — 3단계 locksPending). locked: 지금 방 잠금 규칙 수 (0이면 🔒 없음)
-export function chipModel(agent, rooms, office = null) {
+export function chipModel(agent: Agent | null | undefined, rooms: Room[] | null | undefined, office: Office | null = null) {
   const room = roomOfAgent(agent, rooms);
   const pendings = [
     agent?.rulesPending ? (room.id !== LOBBY_ID && room.rules ? 'rules' : 'release') : null,
     promptPendingKind(agent),
     officePendingKind(agent, office),
     agent?.locksPending ? (agent.locks?.length ? 'locks' : 'locksRelease') : null, // 잠금을 다 풀었으면 해제 대기
-  ].filter(Boolean);
+  ].filter((k): k is string => !!k);
   const locked = agentLockCount(agent, room); // 화면 기준 개수(프리셋 수 + 직접 쓴 규칙 수) — PM 11-20
   return { lobby: room.id === LOBBY_ID, name: roomName(room), pending: pendings[0] ?? null, pendings, locked };
 }
 
 // 직업·추가 지시 원본 값 비교 (server/recorded-prompt.js partsOf·sameParts와 같은 규칙: 키 순서 무시)
-const partsOf = (a) => ({ job: a?.job ?? null, role: a?.role || '' });
-const stable = (v) => (v && typeof v === 'object' && !Array.isArray(v)
-  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+const partsOf = (a: Agent) => ({ job: a?.job ?? null, role: a?.role || '' });
+const stable = (v: unknown): string => (v && typeof v === 'object' && !Array.isArray(v)
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
-export const sameParts = (x, y) => stable(partsOf(x || {})) === stable(partsOf(y || {}));
+export const sameParts = (x: Agent | null | undefined, y: Agent | null | undefined) => stable(partsOf(x || {})) === stable(partsOf(y || {}));
 
 // 지금 저장된 직업·추가 지시 (server/summon-args.js systemPromptOf와 같은 조합, 화면 언어로)
-export function savedPromptOf(agent) {
+export function savedPromptOf(agent: Agent | null | undefined) {
   const job = agent?.job;
   const jp = job?.preset ? t(`prompt.${job.preset}`) : job?.prompt || t('prompt.custom', { name: job?.name || '' });
   return [jp, agent?.role].filter(Boolean).join('\n');
@@ -129,10 +157,11 @@ export function savedPromptOf(agent) {
 //  job.fresh: 'button'(퇴근 중 → [새 대화로 출근]) | 'online'(출근 중 → 퇴근한 뒤 가능) | null — unknown·stale일 때만
 //  office (2단계): { shown, injected: {text, rev} | null, pending: {kind:'rules', rev, rules} | {kind:'release'} | null }
 //    shown — 사무소 규칙이 있거나, 대화에 들어갔거나, 대기 중일 때만 절을 보여 준다 (설정하지 않은 사용자에게는 지금 그대로)
-export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agent), office = null } = {}) {
+export type PromptJob = { state: string; text: string; change?: string | null; injectedText?: string; fresh?: string | null };
+export function promptViewModel(agent: Agent | null | undefined, rooms: Room[] | null | undefined, { savedPrompt = savedPromptOf(agent), office = null as Office | null } = {}) {
   const rec = agent?.recordedPrompt;
   const state = agent?.promptState || (rec ? 'current' : 'unknown');
-  const job = state === 'unknown' || !rec ? { state: 'unknown', text: savedPrompt } : { state, text: rec.text || '' };
+  const job: PromptJob = state === 'unknown' || !rec ? { state: 'unknown', text: savedPrompt } : { state, text: rec.text || '' };
   const pi = agent?.promptInjected?.parts ? agent.promptInjected : null;
   const offline = agent?.status === 'offline';
   job.change = null;
@@ -146,7 +175,7 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
   }
   job.fresh = job.state === 'current' ? null : offline ? 'button' : 'online';
   const inj = agent?.injected?.text ? agent.injected : null;
-  let pending = null;
+  let pending: { kind: 'rules'; name?: string | null; rev?: number; rules?: string } | { kind: 'release' } | null = null;
   if (agent?.rulesPending) {
     const room = roomOfAgent(agent, rooms);
     pending = room.id !== LOBBY_ID && room.rules
@@ -155,7 +184,7 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
   }
   const oi = agent?.officeInjected?.text ? agent.officeInjected : null;
   const opk = officePendingKind(agent, office);
-  const officePending = opk === 'office' ? { kind: 'rules', rev: office.rulesRev, rules: office.rules } : opk ? { kind: 'release' } : null;
+  const officePending = opk === 'office' ? { kind: 'rules', rev: office!.rulesRev, rules: office!.rules } : opk ? { kind: 'release' } : null;
   return {
     job, room: inj ? { text: inj.text, rev: inj.rulesRev } : null, pending,
     office: { shown: !!(office?.rules || oi || officePending), injected: oi ? { text: oi.text, rev: oi.rulesRev } : null, pending: officePending },
@@ -166,7 +195,7 @@ export function promptViewModel(agent, rooms, { savedPrompt = savedPromptOf(agen
 
 // ───────── 3단계: 잠금 · 묶음 ─────────
 // 잠금 프리셋 (server/rooms.js LOCK_PRESETS와 같은 값 — 테스트가 비교한다)
-export const LOCK_PRESETS = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell', 'Monitor'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
+export const LOCK_PRESETS: Record<string, string[]> = { noEdit: ['Edit', 'Write', 'NotebookEdit'], noShell: ['Bash', 'PowerShell', 'Monitor'], noWeb: ['WebFetch', 'WebSearch'], noSpawn: ['Agent'] };
 export const LOCK_RULES_MAX = 30, LOCK_RULE_LEN = 200;
 const LOCK_RULE_RE = /^[A-Za-z_][\w-]*(\(.+\))?$/;
 // hook 겹(출근 중 바꾼 잠금도 앱이 바로 막음)이 있는지. G3-0 ③ 결과에 따라 정한다 — 칩 툴팁·저장 안내 문구가 달라진다
@@ -174,29 +203,29 @@ export const LOCK_HOOK_LAYER = true; // G3-0 PASS (hook 겹 포함, PM 11-20)
 export const BUNDLES_MAX_PER_ROOM = 5; // 합친 길이 한도는 아래 TOTAL_MAX(사무소 규칙 포함 합계)가 맡는다
 
 // 고급 규칙 칸 → 줄 목록 (앞뒤 공백 제거, 빈 줄 제외)
-export const parseLockRules = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+export const parseLockRules = (text: unknown) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
 // 비교용 정규화: 프리셋은 정해진 순서, 규칙은 쓴 순서 그대로(중복 제거)
-export function normalizeLocks(locks) {
+export function normalizeLocks(locks: Locks | null | undefined) {
   const presets = Object.keys(LOCK_PRESETS).filter((k) => (locks?.presets || []).includes(k));
   const rules = [...new Set((locks?.rules || []).map((r) => String(r).trim()).filter(Boolean))];
   return { presets, rules };
 }
-export const sameLocks = (x, y) => JSON.stringify(normalizeLocks(x)) === JSON.stringify(normalizeLocks(y));
-export const lockCount = (locks) => { const n = normalizeLocks(locks); return n.presets.length + n.rules.length; };
+export const sameLocks = (x: Locks | null | undefined, y: Locks | null | undefined) => JSON.stringify(normalizeLocks(x)) === JSON.stringify(normalizeLocks(y));
+export const lockCount = (locks: Locks | null | undefined) => { const n = normalizeLocks(locks); return n.presets.length + n.rules.length; };
 // 동료 잠금 개수 (화면 기준: 프리셋 수 + 직접 쓴 규칙 수). publicAgent.locks는 펼친 deny 규칙이라 그대로 세면 프리셋 하나가 여러 개가 된다
 //  지금 방의 locks가 있으면 그걸로, 없으면(서버가 아직 rooms를 안 보냄 등) deny 목록을 프리셋으로 묶어 센다. 잠금이 없는 동료는 0
-export function agentLockCount(agent, room) {
+export function agentLockCount(agent: Agent | null | undefined, room: Room | null | undefined) {
   if (!Array.isArray(agent?.locks) || !agent.locks.length) return 0;
   return room?.locks ? lockCount(room.locks) : lockLabels(agent.locks).length;
 }
 // hook 겹(출근 중에도 바로 막음)이 판단하는 규칙인지 — server/lock-guard.js matchLock과 같은 기준:
 //  도구 이름 하나(`Edit`, `mcp__…`) 또는 `Bash(<앞부분> *)`. 그 밖의 모양(Read(./.env) 등)은 설정 겹이 다음 출근부터 막는다
-export const hookCovers = (rule) => /^[A-Za-z_][\w-]*$/.test(rule) || String(rule).startsWith('mcp__') || /^Bash\((.+) \*\)$/.test(rule);
+export const hookCovers = (rule: string) => /^[A-Za-z_][\w-]*$/.test(rule) || String(rule).startsWith('mcp__') || /^Bash\((.+) \*\)$/.test(rule);
 // 잠금 변경이 언제 걸리는지: 'hook'(바뀐 것이 모두 hook 겹이 판단) · 'nextShift'(hook 겹이 판단하지 않는 고급 규칙만 바뀜) · 'mixed'
 //  프리셋은 도구 이름이라 언제나 hook 겹이 판단한다. 바뀐 것 = 더하거나 뺀 프리셋·규칙
-export function lockChangeKind(before, after) {
+export function lockChangeKind(before: Locks | null | undefined, after: Locks | null | undefined) {
   const b = normalizeLocks(before), a = normalizeLocks(after);
-  const diff = (x, y) => x.filter((v) => !y.includes(v));
+  const diff = (x: string[], y: string[]) => x.filter((v) => !y.includes(v));
   const presets = [...diff(a.presets, b.presets), ...diff(b.presets, a.presets)];
   const rules = [...diff(a.rules, b.rules), ...diff(b.rules, a.rules)];
   const covered = presets.length + rules.filter(hookCovers).length;
@@ -204,9 +233,9 @@ export function lockChangeKind(before, after) {
   return later && !covered ? 'nextShift' : later ? 'mixed' : 'hook';
 }
 // 파일 수정 금지만 걸고 명령 실행 금지는 없을 때 (명령으로도 파일을 고칠 수 있다 — G3-I2 안내)
-export const editNeedsShell = (locks) => { const n = normalizeLocks(locks); return n.presets.includes('noEdit') && !n.presets.includes('noShell'); };
+export const editNeedsShell = (locks: Locks | null | undefined) => { const n = normalizeLocks(locks); return n.presets.includes('noEdit') && !n.presets.includes('noShell'); };
 // 화면에서 먼저 막는 검사 (server/rooms.js validateLocks와 같은 규칙). 통과하면 null, 아니면 { k, line? }
-export function checkLocks(locks) {
+export function checkLocks(locks: Locks | null | undefined): { k: string; line?: string } | null {
   if ((locks?.presets || []).some((p) => !(p in LOCK_PRESETS))) return { k: 'room.locksErrPreset' };
   const rules = (locks?.rules || []).map((r) => String(r));
   if (rules.length > LOCK_RULES_MAX) return { k: 'room.locksErrTooMany' };
@@ -217,9 +246,9 @@ export function checkLocks(locks) {
   return null;
 }
 // 잠금 deny 목록을 사람이 읽는 꼴로: 프리셋 도구가 모두 있으면 프리셋 이름 하나로, 나머지는 그대로
-export function lockLabels(deny) {
-  const left = new Set(Array.isArray(deny) ? deny : []);
-  const out = [];
+export function lockLabels(deny: unknown) {
+  const left = new Set<string>(Array.isArray(deny) ? deny : []);
+  const out: { preset?: string; rule?: string }[] = [];
   for (const [k, tools] of Object.entries(LOCK_PRESETS)) {
     if (tools.every((x) => left.has(x))) { tools.forEach((x) => left.delete(x)); out.push({ preset: k }); }
   }
@@ -228,18 +257,20 @@ export function lockLabels(deny) {
 }
 
 // 방에 붙은 묶음 (bundleIds 순서, 없는 묶음은 뺀다)
-export const attachedBundles = (ids, bundles) => (Array.isArray(ids) ? ids : []).map((id) => (bundles || []).find((b) => b.id === id)).filter(Boolean);
+export const attachedBundles = (ids: unknown, bundles: Bundle[] | null | undefined) => (Array.isArray(ids) ? ids : []).map((id) => (bundles || []).find((b) => b.id === id)).filter((b): b is Bundle => !!b);
 // 동료가 받는 합친 규칙 길이 (server effectiveOf와 같은 모양: 방 규칙 + 묶음마다 "### 이름\n본문")
-export function effectiveLength(rules, ids, bundles) {
+export function effectiveLength(rules: unknown, ids: unknown, bundles: Bundle[] | null | undefined) {
   const parts = [normalizeRules(rules), ...attachedBundles(ids, bundles).map((b) => `### ${b.name}\n${b.rules ?? ''}`)].filter(Boolean);
   return parts.join('\n\n').length;
 }
 // 사무소 규칙 + 효과 방 규칙(방 규칙 + 묶음) 합계 한도 (hook additionalContext가 1만 자를 넘으면 모델에 앞 2천 자만 가므로 — PM 계약, server limits.effectiveTotal)
 export const TOTAL_MAX = 5000;
-export const totalMaxOf = (state) => Number(state?.limits?.effectiveTotal) || TOTAL_MAX;
+export const totalMaxOf = (state: Limits) => Number(state?.limits?.effectiveTotal) || TOTAL_MAX;
 // 방마다 합계 (살아 있는 방, 로비 제외 — 로비는 규칙이 없지만 사무소 규칙만으로도 한도를 본다)
 //  override: { roomId?, rules?, bundleIds? } 저장 전 방 입력값 · bundle: { id, rules, name } 저장 전 묶음 · office: 저장 전 사무소 규칙
-export function roomTotals(rooms, bundles, officeRules, { override = null, bundle = null } = {}) {
+export type RoomTotal = { room: Room; total: number };
+export function roomTotals(rooms: Room[] | null | undefined, bundles: Bundle[] | null | undefined, officeRules: unknown,
+  { override = null as { roomId?: string; rules?: string; bundleIds?: string[] } | null, bundle = null as Partial<Bundle> | null } = {}): RoomTotal[] {
   const list = bundle ? (bundles || []).map((b) => (b.id === bundle.id ? { ...b, ...bundle } : b)) : bundles;
   const officeLen = normalizeRules(officeRules).length;
   return liveRooms(rooms).map((r) => {
@@ -250,11 +281,11 @@ export function roomTotals(rooms, bundles, officeRules, { override = null, bundl
   });
 }
 // 가장 긴 방 (없으면 null)
-export const maxTotal = (totals, filter = () => true) => totals.filter(filter).reduce((m, x) => (!m || x.total > m.total ? x : m), null);
+export const maxTotal = (totals: RoomTotal[], filter: (x: RoomTotal) => boolean = () => true) => totals.filter(filter).reduce<RoomTotal | null>((m, x) => (!m || x.total > m.total ? x : m), null);
 // 그 묶음을 쓰는 살아 있는 방
-export const bundleUsers = (bundleId, rooms) => (rooms || []).filter((r) => !r.deletedAt && (r.bundleIds || []).includes(bundleId));
+export const bundleUsers = (bundleId: string, rooms: Room[] | null | undefined) => (rooms || []).filter((r) => !r.deletedAt && (r.bundleIds || []).includes(bundleId));
 // 목록에서 i번째를 d(-1/+1)만큼 옮긴 새 배열
-export function moveItem(list, i, d) {
+export function moveItem<T>(list: T[], i: number, d: number) {
   const j = i + d;
   if (i < 0 || j < 0 || i >= list.length || j >= list.length) return list.slice();
   const out = list.slice();
@@ -262,24 +293,26 @@ export function moveItem(list, i, d) {
   return out;
 }
 // 다운로드 파일 이름: AGENTS-<방>.md (파일 이름에 못 쓰는 글자는 _)
-export const exportFileName = (name) => `AGENTS-${String(name || 'room').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'room'}.md`;
+export const exportFileName = (name: string | null | undefined) => `AGENTS-${String(name || 'room').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'room'}.md`;
 
 // 사무소 규칙을 방 설정 패널이 다루는 모양으로 (이름 없음, 규칙 없으면 rev 0)
-export function officeAsRoom(office) {
+export function officeAsRoom(office: Office | null | undefined): Room {
   return { id: OFFICE_ID, name: null, rules: office?.rules ?? '', rulesRev: office?.rulesRev ?? 0, prevRules: office?.prevRules ?? null, history: office?.history ?? [] };
 }
 
 // 변경 이력 목록: 최신이 위. 규칙 항목은 지금 본문과 다르면 "이 버전으로 되돌리기"를 할 수 있다
-export function historyModel(history, current) {
+export type HistoryRow = ReturnType<typeof historyModel>[number];
+export function historyModel(history: unknown, current: Room | null | undefined) {
   const curRules = current?.rules ?? '';
-  return (Array.isArray(history) ? history : [])
+  return (Array.isArray(history) ? history as HistoryEntry[] : [])
     .map((h, i) => ({ h, i }))
     .filter(({ h }) => h && typeof h.kind === 'string')
     .sort((x, y) => (Number(y.h.at) || 0) - (Number(x.h.at) || 0) || y.i - x.i)
     .map(({ h }) => {
-      const hasRules = h.kind === 'rules' && typeof h.rules === 'string';
+      const rules = h.kind === 'rules' && typeof h.rules === 'string' ? h.rules : null;
+      const hasRules = rules != null;
       return {
-        kind: h.kind, at: h.at ?? null, rev: h.rev ?? null, rules: hasRules ? h.rules : null,
+        kind: h.kind as string, at: h.at ?? null, rev: h.rev ?? null, rules,
         current: hasRules && h.rev === current?.rulesRev,
         canRevert: hasRules && h.rev != null && h.rev !== current?.rulesRev && h.rules !== curRules,
         before: h.before ?? null, after: h.after ?? null,
@@ -288,28 +321,28 @@ export function historyModel(history, current) {
     });
 }
 // 이력 한 줄 문구
-export function historyText(e, { lobby = false, bundles = [] } = {}) {
+export function historyText(e: { kind: string } & Partial<HistoryRow>, { lobby = false, bundles = [] as Bundle[] } = {}) {
   const none = t('room.hist.none');
   switch (e.kind) {
     case 'created': return t('room.hist.created');
     case 'rules': return e.rules ? t('room.hist.rules', { rev: e.rev ?? '?' }) : t('room.hist.rulesCleared', { rev: e.rev ?? '?' });
     case 'name': {
-      const nm = (v) => (v == null ? (lobby ? t('room.lobby') : none) : v);
+      const nm = (v: unknown) => (v == null ? (lobby ? t('room.lobby') : none) : v);
       return t('room.hist.name', { before: nm(e.before), after: nm(e.after) });
     }
     case 'cwd': return t('room.hist.cwd', { before: e.before || none, after: e.after || none });
     case 'deleted': return t('room.hist.deleted');
     case 'restored': return t('room.hist.restored');
     // 3단계: 잠금은 개수만 (규칙 rev와 별개), 묶음은 붙이기·떼기·고침·지움 (rev +1)
-    case 'locks': return t('room.hist.locks', { before: lockCount(e.before), after: lockCount(e.after) });
+    case 'locks': return t('room.hist.locks', { before: lockCount(e.before as Locks), after: lockCount(e.after as Locks) });
     case 'integration': {
-      const mode = (v) => t(v === 'git' ? 'room.integModeGit' : 'room.integModeNone').split(' — ')[0];
+      const mode = (v: unknown) => t(v === 'git' ? 'room.integModeGit' : 'room.integModeNone').split(' — ')[0];
       return t('room.hist.integration', { before: mode(e.before), after: mode(e.after) });
     }
     case 'bundle': {
       if (e.op === 'edit') return t('room.hist.bundleEdit', { rev: e.rev ?? '?', name: e.name ?? '' });
       if (e.op === 'delete') return t('room.hist.bundleDelete', { rev: e.rev ?? '?', name: e.name ?? '' });
-      const names = (ids) => (Array.isArray(ids) && ids.length ? ids.map((id) => bundles.find((b) => b.id === id)?.name ?? '?').join(', ') : none);
+      const names = (ids: unknown) => (Array.isArray(ids) && ids.length ? ids.map((id) => bundles.find((b) => b.id === id)?.name ?? '?').join(', ') : none);
       return t('room.hist.bundleAttach', { rev: e.rev ?? '?', before: names(e.before), after: names(e.after) });
     }
     default: return e.kind;
@@ -317,55 +350,57 @@ export function historyText(e, { lobby = false, bundles = [] } = {}) {
 }
 
 // 고용 창 폴더 추천 칩: 방 기본 폴더 + 소속 동료 폴더(worktree면 원래 저장소) — 중복 없이 최대 max개
-const folderKey = (p) => String(p).trim().replace(/[\\/]+$/, '').replace(/\\/g, '/');
-export function folderSuggestions(roomId, rooms, agents, max = 3) {
+const folderKey = (p: unknown) => String(p).trim().replace(/[\\/]+$/, '').replace(/\\/g, '/');
+export function folderSuggestions(roomId: string, rooms: Room[] | null | undefined, agents: Iterable<Agent> | null | undefined, max = 3) {
   const room = (rooms || []).find((r) => r.id === roomId && !r.deletedAt);
   // 소속은 roomOfAgent 기준: 없는 방·지운 방에 남은 동료는 로비 (server/rooms.js roomIdOf와 같음)
   const members = [...(agents || [])].filter((a) => roomOfAgent(a, rooms).id === roomId);
-  const cands = [{ path: room?.defaultCwd, room: true }, ...members.map((a) => ({ path: a.worktree?.repo || a.cwd, room: false }))];
-  const seen = new Set(), out = [];
+  const cands: { path: unknown; room: boolean }[] = [{ path: room?.defaultCwd, room: true }, ...members.map((a) => ({ path: a.worktree?.repo || a.cwd, room: false }))];
+  const seen = new Set<string>(), out: { path: string; room: boolean }[] = [];
   for (const c of cands) {
     if (typeof c.path !== 'string' || !c.path.trim()) continue;
     const k = folderKey(c.path);
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push(c);
+    out.push(c as { path: string; room: boolean });
     if (out.length >= max) break;
   }
   return out;
 }
 // 방을 고를 때 작업 폴더 칸에 넣을 값. 사용자가 쓴 값이면 null(덮지 않음)
 //  value: 지금 칸 · auto: 직전에 화면이 채운 값 · fallback: 서버 기본 폴더(창을 열 때 app.js가 채운 값) · target: 고른 방의 기본 폴더
-export function folderFill({ value, auto, fallback, target }) {
+export function folderFill({ value, auto, fallback, target }: { value: unknown; auto?: string | null; fallback?: string | null; target?: string | null }) {
   const v = String(value ?? '').trim();
   if (v && v !== auto && v !== fallback) return null;
   return target || fallback || v;
 }
 // 템플릿 목록에 그 이름이 있는지 (앞뒤 공백·대소문자 무시 — 서버 templateNameTaken과 같은 기준)
-const nameKey = (s) => String(s ?? '').trim().normalize('NFC').toLowerCase();
-export const hasTemplateNamed = (templates, name) => !!nameKey(name) && (Array.isArray(templates) ? templates : []).some((x) => nameKey(x?.name) === nameKey(name));
+const nameKey = (s: unknown) => String(s ?? '').trim().normalize('NFC').toLowerCase();
+export const hasTemplateNamed = (templates: unknown, name: unknown) => !!nameKey(name) && (Array.isArray(templates) ? templates : []).some((x) => nameKey(x?.name) === nameKey(name));
 // 폴더 경로의 마지막 이름 (칩 글자)
-export const folderLabel = (p) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
-const fmtTime = (at) => {
+export const folderLabel = (p: string) => String(p).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p);
+const fmtTime = (at: number) => {
   const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(LOCALES[getLang()] || undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString((LOCALES as Record<string, string>)[getLang()] || undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 // ───────── 화면 ─────────
-let ctx = null; // { state, send, toast, hire }
-const $ = (s) => document.querySelector(s);
-const settings = { roomId: null, dirty: false, pending: null, notice: '', timer: 0, blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null, bundleIds: null, importAttach: [] }; // bundleIds: 붙인 묶음(저장 전, null이면 저장된 값) · importAttach: 불러오기로 만든 묶음이 생기면 붙일 이름 · tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
-const view = { agentId: null };
-const hireFolder = { auto: null }; // 고용 창 작업 폴더 칸에 화면이 마지막으로 채운 값 (사용자가 바꾸면 그 뒤로는 덮지 않는다)
+let ctx = null as unknown as RoomCtx; // initRoomUI 전에는 null (밖에서 부르는 함수는 !ctx를 먼저 본다)
+const $ = (s: string) => document.querySelector(s) as El;
+type Pending = { kind: string; rev: number; from?: number; rulesChanged: boolean; requestId?: string; name?: string | null; cwd?: string | null; cwdBefore?: string | null; locks?: Locks; locksBefore?: Locks; integ?: Integration; integBefore?: Integration };
+const settings = { roomId: null as string | null, dirty: false, pending: null as Pending | null, notice: '', timer: 0 as ReturnType<typeof setTimeout> | 0, blankAck: null as string | null, conflict: false, tpl: null as { requestId: string; name?: string | null } | null, tplName: null as string | null, pickReq: null as string | null, bundleIds: null as string[] | null, importAttach: [] as { name?: string; requestId: string }[] }; // bundleIds: 붙인 묶음(저장 전, null이면 저장된 값) · importAttach: 불러오기로 만든 묶음이 생기면 붙일 이름 · tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
+const view = { agentId: null as string | null };
+const hireFolder = { auto: null as string | null }; // 고용 창 작업 폴더 칸에 화면이 마지막으로 채운 값 (사용자가 바꾸면 그 뒤로는 덮지 않는다)
 
-export function initRoomUI(c) {
+export function initRoomUI(c: RoomCtx) {
   ctx = c;
   const dlg = $('#room-dialog'), pv = $('#prompt-dialog');
   dlg.addEventListener('click', onSettingsClick);
   dlg.addEventListener('input', onSettingsInput);
   // 템플릿 이름 칸: Enter는 방 저장(form submit)이 아니라 템플릿 저장, Esc는 창을 닫지 않고 칸만 닫는다
   dlg.addEventListener('keydown', (e) => {
-    if (e.target.id !== 'room-tpl-name' || e.isComposing) return;
+    const el = e.target as El;
+    if (el.id !== 'room-tpl-name' || e.isComposing) return;
     if (e.key === 'Enter') { e.preventDefault(); saveTemplate(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeTemplateName(); }
   });
@@ -373,16 +408,18 @@ export function initRoomUI(c) {
   // close 이벤트는 비동기로 온다 → 닫자마자 다른 방을 열었으면(지도에서 연달아 열기 등) 새 상태를 지우지 않는다
   dlg.addEventListener('close', () => { if (!dlg.open) Object.assign(settings, { roomId: null, pending: null, notice: '', tpl: null, tplName: null, bundleIds: null, importAttach: [] }); });
   pv.addEventListener('click', (e) => {
-    if (e.target === pv || e.target.closest('[data-prompt-close]')) pv.close();
-    else if (e.target.closest('[data-prompt-fresh]')) startFresh();
+    const el = e.target as El;
+    if (el === pv || el.closest<HTMLElement>('[data-prompt-close]')) pv.close();
+    else if (el.closest<HTMLElement>('[data-prompt-fresh]')) startFresh();
   });
   pv.addEventListener('close', () => { if (!pv.open) view.agentId = null; });
   // 파티 카드의 방 칩: 카드 선택(app.js document 클릭)보다 먼저 받아서 받는 지시 보기를 연다. 일괄 고르기 중에는 카드 동작 그대로
   $('#party').addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-room-chip]');
+    const el = e.target as El;
+    const chip = el.closest<HTMLElement>('[data-room-chip]');
     if (!chip || $('#party').classList.contains('picking')) return;
     e.stopPropagation();
-    openPromptView(chip.dataset.roomChip);
+    openPromptView(chip.dataset.roomChip as string);
   }, true);
   mountHireRoomSelect();
   initBundleUI(ctx); // 묶음 관리 창 (public/bundle-ui.js)
@@ -405,17 +442,17 @@ export function refreshRoomUI() {
 }
 
 // ── 파티 카드 칩 ──
-const CHIP_TIP = {
+const CHIP_TIP: Record<string, string> = {
   rules: 'party.roomChipTip', release: 'party.roomChipReleaseTip', prompt: 'party.roomChipPromptTip', promptRevert: 'party.roomChipPromptRevertTip',
   office: 'party.roomChipOfficeTip', officeRelease: 'party.roomChipOfficeReleaseTip',
   locks: LOCK_HOOK_LAYER ? 'party.lockChipPendingTipHook' : 'party.lockChipPendingTip', // G3-0 ③ 결과에 따라 문구가 다르다
   locksRelease: 'party.lockChipReleaseTip',
 };
-const CHIP_WAIT = {
+const CHIP_WAIT: Record<string, string> = {
   rules: 'party.roomChipPending', release: 'party.roomChipRelease', prompt: 'party.roomChipPrompt', promptRevert: 'party.roomChipPromptRevert',
   office: 'party.roomChipOffice', officeRelease: 'party.roomChipOfficeRelease', locks: 'party.lockChipPending', locksRelease: 'party.lockChipRelease',
 };
-export function roomChipHTML(agent) {
+export function roomChipHTML(agent: Agent) {
   if (!ctx) return '';
   const c = chipModel(agent, ctx.state.rooms, ctx.state.office);
   // 여러 가지가 대기 중이면 칩 문구는 하나(c.pending), 툴팁에는 전부
@@ -444,13 +481,14 @@ function mountHireRoomSelect() {
   suggest.id = 'hire-cwd-suggest';
   box.querySelector('.cwd-row')?.after(suggest);
   suggest.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cwd-suggest]');
+    const el = e.target as El;
+    const b = el.closest<HTMLElement>('[data-cwd-suggest]');
     if (!b) return;
-    $('#hire-cwd').value = b.dataset.cwdSuggest; // 사용자가 고른 값 → 방을 바꿔도 덮지 않는다
+    $('#hire-cwd').value = b.dataset.cwdSuggest ?? ''; // 사용자가 고른 값 → 방을 바꿔도 덮지 않는다
     renderHireSuggest();
   });
   $('#hire-cwd').addEventListener('input', renderHireSuggest);
-  $('#hire-room').addEventListener('change', (e) => { ctx.hire.roomId = e.target.value; fillHireFolder(); renderHireSuggest(); });
+  $('#hire-room').addEventListener('change', (e) => { ctx.hire.roomId = (e.target as El).value; fillHireFolder(); renderHireSuggest(); });
   // 창이 열릴 때 hire.roomId(방 카드 ＋ 고용이면 그 방, 상단 고용 버튼이면 로비)를 기본값으로, 폴더 칸도 그 방 기본 폴더로
   new MutationObserver(() => {
     if (!$('#hire-dialog').open) return;
@@ -502,7 +540,7 @@ function renderHireSuggest() {
 }
 
 // ── 방 설정 패널 (사무소 규칙 설정도 같은 패널) ──
-export function openRoomSettings(roomId) {
+export function openRoomSettings(roomId: string) {
   if (!ctx) return;
   const room = (ctx.state.rooms || []).find((r) => r.id === roomId) || (roomId === LOBBY_ID ? LOBBY : null);
   if (!room || room.deletedAt) { ctx.toast(t(room ? 'room.err.deleted' : 'room.err.notFound')); return; }
@@ -513,7 +551,7 @@ export function openOfficeSettings() {
   if (!ctx) return;
   openSettings(OFFICE_ID);
 }
-function openSettings(id) {
+function openSettings(id: string) {
   Object.assign(settings, { roomId: id, dirty: false, pending: null, notice: '', blankAck: null, conflict: false, tpl: null, tplName: null, pickReq: null, bundleIds: null, importAttach: [] });
   const dlg = $('#room-dialog');
   dlg.renderedFor = null; // 입력란을 새로 만든다
@@ -543,13 +581,13 @@ function renderSettings() {
   if (dlg.renderedFor !== key || (!settings.dirty && dlg.renderedShown !== shown)) {
     if (dlg.renderedFor === key && !settings.pending) settings.notice = t('room.changedReloaded'); // 입력 중이 아니었으면 새 내용으로 바로 바꾸고 알린다
     const keep = settings.dirty && dlg.renderedFor != null; // 입력 중에 언어를 바꾸면 쓰던 글을 그대로 옮긴다
-    const val = (id, saved) => (keep && $(id) ? $(id).value : saved ?? '');
+    const val = (id: string, saved: string | null | undefined) => (keep && $(id) ? $(id).value : saved ?? '');
     const locks = keep && $('#room-lock-rules') ? formLocks() : normalizeLocks(room.locks);
     if (!keep) settings.bundleIds = null; // 붙인 묶음 목록도 저장된 값으로
-    const openSecs = new Set([...dlg.querySelectorAll('details.room-sec[open]')].map((d) => d.dataset.sec)); // 펼쳐 둔 절은 그대로
+    const openSecs = new Set([...dlg.querySelectorAll<HTMLDetailsElement>('details.room-sec[open]')].map((d) => d.dataset.sec)); // 펼쳐 둔 절은 그대로
     const integ = keep && $('#room-integ-mode') ? formInteg() : normalizeInteg(room.integration);
     dlg.innerHTML = settingsHTML(room, kind, { name: val('#room-name', room.name), rules: val('#room-rules', room.rules), cwd: val('#room-cwd', room.defaultCwd), locks, integ });
-    for (const d of dlg.querySelectorAll('details.room-sec')) if (openSecs.has(d.dataset.sec)) d.open = true;
+    for (const d of dlg.querySelectorAll<HTMLDetailsElement>('details.room-sec')) if (openSecs.has(d.dataset.sec)) d.open = true;
     dlg.renderedFor = key; dlg.renderedShown = shown;
   }
   // 입력 중에 다른 곳(다른 탭·다른 사람)에서 이 방 이름·규칙·폴더가 바뀌었다 → 쓰던 글은 그대로 두고 안내와 [새 내용 불러오기]
@@ -561,18 +599,19 @@ function renderSettings() {
 }
 
 // ── 작업 방식 절 (결과 합치기: 없음 · git 통합) — 서버 server/integration.js와 같은 모양 { mode, branch, verify } ──
-export function normalizeInteg(v) {
+export function normalizeInteg(v: Integration | null | undefined) {
   if (!v || v.mode !== 'git') return { mode: 'none', branch: '', verify: '' };
   return { mode: 'git', branch: typeof v.branch === 'string' ? v.branch : '', verify: typeof v.verify === 'string' ? v.verify : '' };
 }
-function formInteg() {
+function formInteg(): { mode: string; branch: string; verify: string } {
   const mode = $('#room-integ-mode')?.value === 'git' ? 'git' : 'none';
   if (mode === 'none') return normalizeInteg(null);
   return { mode, branch: ($('#room-integ-branch')?.value || '').trim(), verify: ($('#room-integ-verify')?.value || '').trim() };
 }
 // 서버로 보낼 값: none이면 { mode:'none' }, git이면 빈 칸은 null
-export const integMsg = (v) => (v.mode === 'git' ? { mode: 'git', branch: v.branch || null, verify: v.verify || null } : { mode: 'none' });
-function integHTML(room, vals) {
+export const integMsg = (v: { mode: string; branch?: string; verify?: string }) => (v.mode === 'git' ? { mode: 'git', branch: v.branch || null, verify: v.verify || null } : { mode: 'none' });
+type FormVals = { name?: string; rules?: string; cwd?: string; locks: { presets: string[]; rules: string[] }; integ?: { mode: string; branch: string; verify: string } };
+function integHTML(room: Room, vals: FormVals) {
   const v = vals.integ || normalizeInteg(null);
   const git = v.mode === 'git';
   const members = (ctx.state.agents ? [...(ctx.state.agents.values?.() ?? ctx.state.agents)] : []).filter((a) => a?.roomId === room.id);
@@ -598,7 +637,7 @@ function integHTML(room, vals) {
 }
 
 // ── 3단계 절: 잠금 · 묶음 · AGENTS.md ──
-function stage3HTML(room, vals) {
+function stage3HTML(room: Room, vals: FormVals) {
   const presets = Object.entries(LOCK_PRESETS).map(([k, tools]) => `<label class="check room-lock-preset">
       <input type="checkbox" id="room-lock-${k}" data-lock-preset="${k}"${vals.locks.presets.includes(k) ? ' checked' : ''} />
       <span>${esc(t(`room.lockPreset.${k}`))}</span> <small>(${esc(tools.join(' · '))})</small></label>`).join('');
@@ -643,7 +682,7 @@ function stage3HTML(room, vals) {
 }
 // 사무소 규칙과 합친 글자 수 힌트 (지금 입력값 기준). 방: 이 방 규칙 + 붙인 묶음 + 사무소 규칙
 //  사무소: 방마다 합쳐 가장 긴 방 — 사무소 규칙 저장이 어느 방 때문에 막히는지 미리 보인다
-function totalHint(room) {
+function totalHint(room: Room): { text: string; over: boolean; total: number; before: number; max: number; room?: Room } | null {
   const max = totalMaxOf(ctx.state);
   const typed = $('#room-rules')?.value ?? '';
   if (isOffice()) {
@@ -665,17 +704,17 @@ function formLocks() {
   const presets = Object.keys(LOCK_PRESETS).filter((k) => $(`#room-lock-${k}`)?.checked);
   return { presets, rules: parseLockRules($('#room-lock-rules')?.value) };
 }
-const stagedBundleIds = (room) => (settings.bundleIds ?? room.bundleIds ?? []).filter((id) => (ctx.state.bundles || []).some((b) => b.id === id));
-function setStagedBundles(ids) {
+const stagedBundleIds = (room: Room) => (settings.bundleIds ?? room.bundleIds ?? []).filter((id) => (ctx.state.bundles || []).some((b) => b.id === id));
+function setStagedBundles(ids: string[]) {
   settings.bundleIds = ids;
   settings.dirty = true;
   settings.notice = '';
   $('#room-bundles-err').textContent = '';
-  renderBundles(currentRoom());
-  updateSettingsStatus(currentRoom());
+  renderBundles(currentRoom()!);
+  updateSettingsStatus(currentRoom()!);
 }
 // 붙인 묶음 목록(순서·떼기)과 붙일 수 있는 묶음 고르기
-function renderBundles(room) {
+function renderBundles(room: Room) {
   const list = $('#room-bundle-list');
   if (!list) return;
   const ids = stagedBundleIds(room);
@@ -694,7 +733,7 @@ function renderBundles(room) {
   if (pick.renderedHTML !== opts) { pick.innerHTML = opts; pick.renderedHTML = opts; }
 }
 
-function settingsHTML(room, kind, vals) {
+function settingsHTML(room: Room, kind: string, vals: FormVals) {
   const office = kind === 'office', lobby = kind === 'lobby';
   const chips = EXAMPLES.map((k) => `<button type="button" class="btn small room-example" data-room-example="${k}">${esc(t(`room.ex.${k}`))}</button>`).join('');
   const notes = office
@@ -752,7 +791,7 @@ function settingsHTML(room, kind, vals) {
 }
 
 // 변경 이력: 접어 둔 목록. 다시 그려도 펼쳐 둔 항목은 그대로
-function renderHistory(room, kind) {
+function renderHistory(room: Room, kind: string) {
   const box = $('#room-history');
   if (!box) return;
   const list = historyModel(room.history, room);
@@ -769,13 +808,13 @@ function renderHistory(room, kind) {
   const html = `<details class="room-hist" data-hist-key="__root"><summary>${esc(list.length ? t('room.historyCount', { count: list.length }) : t('room.history'))}</summary>
     ${list.length ? `<ul class="room-hist-list">${items}</ul>` : `<p class="hint">${esc(t('room.historyEmpty'))}</p>`}</details>`;
   if (box.renderedHTML === html) return;
-  const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.histKey));
+  const open = new Set([...box.querySelectorAll<HTMLDetailsElement>('details[open]')].map((d) => d.dataset.histKey));
   box.innerHTML = html;
   box.renderedHTML = html;
   for (const d of box.querySelectorAll('details')) if (open.has(d.dataset.histKey)) d.open = true;
 }
 
-function updateSettingsStatus(room) {
+function updateSettingsStatus(room: Room) {
   const busy = !ctx.state.connected || !!settings.pending;
   const rules = $('#room-rules');
   if (rules) {
@@ -794,7 +833,7 @@ function updateSettingsStatus(room) {
     revert.disabled = busy;
     revert.title = t('room.revertTip');
   }
-  for (const b of document.querySelectorAll('#room-history [data-room-hist-revert]')) b.disabled = busy;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#room-history [data-room-hist-revert]')) b.disabled = busy;
   const pick = $('#room-cwd-pick');
   if (pick) {
     pick.disabled = busy || !!settings.pickReq;
@@ -841,63 +880,70 @@ function updateSettingsStatus(room) {
   $('#room-notice').textContent = settings.notice;
 }
 
-const FIELDS = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd', 'room-lock-rules': 'locks', 'room-integ-mode': 'integ', 'room-integ-branch': 'integ', 'room-integ-verify': 'integ' };
-function onSettingsInput(e) {
-  if (e.target.id === 'room-tpl-name') { settings.tplName = e.target.value; $('#room-action-err').textContent = ''; return; } // 방 입력이 아니다 (dirty 아님)
-  if (e.target.id === 'room-bundle-pick') { updateSettingsStatus(currentRoom()); return; }
-  if (e.target.id === 'room-import-file') { readImportFile(e.target); return; }
-  if (e.target.id === 'room-import-text') { $('#room-import-err').textContent = ''; return; }
-  const f = e.target.dataset?.lockPreset ? 'locks' : FIELDS[e.target.id];
+const FIELDS: Record<string, string> = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd', 'room-lock-rules': 'locks', 'room-integ-mode': 'integ', 'room-integ-branch': 'integ', 'room-integ-verify': 'integ' };
+function onSettingsInput(e: { target: EventTarget | null }) {
+  const el = e.target as El;
+  if (el.id === 'room-tpl-name') { settings.tplName = el.value; $('#room-action-err').textContent = ''; return; } // 방 입력이 아니다 (dirty 아님)
+  if (el.id === 'room-bundle-pick') { updateSettingsStatus(currentRoom()!); return; }
+  if (el.id === 'room-import-file') { readImportFile(el); return; }
+  if (el.id === 'room-import-text') { $('#room-import-err').textContent = ''; return; }
+  const f = el.dataset?.lockPreset ? 'locks' : FIELDS[el.id];
   if (!f) return;
   settings.dirty = true;
   settings.notice = '';
   if (f === 'rules') settings.blankAck = null; // 고쳐 쓰면 빈칸 경고를 다시 판단한다
-  if (e.target.id === 'room-integ-mode') { // git일 때만 통합 브랜치·검증 칸을 보인다
-    const git = e.target.value === 'git';
+  if (el.id === 'room-integ-mode') { // git일 때만 통합 브랜치·검증 칸을 보인다
+    const git = el.value === 'git';
     $('#room-integ-git').hidden = !git;
     $('#room-integ-count').textContent = git ? 'git' : '';
   }
   const err = $(`#room-${f}-err`);
   if (err) err.textContent = '';
   $('#room-action-err').textContent = '';
-  updateSettingsStatus(currentRoom());
+  updateSettingsStatus(currentRoom()!);
 }
 
-function onSettingsClick(e) {
+function onSettingsClick(e: Event) {
+  const el = e.target as El;
   const dlg = $('#room-dialog');
-  if (e.target === dlg || e.target.closest('[data-room-close]')) { dlg.close(); return; }
-  const ex = e.target.closest('[data-room-example]');
+  if (el === dlg || el.closest<HTMLElement>('[data-room-close]')) { dlg.close(); return; }
+  const ex = el.closest<HTMLElement>('[data-room-example]');
   if (ex) { insertExample(t(`room.ex.${ex.dataset.roomExample}`)); return; }
-  const hist = e.target.closest('[data-room-hist-revert]');
+  const hist = el.closest<HTMLElement>('[data-room-hist-revert]');
   if (hist) { revertRules(Number(hist.dataset.roomHistRevert)); return; }
-  if (e.target.closest('[data-room-revert]')) revertRules();
-  if (e.target.closest('[data-room-reload]')) reloadLatest();
-  if (e.target.closest('[data-room-cwd-pick]')) pickRoomFolder();
-  if (e.target.closest('[data-room-cwd-clear]')) { $('#room-cwd').value = ''; onSettingsInput({ target: $('#room-cwd') }); }
-  if (e.target.closest('[data-room-template]')) { if (settings.tplName == null) openTemplateName(); else closeTemplateName(); }
-  if (e.target.closest('[data-room-tpl-ok]')) saveTemplate();
-  if (e.target.closest('[data-room-tpl-cancel]')) closeTemplateName();
+  if (el.closest<HTMLElement>('[data-room-revert]')) revertRules();
+  if (el.closest<HTMLElement>('[data-room-reload]')) reloadLatest();
+  if (el.closest<HTMLElement>('[data-room-cwd-pick]')) pickRoomFolder();
+  if (el.closest<HTMLElement>('[data-room-cwd-clear]')) { $('#room-cwd').value = ''; onSettingsInput({ target: $('#room-cwd') }); }
+  if (el.closest<HTMLElement>('[data-room-template]')) { if (settings.tplName == null) openTemplateName(); else closeTemplateName(); }
+  if (el.closest<HTMLElement>('[data-room-tpl-ok]')) saveTemplate();
+  if (el.closest<HTMLElement>('[data-room-tpl-cancel]')) closeTemplateName();
   // 3단계: 묶음 붙이기·떼기·순서, 묶음 관리, 내보내기·불러오기
   const room = currentRoom();
-  const mv = e.target.closest('[data-bundle-move]');
+  const mv = el.closest<HTMLElement>('[data-bundle-move]');
   if (mv && room) setStagedBundles(moveItem(stagedBundleIds(room), Number(mv.dataset.bundleMove), Number(mv.dataset.dir)));
-  const det = e.target.closest('[data-bundle-detach]');
+  const det = el.closest<HTMLElement>('[data-bundle-detach]');
   if (det && room) setStagedBundles(stagedBundleIds(room).filter((id) => id !== det.dataset.bundleDetach));
-  if (e.target.closest('[data-room-bundle-add]') && room) {
+  if (el.closest<HTMLElement>('[data-room-bundle-add]') && room) {
     const id = $('#room-bundle-pick').value;
     const ids = stagedBundleIds(room);
     if (id && !ids.includes(id) && ids.length < BUNDLES_MAX_PER_ROOM) setStagedBundles([...ids, id]);
   }
-  if (e.target.closest('[data-room-bundle-manage]')) openBundleManager();
-  if (e.target.closest('[data-room-export]')) exportRoom();
-  if (e.target.closest('[data-room-import-preview]')) previewImport();
-  if (e.target.closest('[data-room-import-apply]')) applyImport();
-  if (e.target.closest('[data-room-import-cancel]')) closeImport();
+  if (el.closest<HTMLElement>('[data-room-bundle-manage]')) openBundleManager();
+  if (el.closest<HTMLElement>('[data-room-export]')) exportRoom();
+  if (el.closest<HTMLElement>('[data-room-import-preview]')) previewImport();
+  if (el.closest<HTMLElement>('[data-room-import-apply]')) applyImport();
+  if (el.closest<HTMLElement>('[data-room-import-cancel]')) closeImport();
 }
 
 // ── AGENTS.md 내보내기 · 불러오기 (public/agents-md.js, dev3 — 순수 함수. 필요할 때만 불러온다) ──
+export type ImportIssue = { kind?: string; part?: string; index?: number; line?: number; text?: unknown; length?: number; max?: number };
+export type ParsedMd = { rules?: string; bundles?: { name?: string; rules?: string }[]; dropped?: string[]; issues?: ImportIssue[] };
+type JoinFn = (rules: string, bundles: { name?: string; rules?: string }[]) => string;
+// 필요한 함수만 (public/agents-md.js)
+type AgentsMd = { exportAgentsMd?: (o: object) => string; parseAgentsMd?: (text: string, o: { lang?: string }) => ParsedMd; rulesWithBundles: JoinFn };
 async function agentsMd() {
-  try { return await import('./agents-md.js'); } catch { return null; }
+  try { return await import('./agents-md.js') as AgentsMd; } catch { return null; }
 }
 // 저장된 방 규칙·붙은 묶음(·사무소 규칙)을 AGENTS-<방>.md로 내려받는다. 작업 폴더에는 쓰지 않는다
 async function exportRoom() {
@@ -920,7 +966,7 @@ async function exportRoom() {
   settings.notice = t('room.exported', { file: a.download });
   updateSettingsStatus(room);
 }
-async function readImportFile(input) {
+async function readImportFile(input: HTMLInputElement) {
   const f = input.files?.[0];
   if (!f) return;
   if (f.size > 256 * 1024) { $('#room-import-err').textContent = t('room.importTooBig'); input.value = ''; return; }
@@ -929,15 +975,15 @@ async function readImportFile(input) {
   previewImport();
 }
 // 미리보기: 규칙 칸에 들어갈 본문 · 묶음으로 만들 수 있는 절 · 버린 것(사무소 규칙 절·내보낸 표시)
-const importState = { parsed: null, join: null };
+const importState = { parsed: null as ParsedMd | null, join: null as JoinFn | null };
 // G3-F1: 묶음으로 고르지 않은 "## 절"(문제가 있어 고를 수 없는 절 포함)은 버리지 않고 규칙 칸에 원래 순서대로 되붙인다
 //  join = agents-md.js rulesWithBundles (방 규칙 + "## 이름" 줄 + 본문 절). picked = 고른 절 번호
-export function importedRulesText(parsed, picked, join) {
+export function importedRulesText(parsed: ParsedMd | null | undefined, picked: Iterable<unknown> | null | undefined, join: JoinFn) {
   const chosen = new Set([...(picked || [])].map(Number));
   const unpicked = (parsed?.bundles || []).filter((_, i) => !chosen.has(i));
   return join(parsed?.rules || '', unpicked);
 }
-const pickedImportIdx = () => [...document.querySelectorAll('[data-import-bundle]')].filter((c) => c.checked && !c.disabled).map((c) => Number(c.dataset.importBundle));
+const pickedImportIdx = () => [...document.querySelectorAll<HTMLInputElement>('[data-import-bundle]')].filter((c) => c.checked && !c.disabled).map((c) => Number(c.dataset.importBundle));
 async function previewImport() {
   const text = $('#room-import-text').value;
   const err = $('#room-import-err');
@@ -950,10 +996,10 @@ async function previewImport() {
   importState.join = mod.rulesWithBundles;
   // F6-1: dev3 parseAgentsMd의 issues를 후보마다 보여 준다. 문제 있는 묶음 후보는 고를 수 없다 (규칙 칸 문제는 저장할 때 다시 막힌다)
   const issues = Array.isArray(parsed.issues) ? parsed.issues : [];
-  const issueList = (list) => (list.length ? `<ul class="room-import-issues">${list.map((x) => `<li>${esc(importIssueText(x))}</li>`).join('')}</ul>` : '');
+  const issueList = (list: ImportIssue[]) => (list.length ? `<ul class="room-import-issues">${list.map((x) => `<li>${esc(importIssueText(x))}</li>`).join('')}</ul>` : '');
   const ruleIssues = issues.filter((x) => x.part === 'rules');
   const allIssues = issues.filter((x) => x.part === 'all');
-  const existing = (name) => (ctx.state.bundles || []).find((x) => nameKey(x.name) === nameKey(name));
+  const existing = (name: unknown) => (ctx.state.bundles || []).find((x) => nameKey(x.name) === nameKey(name));
   const bundles = (parsed.bundles || []).map((b, i) => {
     const own = issues.filter((x) => x.part === 'bundle' && x.index === i);
     return `<li class="${own.length ? 'has-issue' : ''}"><label class="check"><input type="checkbox" data-import-bundle="${i}"${own.length ? ' disabled' : ''} />
@@ -975,12 +1021,13 @@ async function previewImport() {
   box.hidden = false;
   // 절을 고르거나 풀면 규칙 칸에 들어갈 내용을 바로 다시 보여 준다
   box.onchange = (e) => {
-    if (!e.target.closest('[data-import-bundle]') || !importState.parsed) return;
-    $('#room-import-rules').textContent = importedRulesText(importState.parsed, pickedImportIdx(), importState.join) || t('prompt.view.empty');
+    const el = e.target as El;
+    if (!el.closest<HTMLElement>('[data-import-bundle]') || !importState.parsed) return;
+    $('#room-import-rules').textContent = importedRulesText(importState.parsed, pickedImportIdx(), importState.join!) || t('prompt.view.empty');
   };
 }
 // 불러오기 문제 한 줄 (kind별 문구, 줄 번호·글자 수)
-export function importIssueText(x) {
+export function importIssueText(x: ImportIssue) {
   const k = `room.importIssue.${x.kind}`;
   return hasKey(k) ? t(k, { line: x.line ?? '', text: String(x.text ?? '').slice(0, 60), length: fmtNum(x.length ?? 0), max: fmtNum(x.max ?? 0) }) : String(x.kind);
 }
@@ -997,8 +1044,8 @@ function applyImport() {
   const room = currentRoom();
   if (!parsed || !room) return;
   const idx = pickedImportIdx();
-  const picked = idx.map((i) => parsed.bundles[i]).filter(Boolean);
-  $('#room-rules').value = importedRulesText(parsed, idx, importState.join);
+  const picked = idx.map((i) => parsed.bundles?.[i]).filter((b) => !!b);
+  $('#room-rules').value = importedRulesText(parsed, idx, importState.join!);
   onSettingsInput({ target: $('#room-rules') });
   let ids = stagedBundleIds(room);
   for (const b of picked) {
@@ -1029,8 +1076,8 @@ function checkImportAttach() {
 }
 
 // 빈칸 위치 (없으면 -1)
-export const blankAt = (text) => String(text ?? '').indexOf(BLANK);
-function selectBlank(ta) {
+export const blankAt = (text: unknown) => String(text ?? '').indexOf(BLANK);
+function selectBlank(ta: El) {
   const at = blankAt(ta.value);
   if (at < 0) return;
   ta.focus();
@@ -1038,7 +1085,7 @@ function selectBlank(ta) {
 }
 
 // 예시 칩: 규칙 끝에 한 줄로 붙인다. 빈칸(___)이 있으면 그 부분을 골라 바로 고쳐 쓰게 한다
-function insertExample(text) {
+function insertExample(text: string) {
   const ta = $('#room-rules');
   if (!ta) return;
   const base = ta.value.replace(/\s+$/, '');
@@ -1063,16 +1110,16 @@ function pickRoomFolder() {
   if (!ctx.state.connected || settings.pickReq) return;
   settings.pickReq = `room-pick-${Date.now()}-${++reqSeq}`;
   ctx.send({ type: 'pickFolder', path: $('#room-cwd').value.trim() || ctx.state.defaultCwd, requestId: settings.pickReq });
-  updateSettingsStatus(currentRoom());
+  updateSettingsStatus(currentRoom()!);
 }
 // 이 패널이 보낸 폴더 선택의 응답이면 처리하고 true
-export function onRoomFolderPicked(m) {
-  if (!settings.pickReq || m?.requestId !== settings.pickReq) return false;
+export function onRoomFolderPicked(m: { requestId?: string; error?: unknown; path?: string } | null | undefined) {
+  if (!m || !settings.pickReq || m.requestId !== settings.pickReq) return false;
   settings.pickReq = null;
   if ($('#room-dialog').open && $('#room-cwd')) {
     if (m.error) $('#room-cwd-err').textContent = tx(m.error);
     else if (m.path) { $('#room-cwd').value = m.path; onSettingsInput({ target: $('#room-cwd') }); } // 취소하면 그대로
-    updateSettingsStatus(currentRoom());
+    updateSettingsStatus(currentRoom()!);
   }
   return true;
 }
@@ -1081,7 +1128,7 @@ function saveSettings() {
   const room = currentRoom();
   if (!room || settings.pending) return;
   const office = isOffice(), lobby = room.id === LOBBY_ID;
-  const msg = {};
+  const msg: { name?: string | null; rules?: string; defaultCwd?: string | null; locks?: Locks; integration?: Integration; bundleIds?: string[] } = {};
   if (!office) {
     // 로비는 이름을 비우면 언어별 기본 이름(null)으로 돌아간다
     const nameVal = $('#room-name').value.trim();
@@ -1153,17 +1200,17 @@ function saveSettings() {
     integ: msg.integration, integBefore: normalizeInteg(room.integration),
   });
 }
-function openSec(name) {
-  const d = document.querySelector(`#room-dialog details.room-sec[data-sec="${name}"]`);
+function openSec(name: string) {
+  const d = document.querySelector<HTMLDetailsElement>(`#room-dialog details.room-sec[data-sec="${name}"]`);
   if (d) d.open = true;
 }
 
 // rev 없음: 직전 버전(prevRules) · rev: 이력의 그 버전 본문으로 새 버전
-function revertRules(rev) {
+function revertRules(rev?: number) {
   const room = currentRoom();
   if (!room || settings.pending) return;
   if (rev == null && room.prevRules == null) return;
-  const msg = isOffice() ? { type: 'revertOffice' } : { type: 'revertRoomRules', roomId: room.id };
+  const msg: { type: string; roomId?: string; rev?: number } = isOffice() ? { type: 'revertOffice' } : { type: 'revertRoomRules', roomId: room.id };
   if (rev != null) msg.rev = rev;
   sendPending(msg, { kind: rev != null ? 'revertRev' : 'revert', from: rev, rev: room.rulesRev ?? 0, rulesChanged: true });
 }
@@ -1190,7 +1237,7 @@ function showTemplateRow() {
   const open = settings.tplName != null;
   row.hidden = !open;
   const input = $('#room-tpl-name');
-  if (open && input.value !== settings.tplName) input.value = settings.tplName;
+  if (open && input.value !== settings.tplName) input.value = settings.tplName as string;
 }
 function saveTemplate() {
   const room = currentRoom();
@@ -1199,7 +1246,7 @@ function saveTemplate() {
   const bad = name && checkName(name); // 템플릿 이름도 방 이름 규칙 (server/rooms.js saveTemplate → validateName)
   if (bad) { $('#room-action-err').textContent = t(bad, { max: NAME_MAX }); $('#room-tpl-name').focus(); return; }
   const requestId = `room-tpl-${Date.now()}-${++reqSeq}`;
-  const msg = { type: 'saveRoomTemplate', roomId: room.id, requestId };
+  const msg: { type: string; roomId: string; requestId: string; name?: string } = { type: 'saveRoomTemplate', roomId: room.id, requestId };
   if (name) msg.name = name; // 비우면 서버가 방 이름으로
   if (!ctx.send(msg)) return;
   const tpl = { requestId, name: name || room.name };
@@ -1217,24 +1264,24 @@ function checkTemplateSaved() {
   settings.tplName = null;
   showTemplateRow();
   settings.notice = t('room.templateSaved', { name: p.name });
-  if (hadFocus) { updateSettingsStatus(currentRoom()); $('#room-template')?.focus(); } // 숨긴 칸에 있던 키보드 포커스를 버튼으로 (대기 중 잠금을 먼저 푼다)
+  if (hadFocus) { updateSettingsStatus(currentRoom()!); $('#room-template')?.focus(); } // 숨긴 칸에 있던 키보드 포커스를 버튼으로 (대기 중 잠금을 먼저 푼다)
 }
 
 // 서버는 성공 결과를 따로 보내지 않는다 → 다음 rooms(사무소면 office) 방송에서 rev·이름·폴더가 바뀐 것을 보고 안내한다.
 // 실패하면 서버가 같은 requestId로 {type:'error'}를 돌려준다 → onRoomError가 바로 대기를 풀고 패널에 이유를 보여 준다.
 // 응답이 아예 없으면(연결 끊김 등) 5초 뒤 대기를 푼다
 let reqSeq = 0;
-function sendPending(msg, p) {
+function sendPending(msg: object, p: Pending) {
   p.requestId = `room-${Date.now()}-${++reqSeq}`;
   if (!ctx.send({ ...msg, requestId: p.requestId })) return;
   clearTimeout(settings.timer);
   settings.pending = p;
   settings.notice = t('room.saving');
   settings.timer = setTimeout(() => { if (settings.pending === p) { settings.pending = null; settings.notice = ''; refreshRoomUI(); } }, 5000);
-  updateSettingsStatus(currentRoom());
+  updateSettingsStatus(currentRoom()!);
 }
 // app.js의 error 처리에서 부른다. 이 패널이 보낸 요청의 오류면 대기를 풀고 알맞은 칸 아래에 이유를 적는다. 처리했으면 true
-export function onRoomError(m) {
+export function onRoomError(m: { requestId?: string; message?: any } | null | undefined) {
   if (!m?.requestId) return false;
   const msg = tx(m.message);
   if (onBundleError(m)) return true; // 묶음 관리 창이 보낸 요청
@@ -1247,7 +1294,7 @@ export function onRoomError(m) {
   if (settings.tpl && m.requestId === settings.tpl.requestId) {
     settings.tpl = null;
     if ($('#room-action-err')) $('#room-action-err').textContent = msg;
-    updateSettingsStatus(currentRoom());
+    updateSettingsStatus(currentRoom()!);
     return true;
   }
   const p = settings.pending;
@@ -1265,7 +1312,7 @@ export function onRoomError(m) {
     || ((k.startsWith('room.err.bundle') || k === 'room.err.effectiveTooLong') && $('#room-bundles-err'))
     || $('#room-rules-err') || $('#room-name-err') || $('#room-action-err');
   if (box) box.textContent = msg;
-  updateSettingsStatus(currentRoom());
+  updateSettingsStatus(currentRoom()!);
   return true;
 }
 function checkPendingSave() {
@@ -1299,11 +1346,11 @@ function checkPendingSave() {
 
 // 잠금 저장 안내: 출근 중인 동료는 다음 출근부터 확실히(hook 겹이 있으면 그 전까지는 앱이 막음), 퇴근한 동료는 다음 출근부터
 //  change: lockChangeKind 결과. 'nextShift'면 hook 겹이 막지 못하므로 출근 중인 동료도 "다음 출근부터", 'mixed'면 한 줄 더한다
-export function locksSummaryText(roomId, agents, hookLayer = LOCK_HOOK_LAYER, change = 'hook') {
+export function locksSummaryText(roomId: string, agents: Iterable<Agent>, hookLayer = LOCK_HOOK_LAYER, change = 'hook') {
   const s = applySummary(roomId, agents);
   const head = t('room.locksSaved');
   if (!s.total) return `${head} ${t('room.savedNobody')}`;
-  const parts = [];
+  const parts: string[] = [];
   const now = hookLayer && change !== 'nextShift';
   if (s.active) parts.push(t(now ? 'room.locksSavedActiveHook' : 'room.locksSavedActive', { count: s.active }));
   if (s.off) parts.push(t('room.locksSavedOff', { count: s.off }));
@@ -1312,7 +1359,7 @@ export function locksSummaryText(roomId, agents, hookLayer = LOCK_HOOK_LAYER, ch
 }
 
 // ── 받는 지시 보기 ──
-export function openPromptView(agentId) {
+export function openPromptView(agentId: string) {
   if (!ctx || !ctx.state.agents.has(agentId)) return;
   view.agentId = agentId;
   renderPromptView();
@@ -1322,21 +1369,21 @@ export function openPromptView(agentId) {
 
 function renderPromptView() {
   const pv = $('#prompt-dialog');
-  const a = ctx.state.agents.get(view.agentId);
+  const a = ctx.state.agents.get(view.agentId as string);
   if (!a) { pv.close(); return; }
   const vm = promptViewModel(a, ctx.state.rooms, { office: ctx.state.office });
   const room = roomOfAgent(a, ctx.state.rooms);
-  const pre = (s) => `<pre class="prompt-text">${esc(s || t('prompt.view.empty'))}</pre>`;
-  const note = (key, cls = '') => `<p class="prompt-note${cls}">${esc(t(key))}</p>`;
-  const CHANGE = { pending: 'prompt.view.changePending', applied: 'prompt.view.changeApplied', nextShift: 'prompt.view.changeNextShift', revert: 'prompt.view.changeRevert', nextShiftRevert: 'prompt.view.changeNextShiftRevert' };
+  const pre = (s: string | null | undefined) => `<pre class="prompt-text">${esc(s || t('prompt.view.empty'))}</pre>`;
+  const note = (key: string, cls = '') => `<p class="prompt-note${cls}">${esc(t(key))}</p>`;
+  const CHANGE: Record<string, string> = { pending: 'prompt.view.changePending', applied: 'prompt.view.changeApplied', nextShift: 'prompt.view.changeNextShift', revert: 'prompt.view.changeRevert', nextShiftRevert: 'prompt.view.changeNextShiftRevert' };
   const jobNote = (vm.job.state === 'stale' ? note('prompt.view.stale', ' warn') : vm.job.state === 'unknown' ? note('prompt.view.unknown') : '')
     + (vm.job.change ? note(CHANGE[vm.job.change], vm.job.change === 'applied' ? ' ok' : '') : '');
-  const sub = (key) => `<h5 class="prompt-sub">${esc(t(key))}</h5>`;
+  const sub = (key: string) => `<h5 class="prompt-sub">${esc(t(key))}</h5>`;
   const applied = vm.job.change === 'applied' ? sub('prompt.view.injectedTitle') + pre(vm.job.injectedText) : '';
   const fresh = vm.job.fresh === 'button'
     ? `<div class="prompt-fresh"><button type="button" class="btn small" data-prompt-fresh>${esc(t('prompt.view.fresh'))}</button><span class="hint">${esc(t('prompt.view.freshHint'))}</span></div>`
     : vm.job.fresh === 'online' ? `<div class="prompt-fresh">${note('prompt.view.freshOnline')}</div>` : '';
-  const pendingSec = (title, hint, body = '') => `<section class="prompt-sec pending"><h4>${esc(title)}</h4><p class="hint">${esc(hint)}</p>${body}</section>`;
+  const pendingSec = (title: string, hint: string, body = '') => `<section class="prompt-sec pending"><h4>${esc(title)}</h4><p class="hint">${esc(hint)}</p>${body}</section>`;
   let pending = '';
   // 사무소(일반) → 방(구체) 순서 — 동료가 받는 블록 순서와 같다
   const op = vm.office.pending;
@@ -1368,13 +1415,13 @@ function renderPromptView() {
       ${pending}
     </div>`;
   if (pv.renderedHTML !== html) { pv.innerHTML = html; pv.renderedHTML = html; }
-  const btn = pv.querySelector('[data-prompt-fresh]');
+  const btn = pv.querySelector<HTMLButtonElement>('[data-prompt-fresh]');
   if (btn) btn.disabled = !ctx.state.connected; // app.js renderConnection이 먼저 돌므로 여기서 직접 잠근다
 }
 
 // [새 대화로 출근] (업무 계획 5.5: WS newConversation {id}. 서버는 퇴근 중이 아니면 agent.err.freshOnline 오류)
 function startFresh() {
-  const a = ctx.state.agents.get(view.agentId);
+  const a = ctx.state.agents.get(view.agentId as string);
   if (!a || a.status !== 'offline' || !ctx.state.connected) return;
   if (!confirm(t('prompt.view.freshConfirm', { name: a.name }))) return;
   ctx.send({ type: 'newConversation', id: a.id });

@@ -1,4 +1,4 @@
-// 전장·로그 방 필터 (public/room-filter.js) — v4-work-plan 6.1
+// 전장·로그 방 필터 (public/room-filter.ts) — v4-work-plan 6.1
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, setOverrides, t } from '../public/i18n.js';
@@ -6,14 +6,18 @@ import { ALL, STORAGE_KEY, effectiveFilter, isGone, agentVisible, logVisible, fi
 import { roomTerms } from '../public/pack-engine.js';
 import { roomName } from '../public/room-ui.js';
 
+type Room = { id: string; name?: string | null; order?: number; deletedAt?: number | null };
+type Agent = { id: string; roomId?: string; name?: string };
+type Storage = { getItem: (k: string) => string | null; setItem: (k: string, v: string) => unknown };
+
 setLang('ko');
-const rooms = [
+const rooms: Room[] = [
   { id: 'lobby', name: null, order: 0 },
   { id: 'r_blog', name: '블로그팀', order: 2 },
   { id: 'r_dev', name: '개발팀', order: 1 },
   { id: 'r_old', name: '옛 방', order: 3, deletedAt: 1 },
 ];
-const agents = new Map([
+const agents = new Map<string, Agent>([
   ['a1', { id: 'a1', roomId: 'r_blog' }],
   ['a2', { id: 'a2', roomId: 'r_dev' }],
   ['a3', { id: 'a3' }], // 소속 없음 → 로비
@@ -43,7 +47,7 @@ test('저장한 선택은 방 목록을 받은 뒤 그 방이 사라졌을 때�
 });
 
 test('전장: 지금 소속으로 거른다 (소속 없음·삭제된 방은 로비)', () => {
-  const shown = (sel) => [...agents.values()].filter((a) => agentVisible(a, sel, rooms)).map((a) => a.id);
+  const shown = (sel: string) => [...agents.values()].filter((a) => agentVisible(a, sel, rooms)).map((a) => a.id);
   assert.deepEqual(shown(ALL), ['a3', 'a4']); // 고른 방 없음 → 로비
   assert.deepEqual(shown('r_blog'), ['a1']);
   assert.deepEqual(shown('lobby'), ['a3', 'a4']);
@@ -52,7 +56,7 @@ test('전장: 지금 소속으로 거른다 (소속 없음·삭제된 방은 로
 });
 
 test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있으면 보인다', () => {
-  const logs = [
+  const logs: { agentId: string | null; roomId?: string; text: string }[] = [
     { agentId: 'a1', text: '블로그 동료 일' },
     { agentId: 'a2', text: '개발 동료 일' },
     { agentId: null, roomId: 'r_blog', text: '블로그팀 방 규칙' },
@@ -60,7 +64,7 @@ test('로그: entry.roomId가 그 방이거나, 동료가 지금 그 방에 있�
     { agentId: 'gone', text: '해고된 동료' },
     { agentId: 'a2', roomId: 'r_blog', text: '블로그 방 의뢰(지금은 개발팀 소속)' },
   ];
-  const shown = (sel, ag = agents) => logs.filter((e) => logVisible(e, sel, ag, rooms)).map((e) => e.text);
+  const shown = (sel: string, ag: Map<string, Agent> | Agent[] = agents) => logs.filter((e) => logVisible(e, sel, ag, rooms)).map((e) => e.text);
   assert.equal(logs.filter((e) => logVisible(e, 'lobby', agents, [{ id: 'lobby' }])).length, logs.length); // 로비뿐이면 모두
   assert.deepEqual(shown('r_blog'), ['블로그 동료 일', '블로그팀 방 규칙', '블로그 방 의뢰(지금은 개발팀 소속)']);
   assert.deepEqual(shown('r_dev'), ['개발 동료 일', '블로그 방 의뢰(지금은 개발팀 소속)']);
@@ -83,8 +87,8 @@ test('선택 칸 항목: 로비 + 지도 순서의 방, 인원 수 ("전체" 없
 });
 
 test('저장: JSON 문자열, 읽기·쓰기 실패(사생활 보호 창 등)는 전체로 조용히', () => {
-  const mem = new Map();
-  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const mem = new Map<string, string>();
+  const storage: Storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   assert.equal(readFilter(storage), ALL);
   writeFilter(storage, 'r_blog');
   assert.equal(mem.get(STORAGE_KEY), '"r_blog"');
@@ -124,7 +128,7 @@ test('팩 ui.room.names → 로비 기본 이름·지도 제목·버튼 (사용�
 
 test('"선택한 동료만" + 방 필터: 선택한 동료가 거르는 방 밖이면 안내 (qa 경미)', async () => {
   const { logOutsideNote } = await import('../public/room-filter.js');
-  const a1 = { ...agents.get('a1'), name: '블로거' }; // 블로그팀
+  const a1 = { ...agents.get('a1')!, name: '블로거' }; // 블로그팀
   assert.deepEqual(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_dev', rooms }), { name: '블로거', room: '개발팀' });
   assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_blog', rooms }), null); // 같은 방
   assert.equal(logOutsideNote({ logAgent: true, agent: a1, sel: 'r_blog', rooms: [{ id: 'lobby' }] }), null); // 로비뿐 → 거르지 않음
@@ -137,27 +141,28 @@ test('"선택한 동료만" + 방 필터: 선택한 동료가 거르는 방 밖�
 
 // ───────── initRoomFilter (작은 가짜 DOM) — G2-F1: rooms 방송만 와도 목록·선택이 갱신돼야 한다 ─────────
 function fakeSlot() {
-  const listeners = {};
+  const listeners: Record<string, () => void> = {};
   const select = {
-    options: [], _value: '',
+    options: [] as string[], labels: [] as string[], _value: '',
     get value() { return this._value; },
-    set value(v) { this._value = this.options.includes(v) ? v : (this.options[0] ?? ''); },
-    set innerHTML(html) { this.options = [...html.matchAll(/value="([^"]*)"/g)].map((m) => m[1]); this.labels = [...html.matchAll(/>([^<]*)<\/option>/g)].map((m) => m[1]); if (!this.options.includes(this._value)) this._value = this.options[0] ?? ''; },
-    setAttribute() {}, addEventListener: (type, fn) => { listeners[type] = fn; },
-    pick(v) { this.value = v; listeners.change(); },
+    set value(v: string) { this._value = this.options.includes(v) ? v : (this.options[0] ?? ''); },
+    set innerHTML(html: string) { this.options = [...html.matchAll(/value="([^"]*)"/g)].map((m) => m[1]); this.labels = [...html.matchAll(/>([^<]*)<\/option>/g)].map((m) => m[1]); if (!this.options.includes(this._value)) this._value = this.options[0] ?? ''; },
+    setAttribute() {}, addEventListener: (type: string, fn: () => void) => { listeners[type] = fn; },
+    pick(v: string) { this.value = v; listeners.change(); },
   };
   const label = { textContent: '' };
   const cls = new Set();
-  const el = { hidden: false, set innerHTML(_) {}, querySelector: (s) => (s === 'select' ? select : label), classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) } };
-  return { el, select, cls };
+  const el = { hidden: false, set innerHTML(_: string) {}, querySelector: (s: string) => (s === 'select' ? select : label), classList: { toggle: (c: string, on: boolean) => (on ? cls.add(c) : cls.delete(c)) } };
+  // 가짜 DOM: initRoomFilter가 쓰는 부분만 흉내 낸다
+  return { el: el as typeof el & HTMLElement, select, cls };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 돌아가 전장·로그를 다시 그린다 (G2-F1)', async () => {
-  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const mem = new Map<string, string>(); const storage: Storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   const { initRoomFilter } = await import('../public/room-filter.js');
-  let rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_empty', name: '빈 방', order: 1 }];
-  const ag = new Map([['a1', { id: 'a1' }]]); // 로비
+  let rooms: Room[] = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_empty', name: '빈 방', order: 1 }];
+  const ag = new Map<string, Agent>([['a1', { id: 'a1' }]]); // 로비
   let draws = 0;
   const { el, select, cls } = fakeSlot();
   const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange: () => draws++, storage });
@@ -165,7 +170,7 @@ test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 
   select.pick('r_empty');
   assert.equal(draws, 1);
   assert.equal(f.value(), 'r_empty');
-  assert.equal(f.agentVisible(ag.get('a1')), false);
+  assert.equal(f.agentVisible(ag.get('a1')!), false);
   assert.ok(cls.has('on'));
   assert.equal(mem.get(STORAGE_KEY), '"r_empty"');
 
@@ -178,7 +183,7 @@ test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 
   assert.ok(!select.options.includes(ALL));
   assert.ok(!cls.has('on'));
   assert.equal(mem.get(STORAGE_KEY), '"lobby"');
-  assert.equal(f.agentVisible(ag.get('a1')), true);
+  assert.equal(f.agentVisible(ag.get('a1')!), true);
   await tick();
   assert.equal(draws, 2, '전장·로그를 다시 그려야 한다');
   assert.equal(el.hidden, true); // 로비만 남으면 숨김
@@ -197,16 +202,16 @@ test('initRoomFilter: 고른 빈 방이 지워지면(rooms 방송만) 로비로 
 
 test("app.js: 'rooms' 방송을 받으면 방 필터를 갱신한다 (G2-F1 회귀 방지)", async () => {
   const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../../public/app.ts', import.meta.url), 'utf8');
   const body = src.slice(src.indexOf("case 'rooms':"), src.indexOf('break;', src.indexOf("case 'rooms':")));
   assert.match(body, /roomFilter\.refresh\(\)/);
 });
 
 test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·다시 그리기가 따라오고, 지워진 방은 무시한다', async () => {
-  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const mem = new Map<string, string>(); const storage: Storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   const { initRoomFilter } = await import('../public/room-filter.js');
-  const rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_old', name: '옛 방', order: 2, deletedAt: 1 }];
-  const ag = new Map([['a1', { id: 'a1', roomId: 'r_dev' }], ['a2', { id: 'a2' }]]);
+  const rooms: Room[] = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_old', name: '옛 방', order: 2, deletedAt: 1 }];
+  const ag = new Map<string, Agent>([['a1', { id: 'a1', roomId: 'r_dev' }], ['a2', { id: 'a2' }]]);
   let draws = 0;
   const { el, select, cls } = fakeSlot();
   const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange: () => draws++, storage });
@@ -217,8 +222,8 @@ test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·�
   assert.equal(draws, 1);
   assert.ok(cls.has('on'));
   assert.equal(mem.get(STORAGE_KEY), '"r_dev"');
-  assert.equal(f.agentVisible(ag.get('a1')), true);
-  assert.equal(f.agentVisible(ag.get('a2')), false);
+  assert.equal(f.agentVisible(ag.get('a1')!), true);
+  assert.equal(f.agentVisible(ag.get('a2')!), false);
 
   assert.equal(f.select('r_old'), false, '지운 방');
   assert.equal(f.select('r_none'), false, '없는 방');
@@ -233,21 +238,21 @@ test('initRoomFilter.select: 지도에서 방을 고르면 선택 칸·저장·�
 
 test('지도: 방 카드 더블클릭이 deps.goRoom(방 필터 select)으로 이어지고 카드 안 버튼은 제외한다', async () => {
   const { readFile } = await import('node:fs/promises');
-  const map = await readFile(new URL('../../public/map.js', import.meta.url), 'utf8');
+  const map = await readFile(new URL('../../public/map.ts', import.meta.url), 'utf8');
   const h = map.slice(map.indexOf("addEventListener('dblclick'"), map.indexOf("menu.addEventListener('click'"));
   assert.match(h, /closest\('button/);
   assert.match(h, /closest\('\[data-room\]'\)/);
   assert.match(h, /deps\.goRoom\(card\.dataset\.room\)/);
   assert.match(h, /close\(\)/);
-  const app = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../../public/app.ts', import.meta.url), 'utf8');
   assert.match(app, /goRoom: \(roomId\) => roomFilter\.select\(roomId\)/);
 });
 
 test('initRoomFilter.showAgent: 확인 필요 동료의 방으로 이동하고, 이미 그 방이거나 로비뿐이면 그대로', async () => {
-  const mem = new Map(); const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const mem = new Map<string, string>(); const storage: Storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
   const { initRoomFilter } = await import('../public/room-filter.js');
-  let rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_ops', name: '운영', order: 2 }];
-  const dev = { id: 'a1', roomId: 'r_dev' }, lobbyer = { id: 'a2' };
+  let rooms: Room[] = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }, { id: 'r_ops', name: '운영', order: 2 }];
+  const dev: Agent = { id: 'a1', roomId: 'r_dev' }, lobbyer: Agent = { id: 'a2' };
   const ag = new Map([['a1', dev], ['a2', lobbyer]]);
   let draws = 0;
   const { el, select } = fakeSlot();
@@ -276,7 +281,7 @@ test('initRoomFilter.showAgent: 확인 필요 동료의 방으로 이동하고, 
 
 test('app.js: 헤더 "확인 필요" 버튼은 고른 동료의 방으로 방 필터를 옮긴다', async () => {
   const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../../public/app.ts', import.meta.url), 'utf8');
   const start = src.indexOf("$('#btn-waiting').onclick");
   const body = src.slice(start, src.indexOf('};', start));
   assert.match(body, /roomFilter\.showAgent\(next\)/);
@@ -285,14 +290,14 @@ test('app.js: 헤더 "확인 필요" 버튼은 고른 동료의 방으로 방 �
 
 test('initRoomFilter getMarks: 방 이름 뒤에 퀘스트 표시(📜❗·📜▤·📜🔴), 이스케이프, 실패해도 필터는 그대로 (6.1)', async () => {
   const { initRoomFilter } = await import('../public/room-filter.js');
-  const rooms = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }];
-  const ag = new Map();
+  const rooms: Room[] = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }];
+  const ag = new Map<string, Agent>();
   const storage = { getItem: () => null, setItem() {} };
-  let marks = { r_dev: '📜❗ 📜▤', lobby: '<b>' };
+  let marks: Record<string, string> = { r_dev: '📜❗ 📜▤', lobby: '<b>' };
   const { el, select } = fakeSlot();
   const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange() {}, storage, getMarks: () => marks });
   f.refresh();
-  assert.ok(select.labels.find((l) => l.startsWith('개발팀')).endsWith(' 📜❗ 📜▤'));
+  assert.ok(select.labels.find((l) => l.startsWith('개발팀'))!.endsWith(' 📜❗ 📜▤'));
   assert.ok(select.labels[0].endsWith(' &lt;b&gt;'), '이스케이프');
   marks = {}; f.refresh();
   assert.ok(select.labels.every((l) => !l.includes('📜')), '표시가 없어지면 지운다');

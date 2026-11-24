@@ -28,7 +28,7 @@ test('서버: 출근 중이면 newConversation은 오류이고 대화가 그대�
     assert.deepEqual(first.argv.slice(first.argv.indexOf('--resume'), first.argv.indexOf('--resume') + 2), ['--resume', 's1']);
     const runs = (await h.fakeRuns()).length;
     let from = h.send({ type: 'newConversation', id: 'a1', requestId: 'r1' });
-    const e = await h.wait((x) => x.type === 'error', from);
+    const e = await h.wait((x: any) => x.type === 'error', from);
     assert.equal(e.message.k, 'agent.err.freshOnline');
     assert.equal(e.requestId, 'r1');
     await sleep(300);
@@ -40,7 +40,7 @@ test('서버: 출근 중이면 newConversation은 오류이고 대화가 그대�
     let run = null;
     for (let i = 0; i < 500 && !run; i++) { run = (await h.fakeRuns()).slice(runs).find((r) => r.env.JIMUSHO_AGENT_ID === 'a1'); if (!run) await sleep(20); }
     assert.ok(run, '새 대화로 출근해야 함');
-    const a = await h.agentAfter('a1', (x) => x.status !== 'offline', from);
+    const a = await h.agentAfter('a1', (x: any) => x.status !== 'offline', from);
     assert.notEqual(a.status, 'offline');
     // 서버 상태로 확인한다 (Windows 가짜 claude(.cmd)는 줄바꿈 인자 뒤를 잘라 argv만으로는 검사가 공허해진다)
     assert.ok(typeof a.sessionId === 'string' && a.sessionId.length > 0, '새 sessionId가 있어야 함');
@@ -55,12 +55,12 @@ test('서버: 출근 중이면 newConversation은 오류이고 대화가 그대�
       assert.notEqual(i, -1, '--session-id가 있어야 함');
       assert.equal(run.argv[i + 1], a.sessionId);
     }
-    assert.ok(!h.messages.slice(from).some((x) => x.type === 'error'), '오류 없음');
+    assert.ok(!h.messages.slice(from).some((x: any) => x.type === 'error'), '오류 없음');
 
     // 없는 동료 → 조용히 무시 (summon과 같다)
     from = h.send({ type: 'newConversation', id: 'nope' });
     await sleep(200);
-    assert.ok(!h.messages.slice(from).some((x) => x.type === 'error'));
+    assert.ok(!h.messages.slice(from).some((x: any) => x.type === 'error'));
     assert.equal(h.errors, '');
   } finally {
     await h.close();
