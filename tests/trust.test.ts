@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { screenText, isTrustPrompt, trustCursor, trustPromptKind } from '../server/trust.js';
 
 // Claude Code 2.1.x가 실제로 그리는 신뢰 화면 (커서 이동·색 제어 문자 포함)
-const prompt = (cursorOnYes) => [
+const prompt = (cursorOnYes: boolean) => [
   '\x1b[?25l\x1b[2K\x1b[1G', '─'.repeat(40), '\r\n',
   '\x1b[1mAccessing\x1b[1Cworkspace:\x1b[22m\r\n', 'C:\\work\\new-folder\r\n',
   'Quick\x1b[1Csafety\x1b[1Ccheck:\x1b[1CIs\x1b[1Cthis\x1b[1Ca\x1b[1Cproject\x1b[1Cyou\x1b[1Ccreated\x1b[1Cor\x1b[1Cone\x1b[1Cyou\x1b[1Ctrust?\r\n',
@@ -33,12 +33,12 @@ test('일반 시작 화면이나 권한 요청은 신뢰 화면으로 보지 않
 });
 
 // claude 2.1.330 모양(P0 실측): 단어 사이를 ESC[nG(열 절대 이동)로 그린다
-const g = (words, col = 2) => {
+const g = (words: string, col = 2) => {
   let out = '';
   for (const w of words.split(' ')) { out += `\x1b[${col}G${w}`; col += w.length + 1; }
   return out + '\r\r\n';
 };
-const folder330 = (cursorOnYes) => [
+const folder330 = (cursorOnYes: boolean) => [
   '\x1b[?2026h', g('─'.repeat(40)),
   '\x1b[38;2;255;193;7m\x1b[1m', g('Accessing workspace:'), '\x1b[22m\x1b[39m',
   g('/work/new-folder'),
@@ -48,7 +48,7 @@ const folder330 = (cursorOnYes) => [
   cursorOnYes ? '\x1b[2G❯' + g('Yes, I trust this folder', 4) : g('Yes, I trust this folder', 4),
   g('Enter to confirm · Esc to cancel'),
 ].join('');
-const addDir330 = (cursorOnYes) => [
+const addDir330 = (cursorOnYes: boolean) => [
   '\x1b7\x1b8', g('─'.repeat(40)),
   g('Adding a new directory:'), g('/work/other-repo'),
   g("This session hasn't worked here before. Is this a directory you created or one you trust?"),
@@ -85,7 +85,7 @@ test('두 화면이 차례로 뜨면 마지막에 그린 화면의 종류를 따
 
 // 실제 claude 2.1.330이 PTY에 쓴 원문(P0 실측, 경로만 바꿈) — 고정 테스트 (D-P4)
 import { readFileSync } from 'node:fs';
-const fixture = (f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
+const fixture = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
 
 test('2.1.330 원문: 시작 폴더 신뢰 화면 → folder, 커서 No', () => {
   const text = screenText(fixture('trust-folder-2.1.330.txt'));

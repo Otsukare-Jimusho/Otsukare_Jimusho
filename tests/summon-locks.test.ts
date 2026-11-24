@@ -5,8 +5,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, sleep } from './helpers/server-harness.js';
+import type { Agent } from "../server/index.js";
+// 하네스(JS)가 돌려주는 서버·기록 모양
+type Harness = Awaited<ReturnType<typeof startServer>>;
+type Run = { argv: string[] };
+type Msg = { type: string; [k: string]: any };
+// 하네스 hire는 나머지 필드(roomId 등)를 그대로 hire 명령에 싣는다(...rest). JS 추론 타입에는 없어 이 모양으로 넘긴다
+const hireOpts = (o: { name: string; roomId: string }) => o as Parameters<Harness['hire']>[0];
 
-const room = (id, name, extra = {}) => ({ id, name, rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null, ...extra });
+const room = (id: string, name: string, extra = {}) => ({ id, name, rules: '', rulesRev: 0, prevRules: null, order: 1, createdAt: 1, deletedAt: null, ...extra });
 const ROOMS = {
   officeRules: null, mapLayout: 'grid', bundles: [], templates: [],
   rooms: [
@@ -16,14 +23,14 @@ const ROOMS = {
   ],
 };
 const LOCKED = ['Bash', 'Bash(git push *)', 'Edit', 'Monitor', 'NotebookEdit', 'PowerShell', 'Write']; // noShell = Bash·PowerShell·Monitor (PM 계약 변경)
-const settingsOf = (run) => { assert.equal(run.argv[0], '--settings'); return JSON.parse(run.argv[1]); };
+const settingsOf = (run: Run) => { assert.equal(run.argv[0], '--settings'); return JSON.parse(run.argv[1]); };
 
 test('잠금 방 출근 → --settings permissions.deny · 🔒 출근 로그 · locks / 로비는 바이트 동일', { timeout: 120000 }, async () => {
   const h = await startServer({ lang: 'ko', data: { 'rooms.json': ROOMS } });
   try {
     const lobby = await h.hire({ name: '로비동료' });
     const from = h.messages.length;
-    const a = await h.hire({ name: '잠긴동료', roomId: 'r_locked' });
+    const a = await h.hire(hireOpts({ name: '잠긴동료', roomId: 'r_locked' }));
 
     // 로비 동료: permissions 없음. 잠긴 동료의 설정에서 permissions만 빼면 로비 동료와 바이트까지 같다
     const base = lobby.run.argv[1];
@@ -32,11 +39,11 @@ test('잠금 방 출근 → --settings permissions.deny · 🔒 출근 로그 ·
     assert.deepEqual(s.permissions, { deny: LOCKED });
     const { permissions, ...rest } = s;
     assert.equal(JSON.stringify(rest), base, 'hooks·statusLine 등 나머지는 그대로');
-    assert.deepEqual(a.run.argv.slice(2).filter((x) => x.startsWith('--')), lobby.run.argv.slice(2).filter((x) => x.startsWith('--')), '다른 플래그는 같다');
+    assert.deepEqual(a.run.argv.slice(2).filter((x: string) => x.startsWith('--')), lobby.run.argv.slice(2).filter((x: string) => x.startsWith('--')), '다른 플래그는 같다');
 
     // 출근 로그: 기존 출근 줄 다음에 🔒 한 줄 (로비 동료에게는 없음)
-    await h.wait((m) => m.type === 'log' && m.entry.icon === '🔒' && m.entry.agentId === a.id, from);
-    const lockLogs = h.messages.filter((m) => m.type === 'log' && m.entry.icon === '🔒');
+    await h.wait((m: Msg) => m.type === 'log' && m.entry.icon === '🔒' && m.entry.agentId === a.id, from);
+    const lockLogs = h.messages.filter((m: Msg) => m.type === 'log' && m.entry.icon === '🔒');
     assert.equal(lockLogs.length, 1);
     assert.deepEqual(lockLogs[0].entry.text, { k: 'log.arrivedWithLocks', p: { name: '잠긴동료', count: 3 } }); // 화면 기준: 프리셋 2 + 직접 쓴 규칙 1 (deny 7개가 아님)
 
@@ -53,15 +60,15 @@ test('잠금 방 출근 → --settings permissions.deny · 🔒 출근 로그 ·
 test('출근 중 잠금 변경·방 옮김 → locksPending, 퇴근·재출근(resume)하면 새 deny로 뜨고 대기 해제', { timeout: 120000 }, async () => {
   const h = await startServer({ lang: 'ko', data: { 'rooms.json': ROOMS } });
   try {
-    const a = await h.hire({ name: '옮길동료', roomId: 'r_locked' });
+    const a = await h.hire(hireOpts({ name: '옮길동료', roomId: 'r_locked' }));
     // 의뢰 하나를 받아 대화 기록이 생기게 한다 → 다음 출근은 resume
     const sid = a.run.argv[a.run.argv.indexOf('--session-id') + 1];
     const from0 = h.messages.length;
     await h.postHook(a.id, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
     await h.postHook(a.id, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: '안녕' });
-    await h.agentAfter(a.id, (x) => x.hasHistory === true, from0);
+    await h.agentAfter(a.id, (x: Agent & { locksPending?: boolean }) => x.hasHistory === true, from0);
     await h.postHook(a.id, { hook_event_name: 'Stop', session_id: sid });
-    const pending = (want, from) => h.agentAfter(a.id, (x) => x.locksPending === want, from, 5000); // from: 보낸 뒤의 방송만
+    const pending = (want: boolean, from: number) => h.agentAfter(a.id, (x: Agent & { locksPending?: boolean }) => x.locksPending === want, from, 5000); // from: 보낸 뒤의 방송만
 
     // ① 출근 중 방 잠금 변경 → 대기
     let pub = await pending(true, h.send({ type: 'updateRoom', roomId: 'r_locked', locks: { presets: ['noEdit'], rules: [] } }));

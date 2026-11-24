@@ -10,17 +10,17 @@ export const SYSTEM_PROMPT_TAGS = ['agent-message', 'task-notification'];
 
 const RE = new RegExp(`^\\s*<(?:${SYSTEM_PROMPT_TAGS.join('|')})(?=[\\s>/])`);
 
-export function isSystemPrompt(prompt) {
+export function isSystemPrompt(prompt: unknown): boolean {
   return typeof prompt === 'string' && RE.test(prompt);
 }
 
 // <cross-session-message from="…" from-name="pm" …>본문</cross-session-message>로 시작하는 prompt.
 // 과업 이름에는 첫 블록만 쓴다 (뒤에 다른 블록·글이 붙어도 태그가 이름에 섞이지 않게, qa N-1)
 const PEER_RE = /^\s*<cross-session-message(?=[\s>])([^>]*)>([\s\S]*?)<\/cross-session-message>/;
-const ATTR = (attrs, name) => attrs.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1] || '';
+const ATTR = (attrs: string, name: string): string => attrs.match(new RegExp(`(?:^|\\s)${name}="([^"]*)"`))?.[1] || '';
 
 // 다른 세션 메시지면 과업 이름으로 쓸 "[보낸 이] 본문", 아니면 null
-export function peerTaskText(prompt) {
+export function peerTaskText(prompt: unknown): string | null {
   const mt = typeof prompt === 'string' ? prompt.match(PEER_RE) : null;
   if (!mt) return null;
   const from = ATTR(mt[1], 'from-name').trim();

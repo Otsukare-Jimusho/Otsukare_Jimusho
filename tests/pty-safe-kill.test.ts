@@ -5,18 +5,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { patchPtyKill, KNOWN_VERSIONS } from '../server/pty-safe-kill.js';
+import { patchPtyKill, KNOWN_VERSIONS, type PatchOptions, type PtyAgentModule, type ForkFn } from '../server/pty-safe-kill.js';
+import type { IPty } from 'node-pty';
 
 const V = KNOWN_VERSIONS[0];
 const AGENT_PID = 7777;
 // 가짜 node-pty 모듈과 가짜 fork: agent가 어떻게 끝나는지 고를 수 있다
-function fakes(behave) {
-  const original = function () { return Promise.resolve([this._innerPid]); };
-  const mod = { WindowsPtyAgent: function () {} };
-  Object.assign(mod.WindowsPtyAgent.prototype, { _getConsoleProcessList: original, kill() {}, _$onProcessExit(code) { this._exitCode = code; } });
-  const forks = [];
-  const fork = (path, args, opts) => {
-    const agent = new EventEmitter();
+type FakeAgent = EventEmitter & { pid: number; kill: () => void; killed?: boolean; stdout: { resume(): void }; stderr: { resume(): void } };
+type FakePty = { _innerPid: number; _exitCode?: number; _getConsoleProcessList(): Promise<number[]>; _$onProcessExit(code: number): void };
+type FakeProto = { _getConsoleProcessList?: unknown; kill?: unknown; _$onProcessExit?: unknown };
+function fakes(behave: (agent: FakeAgent) => void) {
+  const original = function (this: FakePty) { return Promise.resolve([this._innerPid]); };
+  const mod: { WindowsPtyAgent: { prototype: FakeProto } } = { WindowsPtyAgent: function () {} as unknown as { prototype: FakeProto } };
+  Object.assign(mod.WindowsPtyAgent.prototype, { _getConsoleProcessList: original, kill() {}, _$onProcessExit(this: FakePty, code: number) { this._exitCode = code; } });
+  const forks: { path: string; args: string[]; opts: { silent: boolean }; agent: FakeAgent }[] = [];
+  const fork = (path: string, args: string[], opts: { silent: boolean }) => {
+    const agent = new EventEmitter() as FakeAgent;
     agent.pid = AGENT_PID;
     agent.kill = () => { agent.killed = true; };
     agent.stdout = { resume() {} };
@@ -28,18 +32,21 @@ function fakes(behave) {
   return { mod, fork, forks, original };
 }
 // 한 pty의 WindowsPtyAgent 흉내. exited면 이미 종료 콜백을 받은 상태(_exitCode)
-const ptyAgent = (mod, { innerPid = 4242, exited = false } = {}) => {
-  const a = Object.create(mod.WindowsPtyAgent.prototype);
+const ptyAgent = (mod: { WindowsPtyAgent: { prototype: FakeProto } }, { innerPid = 4242, exited = false } = {}): FakePty => {
+  const a = Object.create(mod.WindowsPtyAgent.prototype) as FakePty;
   a._innerPid = innerPid;
   if (exited) a._exitCode = 0;
   return a;
 };
-const patch = (f, over = {}) => patchPtyKill({ platform: 'win32', mod: f.mod, agentPath: 'agent.js', version: V, fork: f.fork, timeoutMs: 300, ...over });
-const timed = async (p) => { const t = Date.now(); const v = await p; return { v, ms: Date.now() - t }; };
+// 가짜 모듈·fork는 node-pty 비공개 구조와 ChildProcess의 쓰는 부분만 흉내 낸다
+const asMod = (mod: unknown) => mod as PtyAgentModule;
+const asFork = (fork: unknown) => fork as ForkFn;
+const patch = (f: ReturnType<typeof fakes>, over: PatchOptions = {}) => patchPtyKill({ platform: 'win32', mod: asMod(f.mod), agentPath: 'agent.js', version: V, fork: asFork(f.fork), timeoutMs: 300, ...over });
+const timed = async <T>(p: Promise<T>) => { const t = Date.now(); const v = await p; return { v, ms: Date.now() - t }; };
 
 test('Windows가 아니면 아무것도 바꾸지 않는다 (경고도 필요 없음)', () => {
   const f = fakes(() => {});
-  assert.deepEqual(patchPtyKill({ platform: 'linux', mod: f.mod, agentPath: 'x', version: V, fork: f.fork }), { applied: false, reason: 'platform' });
+  assert.deepEqual(patchPtyKill({ platform: 'linux', mod: asMod(f.mod), agentPath: 'x', version: V, fork: asFork(f.fork) }), { applied: false, reason: 'platform' });
   assert.equal(f.mod.WindowsPtyAgent.prototype._getConsoleProcessList, f.original);
 });
 
@@ -54,7 +61,7 @@ test('확인한 버전이 아니거나 구조(종료 표시 _$onProcessExit 포�
 });
 
 test('agent가 목록을 보내면 그 목록에서 agent 자신의 PID만 빼고 그대로', async () => {
-  const f = fakes((agent) => { agent.emit('message', { consoleProcessList: [4242, 5151, AGENT_PID] }); agent.emit('exit', 0); });
+  const f = fakes((agent: FakeAgent) => { agent.emit('message', { consoleProcessList: [4242, 5151, AGENT_PID] }); agent.emit('exit', 0); });
   assert.deepEqual(patch(f), { applied: true, version: V });
   assert.deepEqual(await ptyAgent(f.mod)._getConsoleProcessList(), [4242, 5151]);
   assert.deepEqual(f.forks[0].args, ['4242']);
@@ -62,7 +69,7 @@ test('agent가 목록을 보내면 그 목록에서 agent 자신의 PID만 빼�
 });
 
 test('평소 퇴근: AttachConsole 실패로 목록 없이 끝나고 이 pty는 이미 끝났다 → 바로 [] (이미 죽은 innerPid를 죽이지 않는다)', async () => {
-  const f = fakes((agent) => agent.emit('exit', 1));
+  const f = fakes((agent: FakeAgent) => agent.emit('exit', 1));
   patch(f, { timeoutMs: 2000 });
   const { v, ms } = await timed(ptyAgent(f.mod, { exited: true })._getConsoleProcessList());
   assert.deepEqual(v, []);
@@ -70,7 +77,7 @@ test('평소 퇴근: AttachConsole 실패로 목록 없이 끝나고 이 pty는 
 });
 
 test('목록 없이 끝났는데 아직 안 끝난 pty → 그사이 종료 콜백이 오면 [] (끝난 걸 확인하고 나서는 죽이지 않는다)', async () => {
-  const f = fakes((agent) => agent.emit('exit', 1));
+  const f = fakes((agent: FakeAgent) => agent.emit('exit', 1));
   patch(f, { timeoutMs: 2000 });
   const a = ptyAgent(f.mod);
   setTimeout(() => a._$onProcessExit(0), 250); // node-pty 네이티브 종료 콜백이 조금 늦게 도착
@@ -80,7 +87,7 @@ test('목록 없이 끝났는데 아직 안 끝난 pty → 그사이 종료 콜�
 });
 
 test('콘솔이 닫혀도 안 끝나는 프로세스: 목록도 못 받고 타임아웃까지 안 끝나면 [innerPid] (원래 대비책)', async () => {
-  for (const behave of [(agent) => agent.emit('exit', 1), (agent) => agent.emit('error', new Error('spawn EPERM')), () => {}]) {
+  for (const behave of [(agent: FakeAgent) => agent.emit('exit', 1), (agent: FakeAgent) => agent.emit('error', new Error('spawn EPERM')), () => {}]) {
     const f = fakes(behave);
     patch(f, { timeoutMs: 300 });
     const { v, ms } = await timed(ptyAgent(f.mod, { innerPid: 9191 })._getConsoleProcessList());
@@ -102,7 +109,7 @@ test('타임아웃 바로 그때 종료 콜백이 쌓여 있으면 [] (한 번 �
 });
 
 test('판정은 그 pty 인스턴스 기준 — 다른 pty의 종료와 섞이지 않는다', async () => {
-  const f = fakes((agent) => agent.emit('exit', 1));
+  const f = fakes((agent: FakeAgent) => agent.emit('exit', 1));
   patch(f, { timeoutMs: 300 });
   const alive = ptyAgent(f.mod, { innerPid: 1001 });
   const dead = ptyAgent(f.mod, { innerPid: 1002, exited: true });
@@ -124,15 +131,16 @@ test('두 번 불러도 한 번만 감싸고, 설정(fork·타임아웃)만 바�
 //  node-pty 소켓·워커가 루프를 붙잡아 파일이 끝나지 않는다 → 모든 대기에 상한, 띄운 pty는 테스트마다·파일 끝에 강제 정리
 const win = process.platform !== 'win32';
 const STUBBORN = "process.on('SIGHUP',()=>{});process.on('SIGINT',()=>{});process.on('SIGBREAK',()=>{});setInterval(()=>{},1000);";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const spawned = [];
-const exitedOf = (p) => p._agent?._exitCode !== undefined;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const spawned: IPty[] = [];
+// node-pty 비공개 필드: Windows 에이전트(_agent)의 종료 코드
+const exitedOf = (p: IPty) => (p as IPty & { _agent?: { _exitCode?: number } })._agent?._exitCode !== undefined;
 // onExit를 기다리되 ms 상한. 이미 끝났으면 바로 'exited'
-const waitExit = (p, ms) => (exitedOf(p) ? Promise.resolve('exited') : Promise.race([
-  new Promise((r) => p.onExit(() => r('exited'))),
+const waitExit = (p: IPty, ms: number): Promise<string> => (exitedOf(p) ? Promise.resolve('exited') : Promise.race([
+  new Promise<string>((r) => p.onExit(() => r('exited'))),
   sleep(ms).then(() => (exitedOf(p) ? 'exited' : 'timeout')),
 ]));
-async function spawnPty(args) {
+async function spawnPty(args: string[]) {
   const pty = (await import('node-pty')).default;
   const p = pty.spawn(process.execPath, args, { name: 'xterm', cols: 80, rows: 24 });
   spawned.push(p);
@@ -141,15 +149,15 @@ async function spawnPty(args) {
 // 진짜 process.kill (watchKills가 잠시 바꿔 끼우기 전 값)
 const REAL_KILL = process.kill;
 // 아직 안 끝난(_exitCode 비어 있음 = node-pty가 핸들을 쥔 살아 있는 우리 프로세스) pty만 강제 종료하고 상한 안에서 끝남을 기다린다
-async function forceEnd(p) {
+async function forceEnd(p: IPty) {
   if (exitedOf(p)) return;
   try { REAL_KILL.call(process, p.pid); } catch {}
   await waitExit(p, 5000);
 }
-async function watchKills(fn) {
-  const killed = [];
+async function watchKills(fn: () => Promise<void>) {
+  const killed: number[] = [];
   const real = process.kill;
-  process.kill = (pid, sig) => { killed.push(pid); return real.call(process, pid, sig); };
+  process.kill = (pid: number, sig?: string | number) => { killed.push(pid); return real.call(process, pid, sig); };
   try { await fn(); } finally { process.kill = real; }
   return killed;
 }
