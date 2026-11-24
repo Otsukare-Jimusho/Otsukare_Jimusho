@@ -26,7 +26,7 @@ export type IntegrationView = Integration | { mode: 'none'; branch: null; verify
 type Translate = (key: string, vars?: Record<string, unknown>) => string;
 // quests.js 퀘스트 중 이 모듈이 읽는 필드
 export type PlanItem = { key: string; title?: string; deps?: string[] };
-export type QuestSub = { id: string; planKey?: string; agentId?: string; round?: number; status?: string; endedAt?: number; summary?: string; files?: string[]; branch?: string };
+export type QuestSub = { id: string; planKey?: string; agentId?: string | null; round?: number; status?: string; endedAt?: number | null; summary?: string; files?: string[]; branch?: string | null };
 export type QuestLike = { id: string; roomId?: string; round?: number; plan?: { items?: PlanItem[] } | null; subs?: QuestSub[] };
 export type IntegAgent = { id: string; name?: string; worktree?: Worktree | null };
 export type VerifyResult = { ok: boolean; code: number | null; output: string; timedOut: boolean };
@@ -79,7 +79,7 @@ const excerpt = (s: unknown, max: number) => {
 };
 
 // 앞 단계 인계: 이 sub의 계획 항목이 기다린(deps) 항목마다, 같은 차수에서 보고된 마지막 sub의 요약·파일
-export function handoffText(quest: QuestLike, sub: QuestSub | null | undefined, { nameOf = () => null, t }: { nameOf?: (id: string | undefined) => string | null | undefined; t: Translate }): string {
+export function handoffText(quest: QuestLike, sub: QuestSub | null | undefined, { nameOf = () => null, t }: { nameOf?: (id: string | null | undefined) => string | null | undefined; t: Translate }): string {
   const item = (quest?.plan?.items || []).find((x) => x.key === sub?.planKey);
   const deps = Array.isArray(item?.deps) ? item.deps.slice(0, HANDOFF_DEPS_MAX) : [];
   const round = sub?.round ?? quest?.round ?? 1;
@@ -171,7 +171,7 @@ const lastReported = (quest: QuestLike, key: string) => (quest.subs || [])
 
 export type IntegratorOpts = {
   roomOf: (roomId: string | undefined) => { integration?: unknown } | null | undefined;
-  agentOf: (id: string | undefined) => IntegAgent | null | undefined;
+  agentOf: (id: string | null | undefined) => IntegAgent | null | undefined;
   log?: (agentId: string, icon: string, text: unknown, level: string, extra: { roomId: string }) => void;
   enqueue?: (roomId: string, ev: Record<string, unknown>) => void;
   t: Translate;
