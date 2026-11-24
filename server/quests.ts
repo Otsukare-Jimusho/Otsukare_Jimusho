@@ -201,6 +201,7 @@ import { m } from '../public/i18n.js';
 import { writeFileAtomic } from './safe-write.js';
 import { validatePlan, diffPlan, newBudget, bumpPlanItems, budgetLimits, budgetLeft as calcLeft, budgetExhausted, assignCheck } from './quest-plan.js';
 import type { PlanItem, PlanError, Budget, BudgetCounts, BudgetKind } from './quest-plan.js';
+import type { BoardEvent } from './boards.js';
 
 // ── 타입 (모양 설명은 위 머리 주석) ──
 export type Msg = ReturnType<typeof m>;
@@ -435,7 +436,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
   const worldOf = (ctx?: Partial<World> | null): World => ({ lobbyId: 'lobby', roomExists: () => true, roomName: (id: string) => id, roomMembers: () => [], agent: () => null,
     boardReady: () => true, ...(deps.world || {}), ...(ctx || {}) });
 
-  type OutboxEvent = { type: string; [k: string]: unknown }; // dev5 boards가 넣고 뺀다
+  type OutboxEvent = BoardEvent; // dev5 boards가 넣고 뺀다(모양은 boards.ts)
   let state: { version: number; quests: Quest[]; outbox: Record<string, OutboxEvent[]>; receipts: { key: string; ack: Ack }[] } = { version: 1, quests: [], outbox: {}, receipts: [] };
   const recentCmds = new Map<string, Ack>(); // `${questId}|${type}|${rev}` → ack (E22, 메모리만)
   let saveTimer: Timer = null;
