@@ -514,6 +514,7 @@ export function createMap(deps) {
     el.classList.toggle('warn', spec.kind === 'delete');
   }
   // 템플릿에서 만든 방은 requestId를 붙여 보낸다. 서버 오류가 같은 requestId로 오면 그 오류가 이 만들기의 것이다
+  const newRequestId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `rc-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const sendCreate = (msg) => {
     const out = { ...msg, requestId: newRequestId() };
     if (!deps.send(out)) return false;
