@@ -6,7 +6,7 @@ test('Windows는 탐색기 스타일 폴더 선택 창을 STA PowerShell로 띄�
   const [c] = pickerCommands('win32', 'C:\\작업 "폴더"', '제목');
   assert.equal(c.cmd, 'powershell.exe');
   assert.ok(c.args.includes('-STA') && c.args.includes('-EncodedCommand'));
-  const script = Buffer.from(c.args.at(-1), 'base64').toString('utf16le');
+  const script = Buffer.from(c.args.at(-1)!, 'base64').toString('utf16le');
   assert.match(script, /IFileDialog/);
   assert.match(script, /0x20/); // FOS_PICKFOLDERS
   assert.ok(!script.includes('작업'), '경로는 스크립트에 끼워 넣지 않는다');
