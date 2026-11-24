@@ -24,7 +24,7 @@ test('권한 요청 내용은 도구와 대상을 함께 보여 준다', () => {
 // PTY 입력을 받는 가짜 claude가 필요해서 Windows에서는 건너뛴다.
 test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기억 정리, 소환수, 할 일', { timeout: 30000, skip: process.platform === 'win32' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-actions-'));
-  await copyApp(dir);
+  await copyApp(dir, { packs: false });
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   const fake = join(dir, 'fake-claude');
   await writeFile(fake, '#!/bin/sh\nexec cat\n');

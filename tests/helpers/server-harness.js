@@ -1,5 +1,5 @@
-// 통합 테스트 하네스: 실제 server/index.js를 자식 프로세스로 띄우고, 가짜 claude로 출근시킨다 (실제 claude 없음)
-//  - 프로젝트(server·public·hooks·packs)를 임시 폴더에 복사해서 띄운다 → data/는 그 임시 폴더 안에 생긴다
+// 통합 테스트 하네스: 빌드한 dist/server/index.js를 자식 프로세스로 띄우고, 가짜 claude로 출근시킨다 (실제 claude 없음)
+//  - copyApp(): dist(server·public·hooks)와 원본 public 자산·packs를 임시 폴더에 복사해서 띄운다 → data/는 그 임시 폴더 안에 생긴다
 //    (index.js는 data 경로를 ROOT/data로 고정하므로 index.js를 고치지 않고 격리한다)
 //  - 포트·토큰·CLAUDE_BIN·언어는 기존 환경변수(PORT, JIMUSHO_HOOK_TOKEN, CLAUDE_BIN, JIMUSHO_LANG)로 바꾼다
 //  - 가짜 claude는 출근할 때 받은 인자·JIMUSHO_* 환경을 로그 파일(JSON 줄)에 적고, 퇴근시킬 때까지 기다린다
@@ -76,11 +76,11 @@ export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn
 }
 
 // 앱 복사본: dist의 server·public·hooks(빌드 결과) + 원본 public(html·css·이미지)·packs + node_modules 링크.
-//  dir/dist/server/index.js로 띄우면 ROOT가 dir이 된다 → data/는 dir 안에 생긴다
-export async function copyApp(dir) {
+//  packs: false면 packs를 빼서 팩 로그 없이 뜬다(전에 packs를 복사하지 않던 테스트). dir/dist/server/index.js로 띄우면 ROOT가 dir이 된다 → data/는 dir 안에 생긴다
+export async function copyApp(dir, { packs = true } = {}) {
   await Promise.all([
     ...['server', 'public', 'hooks'].map((p) => cp(join(dist, p), join(dir, 'dist', p), { recursive: true })),
-    ...['public', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })),
+    ...['public', ...(packs ? ['packs'] : [])].map((p) => cp(join(project, p), join(dir, p), { recursive: true })),
   ]);
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
 }
@@ -337,7 +337,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
 
   // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
   async function runEmit(run, event) {
-    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = await spawnRetry(process.execPath, [join(dir, 'dist', 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const exited = once(child, 'exit');
     let out = '', err = '';
     child.stdout.on('data', (d) => out += d);

@@ -25,8 +25,7 @@ test('질문·계획 승인 도구는 확인 대기 행동으로 분류한다', 
 
 test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결과에 반영한다', { timeout: 20000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-hooks-'));
-  await copyApp(dir);
-  // Windows는 일반 권한으로 디렉터리 심볼릭 링크를 만들 수 없어 junction을 쓴다 (다른 OS에서는 무시됨)
+  await copyApp(dir, { packs: false });
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   // hook 처리만 검증하므로 실제 claude는 필요 없다. 입력만 받고 살아 있는 가짜 프로세스를 띄운다
   //  Windows: 예전에는 없는 실행 파일로 소환을 실패시켰는데, 그러면 아래의 출근 push(status≠offline)가 오지 않아 늘 실패했다
