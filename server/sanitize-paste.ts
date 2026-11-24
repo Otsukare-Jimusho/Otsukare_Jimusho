@@ -16,7 +16,9 @@
 const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 const LINE_HEAD_RE = /^([^\S\n]*)([/!])/gm; // 줄 머리 공백 = \n을 뺀 모든 공백(탭·NBSP·전각 공백 포함, 실측)
 
-export function sanitizePaste(text, opts) {
+export type SanitizeOptions = { quest?: boolean };
+
+export function sanitizePaste(text: unknown, opts?: SanitizeOptions | null): string {
   const quest = !!(opts && opts.quest);
   let s = text == null ? '' : String(text);
   if (s.includes('\r')) s = s.replace(/\r\n?/g, '\n');

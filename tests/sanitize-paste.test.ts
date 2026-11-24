@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizePaste } from '../server/sanitize-paste.js';
 
-const bytes = (s) => Buffer.from(s, 'utf8');
+const bytes = (s: string) => Buffer.from(s, 'utf8');
 
 test('지울 것이 없는 입력은 바이트 동일 (한글·이모지·탭·줄바꿈·따옴표·백슬래시)', () => {
   const samples = [

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
 import { JOB_PRESETS } from '../server/jobs.js';
@@ -8,6 +9,8 @@ import { QB } from '../public/i18n-qb.js';
 
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = resolve(import.meta.dirname, '..', '..');
+// .js → .ts 변환 중: 목록의 .js가 .ts로 바뀌었으면 그 파일을 읽는다 (목록은 .js 이름 그대로 둔다)
+const src = (f) => { const ts = f.replace(/\.js$/, '.ts'); return resolve(root, ts !== f && existsSync(resolve(root, ts)) ? ts : f); };
 // 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
 const SOURCES = [
   'public/agents-md.js',
@@ -49,7 +52,7 @@ const QB_SOURCES = [
   'server/sanitize-paste.js',
   'server/summon-args.js',
 ];
-const readOptional = (f) => readFile(resolve(root, f), 'utf8').catch((e) => (e.code === 'ENOENT' ? '' : Promise.reject(e)));
+const readOptional = (f) => readFile(src(f), 'utf8').catch((e) => (e.code === 'ENOENT' ? '' : Promise.reject(e)));
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'room.ex.', 'room.lockPreset.', 'room.importDropped.', 'room.importIssue.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
@@ -69,7 +72,7 @@ test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
 
 test('코드가 쓰는 키는 사전에 있고, 사전의 키는 코드가 쓴다', async () => {
   const code = [
-    ...(await Promise.all(SOURCES.map((f) => readFile(resolve(root, f), 'utf8')))),
+    ...(await Promise.all(SOURCES.map((f) => readFile(src(f), 'utf8')))),
     ...(await Promise.all(QB_SOURCES.map(readOptional))),
   ].join('\n');
   const keys = new Set(dictKeys('en'));
