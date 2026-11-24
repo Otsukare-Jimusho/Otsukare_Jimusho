@@ -16,10 +16,10 @@ import { pickFolder } from './pick-folder.js';
 import { summonArgs, locksPendingOf } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustPromptKind, trustCursor, type TrustKind } from './trust.js';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree as mergeWorktreeJs, removeWorktree, defaultTarget } from './worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
 import { integrationOf, createIntegrator } from './integration.js';
-import { createInjector as createInjectorJs } from './hook-inject.js';
-import { createLockGuard as createLockGuardJs } from './lock-guard.js';
+import { createInjector } from './hook-inject.js';
+import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
 import { isSystemPrompt, peerTaskText } from './system-prompt.js';
 import { m, t, tx, loc, clip, getLang, setLang, normalizeLang } from '../public/i18n.js';
@@ -43,12 +43,6 @@ import { sanitizePaste } from './sanitize-paste.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
 // 확인한 node-pty 버전·구조가 아니면 감싸지 않고 경고만 — 의존성 업데이트 때 조용히 깨지지 않게
-// shortcut: 아래 모듈은 아직 JS라 tsc가 기본값에서 좁은 타입을 추론한다(예: effectiveFor = () => null이면 인자 없는 함수만 받는다).
-//  그 모듈이 .ts로 바뀌면 이 캐스트를 지우고 원래 이름을 바로 쓴다
-const createInjector = createInjectorJs as unknown as (deps: object) => ReturnType<typeof createInjectorJs>;
-const createLockGuard = createLockGuardJs as unknown as (deps: object) => ReturnType<typeof createLockGuardJs>;
-const mergeWorktree = mergeWorktreeJs as unknown as (wt: Worktree, target: string, opts: { commitDirty?: boolean; commitMessage?: string; message?: string }) => ReturnType<typeof mergeWorktreeJs>;
-
 const ptyKillPatch = patchPtyKill();
 if (!ptyKillPatch.applied && ptyKillPatch.reason !== 'platform') console.warn(t('console.ptyKillPatch', { reason: ptyKillPatch.reason, version: ptyKillPatch.version ?? '?' }));
 
@@ -1461,12 +1455,12 @@ function linkQuestTask(a: Agent, rt: AgentRuntime | undefined, rawPrompt: unknow
   observeLater(a, { finished: { taskId: null, result: 'interrupted', error: null, summary: '', files: [], held: false, questRef: { questId: pending.questId, subId: pending.subId } } });
 }
 // 방 작업 방식(결과 합치기): 배정 글 인계·작업 규칙, 게시판 integrate 도구, git 방의 '합친 뒤 배정' 게이트 (server/integration.js)
-const integrator = (createIntegrator as unknown as (deps: object) => ReturnType<typeof createIntegrator>)({ // shortcut: integration.js(JS) 기본값 추론 타입이 좁아 캐스트 — 그 모듈이 .ts가 되면 지운다
-  roomOf: (roomId: string) => rooms.get(roomId), agentOf: (id: string) => agents.get(id),
-  log: (agentId: string | null, icon: string, msg: Text, level: string, extra: { roomId?: unknown }) => log(agentId, icon, msg, level, extra),
+const integrator = createIntegrator({
+  roomOf: (roomId) => rooms.get(roomId as string), agentOf: (id) => agents.get(id as string), // 예전처럼 없는 id도 그대로 넘긴다(없으면 null·undefined)
+  log: (agentId, icon, msg, level, extra) => log(agentId, icon, msg as Text, level, extra),
   enqueue: (roomId: string, ev: External) => boardsMod?.enqueue(roomId, ev),
   t, file: join(DATA_DIR, 'integrations.json'),
-  onSaveError: (e: Error) => console.error(t('console.saveFail', { file: 'integrations.json' }), e.message),
+  onSaveError: (e) => console.error(t('console.saveFail', { file: 'integrations.json' }), (e as Error).message),
 });
 const dispatchExtra = (a: Agent, fx: Effect) => integrator.dispatchExtra(a, questStore?.get(fx.questId), fx.subId);
 
