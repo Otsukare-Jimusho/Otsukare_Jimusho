@@ -57,7 +57,7 @@ test('AC14-06 영어 개인 의뢰 문구에 Quest가 남지 않는다 (3장: �
     assert.deepEqual(keys.filter((k) => hasKey(k) && /\bquests?\b/i.test(t(k, { name: 'X', text: 'Y', monster: 'Z' }))), []);
   } finally { setLang(prev); }
   // en 사전 전체: qb.*(새 퀘스트)·Q3에서 지울 키·팩 폴더 이름(packs/quest-guild) 밖에는 quest가 없다
-  const src = read('public/i18n.ts');
+  const src = read('public/i18n.js');
   const en = src.slice(src.indexOf('\n  en: {'));
   const allow = new Set([...REMOVED, 'console.noPack']);
   const left = [...en.matchAll(/'([a-zA-Z][\w.]*)':\s*(['"`])((?:\\.|(?!\2).)*)\2/g)]
@@ -66,7 +66,7 @@ test('AC14-06 영어 개인 의뢰 문구에 Quest가 남지 않는다 (3장: �
 });
 const q3Done = !/map\.orderRoom/.test(read('public/map.js'));
 test('AC14-07 지운 키(map.order* 16 + log.roomOrder)가 사전·코드에 없다 (Q3, D-U1 Q8)', { skip: !q3Done && 'Q3 제거 묶음 전(public/map.js가 아직 map.orderRoom을 씀)' }, () => {
-  const dict = read('public/i18n.ts') + read('public/i18n-qb.ts');
+  const dict = read('public/i18n.js') + read('public/i18n-qb.js');
   const code = ['public/map.js', 'public/app.js', 'server/index.js'].map(read).join('\n');
   assert.deepEqual(REMOVED.filter((k) => dict.includes(`'${k}'`)), [], '사전에 남은 키');
   assert.deepEqual(REMOVED.filter((k) => code.includes(k)), [], '코드에 남은 키');
