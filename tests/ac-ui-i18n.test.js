@@ -1,7 +1,7 @@
 // qa3 AC14 — 새 문구는 모두 한·영 사전에 있다, 지운 `map.order*` 키가 남아 있지 않다 (qa3-ui-checklist I절, D-U1 Q8)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { QB } from '../public/i18n-qb.js';
@@ -9,7 +9,8 @@ import { t, setLang, hasKey, getLang } from '../public/i18n.js';
 
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = (p) => readFileSync(join(root, p), 'utf8');
+// .js → .ts 변환 중: .js가 .ts로 바뀌었으면 그 파일을 읽는다
+const read = (p) => { const ts = p.replace(/\.js$/, '.ts'); return readFileSync(join(root, ts !== p && existsSync(join(root, ts)) ? ts : p), 'utf8'); };
 const HANGUL = /[가-힣]/;
 // ICU plural 안쪽 낱말({count, plural, one {item} …})을 빼고 바깥 자리 이름만 모은다
 function slots(s) {

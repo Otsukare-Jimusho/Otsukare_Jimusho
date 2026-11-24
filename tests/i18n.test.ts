@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { t, tx, loc, m, clip, CLIP_MAX, setLang, getLang, normalizeLang, dictKeys, LANGS } from '../public/i18n.js';
 import { JOB_PRESETS } from '../server/jobs.js';
@@ -8,18 +9,20 @@ import { QB } from '../public/i18n-qb.js';
 
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = resolve(import.meta.dirname, '..', '..');
+// .js → .ts 변환 중: 목록의 .js가 .ts로 바뀌었으면 그 파일을 읽는다 (목록은 .js 이름 그대로 둔다)
+const src = (f: string) => { const ts = f.replace(/\.js$/, '.ts'); return resolve(root, ts !== f && existsSync(resolve(root, ts)) ? ts : f); };
 // 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
 const SOURCES = [
-  'public/agents-md.ts',
+  'public/agents-md.js',
   'public/app.js',
-  'public/bg-jobs-ui.ts',
+  'public/bg-jobs-ui.js',
   'public/index.html',
   'public/map.js',
   'public/map-templates.js',
   'public/room-filter.js',
   'public/pack-engine.js',
   'public/room-ui.js',
-  'public/bundle-ui.ts',
+  'public/bundle-ui.js',
   'server/describe.js',
   'server/index.js',
   'server/instructions-overlay.js',
@@ -34,9 +37,9 @@ const SOURCES = [
 // 퀘스트·게시판 파일 — 아직 없는 파일은 건너뛴다(W0~W1 동안 차례로 생긴다). 한 줄에 한 파일씩
 const QB_SOURCES = [
   'hooks/board-mcp.js',
-  'public/alerts.ts',
-  'public/board-settings-ui.ts',
-  'public/quest-ui.ts',
+  'public/alerts.js',
+  'public/board-settings-ui.js',
+  'public/quest-ui.js',
   'server/board-api.js',
   'server/board-prompt.js',
   'server/board-secret.js',
@@ -49,7 +52,7 @@ const QB_SOURCES = [
   'server/sanitize-paste.js',
   'server/summon-args.js',
 ];
-const readOptional = (f: string) => readFile(resolve(root, f), 'utf8').catch((e) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? '' : Promise.reject(e)));
+const readOptional = (f: string) => readFile(src(f), 'utf8').catch((e) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? '' : Promise.reject(e)));
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'room.ex.', 'room.lockPreset.', 'room.importDropped.', 'room.importIssue.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
@@ -69,7 +72,7 @@ test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
 
 test('코드가 쓰는 키는 사전에 있고, 사전의 키는 코드가 쓴다', async () => {
   const code = [
-    ...(await Promise.all(SOURCES.map((f) => readFile(resolve(root, f), 'utf8')))),
+    ...(await Promise.all(SOURCES.map((f) => readFile(src(f), 'utf8')))),
     ...(await Promise.all(QB_SOURCES.map(readOptional))),
   ].join('\n');
   const keys = new Set(dictKeys('en'));
@@ -93,7 +96,7 @@ test('qb.* 문구: 두 언어 키가 같고, qb. 접두사만 쓰고, 기존 사
     assert.deepEqual(merged, Object.keys(QB[lang]).sort(), `${lang}: qb.* 키는 i18n-qb.js에만 넣는다`);
   }
   // 기존 사전(i18n.js)에는 qb.* 키를 넣지 않는다 — 넣으면 i18n-qb.js 값에 조용히 덮인다
-  assert.doesNotMatch(await readFile(resolve(root, 'public/i18n.ts'), 'utf8'), /['"]qb\./, 'qb.* 키는 public/i18n.ts가 아니라 public/i18n-qb.js에 넣는다');
+  assert.doesNotMatch(await readFile(src('public/i18n.js'), 'utf8'), /['"]qb\./, 'qb.* 키는 public/i18n.js가 아니라 public/i18n-qb.js에 넣는다');
 });
 
 test('3장 용어: 영어 개인 의뢰·과업은 Order/Task — Quest는 퀘스트 게시판(qb.*)에만 쓴다', () => {
