@@ -24,8 +24,10 @@ test('AC19-02·03 퇴근 중 참여 동료는 assign 때 출근(questOnly), 큐 
     h0.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-1' });
     await h0.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
     const { boardRuns, connectBoard } = await import('./helpers/fake-board.js');
-    const before = (await boardRuns(h0, r0.roomId)).length; // 재시작 전 출근 기록(비밀값 파일은 이미 지워짐)은 건너뛴다
+    // 재시작 전 출근 기록(비밀값 파일은 이미 지워짐)은 건너뛴다. 끈 뒤에 센다: 고용으로 게시판이 다시 출근(D-B5)한 기록이
+    // 늦게 쌓이면 끄기 전에 센 수로는 옛 출근에 연결해 403(board secret rejected)이 났다(11-24 PC가 바쁠 때)
     await h0.close({ keepDir: true });
+    const before = (await boardRuns(h0, r0.roomId)).length;
     h = await questServer({ reuseDir: h0.dir });
     await h.snapshot();
     assert.equal(h.agent(cy).status, 'offline');
@@ -110,8 +112,8 @@ async function heldColleague() {
   const cy = (await h0.hire({ name: 'Cy', roomId: r0.roomId })).id;
   h0.send({ type: 'order', id: cy, text: '개인 의뢰 P', requestId: 'p-held' });
   await h0.agentAfter(cy, (a) => (a.queue ?? []).length === 1);
+  await h0.close({ keepDir: true }); // 끈 뒤에 센다(위 AC19-02와 같은 이유)
   const before = (await boardRuns(h0, r0.roomId)).length;
-  await h0.close({ keepDir: true });
   const h = await questServer({ reuseDir: h0.dir });
   await h.snapshot();
   const board = await trackBoard(h, await connectBoard(h, r0.roomId, { skip: before }));

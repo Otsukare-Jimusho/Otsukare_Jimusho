@@ -180,8 +180,10 @@ export async function bootBoard(h, roomId, { skip = 0, timeoutMs } = {}) {
 }
 export const boardInput = (h, who) => h.fakeInput(who?.run ?? who);
 // 묶음 = 첫 \x1b[200~ 뒤부터 마지막 \x1b[201~ 앞까지. 서버가 뒤이어 쓰는 Enter(\r)까지 받은 뒤 돌려준다
+//  Enter는 한 번 이상이면 된다: Windows에서 PC가 바쁠 때 끝이 \x1b[201~\r\r로 온 일이 있다(11-24 전체 실행 C-11, 원인 미확인).
+//  빈 입력의 Enter는 claude가 무시하므로 묶음 전달 판단에는 차이가 없다
 export async function waitBatch(h, board, { from = 0, timeoutMs } = {}) {
-  const buf = await h.waitInput(board.run, (_b, text) => text.includes('\x1b[200~') && text.endsWith('\x1b[201~\r'), { from, timeoutMs });
+  const buf = await h.waitInput(board.run, (_b, text) => text.includes('\x1b[200~') && /\x1b\[201~\r+$/.test(text), { from, timeoutMs });
   const s = buf.toString('latin1');
   return buf.subarray(s.indexOf('\x1b[200~') + 6, s.lastIndexOf('\x1b[201~')).toString('utf8');
 }

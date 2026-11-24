@@ -80,7 +80,9 @@ export const pastes = (text) => {
   return text.split('\r').map((s) => s.replace(/\x1b\[\?[\d;]*c/g, '')).filter((s) => s.trim() && !/^(\x1b\[[A-D])+$/.test(s));
 };
 const BOARD_H = new WeakMap(); // board → { h, seen(입력 바이트 수) }
-export const BATCH_WAIT_MS = 3000;
+// 3초였는데, 다른 테스트와 겹쳐 PC가 바쁘면 묶음이 3초 넘게 늦어 '묶음 없음'(외부 입력 턴)으로 잘못 보고 변경 도구가
+// notBatchTurn으로 거부됐다(11-24 전체 2개 동시 실행에서 21건). 묶음이 오지 않는 게 맞는 턴만 이만큼 더 기다린다
+export const BATCH_WAIT_MS = 10000;
 
 // 게시판 턴 (열린 턴 유지 방식)
 //  - 열린 턴이 없으면: 새 묶음을 기다려(없으면 외부 입력 흉내) UserPromptSubmit을 보내 턴을 연다

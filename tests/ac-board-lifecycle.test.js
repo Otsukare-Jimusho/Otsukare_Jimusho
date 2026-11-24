@@ -81,7 +81,11 @@ test('AC1·A-13 연속 신뢰 화면(시작 폴더 → --add-dir): 화면마다 
     h.send({ type: 'boardTrust', roomId: 'lobby', accept: true });
     await boardAfter(h, 'lobby', (b) => b.status === 'booting', from);
     // 화면 원문(fixture)에 든 단말기 정보 요청(ESC[c)에 Windows ConPTY가 응답(ESC[?61;…c)을 입력으로 넣는다 → 서버가 보낸 키만 비교
-    const keys = (await h.fakeInput(run)).toString('latin1').replace(/\x1b\[\?[\d;]*c/g, '');
+    const keysOf = (buf) => buf.toString('latin1').replace(/\x1b\[\?[\d;]*c/g, '');
+    // booting 방송은 서버가 마지막 Enter를 쓰는 때에 나가고, 가짜 claude가 그 입력을 기록하는 건 조금 뒤다(PC가 바쁘면 더 늦다)
+    //  → Enter 2번이 다 기록될 때까지 기다린 뒤 순서를 비교한다(못 기다리면 그때 입력으로 비교해 실패를 보인다)
+    await h.waitInput(run, (b) => (keysOf(b).match(/\r/g) || []).length >= 2, { timeoutMs: 5000 }).catch(() => {});
+    const keys = keysOf(await h.fakeInput(run));
     assert.equal(keys, '\x1b[B\r\x1b[B\r', '화면마다 ↓(No → Yes) 한 번, Enter 한 번 — 앞 화면의 커서로 일찍 Enter를 보내지 않는다');
     const board = await connectBoard(h, 'lobby', { run });
     await board.sessionStart();

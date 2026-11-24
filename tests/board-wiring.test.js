@@ -615,6 +615,9 @@ test('맡은 동료가 해고돼도 퀘스트 완료는 그 과업을 done으로
     const { questId, taskId, ann } = await reviewedQuest(h);
     let from = h.send({ type: 'fire', id: ann });
     await h.wait((x) => x.type === 'agentRemoved' && x.id === ann, from);
+    // 해고는 퀘스트도 바꿔(rev+1) 방송한다. 그 방송이 agentRemoved보다 늦게 오면 cmd가 옛 rev를 실어 staleRev가 난다
+    //  (11-24 PC가 바쁠 때 간헐). 해고 뒤 퀘스트 방송을 잠깐 기다린 뒤 지금 rev로 보낸다(방송이 없으면 그대로 진행)
+    await questAfter(h, questId, () => true, from, 2000).catch(() => {});
     from = h.messages.length;
     const ack = await cmd(h, 'confirmQuest', { questId });
     assert.equal(ack.ok, true, JSON.stringify(ack));
