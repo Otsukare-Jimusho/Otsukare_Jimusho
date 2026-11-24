@@ -64,8 +64,22 @@ export function listWorktrees(repo) {
   return out;
 }
 
-const branchExists = (repo, b) => !!b && tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]) != null;
+export const branchExists = (repo, b) => !!b && tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]) != null;
 const trackedDirty = (cwd) => lines(git(cwd, ['status', '--porcelain', '--untracked-files=no'])).length > 0;
+
+/** wt 폴더에 커밋 안 된 변경(추적 안 되는 파일 포함)이 있나 */
+export const worktreeDirty = (path) => existsSync(path) && lines(git(path, ['status', '--porcelain'])).length > 0;
+
+/** ancestor 브랜치의 끝 커밋이 branch에 들어 있나 (git merge-base --is-ancestor) */
+export function containsBranch(repo, branch, ancestor) {
+  try { git(repo, ['merge-base', '--is-ancestor', `refs/heads/${ancestor}`, `refs/heads/${branch}`]); return true; } catch { return false; }
+}
+
+/** 브랜치 끝 커밋 해시 (없으면 null) */
+export const headOf = (repo, b) => tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]);
+
+/** a..b 커밋 수 (a에 없고 b에 있는 것) */
+export const countAhead = (repo, a, b) => Number(tryGit(repo, ['rev-list', '--count', `refs/heads/${a}..refs/heads/${b}`]) || 0);
 
 /**
  * 두 브랜치를 실제로 합치지 않고 충돌을 미리 계산한다 (git 2.38+ merge-tree --write-tree).

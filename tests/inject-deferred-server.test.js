@@ -7,6 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 const JOB = { name: '긴직업', prompt: 'j'.repeat(2000) };
 const ROLE = 'r'.repeat(2000);
@@ -24,8 +26,8 @@ test('최악 SessionStart: 지시가 빠지면 ack 때 promptInjected·record를
   const h = await startServer({ data: { 'rooms.json': ROOMS } });
   try {
     await h.snapshot();
-    const { id } = await h.hire({ name: '긴지시', roomId: 'r_big', role: '짧은 지시' });
-    const sid = h.agent(id).sessionId;
+    const { id, run } = await h.hire({ name: '긴지시', roomId: 'r_big', role: '짧은 지시' });
+    const sid = sidOf(run);
     const rowOf = async () => (await h.readData('agents.json')).find((a) => a.id === id);
     const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
     const ackAfter = async (res, pred) => { const from = h.messages.length; assert.equal((await h.hookAck(id, res.nonce)).status, 204); return h.agentAfter(id, pred, from); };

@@ -177,7 +177,15 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .avatar .spr { position: absolute; inset: 0; width: 100%; height: 100%; }
 .avatar .spr:not(.idle) { opacity: 0; }
 /* 영웅 이름표는 발 아래에 따로 붙인다 (유닛 박스 바닥 = 발) */
-.hero .plate { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 3px; }
+.hero .name-row { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 3px; }
+.hero .name-row .plate { margin-top: 0; }
+/* 백그라운드 작업 칩: 이름표 오른쪽에 붙인다 (이름표가 가운데에 그대로 있도록 줄 밖으로 띄운다) */
+.hero .bg-chip {
+  position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 3px;
+  background: #222725e6; border: 2px solid #8fa3b8; color: #dbe6f0; border-radius: 4px; padding: 0 4px;
+  font-size: max(10px, calc(.8 * var(--u))); font-weight: 800; white-space: nowrap; line-height: 1.4;
+}
+.hero .bg-chip[hidden] { display: none; }
 .plate {
   margin-top: 2px; background: #222725e6; border: 2px solid var(--border); border-radius: 4px; padding: 1px 6px;
   font-size: max(10px, calc(.9 * var(--u))); font-weight: 800; white-space: nowrap; max-width: calc(16 * var(--u)); overflow: hidden; text-overflow: ellipsis;
@@ -559,6 +567,12 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .subtask-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .subtask-list li.done { opacity: .6; text-decoration: line-through; }
 .queue-paused .hint { margin: 4px 0 0; }
+.bg-job-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; line-height: 1.6; }
+.bg-job-list li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.bg-job-tool { color: var(--muted); flex: none; }
+.bg-job-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-job-since { color: var(--muted); flex: none; }
+.bg-jobs .hint { margin: 6px 0 0; }
 a { color: #c7d7bd; }
 .log-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .log-filter { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
@@ -718,6 +732,12 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-portrait { width: 48px; height: 48px; overflow: hidden; display: block; }
 .map-portrait img { width: 72px; height: 72px; margin: -10px 0 0 -12px; image-rendering: pixelated; }
 .map-agent.off .map-portrait img { filter: grayscale(1) brightness(.7); }
+/* 작업 중인 동료: 금빛 테두리가 천천히 빛난다 (연출 줄이기·움직임 줄이기에서는 멈춘 빛만) */
+.map-agent.working { border-color: #f0c050; box-shadow: 0 0 0 1px #f0c05066, 0 0 8px #f0c05099; animation: map-working 1.6s ease-in-out infinite; }
+@keyframes map-working { 50% { box-shadow: 0 0 0 1px #f0c050aa, 0 0 14px #f0c050dd; } }
+.quiet-motion .map-agent.working { animation: none; }
+.room-working { flex: none; margin-left: auto; padding: 0 6px; border-radius: 8px; background: #f0c05033; border: 1px solid #f0c05099; color: #ffe7a8; font-size: 12px; white-space: nowrap; }
+.room-working + .room-count { margin-left: 6px; }
 .map-agent .dot { position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
 .map-agent-name { max-width: 100%; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-hire { align-self: flex-start; }
@@ -778,7 +798,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 /* 방 만들기 창: 빈 방 / 템플릿에서 */
 .map-ask-source { display: flex; gap: 16px; margin: 0 0 10px; }
 .map-ask-source label { align-items: center; margin: 0; cursor: pointer; }
-.map-ask-source input, .map-order-only input { margin-top: 0 !important; }
+.map-ask-source input { margin-top: 0 !important; }
 .map-ask-tpl { margin: 0 0 10px; }
 .map-ask-tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .map-ask-tpl-row label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -788,17 +808,6 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask-tpl .hint { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .map-ask-tpl[hidden], .map-ask-source[hidden] { display: none; }
 /* 방에 의뢰 확인창 */
-.map-order { width: min(480px, 94vw); }
-.map-order-list { list-style: none; margin: 0 0 8px; padding: 4px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; }
-.map-order-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; font-size: 13px; }
-.map-order-list li .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
-.map-order-list li .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-order-list li small { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
-.map-order-list li.skip { opacity: .5; }
-.modal label.map-order-only { align-items: center; margin: 0 0 6px; cursor: pointer; }
-.modal label.map-order-only[hidden], .map-order-offline[hidden] { display: none; }
-.map-order-field { display: block; }
-.map-order-field textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }
 /* ───────── 지도 3단계: 자유 배치 (public/map.js) ─────────
    .map-canvas = 지도 영역. 카드 pos {x,y}는 --x·--y 비율: left = (영역 폭 − 카드 폭)·x, top = (--hv − 64px)·y
    --hv(pos 세로 기준, 폭과 무관한 1680px = map.js VIRTUAL_H)와 실제 높이(가장 아래 카드까지)는 map.js layoutFree가 정한다 (64px = FREE_HEAD) */
@@ -810,7 +819,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-canvas > .room-card:focus-within, .map-canvas > .office-card:focus-within { z-index: 3; }
 .map-canvas > .moving { z-index: 6; opacity: .92; box-shadow: 0 0 0 3px #e9c46a, 0 12px 26px #000b; }
 .map-free .room-grip { cursor: move; }
-/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📜·🔒·인원·⋯ (이름이 잘리지 않게) */
+/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📏·🔒·인원·⋯ (이름이 잘리지 않게) */
 .map-canvas .room-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 10px 6px 16px; }
 .map-canvas .room-name { flex: 1 0 calc(100% - 32px); font-size: 14px; }
 .map-canvas .room-more { margin-right: 0; }
@@ -887,6 +896,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-bundle-none { list-style: none; margin-left: -20px; }
 .room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
 .room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+/* 작업 방식 절 */
+#room-integ-mode { display: block; width: 100%; max-width: 100%; margin: 2px 0 8px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.room-integ-git > label { display: block; margin-top: 6px; }
+.room-integ-git > input { font-family: ui-monospace, Consolas, monospace; }
 .room-effective, #room-total, #bundle-total { color: var(--muted); }
 .room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
 .room-count-row #room-total:not(:empty)::after, .room-count-row #bundle-total:not(:empty)::after { content: ' ·'; }

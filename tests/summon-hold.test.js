@@ -6,13 +6,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { startServer, sleep } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 const notification = (id) => `<task-notification>\n<task-id>${id}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n</task-notification>`;
 const fighting = (a) => !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
 
 async function setup(h, name) {
   const { id, run } = await h.hire({ name });
-  const sid = h.agent(id).sessionId;
+  const sid = sidOf(run);
   const hook = async (ev) => {
     const from = h.messages.length;
     await h.postHook(id, { session_id: sid, ...ev });

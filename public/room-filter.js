@@ -1,7 +1,7 @@
-// 전장·로그 방 필터 (기획서 v4 5장 2단계, 업무 계획 6.1): 화면만 거른다. 서버·파티 목록은 그대로
-//  - 퀘스트 바의 방 선택(전체/로비/각 방) 하나가 전장(#field-zone)과 로그를 함께 거른다
+// 전장·로그·파티 방 필터 (기획서 v4 5장 2단계, 업무 계획 6.1): 화면만 거른다. 서버 목록은 그대로
+//  - 퀘스트 바의 방 선택(로비/각 방 — "전체"는 없다) 하나가 전장(#field-zone)·로그·하단 파티 칸을 함께 거른다
 //  - 로그는 entry.roomId가 선택한 방이거나, entry.agentId 동료가 **지금** 그 방에 있으면 보인다
-//  - 선택은 localStorage(jimusho.roomFilter)에 기억. 방이 사라지면(삭제·목록에 없음) 전체로
+//  - 선택은 localStorage(jimusho.roomFilter)에 기억. 고른 적 없거나 방이 사라지면(삭제·목록에 없음) 로비로
 //  - 방이 로비 하나뿐이면 고를 것이 없으므로 선택 칸을 숨기고 전체로 본다
 //  - 위쪽 순수 함수는 DOM을 쓰지 않는다 (tests/room-filter.test.js)
 import { t } from './i18n.js';
@@ -13,10 +13,10 @@ export const STORAGE_KEY = 'jimusho.roomFilter';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isLive = (id, rooms) => liveRooms(rooms).some((r) => r.id === id);
 
-// 실제로 거를 방: 전체 · 살아 있는 방 id. 로비뿐이거나 없는 방이면 전체
+// 실제로 거를 방: 살아 있는 방 id (고른 방이 없거나 사라졌으면 로비). 로비뿐이면 거를 것이 없으니 전체(ALL)
 export function effectiveFilter(sel, rooms) {
-  if (!sel || sel === ALL || liveRooms(rooms).length < 2) return ALL;
-  return isLive(sel, rooms) ? sel : ALL;
+  if (liveRooms(rooms).length < 2) return ALL;
+  return sel && sel !== ALL && isLive(sel, rooms) ? sel : LOBBY_ID;
 }
 // 저장해 둔 선택을 전체로 되돌려야 하나: 방 목록을 받았는데(비어 있지 않음) 그 방이 없거나 삭제됨
 //  (목록을 받기 전·방 기능 없는 서버에서는 지우지 않는다 → 연결되기 전에 선택을 잃지 않게)
@@ -42,11 +42,11 @@ export function logOutsideNote({ logAgent, agent, sel, rooms }) {
   return { name: agent.name, room: roomName(liveRooms(rooms).find((r) => r.id === f)) };
 }
 
-// 선택 칸 항목: 전체 + 살아 있는 방(로비 먼저, 지도 순서). 이름 옆 숫자는 지금 소속 인원
+// 선택 칸 항목: 살아 있는 방(로비 먼저, 지도 순서). "전체"는 두지 않는다. 이름 옆 숫자는 지금 소속 인원
 export function filterOptions(rooms, agents = []) {
   const list = [...(agents instanceof Map ? agents.values() : agents || [])];
   const count = (id) => list.filter((a) => agentRoomId(a, rooms) === id).length;
-  return [{ value: ALL, label: t('filter.all') }, ...liveRooms(rooms).map((r) => ({ value: r.id, label: `${roomName(r)} (${count(r.id)})` }))];
+  return liveRooms(rooms).map((r) => ({ value: r.id, label: `${roomName(r)} (${count(r.id)})` }));
 }
 
 export function readFilter(storage) {
@@ -60,11 +60,12 @@ const safeStorage = () => { try { return globalThis.localStorage; } catch { retu
 
 /**
  * 화면 연결. app.js가 한 번 부른다.
- * @param {{ el: HTMLElement, getRooms: () => any[], getAgents: () => Map, onChange: () => void, storage?: Storage }} c
+ * @param {{ el: HTMLElement, getRooms: () => any[], getAgents: () => Map, onChange: () => void, storage?: Storage, getMarks?: () => Object<string,string> }} c
  *   el: 선택 칸을 넣을 자리(퀘스트 바). onChange: 전장·로그를 다시 그린다 (renderAll 안에서 부르지 않는다)
- * @returns {{ refresh(): void, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
+ *   getMarks: { roomId: '📜❗ 📜▤' } — 방 이름 뒤에 붙일 퀘스트 표시(기획서 6.1). 없으면 붙이지 않는다
+ * @returns {{ refresh(): void, select(roomId): boolean, showAgent(agent): boolean, agentVisible(a): boolean, logVisible(e): boolean, value(): string }}
  */
-export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage() }) {
+export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage(), getMarks = () => ({}) }) {
   let sel = readFilter(storage);
   let shownHTML = null, drawn = null; // drawn: 전장·로그를 마지막으로 그린 기준 (거르는 방 + 그 방 소속)
   el.innerHTML = `<label class="room-filter"><span class="room-filter-label"></span><select class="room-filter-select"></select></label>`;
@@ -73,24 +74,27 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
     const rooms = getRooms(), f = effectiveFilter(sel, rooms);
     return f === ALL ? ALL : `${f}|${[...getAgents().values()].map((a) => `${a.id}:${agentRoomId(a, rooms)}`).join(',')}`;
   };
-  select.addEventListener('change', () => {
-    sel = select.value || ALL;
+  function choose(v) {
+    sel = v || ALL;
     writeFilter(storage, sel);
     drawn = stamp();
     el.classList.toggle('on', drawn !== ALL);
     onChange();
-  });
+  }
+  select.addEventListener('change', () => choose(select.value));
 
   // 방 목록·이름·인원·언어가 바뀌면 선택 칸을 다시 채운다. 거르는 중에 동료가 방을 옮기면 로그도 다시 거른다
   function refresh() {
     const rooms = getRooms(), agents = getAgents();
-    if (isGone(sel, rooms)) { sel = ALL; writeFilter(storage, sel); }
+    if (isGone(sel, rooms)) { sel = LOBBY_ID; writeFilter(storage, sel); }
     const f = effectiveFilter(sel, rooms);
     const many = liveRooms(rooms).length > 1;
     el.hidden = !many;
     label.textContent = t('filter.label');
     select.setAttribute('aria-label', t('filter.aria'));
-    const html = filterOptions(rooms, agents).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+    let marks = {};
+    try { marks = getMarks() || {}; } catch { marks = {}; } // 퀘스트 표시가 실패해도 방 필터는 그대로
+    const html = filterOptions(rooms, agents).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}${marks[o.value] ? ` ${esc(marks[o.value])}` : ''}</option>`).join('');
     if (html !== shownHTML) { select.innerHTML = html; shownHTML = html; }
     if (select.value !== f) select.value = f;
     el.classList.toggle('on', f !== ALL);
@@ -102,6 +106,21 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
 
   return {
     refresh,
+    // 바깥(지도의 방 카드 더블클릭)에서 방을 고른다. 없는(지워진) 방이면 무시하고 false
+    select(roomId) {
+      if (roomId !== ALL && isGone(roomId, getRooms())) return false;
+      choose(roomId);
+      const f = effectiveFilter(sel, getRooms());
+      if (select.value !== f) select.value = f;
+      return true;
+    },
+    // 동료가 있는 방으로 이동 (헤더 "확인 필요"로 동료를 고를 때). 이미 그 방을 보고 있으면 그대로 두고 false
+    showAgent(agent) {
+      if (!agent) return false;
+      const rooms = getRooms(), to = agentRoomId(agent, rooms);
+      if (effectiveFilter(to, rooms) === ALL || effectiveFilter(sel, rooms) === to) return false; // 로비뿐이면 고를 방이 없다
+      return this.select(to);
+    },
     value: () => effectiveFilter(sel, getRooms()),
     agentVisible: (a) => agentVisible(a, sel, getRooms()),
     logVisible: (e) => logVisible(e, sel, getAgents(), getRooms()),

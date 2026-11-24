@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { permissionDetail } from '../server/describe.js';
 import { tx } from '../public/i18n.js';
+import { inheritedEnv } from './helpers/server-harness.js';
 
 // 서버는 화면 문장을 메시지 객체로 보낸다 → 한국어로 번역해서 비교한다
 const ko = (v) => tx(v, 'ko');
@@ -32,7 +33,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
   await chmod(fake, 0o755);
   const port = 36000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws;
@@ -51,7 +52,9 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
       throw new Error(`Message missing. Last: ${JSON.stringify(messages.slice(-3))}`);
     };
     ws.send(JSON.stringify({ type: 'hire', name: '검증 동료', cls: 'developer', cwd: join(dir, 'workspace') }));
-    const hired = (await wait((m) => m.type === 'agent' && m.agent.name === '검증 동료')).agent;
+    // 고용 직후 서버가 바로 출근시키며 새 sessionId를 만든다(기록 없음) → 출근 뒤 상태를 기준으로 삼는다.
+    // 첫 'agent'(퇴근 상태)를 쓰면 출근 push가 늦게 올 때 sessionId가 어긋난다(부하 때 간헐 실패)
+    const hired = (await wait((m) => m.type === 'agent' && m.agent.name === '검증 동료' && m.agent.status !== 'offline')).agent;
     const id = hired.id;
     const agentAfter = (from, pred = () => true) => wait((m) => m.type === 'agent' && m.agent.id === id && pred(m.agent), from).then((m) => m.agent);
     const hook = async (event) => {
@@ -106,7 +109,10 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     assert.equal(a.waitingKind, 'elicitation');
     assert.match(ko(a.waitingMessage), /my-mcp: 토큰/);
     ws.send(JSON.stringify({ type: 'approve', id }));
-    await sleep(100);
+    // 고정 sleep 대신: 서버는 WS 메시지를 순서대로 처리하므로, 뒤에 보낸 요청의 응답이 오면 approve 처리는 끝났다
+    const fence = messages.length;
+    ws.send(JSON.stringify({ type: 'order', id, text: '', requestId: 'fence' }));
+    await wait((m) => m.type === 'error' && m.requestId === 'fence', fence);
     assert.equal(messages.filter((m) => m.type === 'agent' && m.agent.id === id).at(-1).agent.status, 'waiting');
     a = await hook({ hook_event_name: 'ElicitationResult', mcp_server_name: 'my-mcp', action: 'accept', mode: 'form' });
     assert.equal(a.status, 'working');
@@ -169,7 +175,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     await hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'AskUserQuestion', tool_input: {}, error: 'declined', is_interrupt: false })
       .then((x) => { assert.equal(x.action.kind, 'skip'); assert.equal(x.currentTask.failures, undefined); });
     await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'b.md' } });
-    await sleep(1500);
+    await sleep(1500); // 일부러 기다린다: 거절 뒤 정리 타이머(settleAfterEsc 1200ms)가 지나도 진행 hook이 왔으면 정리하지 않아야 한다
     a = messages.filter((m) => m.type === 'agent' && m.agent.id === id).at(-1).agent;
     assert.equal(a.status, 'working');
     assert.ok(a.currentTask);

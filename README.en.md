@@ -34,9 +34,9 @@ Otsukare Jimusho is a dashboard that runs only on your own PC. It launches the r
 
 ### 🛡️ One companion = one Claude Code session
 
-Click the guild building to hire a companion. Pick a job (system prompt), a character (look), extra instructions, a working folder, and a room, and a dedicated `claude` session starts for that companion. If the room has a default folder, it is suggested as the working folder. It can also create a separate git worktree for them.
+Click the guild building to hire a companion. Pick a job (system prompt), a character (look), extra instructions, and a working folder, and a dedicated `claude` session starts for that companion. It can also create a separate git worktree for them.
 
-Jobs and characters are chosen separately. Besides the built-in jobs (Researcher, Analyst, Developer, Writer), **Create your own** lets you write any job name and instructions, and **My jobs** keeps them for the next hire. Any character in the pack can be picked regardless of the job. After hiring, **✏️ Edit profile** in the quest panel changes the name, job, character, and extra instructions. The look changes right away, and a changed job or extra instructions are added to the conversation from the next quest. To start over with the new instructions, press `Clock in with a new conversation` in **See the instructions they receive**.
+Jobs and characters are chosen separately. Besides the built-in jobs (Researcher, Analyst, Developer, Writer), **Create your own** lets you write any job name and instructions, and **My jobs** keeps them for the next hire. Any character in the pack can be picked regardless of the job. After hiring, **✏️ Edit profile** in the quest panel changes the name, job, character, and extra instructions (the look changes right away; instructions apply from the next clock-in).
 
 <table>
   <tr>
@@ -48,8 +48,6 @@ Jobs and characters are chosen separately. Besides the built-in jobs (Researcher
 </table>
 
 Send a companion home and call them back later, and `--resume` picks up the previous conversation where it left off.
-
-Companions hired with a git worktree get a **🔀 Merge work** button. Pick a target branch and it previews the commits, changed files, uncommitted changes, and predicted conflicts, and can commit the leftovers so they merge too. If conflicts are predicted, you can hand the conflict resolution to that companion. After merging, you can fire the companion and clean up the worktree and branch at the same time (unmerged branches are kept).
 
 ### ⚔️ Every tool call is a battle
 
@@ -99,27 +97,28 @@ When a run ends, the Results tab collects **the agent's final summary** and **th
 - **Reduced motion:** You can tone down movement and effects. It also follows your OS "reduce motion" setting.
 - **Mobile:** Open it on a phone and the screen splits into Party, Quest, Results, and Log tabs.
 
-### 🗺 Map and rooms: split into teams and set shared rules
+### 🗺️ Quest board: hand work to a whole room
 
-As your party grows, open `🗺 Map` at the top to split companions into **rooms**. A room is just a partition by default; write rules only when you need them. Companions not in any room stay in the **Lobby**.
+Instead of ordering one companion, **post a quest to a room** and the room's **board keeper** splits it up and hands it out.
 
-- **Create and move:** Make rooms with `＋ New room` or a template (Dev team: Planning, Dev, QA; Content team: Research, Writing), and drag or click portraits to move companions. Each move shows a toast such as "Follows <room> rules from the next quest" with `[Undo]`. Deleted rooms can be restored for 30 days.
-- **Layout:** Grid by default. Switch to `✥ Free layout` to drag room cards anywhere (arrow keys work too). On narrow screens it falls back to the grid but remembers the positions.
-- **Room rules:** Write a rule like "Lead with the conclusion, in 3 lines or less" in Room settings, and the room's companions and the subagents they call follow it **from the next quest they start**. No clock-in needed. Until then the party card chip shows `↻ new rules pending`. Changes are kept in a history, and you can revert to the previous version.
-- **🏢 Office rules:** Shared rules every companion gets, Lobby included. Room rules win when they conflict. The working folder's project rules (CLAUDE.md) and a companion's own instructions win over both.
-- **Rule bundles:** Turn rules shared by several rooms into bundles and attach them to rooms (up to 5 per room). Editing a bundle applies to every room using it from the next quest.
-- **🔒 Locks:** Rules are requests, but companions cannot break locks. Pick `No file edits`, `No commands`, `No internet`, or `No helpers`, or write your own rules such as `Bash(git push *)` or `Read(./.env)`. From the next clock-in Claude Code blocks them itself; until then the app blocks the tool calls.
-- **AGENTS.md export/import:** Download a room's rules (with its attached bundles and, optionally, the office rules) as `AGENTS-<room>.md`, or preview an AGENTS.md you already have and put it into the rules box. Nothing is written to the working folder.
-- **Room quests:** `📮 Quest for room` on a room card sends the same quest to every companion in the room at once. You choose whether to clock in companions who are off.
-- **Room templates and default folders:** Save a room's rules, locks, and default folder as a template for the next room you create.
-- **Room filter:** Pick a room in `Show` at the top of the battlefield to see only that room's companions on the battlefield and in the log.
-- **See the instructions they receive:** Click a party chip to see, read-only, the job and extra instructions the companion actually received, its room rules, locks, and pending changes.
+1. Open a room's 📜 menu on the map (or the quest view) and write the quest. Pick the **participants** (the whole room by default) and turn on **Show plan first** if you want to see the plan.
+2. The board keeper looks at the participants' jobs and status and makes a plan (sub-orders and their order). With it on, you can fix the plan on the card with `Change assignee` or `Re-plan with this`, then `Approve`.
+3. Sub-orders go into each companion's normal queue. An item starts only after the items it depends on have reported. While it runs you can add instructions with `Tell the board`, and when the board keeper asks something you answer on the card.
+4. When it is done, the board keeper writes up the result (what was done, what was not, what to check, output files). Check it and press `Complete quest` (or `Ask for more with this`).
 
-> If you never create a room or write a rule, the system prompt and hook output your companions get are exactly the same as before this feature existed.
+- **Every room has a resident board keeper.** It is one Claude Code session per room (the lobby too), separate from the companions you hire. It never hires, fires or moves companions and never approves permissions; it only **suggests**.
+- **Picking someone is consent to call them in.** If a chosen participant is off duty, they come in to work on quest items (personal orders wait meanwhile). Paused companions and companions you sent home yourself are not woken up.
+- **What it can read:** the board keeper sees the room companions' working folders and worktrees, read-only. For a folder it has not seen before, it asks for folder trust when it starts. When companions join or leave the room or the room locks change, it comes back right away when idle, continuing the same conversation with the new scope (after the current turn if it is working). If the room locks have path rules (such as `Read(…)`), companion folders are not passed and the board shows `Read scope limited`.
+- **Settings:** ⚙ **Board settings** on the office card.
+  - **Model:** global default `opus`. To use a different one per room, set it from the board menu in the quest view; `Claude Code default` is also an option. Changing it makes the board keeper start a new conversation.
+  - **Residency:** `Always on duty` (default) or `Only when needed` (comes in only when there is something to do).
+- **Usage:** the board keeper works one turn per batch of events. A small quest usually takes 3–4 board turns (post, plan, sub-order reports, result). To keep its conversation short, once a few quests have finished or many turns have piled up, it starts a fresh conversation at the next idle moment and carries over a progress summary. With many rooms all set to `Always on duty`, that many idle sessions stay up (about 300 MB of memory each). Pick `Only when needed` to let them rest. Each quest has a budget proportional to its plan; when it runs out the quest stops and asks whether to `Continue`. On a usage limit the board shows `⏳ Waiting for usage limit` and resumes by itself. Hooks in your `~/.claude/settings.json` (notifications and so on) also run on every board keeper turn, as they do for companions.
+- **Security boundary:** the board keeper can use **only the read tools (Read, Grep, Glob) and the board tools**. Editing files, running commands, the web and subagents are blocked by the launch arguments (`--tools`, `--permission-mode dontAsk`, `--strict-mcp-config`). Room locks apply to it as well, and MCP tools from Claude Code's built-in plugins (easel, computer-use) are removed with a settings deny (they may still be listed in `/mcp`, but the board keeper cannot use them). The board tools reach the server only with a secret made fresh at every start. The board keeper assigns work only from event batches the server sends, never from words typed into its terminal or messages from other sessions.
+- **Turning it off:** there is no switch in the UI. To stop a board keeper, use `Stop board keeper` in the board menu (kept across restarts). The `JIMUSHO_BOARDS=0` environment variable is for tests and troubleshooting. Only the exact value `0` turns it off (`false`, `off` and so on leave it on).
 
 ### 🎨 Swap the whole theme with asset packs
 
-Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), not by code. Hero, monster, and summon sprites, UI frames, backgrounds, the map background and room card look and names (`ui.map`, `ui.room`), and even "which effect plays for which hook" are all defined in JSON. Dress it up in whatever world you like, from a cyberpunk office to a space fleet. Effects are built by combining small steps such as effects, attacks, projectiles, hits, monster spawns, and poses.
+Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), not by code. Hero, monster, and summon sprites, UI frames, backgrounds, and even "which effect plays for which hook" are all defined in JSON. Dress it up in whatever world you like, from a cyberpunk office to a space fleet. Effects are built by combining small steps such as effects, attacks, projectiles, hits, monster spawns, and poses.
 
 → Pack structure and contract: [`packs/README.en.md`](packs/README.en.md) · Default pack: [`packs/quest-guild/`](packs/quest-guild/)
 
@@ -143,7 +142,6 @@ npm start          # → http://localhost:4777
 | `PORT` | Server port (default `4777`) |
 | `CLAUDE_BIN` | Path to the `claude` executable |
 | `JIMUSHO_PACK` | Asset pack id to use (can also be set with `{"pack": "<id>"}` in `data/settings.json`) |
-| `JIMUSHO_LANG` | Server language, `ko` or `en` (job instructions, status line, console). If unset, the language last chosen on screen is used, then the system language |
 
 > In a folder you haven't used before, Claude Code may show a "trust this folder" prompt. If no start signal arrives within 10 seconds, the companion is marked with `❗`; open `Terminal` to handle it.
 
@@ -161,20 +159,17 @@ Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ─
   - 20 hooks that change state: permission requests, external tool input, memory compaction, subagents, to-dos, and more. The list lives in `server/hook-events.js`.
   - 8 hooks used only as effect cues
   - Moments when no hook fires (approving, denying, or pressing Esc directly in the terminal) are inferred from key input.
-- **Rule delivery:** Room and office rules, and a changed job or extra instructions, are added to the conversation through hook `additionalContext` (SessionStart, UserPromptSubmit, SubagentStart). Claude Code doesn't rewrite the system prompt on resume (`--system-prompt-snapshot`), so this is how changes apply from the next quest without a clock-in. When there is nothing to deliver, `hooks/emit.js` prints nothing.
-- **Locks:** Two layers. At clock-in they go into `permissions.deny` in `--settings`, so Claude Code blocks them itself (even if the server is down). Locks changed while a companion is working are blocked from the next tool call by a PreToolUse hook deny response. Without locks, `--settings` has no `permissions` key.
 - **HP:** The same settings register a status line script (`hooks/statusline.js`). This script sends context usage (`context_window.used_percentage`) to the server.
 - **Effects:** The server broadcasts every event as `{ type: 'cue', event, variant }`. The screen (`public/pack-engine.js`) plays the steps listed under `events` in the active asset pack.
-- **Storage:** Companion settings, session IDs, and queues are saved to `data/agents.json`, the 30 most recent results to `data/tasks.json`, rooms, office rules, bundles, locks, templates, and the map layout to `data/rooms.json`, and saved jobs to `data/jobs.json`.
-- **Worktrees:** `server/worktree.js` creates, inspects, merges, and removes `jimusho/*` worktrees.
+- **Quest board:** each room's board keeper is one more `claude` PTY. The server pastes batches of events into it, and it plans, assigns and reports through an MCP server (`hooks/board-mcp.js`, stdio) that calls `/board/api`. Sub-orders go into the companions' normal queues. Quests are saved in `data/quests.json`, board sessions in `data/boards.json`.
+- **Storage:** Companion settings, session IDs, and queues are saved to `data/agents.json`, and the 30 most recent results to `data/tasks.json`.
 
 ## Good to know
 
 - **Local only.** The server listens only on `127.0.0.1` and checks the WebSocket Origin and a hook token. Still, your companions are **Claude Code with real permissions**, so use it only in an environment you trust.
+- **The quest board has not been tested on Windows yet (checked on macOS).** Cleanup of the board keeper's MCP server and Windows paths in its read scope and locks have not been checked on a real machine.
 - **No progress percentage.** Not even the agent knows how much work remains. Instead, it shows the tool call count and elapsed time.
 - **The approve and deny buttons press terminal keys (Enter, Esc) for you.** Behavior may change if the Claude Code UI changes.
-- **Room rules are requests.** Companions mostly follow them, but use locks for things that must never happen. Subagents already running finish with the rules they started with.
-- **Lock command patterns (`Bash(…)`) can be bypassed.** Use `No commands` to be sure. Files can also be changed with commands, so `No file edits` is sure only together with `No commands`.
 - **The result summary is the agent's last message.** It is not a guarantee that the work succeeded. Files created by commands (Bash) aren't collected automatically, and file links point to the current file in the working folder, not a copy from the time of the run.
 - **The terminal status line of companions launched by the app is replaced with this app's.** Claude Code sessions you run yourself are not affected.
 - **Stopping the server also ends your companions' sessions.** Call them back and the conversation continues.
@@ -186,7 +181,7 @@ Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ─
 npm test
 ```
 
-The tests use a fake process and fake hooks instead of the real Claude Code, and don't touch user data. They cover quest submission and deduplication, reconnect and restart persistence, permission and input requests, interrupts and queue pausing, summons, context HP, results, rewards and file downloads, rooms, rule injection, locks and AGENTS.md, worktree merging, asset pack validation, and the i18n dictionaries. They need an environment that can open local ports and PTYs. For checking the screen, you can pin the hook token by setting `JIMUSHO_HOOK_TOKEN` (testing only).
+The tests use a fake process and fake hooks instead of the real Claude Code, and don't touch user data. They cover quest submission and deduplication, reconnect and restart persistence, permission and input requests, interrupts and queue pausing, summons, context HP, results, rewards and file downloads, and asset pack validation. They need an environment that can open local ports and PTYs. For checking the screen, you can pin the hook token by setting `JIMUSHO_HOOK_TOKEN` (testing only).
 
 <details>
 <summary><b>Screen layout notes</b> (background, placement, and sprite rules)</summary>

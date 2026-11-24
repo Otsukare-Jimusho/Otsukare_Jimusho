@@ -4,6 +4,8 @@ import test from 'node:test';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { startServer, INJECT_EVENTS, sleep, removeDir, stripNoise } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 // 연결 단계별 스위치 — 해당 머지가 feat/map에 들어오면 true로 바꾼다
 const ROOMS_WS = true;      // dev2: 방 WS 메시지·saveAgents 세 필드·publicAgent.rulesPending (9ae2cd7)
@@ -26,7 +28,7 @@ test('S1: 방이 없으면 주입 hook 3종 모두 204·nonce 없음, emit.js st
     const run = await h.summon(id);
     assert.equal(run.env.JIMUSHO_AGENT_ID, id);
     assert.equal(run.env.JIMUSHO_PORT, String(h.port));
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
 
     const events = {
       SessionStart: { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' },
@@ -87,7 +89,7 @@ test('S2: 규칙 적용 → ack 후 칩 사라짐, 규칙 변경 → 다음 의�
     const roomId = await makeRoom(h, '결제 모듈', '보고는 결론 먼저.');
     await moveTo(h, id, roomId);
     const run = await h.summon(id);
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
 
     // 출근: 칩이 뜬 상태 → SessionStart에서 규칙 블록 v1, emit.js가 ack → 칩 사라짐
     assert.equal(h.agent(id).status !== 'offline' && h.agent(id).rulesPending, true, '출근 중 + 아직 안 넣음 → 칩');
@@ -150,7 +152,7 @@ test('S2: 일하는 중에 방을 지우면 칩이 뜨고, 다음 의뢰에 해�
     const roomId = await makeRoom(h, '임시방', '표로 정리해 주세요.');
     await moveTo(h, id, roomId);
     const run = await h.summon(id);
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
     await h.runEmit(run, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
     await h.agentAfter(id, (x) => x.injected?.rulesRev === 1 && x.rulesPending === false);
 
@@ -175,7 +177,7 @@ test('늦게 온 옛 ack: v3 ack 뒤 v2 ack가 오면 injected는 v2로 돌아�
     const roomId = await makeRoom(h, '경합방', 'v1');
     await moveTo(h, id, roomId);
     const run = await h.summon(id);
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
     await h.runEmit(run, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
     await h.agentAfter(id, (x) => x.injected?.rulesRev === 1);
 
@@ -212,7 +214,7 @@ test('S3: 퇴근 중 로비로 옮긴 뒤 resume 출근 → SessionStart가 해�
     const roomId = await makeRoom(h, '블로그팀', '존댓말로 써 주세요.');
     await moveTo(h, id, roomId);
     let run = await h.summon(id);
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
     let r = await h.runEmit(run, { hook_event_name: 'SessionStart', session_id: sid, source: 'startup' });
     assert.ok(ctxOf(r.stdout).startsWith(RULES_HEAD('블로그팀', 1)));
     await h.agentAfter(id, (x) => x.injected?.rulesRev === 1);

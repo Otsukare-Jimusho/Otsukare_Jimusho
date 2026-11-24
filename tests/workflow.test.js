@@ -6,12 +6,14 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { freePort, spawnRetry, killStray } from './helpers/server-harness.js';
+import { freePort, spawnRetry, killStray, inheritedEnv } from './helpers/server-harness.js';
 
 const project = resolve(import.meta.dirname, '..');
 
-test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재시작 보존', { timeout: 25000 }, async () => {
+test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재시작 보존', { timeout: 25000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-workflow-'));
+  // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다 → 테스트가 끝난 뒤 따로 정리(테스트 시간 상한에 넣지 않는다, qa 11-20)
+  t.after(() => killStray(dir), { timeout: 60000 });
   await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
   // Windows는 관리자 권한 없이 디렉터리 심볼릭 링크를 만들 수 없어 junction을 쓴다
   await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
@@ -25,7 +27,7 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
   let base = `http://127.0.0.1:${port}`;
   let server, ws;
   const startOnce = async () => {
-    server = await spawnRetry(process.execPath, ['server/index.js'], { cwd: dir, env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'workflow-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = await spawnRetry(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'workflow-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let errors = '';
     server.stderr.on('data', (d) => errors += d);
     await Promise.race([
@@ -165,5 +167,5 @@ test('의뢰 접수·재연결·결과 확인·보상·파일 다운로드·재�
     assert.equal((await client.wait((m) => m.type === 'orderAccepted')).queueId, accepted.queueId);
     client.send({ type: 'order', id: 'missing', requestId: 'bad', text: '의뢰' });
     assert.equal((await client.wait((m) => m.type === 'error')).requestId, 'bad');
-  } finally { await stop(); await killStray(dir); } // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다
+  } finally { await stop(); }
 });

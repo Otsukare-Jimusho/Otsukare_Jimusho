@@ -6,8 +6,8 @@
 //  - hook은 두 경로로 보낼 수 있다
 //      postHook(): /hook에 바로 POST → 상태 코드·헤더(x-jimusho-nonce)·본문 검사
 //      runEmit():  실제 hooks/emit.js를 가짜 claude가 받은 환경으로 실행 → Claude Code가 받을 stdout 검사
-import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, cp, symlink, writeFile, readFile, chmod, rm, unlink, rmdir, realpath } from 'node:fs/promises';
+import { existsSync, realpathSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -15,9 +15,40 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
+import { winFakeClaude } from './win-launcher.js';
+import { pathToFileURL } from 'node:url';
+const WIN_SIGTERM = pathToFileURL(join(import.meta.dirname, 'win-sigterm.mjs')).href;
 
 const project = resolve(import.meta.dirname, '..', '..');
 const win = process.platform === 'win32';
+
+// 하네스 기본 env (기획서 11.16): 개발 중 게시판 기능은 꺼 둔다. 퀘스트 테스트만 startServer({ boards: true })로 켠다
+export const HARNESS_ENV = Object.freeze({ JIMUSHO_BOARDS: '0' });
+// 시간 env 이름 (기획서 11.10 끝). startServer({ times: { planMs: 200, … } })로 줄인다
+export const TIME_ENV = Object.freeze({
+  planMs: 'JIMUSHO_QUEST_PLAN_MS', // 계획 시간 초과 (기본 10분)
+  stallMs: 'JIMUSHO_QUEST_STALL_MS', // 정체 (기본 5분)
+  boardWaitMs: 'JIMUSHO_BOARD_WAIT_MS', // 게시판 확인 대기 (기본 10분)
+  backoffMs: 'JIMUSHO_BOARD_BACKOFF_MS', // 게시판 크래시 백오프 (기본 5초/30초/2분)
+});
+// 테스트가 실제 서버(포트 4777)에 닿지 않게: 셸에서 물려받은 JIMUSHO_*(AGENT_ID·PORT·TOKEN·LANG·BOARDS …)는 버린다.
+// 하네스가 필요한 값은 아래 serverEnv()가 다시 넣는다
+export function inheritedEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('JIMUSHO_')));
+}
+// 서버 자식 env: 물려받은 env(JIMUSHO_* 제외) → 하네스 기본값 → boards/times → 호출자 env(가장 우선)
+export function serverEnv({ boards = false, times = {}, env = {} } = {}, base = process.env) {
+  const timeEnv = {};
+  for (const [k, v] of Object.entries(times)) {
+    if (!(k in TIME_ENV)) throw new Error(`startServer: 모르는 times 키 ${k} (${Object.keys(TIME_ENV).join(', ')})`);
+    if (v != null) timeEnv[TIME_ENV[k]] = String(v);
+  }
+  return { ...inheritedEnv(base), ...HARNESS_ENV, ...(boards ? { JIMUSHO_BOARDS: '1' } : {}), ...timeEnv, ...env };
+}
+// 조건 대기의 기본 상한 (qa1 W0): 11명이 동시에 테스트를 돌리면 출근이 10초를 넘을 때가 있다(기준선 간헐 실패).
+// 조건이 맞으면 바로 돌아오므로 상한을 넉넉히 둬도 정상 시간은 늘지 않는다. 호출자가 timeoutMs를 주면 그 값을 쓴다
+export const WAIT_MS = 15000; // wait()/agentAfter() 기본
+export const RUN_MS = 30000; // hire()/summon()이 가짜 claude 출근 기록을 기다리는 상한
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Windows에서 테스트가 몰릴 때 프로세스 띄우기가 잠깐 EPERM·EBUSY로 실패한다(제품 문제 아님, PM 11-20).
@@ -42,14 +73,8 @@ export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn
   }
 }
 
-const FAKE_CLAUDE = `// 가짜 claude: 인자와 JIMUSHO_* 환경을 기록하고, 퇴근(pty kill)될 때까지 기다린다
-import { appendFileSync } from 'node:fs';
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('JIMUSHO_')));
-appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ at: Date.now(), pid: process.pid, cwd: process.cwd(), argv: process.argv.slice(2), env }) + '\\n');
-process.stdout.write('fake claude ready\\r\\n');
-process.stdin.resume();
-setInterval(() => {}, 1 << 30);
-`;
+// 가짜 claude 본체는 tests/helpers/fake-claude.mjs(인자·env 기록, raw stdin 기록, 확인 화면 흉내). 서버를 띄울 때 임시 폴더로 복사한다
+const FAKE_CLAUDE = readFileSync(join(import.meta.dirname, 'fake-claude.mjs'), 'utf8');
 
 // 정리: node_modules junction을 먼저 끊고 지운다 (rm이 링크를 따라가 실제 node_modules를 건드리지 않게, Node 버전에 기대지 않는다)
 // node-pty conpty_console_list_agent.js 오류 블록을 이루는 줄: 해당 코드 줄, 캐럿, 오류 문구, 스택, 빈 줄, Node.js 버전
@@ -76,7 +101,7 @@ export function stripNoise(stderr) {
 //  서버만 끄면 출근 중이던 가짜 claude가 고아로 남아 쌓인다(오늘 반복 실행에서 53개). 명령줄에 그 테스트의 임시 폴더
 //  (<tmpdir>/jimusho-*)가 들어간 프로세스만 대상이다. 이 테스트 프로세스와 찾는 PowerShell 자신(명령줄에 폴더가 들어 있다)은 빼고, 실패해도 테스트를 막지 않는다 → 끈 개수
 export async function killStray(dir) {
-  if (!win || typeof dir !== 'string' || !isAbsolute(dir) || resolve(dirname(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith('jimusho-')) return 0;
+  if (!win || typeof dir !== 'string' || !isAbsolute(dir) || !TMP_ROOTS.has(resolve(dirname(dir))) || !basename(dir).startsWith('jimusho-')) return 0;
   const needle = dir.replaceAll("'", "''");
   const script = `$n='${needle}'; $c=0; $ps = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($n) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne $PID }; foreach ($p in $ps) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $c++ } catch {} }; $c`;
   try {
@@ -91,8 +116,10 @@ export async function killStray(dir) {
 }
 
 // 하네스가 만든 임시 폴더(<tmpdir>/jimusho-int-*)만 지운다. 빈 값·상대 경로·그 밖의 경로는 아무것도 하지 않는다
+// macOS: tmpdir()는 /var/…(링크)이고 하네스 폴더는 실제 경로 /private/var/…다 → 둘 다 임시 폴더로 본다
+const TMP_ROOTS = new Set([resolve(tmpdir()), (() => { try { return realpathSync(tmpdir()); } catch { return resolve(tmpdir()); } })()]);
 const isHarnessDir = (dir) => typeof dir === 'string' && isAbsolute(dir)
-  && resolve(dirname(dir)) === resolve(tmpdir()) && basename(dir).startsWith('jimusho-int-');
+  && TMP_ROOTS.has(resolve(dirname(dir))) && basename(dir).startsWith('jimusho-int-');
 export async function removeDir(dir) {
   if (!isHarnessDir(dir)) throw new Error(`removeDir: 하네스 임시 폴더가 아님: ${JSON.stringify(dir)}`);
   await unlink(join(dir, 'node_modules')).catch(() => rmdir(join(dir, 'node_modules')).catch(() => {}));
@@ -112,8 +139,16 @@ export async function freePort() {
 
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
 // reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
-export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeoutMs = 15000, reuseDir = null } = {}) {
-  const dir = reuseDir || await mkdtemp(join(tmpdir(), 'jimusho-int-'));
+// boards: true면 JIMUSHO_BOARDS=1 (퀘스트·게시판 테스트만). times: TIME_ENV 키로 시간 env를 줄인다. env가 가장 우선한다
+// fakeScreen: { file | files:[…], boardsOnly = true } — 가짜 claude가 그 PTY 원문(예: tests/fixtures/trust-folder-2.1.330.txt)을 그린다.
+//   cursorDelayMs: 화면 글을 먼저, 커서(❯)는 그만큼 뒤에(실제 2.1.330 타이밍). files면 차례로: 화살표로 커서를 Yes에 두고 Enter를 받을 때마다 다음 화면(시작 폴더 → --add-dir 연속 신뢰 화면, A-13). 자세한 규칙은 fake-claude.mjs
+export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, fakeScreen = null, startTimeoutMs = 30000, reuseDir = null } = {}) {
+  const screenFiles = fakeScreen ? (fakeScreen.files || (fakeScreen.file ? [fakeScreen.file] : [])).map((f) => resolve(f)) : [];
+  const screenEnv = screenFiles.length ? { FAKE_CLAUDE_SCREENS: JSON.stringify(screenFiles), FAKE_CLAUDE_SCREEN_BOARD: fakeScreen.boardsOnly === false ? '0' : '1',
+    ...(fakeScreen.cursorDelayMs ? { FAKE_CLAUDE_CURSOR_DELAY_MS: String(fakeScreen.cursorDelayMs) } : {}) } : {};
+  const baseEnv = { ...serverEnv({ boards, times, env }), ...screenEnv };
+  // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
+  const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
   if (!reuseDir) {
     await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
     await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
@@ -127,10 +162,14 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
 
   const fakeJs = join(dir, 'fake-claude.mjs');
   await writeFile(fakeJs, FAKE_CLAUDE);
-  const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
-  // Windows: cmd를 거치면 인자의 따옴표가 정확히 보존되지 않을 수 있다 → argv는 참고용, 인자 골든 테스트는 summon-args.test.js가 맡는다
-  await writeFile(fake, win ? `@"${process.execPath}" "${fakeJs}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
-  if (!win) await chmod(fake, 0o755);
+  // Windows: cmd.exe를 거치는 .cmd는 명령줄 8,191자 한도(게시판 인자가 넘음)와 따옴표 손실이 있어 .exe 런처를 쓴다(win-launcher.js).
+  //  런처를 만들 수 없으면(csc.exe 없음) 예전 .cmd로 돌아간다 → 그때 argv는 참고용, 인자 골든 테스트는 summon-args.test.js가 맡는다
+  let fake = win ? await winFakeClaude(dir) : null;
+  if (!fake) {
+    fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
+    await writeFile(fake, win ? `@"${process.execPath}" "${fakeJs}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
+    if (!win) await chmod(fake, 0o755);
+  }
   const fakeLog = join(dir, 'fake-claude.log');
 
   const token = randomBytes(8).toString('hex');
@@ -138,10 +177,12 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   // → EADDRINUSE면 새 포트로 한 번 더 시도한다
   async function launch() {
     const port = await freePort();
-    const server = await spawnRetry(process.execPath, ['server/index.js'], {
+    // Windows: kill()은 SIGTERM 없이 바로 끝내 서버 종료 처리(shutdown)가 돌지 않는다 → win-sigterm.mjs를 미리 불러
+    //  close()에서 stdin을 닫으면 SIGTERM과 같은 처리를 하게 한다
+    const server = await spawnRetry(process.execPath, [...(win ? ['--import', WIN_SIGTERM] : []), 'server/index.js'], {
       cwd: dir,
-      env: { ...process.env, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...baseEnv, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
+      stdio: [win ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
     const io = { stdout: '', stderr: '' };
     server.stdout.on('data', (d) => io.stdout += d);
@@ -175,7 +216,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   ws.on('message', (raw) => messages.push(JSON.parse(raw)));
   await once(ws, 'open');
 
-  const wait = async (pred, from = 0, timeoutMs = 5000) => {
+  const wait = async (pred, from = 0, timeoutMs = WAIT_MS) => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       const found = messages.slice(from).find(pred);
@@ -197,6 +238,31 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   };
   const agentAfter = (id, pred, from = 0, timeoutMs) => wait((m) => m.type === 'agent' && m.agent.id === id && pred(m.agent), from, timeoutMs).then((m) => m.agent);
 
+  // 가짜 claude가 받은 PTY 입력 바이트 (qa2 요청). who: pid(숫자) | agentId(그 동료·게시판의 모든 출근) | run 기록 | 생략(전부)
+  //  → Buffer (받은 순서대로 이어 붙임). 실제 claude가 받는 붙여 넣기(\x1b[200~…\x1b[201~)와 Enter(\r)가 그대로 들어 있다
+  const fakeInput = async (who) => {
+    const file = fakeLog + '.stdin';
+    if (!existsSync(file)) return Buffer.alloc(0);
+    let pids = null;
+    if (typeof who === 'number') pids = new Set([who]);
+    else if (who && typeof who === 'object') pids = new Set([who.pid]);
+    else if (typeof who === 'string') pids = new Set((await fakeRuns()).filter((r) => r.env?.JIMUSHO_AGENT_ID === who).map((r) => r.pid));
+    const rows = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    return Buffer.concat(rows.filter((r) => !pids || pids.has(r.pid)).map((r) => Buffer.from(r.b64, 'base64')));
+  };
+  // 입력이 조건을 만족할 때까지 기다린다. pred(buf, text) → boolean. 돌려주는 값: 그때의 Buffer
+  //  from: 이 바이트 수 뒤로 새로 들어온 부분만 pred에 넘긴다(앞서 fakeInput(who).length를 재 두면 된다)
+  const waitInput = async (who, pred, { from = 0, timeoutMs = WAIT_MS } = {}) => {
+    const end = Date.now() + timeoutMs;
+    let buf = Buffer.alloc(0);
+    while (Date.now() < end) {
+      buf = (await fakeInput(who)).subarray(from);
+      if (pred(buf, buf.toString('utf8'))) return buf;
+      await sleep(20);
+    }
+    throw new Error(`fake claude input missing for ${JSON.stringify(who)}. got: ${JSON.stringify(buf.toString('utf8').slice(-500))}\nstderr: ${io.stderr}`);
+  };
+
   const fakeRuns = async () => (existsSync(fakeLog) ? (await readFile(fakeLog, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
   // 출근 중인 동료 → 그 출근의 가짜 claude 기록. 고용하면 서버가 바로 출근시키므로(hire → summon) 그것도 여기 잡는다
@@ -216,15 +282,18 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
     const skip = (await fakeRuns()).length;
     const from = send({ type: 'hire', name, job, hero, cwd, ...rest });
     const agent = (await wait((m) => m.type === 'agent' && m.agent.name === name, from)).agent;
-    const run = await waitRun(agent.id, skip, 10000);
+    const run = await waitRun(agent.id, skip, RUN_MS);
     if (!run) throw new Error(`fake claude did not start after hire ${agent.id}. stderr: ${io.stderr}`);
+    // 첫 'agent' 방송은 퇴근 상태(고용 직후)이고, 출근하면서 서버가 새 sessionId로 다시 방송한다.
+    // 출근 방송까지 받은 뒤 돌려준다 → 호출자가 h.agent(id).sessionId·돌려받은 값으로 옛 세션 id를 읽는 경합이 없다(qa1·dev4 11-22)
+    const online = await agentAfter(agent.id, (x) => x.status !== 'offline', from, RUN_MS);
     if (offline) { await dismiss(agent.id); return h.agent(agent.id); }
-    return { ...agent, run };
+    return { ...online, run };
   }
 
   // 출근: 가짜 claude가 실제로 떠서 기록을 남길 때까지 기다린다 → 그 실행의 기록을 돌려준다
   // 이미 출근 중이면(서버도 다시 띄우지 않는다) 지금 실행의 기록을 돌려준다
-  async function summon(id, timeoutMs = 10000) {
+  async function summon(id, timeoutMs = RUN_MS) {
     if (live.has(id)) return live.get(id);
     const skip = (await fakeRuns()).length;
     send({ type: 'summon', id });
@@ -257,7 +326,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
 
   // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
   async function runEmit(run, event) {
-    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...process.env, ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const exited = once(child, 'exit');
     let out = '', err = '';
     child.stdout.on('data', (d) => out += d);
@@ -280,18 +349,17 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, startTimeo
   // keepDir: true면 임시 폴더를 남긴다 → startServer({ reuseDir: h.dir })로 재기동. 다 쓴 뒤 removeDir(h.dir)
   async function close({ keepDir = false } = {}) {
     try { ws.close(); } catch {}
-    // 출근 중인 동료를 먼저 퇴근시켜 가짜 claude 프로세스가 남지 않게 한다
-    const snap = messages.find((m) => m.type === 'snapshot');
-    const ids = new Set([...(snap?.agents || []).map((a) => a.id), ...messages.filter((m) => m.type === 'agent').map((m) => m.agent.id)]);
-    for (const r of await fakeRuns().catch(() => [])) {
-      if (ids.has(r.env.JIMUSHO_AGENT_ID)) { try { process.kill(r.pid); } catch {} }
-    }
+    // 서버를 끈 뒤 남은 가짜 claude(pty 자식)를 이 임시 폴더 기준으로 끈다.
+    //  예전에는 기록된 가짜 claude PID마다 process.kill을 보냈는데, 이미 끝난 출근의 PID는 Windows가 금방 재사용해서
+    //  동시에 돌던 다른 테스트의 서버·테스트 파일이 종료 코드 1로 죽었다(간헐 "server exited 1"·파일 단위 실패, qa 11-20).
+    //  killStray는 명령줄에 이 폴더가 든 프로세스만 끄므로 재사용된 PID를 건드리지 않는다
+    if (server.exitCode == null && win && server.stdin) { server.stdin.end(); await Promise.race([exited, sleep(3000)]); }
     if (server.exitCode == null) { server.kill(); await Promise.race([exited, sleep(3000)]); }
-    await killStray(dir); // 위에서 못 끈 pty 자식(cmd.exe 등)
+    await killStray(dir);
     if (!keepDir) await removeDir(dir);
   }
 
-  const h = { dir, port, base, token, ws, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, readData, close, get stderr() { return io.stderr; },
+  const h = { dir, port, base, token, ws, fakeLog, env: baseEnv, messages, wait, send, snapshot, agent, agentAfter, hire, summon, dismiss, postHook, hookAck, runEmit, fakeRuns, fakeInput, waitInput, readData, close, get stderr() { return io.stderr; },
     // 서버가 남긴 진짜 오류만: node 자체 경고(ExperimentalWarning 등)와
     // Windows node-pty가 pty를 끌 때 내는 알려진 소음(conpty_console_list_agent "AttachConsole failed" 스택)은 뺀다
     get errors() { return stripNoise(io.stderr); } };

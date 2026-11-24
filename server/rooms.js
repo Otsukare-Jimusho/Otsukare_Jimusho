@@ -10,6 +10,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { m, t } from '../public/i18n.js';
 import { writeFileAtomic } from './safe-write.js'; // tmp+rename, Windows 잠금(EPERM 등)이면 잠깐 재시도
+import { validateIntegration } from './integration.js'; // 방 작업 방식(none·git 통합)
 
 export const LOBBY_ID = 'lobby';
 export const RULES_MAX = 4000; // 글자(UTF-16 길이). additionalContext 1만 자 한도 안쪽에 머리말까지 들어가게
@@ -25,6 +26,7 @@ export const LOCK_RULES_MAX = 30; // 직접 쓰는 deny 규칙 수
 export const LOCK_RULE_MAX = 200; // 규칙 한 줄 길이
 export const BUNDLES_MAX = 30; // 규칙 묶음 수
 export const ROOM_BUNDLES_MAX = 5; // 방 하나에 붙이는 묶음 수
+export const ROOM_AGENTS_MAX = 8; // 방 하나에 둘 수 있는 동료 수 (로비는 한도 없음: 방을 지우면 소속 동료가 로비로 가므로)
 // 사무소 규칙 + 효과 방 규칙(방 규칙 + 붙은 묶음) 합친 길이 한도. additionalContext는 문자열당 1만 자이고
 // 넘으면 모델에 앞 2천 자만 가므로 머리말(en 최악 2,588자)·지시 블록(2,094자) 몫을 남긴다 (PM 확정 11-20, dev3 실측). 효과 방 규칙 단독 한도도 같다
 export const EFFECTIVE_TOTAL_MAX = 5000;
@@ -345,6 +347,14 @@ export function createRoomStore(file, { now = Date.now } = {}) {
     record(room, { kind: 'locks', before, after: locks }); // 잠금은 rev를 올리지 않는다 (주입 블록과 별개)
     return true;
   };
+  // 작업 방식: none이면 필드를 지운다(기본값). 이력 { kind:'integration', before, after }(mode 문자열)
+  const setIntegration = (room, integ) => {
+    const before = room.integration ?? null;
+    if (JSON.stringify(before) === JSON.stringify(integ)) return false;
+    if (integ) room.integration = integ; else delete room.integration;
+    record(room, { kind: 'integration', before: before?.mode ?? 'none', after: integ?.mode ?? 'none', branch: integ?.branch ?? null });
+    return true;
+  };
   const validBundleIds = (ids) => {
     if (!Array.isArray(ids)) return { error: m('room.err.bundleNotFound') };
     const out = [...new Set(ids.map(String))];
@@ -418,6 +428,13 @@ export function createRoomStore(file, { now = Date.now } = {}) {
         if (v.error) return v;
         cwd = v.cwd;
       }
+      let integration;
+      if ('integration' in patch && patch.integration !== undefined) {
+        if (room.id === LOBBY_ID) return { error: m('room.err.integLobby') };
+        const v = validateIntegration(patch.integration);
+        if (v.error) return v;
+        integration = v.integration;
+      }
       let locks, bundleIds;
       if ('locks' in patch && patch.locks !== undefined) {
         const v = validateLocks(patch.locks);
@@ -443,7 +460,8 @@ export function createRoomStore(file, { now = Date.now } = {}) {
       const bundlesChanged = bundleIds !== undefined && setBundleIds(room, bundleIds);
       const cwdChanged = cwd !== undefined && setCwd(room, cwd);
       const locksChanged = locks !== undefined && setLocks(room, locks);
-      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged };
+      const integrationChanged = integration !== undefined && setIntegration(room, integration);
+      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged, integrationChanged };
     },
 
     // { rev? }: 없으면 직전 본문(prevRules), 있으면 이력에 남은 그 rev의 본문 → 새 rev
@@ -673,6 +691,14 @@ export function createRoomStore(file, { now = Date.now } = {}) {
 export function roomIdOf(agent, store) {
   const room = agent?.roomId ? store.get(agent.roomId) : null;
   return room && !room.deletedAt ? room.id : LOBBY_ID;
+}
+
+// 방에 동료를 더 둘 수 없으면 true (로비는 한도 없음). except: 옮기는 동료 자신은 세지 않는다
+export function roomFull(roomId, agents, store, except = null) {
+  if (roomId === LOBBY_ID) return false;
+  let n = 0;
+  for (const a of agents) if (a !== except && roomIdOf(a, store) === roomId) n++;
+  return n >= ROOM_AGENTS_MAX;
 }
 
 // 동료가 따라야 할 방 규칙: 로비·없는 방·삭제된 방·빈 규칙이면 null (기획서 2.2 effective)

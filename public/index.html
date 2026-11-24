@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="/style.css" />
   <!-- 활성 에셋 팩의 UI 스킨 (버튼·패널·상단 바·배경 이미지와 9-slice 수치) -->
   <link rel="stylesheet" href="/pack/skin.css" />
+  <!-- 퀘스트 보기(dev7) · 게시판 화면 틀(dev8) -->
+  <link rel="stylesheet" href="/quest.css" />
+  <link rel="stylesheet" href="/board-shell.css" />
 </head>
 <!-- 화면 문구는 public/i18n.js 사전의 키로 넣는다: data-i18n(글자), data-i18n-placeholder·-aria(aria-label)·-title(속성) -->
 <body>
@@ -163,6 +166,16 @@
     <div class="log-modal-body results-body" id="reviews-body"></div>
   </dialog>
 
+  <!-- 퀘스트 보기 팝업(기획서 6.2): 길드의 📜 게시판 담당을 누르면 지금 방 게시판을 크게 연다. 내용은 public/quest-ui.js가 #quest-body에 그린다.
+       게시판 기능이 꺼져 있으면(snapshot.features 없음 포함) #quest-body를 숨기고 팝업도 닫는다 -->
+  <dialog id="quest-dialog" class="modal term-modal quest-modal">
+    <div class="term-head">
+      <span class="log-modal-title" id="quest-dialog-title"></span>
+      <button class="btn small" id="quest-close" data-i18n="common.close"></button>
+    </div>
+    <div class="quest-body" id="quest-body" hidden></div>
+  </dialog>
+
   <!-- 지도 모달: 팩 ui.map 배경 위 방 카드 격자. 내용은 public/map.js가 #map-body에 그린다.
        메뉴(⋯ · 방 옮기기 ▸)와 되돌리기 토스트는 모달 위에 보여야 해서 이 dialog 안에 둔다 -->
   <dialog id="map-dialog" class="modal term-modal map-modal">
@@ -203,25 +216,6 @@
       <div class="modal-actions">
         <button type="button" class="btn" id="map-ask-cancel" data-i18n="map.cancel"></button>
         <button type="submit" class="btn primary" id="map-ask-ok" data-online></button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- 지도의 방 카드 ⋯ → 📮 방에 의뢰 확인창 (public/map.js) -->
-  <dialog id="map-order" class="modal map-ask map-order">
-    <form id="map-order-form" novalidate>
-      <h3 id="map-order-title"></h3>
-      <p class="hint" id="map-order-who"></p>
-      <ul class="map-order-list" id="map-order-list"></ul>
-      <label class="check map-order-only"><input type="checkbox" id="map-order-online" /> <span data-i18n="map.orderOnlineOnly"></span></label>
-      <p class="hint map-order-offline" id="map-order-offline" hidden></p>
-      <label class="map-order-field"><span data-i18n="map.orderTextLabel"></span>
-        <textarea id="map-order-text" rows="4" data-i18n-placeholder="map.orderPlaceholder"></textarea>
-      </label>
-      <p class="map-ask-error" id="map-order-error" role="alert"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn" id="map-order-cancel" data-i18n="map.cancel"></button>
-        <button type="submit" class="btn primary" id="map-order-ok"></button>
       </div>
     </form>
   </dialog>
@@ -267,6 +261,9 @@
     </div>
     <div id="term"></div>
   </dialog>
+
+  <!-- 게시판 설정 창(기획서 6.8) 틀: 내용은 dev8 board-settings-ui.js가 채운다 -->
+  <dialog id="board-settings-dialog" class="modal board-settings-modal"></dialog>
 
   <div class="toast hidden" id="toast" role="alert"></div>
 
