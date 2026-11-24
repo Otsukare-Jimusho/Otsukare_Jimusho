@@ -207,7 +207,9 @@ npm start          # → http://localhost:4777
 ## 개발
 
 ```bash
+npm run build      # tsc → dist/ (server·hooks·public·scripts·tests). npm start·npm test가 먼저 빌드한다
 npm test
+npm run build && node --test --test-force-exit dist/tests/rooms.test.js   # 파일 하나
 ```
 
 테스트는 진짜 Claude Code 대신 가짜 프로세스와 가짜 hook을 쓰고, 사용자 데이터를 건드리지 않습니다. 의뢰 접수와 중복 방지, 재연결·재시작 보존, 권한·입력 요청, 중단과 대기열 일시정지, 소환수, 컨텍스트 HP, 결과·보상·파일 다운로드, 방·규칙 주입·잠금·AGENTS.md, worktree 병합, 퀘스트 게시판(계획·배정·보고·git 통합·게시판 담당 재출근), 에셋 팩 검증, 다국어 사전(언어별 키·치환자 일치, 코드가 쓰는 키)을 확인합니다. 로컬 포트와 PTY를 열 수 있는 환경이 필요합니다. 화면 확인용으로 `JIMUSHO_HOOK_TOKEN`을 지정하면 hook 토큰을 고정할 수 있습니다(테스트 전용).

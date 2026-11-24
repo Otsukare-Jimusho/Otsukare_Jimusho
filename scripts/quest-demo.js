@@ -9,9 +9,9 @@
 //      자동으로 볼 수 있는 것은 [자동 확인]으로, 사람이 봐야 하는 것은 [사람 확인]으로 적는다. 최종 판정은 qa3가 한다.
 //   4. 실제 claude를 쓴다(비용이 든다). 시나리오마다 파일 1~2개짜리 작은 과제만 준다. 한 번에 하나씩 돌린다.
 //
-// 사용법
-//   node scripts/quest-demo.js                       시나리오 1~6 전부(4는 관찰 안내만)
-//   node scripts/quest-demo.js --scenario 2          하나만 (쉼표로 여러 개: --scenario 1,5)
+// 사용법 (먼저 npm run build)
+//   node dist/scripts/quest-demo.js                       시나리오 1~6 전부(4는 관찰 안내만)
+//   node dist/scripts/quest-demo.js --scenario 2          하나만 (쉼표로 여러 개: --scenario 1,5)
 //   옵션: --model opus|sonnet|haiku|default (게시판 모델, 기본 opus = 제품 기본 Q11)  --port 4810  --lang ko|en
 //         --dir <폴더>(기본: OS 임시 폴더에 새로 만듦)  --keep(끝나도 서버·폴더를 남김 — 브라우저로 http://127.0.0.1:<port> 확인)
 //         --timeout-min 15(시나리오당 상한)  --no-auto-approve(확인 창을 하나도 자동 승인하지 않음 — 화면에서 직접)
@@ -36,7 +36,9 @@ import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { BOARD_DENY_MCP } from '../server/summon-args.js';
 
-const project = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// dist/scripts/quest-demo.js로 실행한다: dist = 빌드 결과, project = 저장소 루트
+const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const project = resolve(dist, '..');
 
 // ── 인자
 export function parseDemoArgs(argv) {
@@ -251,7 +253,9 @@ export async function runDemo(opts) {
   const jl = (o) => appendFile(logJl, JSON.stringify({ at: Date.now(), ...o }) + '\n').catch(() => {});
 
   // 1) 복사본
-  for (const p of ['server', 'public', 'hooks', 'packs']) await cp(join(project, p), join(dir, p), { recursive: true });
+  // 복사본 구조는 tests/helpers/server-harness.js의 copyApp과 같다: dist(빌드 결과) + 원본 public 자산·packs
+  for (const p of ['server', 'public', 'hooks']) await cp(join(dist, p), join(dir, 'dist', p), { recursive: true });
+  for (const p of ['public', 'packs']) await cp(join(project, p), join(dir, p), { recursive: true });
   if (!existsSync(join(dir, 'node_modules'))) await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   await mkdir(join(dir, 'data'), { recursive: true });
@@ -278,7 +282,7 @@ export async function runDemo(opts) {
 
   // 3) 서버
   const env = demoEnv(process.env, { PORT: String(opts.port), JIMUSHO_BOARDS: '1', JIMUSHO_LANG: opts.lang, CLAUDE_BIN: opts.claudeBin, JIMUSHO_HOOK_TOKEN: randomBytes(16).toString('hex') });
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let serverOut = '';
   server.stdout.on('data', (d) => { serverOut += d; appendFile(join(dir, 'server.log'), d).catch(() => {}); });
   server.stderr.on('data', (d) => { serverOut += d; appendFile(join(dir, 'server.log'), d).catch(() => {}); });
@@ -583,5 +587,5 @@ if (isMain) {
   }, (e) => { console.error('시연 실패:', e.message); process.exit(1); });
 }
 function readUsage() {
-  return 'node scripts/quest-demo.js [--scenario 1,2,…] [--model sonnet|opus|haiku|default] [--port 4810] [--lang ko|en] [--dir <폴더>] [--keep] [--timeout-min 15] [--no-auto-approve] [--claude-bin claude]';
+  return 'node dist/scripts/quest-demo.js [--scenario 1,2,…] [--model sonnet|opus|haiku|default] [--port 4810] [--lang ko|en] [--dir <폴더>] [--keep] [--timeout-min 15] [--no-auto-approve] [--claude-bin claude]';
 }

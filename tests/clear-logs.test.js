@@ -1,22 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, cp, symlink, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { killStray, inheritedEnv } from './helpers/server-harness.js';
+import { killStray, inheritedEnv, copyApp } from './helpers/server-harness.js';
 
-const project = resolve(import.meta.dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 지워진 상태가 유지된다', { timeout: 20000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-clearlogs-'));
   // 서버만 끄면 pty 자식(가짜 claude)이 고아로 남는다 → 테스트가 끝난 뒤 따로 정리(테스트 시간 상한에 넣지 않는다, qa 11-20)
   t.after(() => killStray(dir), { timeout: 60000 });
-  await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
-  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  await copyApp(dir);
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   const win = process.platform === 'win32';
   const fake = join(dir, win ? 'fake-claude.cmd' : 'fake-claude');
@@ -24,7 +22,7 @@ test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 
   await mkdir(join(dir, 'workspace'), { recursive: true });
 
   const port = 26000 + process.pid % 20000;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'clear-test', JIMUSHO_LANG: 'ko' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'clear-test', JIMUSHO_LANG: 'ko' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   const sockets = [];
