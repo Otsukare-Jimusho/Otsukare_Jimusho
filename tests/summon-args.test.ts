@@ -15,13 +15,13 @@ test('systemPromptOf: 직업 지시와 추가 지시를 줄바꿈으로 잇고, 
 
 test('summonArgs: 기록이 없으면 --session-id(이름표 형식), 있으면 --resume(예전 형식)', () => {
   const a = { name: 'dev1', job: { preset: 'writer' }, role: '', sessionId: 'sid-1', hasHistory: false };
-  const base = (text) => ['--settings', JSON.stringify(settings), '--append-system-prompt', text, '-n', 'dev1'];
+  const base = (text: string) => ['--settings', JSON.stringify(settings), '--append-system-prompt', text, '-n', 'dev1'];
   assert.deepEqual(summonArgs(a, { settings, t }), [...base(systemPromptOf(a, t, { labeled: true })), '--session-id', 'sid-1']);
   assert.deepEqual(summonArgs({ ...a, hasHistory: true }, { settings, t }), [...base(systemPromptOf(a, t)), '--resume', 'sid-1']);
 });
 
-const ko = (k, p) => t(k, p, 'ko');
-const en = (k, p) => t(k, p, 'en');
+const ko = (k: string, p?: Record<string, unknown>) => t(k, p, 'ko');
+const en = (k: string, p?: Record<string, unknown>) => t(k, p, 'en');
 
 test('systemPromptOf labeled: ## 직업 / ## 추가 지시 이름표, 추가 지시가 없으면 그 절은 뺀다 (계약 5.4)', () => {
   const job = { preset: 'developer' };
