@@ -45,8 +45,8 @@ test('자동 확인: 의존 순서·같은 항목·참여 동료만', () => {
 
 test('자동 승인 범위(PM 결정 b): 연습 폴더 신뢰·게시판 폴더 신뢰·연습 폴더 안 쓰기·git 명령만', () => {
   const roots = { practice: '/d/practice', boards: '/d/data/boards' };
-  const perm = (detail) => approvalDecision({ kind: 'permission', message: { k: 'wait.allowRun', p: { detail } } }, roots);
-  const trust = (cwd) => approvalDecision({ kind: 'trust', message: { k: 'wait.trustFolder', p: { cwd } } }, roots);
+  const perm = (detail: string) => approvalDecision({ kind: 'permission', message: { k: 'wait.allowRun', p: { detail } } }, roots);
+  const trust = (cwd: string) => approvalDecision({ kind: 'trust', message: { k: 'wait.trustFolder', p: { cwd } } }, roots);
   assert.equal(trust('/d/practice').ok, true);
   assert.equal(trust('/d/data/boards/r_1').ok, true);
   assert.equal(trust('/d/other').ok, false);
@@ -80,7 +80,7 @@ test('게시판 실행 인자 관찰(DEMO-07): ps 한 줄에서 --tools·strict�
 });
 
 test('게시판 턴 결과 수(DEMO-08): 서버 로그 키로 센다', () => {
-  const e = (k) => ({ icon: '📜', text: { k } }); // index.js log 항목 모양
+  const e = (k: string) => ({ icon: '📜', text: { k } }); // index.js log 항목 모양
   assert.deepEqual(boardTurnCounts([e('qb.board.turnLog'), e('qb.board.turnLog'), e('qb.boards.noCalls'), e('qb.boards.transient'), e('qb.boards.inflightExpired'), e('qb.boards.dropped'), e('qb.boards.downCrash'), e('log.other'), null, {}]),
     { stop: 2, noCalls: 1, transient: 1, expired: 1, dropped: 1, down: 1 });
 });

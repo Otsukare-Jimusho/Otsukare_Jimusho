@@ -6,16 +6,31 @@
 import { t, tx } from './i18n.js';
 import { checkName, checkRules, normalizeRules, RULES_MAX, NAME_MAX, bundleUsers, roomName, hasTemplateNamed, roomTotals, maxTotal, totalMaxOf } from './room-ui.js';
 
-export const BUNDLES_MAX = 30;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtNum = (n) => Number(n).toLocaleString('en-US');
-const $ = (s) => document.querySelector(s);
+export type Bundle = { id: string; name: string; rules?: string; rev?: number };
+// room-ui.js가 넘기는 ctx 중 여기서 쓰는 것
+export type BundleCtx = {
+  state: { bundles?: Bundle[]; rooms?: unknown[]; office?: { rules?: string } | null; connected?: boolean; [k: string]: unknown };
+  send: (msg: Record<string, unknown>) => boolean;
+};
+// room-ui.js가 .js인 동안은 기본값(null, () => true)에서 추론한 좁은 타입이라 여기서 쓰는 모양으로 적는다
+//  room-ui.js와 서로 import하므로 최상위에서 값을 읽지 않고 부르는 자리에서 캐스트한다
+type RoomTotal = { room: { id: string }; total: number };
+type RoomTotalsFn = (rooms: unknown, bundles: Bundle[], officeRules: string, opts?: { bundle?: { id?: string | null; name: string; rules: string } | null }) => RoomTotal[];
+type MaxTotalFn = (totals: RoomTotal[], filter?: (x: RoomTotal) => boolean) => RoomTotal | null;
+type Pending = { kind: 'create' | 'update' | 'delete'; requestId?: string; id?: string; name: string; rev?: number; before?: string; users?: number };
+type BundleDialog = HTMLDialogElement & { renderedFor?: string | null; editorFor?: string | null };
 
-let ctx = null;
-const ui = { editing: null, pending: null, timer: 0, notice: '' }; // editing: null | { id: null(새 묶음)|묶음 id }
+export const BUNDLES_MAX = 30;
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+const fmtNum = (n: unknown) => Number(n).toLocaleString('en-US');
+// 이 창의 칸은 render()가 만든 뒤에만 찾는다 (없을 수 있는 곳은 ?.로 부른다)
+const $ = <T extends Element | null = HTMLElement>(s: string) => document.querySelector(s) as T;
+
+let ctx: BundleCtx | null = null;
+const ui: { editing: { id: string | null } | null; pending: Pending | null; timer: ReturnType<typeof setTimeout> | undefined; notice: string } = { editing: null, pending: null, timer: undefined, notice: '' }; // editing: null | { id: null(새 묶음)|묶음 id }
 let seq = 0;
 
-export function initBundleUI(c) {
+export function initBundleUI(c: BundleCtx) {
   ctx = c;
   if ($('#bundle-dialog')) return;
   const dlg = document.createElement('dialog');
@@ -31,7 +46,7 @@ export function initBundleUI(c) {
 export function openBundleManager() {
   if (!ctx) return;
   Object.assign(ui, { editing: null, pending: null, notice: '' });
-  const dlg = $('#bundle-dialog');
+  const dlg = $<BundleDialog>('#bundle-dialog');
   dlg.renderedFor = null;
   render();
   if (!dlg.open) dlg.showModal();
@@ -40,17 +55,18 @@ export function openBundleManager() {
 
 // 상태가 바뀌면(room-ui refreshRoomUI) 다시 그린다
 export function refreshBundleUI() {
-  const dlg = $('#bundle-dialog');
+  const dlg = $<BundleDialog | null>('#bundle-dialog');
   if (!ctx || !dlg?.open) return;
   checkPending();
   render();
 }
 
-const bundles = () => ctx.state.bundles || [];
-const find = (id) => bundles().find((b) => b.id === id);
+const bundles = (): Bundle[] => ctx!.state.bundles || [];
+const find = (id: string) => bundles().find((b) => b.id === id);
 
 function render() {
-  const dlg = $('#bundle-dialog');
+  const dlg = $<BundleDialog>('#bundle-dialog');
+  const c = ctx!;
   const key = document.documentElement.lang;
   if (dlg.renderedFor !== key) { // 뼈대는 처음·언어가 바뀔 때만
     dlg.innerHTML = `<form method="dialog" id="bundle-form" novalidate>
@@ -71,19 +87,19 @@ function render() {
   }
   renderList();
   renderEditor();
-  const busy = !ctx.state.connected || !!ui.pending;
-  const neu = $('#bundle-new');
+  const busy = !c.state.connected || !!ui.pending;
+  const neu = $<HTMLButtonElement>('#bundle-new');
   neu.disabled = busy || bundles().length >= BUNDLES_MAX || ui.editing?.id === null;
   neu.title = bundles().length >= BUNDLES_MAX ? t('room.bundleMgrFull', { max: BUNDLES_MAX }) : '';
-  for (const b of document.querySelectorAll('#bundle-list button')) b.disabled = busy;
-  const ok = $('#bundle-save');
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#bundle-list button')) b.disabled = busy;
+  const ok = $<HTMLButtonElement | null>('#bundle-save');
   if (ok) ok.disabled = busy;
   $('#bundle-notice').textContent = ui.notice;
 }
 
 function renderList() {
-  const box = $('#bundle-list');
-  const rooms = ctx.state.rooms || [];
+  const box = $<HTMLElement & { renderedHTML?: string }>('#bundle-list');
+  const rooms = ctx!.state.rooms || [];
   const html = bundles().map((b) => {
     const users = bundleUsers(b.id, rooms);
     return `<li class="bundle-item${ui.editing?.id === b.id ? ' editing' : ''}">
@@ -101,7 +117,8 @@ function renderList() {
 // 편집 칸은 고칠 묶음이 바뀔 때만 새로 만든다 (쓰던 글이 지워지지 않게)
 function renderEditor() {
   const box = $('#bundle-editor');
-  const dlg = $('#bundle-dialog');
+  const dlg = $<BundleDialog>('#bundle-dialog');
+  const c = ctx!;
   const ed = ui.editing;
   const key = ed ? `${ed.id ?? '__new'}` : null;
   if (dlg.editorFor !== key) {
@@ -114,18 +131,18 @@ function renderEditor() {
       <textarea id="bundle-rules" rows="6" placeholder="${esc(t('room.bundleRulesPlaceholder'))}">${esc(b?.rules ?? '')}</textarea>
       <div class="room-count-row"><small id="bundle-total"></small> <small id="bundle-count"></small></div>
       <p class="room-err" id="bundle-rules-err" role="alert"></p>
-      ${ed.id && bundleUsers(ed.id, ctx.state.rooms).length ? `<p class="hint">${esc(t('room.bundleEditNote', { count: bundleUsers(ed.id, ctx.state.rooms).length }))}</p>` : ''}
+      ${ed.id && bundleUsers(ed.id, c.state.rooms).length ? `<p class="hint">${esc(t('room.bundleEditNote', { count: bundleUsers(ed.id, c.state.rooms).length }))}</p>` : ''}
       <div class="modal-actions"><span class="room-spacer"></span>
         <button type="button" class="btn small" data-bundle-cancel>${esc(t('room.templateCancel'))}</button>
         <button type="submit" class="btn small primary" id="bundle-save" data-online>${esc(t('room.bundleSave'))}</button></div>
     </fieldset>`;
     dlg.editorFor = key;
-    if (ed) (ed.id ? $('#bundle-rules') : $('#bundle-name'))?.focus();
+    if (ed) (ed.id ? $<HTMLElement | null>('#bundle-rules') : $<HTMLElement | null>('#bundle-name'))?.focus();
   }
   updateCount();
 }
 function updateCount() {
-  const ta = $('#bundle-rules');
+  const ta = $<HTMLTextAreaElement | null>('#bundle-rules');
   if (!ta) return;
   const n = normalizeRules(ta.value).length;
   const cnt = $('#bundle-count');
@@ -139,35 +156,38 @@ function updateCount() {
 // 이 묶음을 쓰는 방마다 (방 규칙 + 묶음들 + 사무소 규칙) 합계 중 가장 긴 방 — 지금 쓰는 본문 기준
 function bundleTotal() {
   const id = ui.editing?.id;
-  const users = id ? bundleUsers(id, ctx.state.rooms).map((r) => r.id) : [];
+  const c = ctx!;
+  const users: string[] = id ? bundleUsers(id, c.state.rooms).map((r: { id: string }) => r.id) : [];
   if (!users.length) return null;
-  const totals = roomTotals(ctx.state.rooms, bundles(), ctx.state.office?.rules || '', { bundle: { id, name: $('#bundle-name').value.trim(), rules: normalizeRules($('#bundle-rules').value) } });
-  const m = maxTotal(totals, (x) => users.includes(x.room.id));
-  const max = totalMaxOf(ctx.state);
+  const totals = (roomTotals as RoomTotalsFn)(c.state.rooms, bundles(), c.state.office?.rules || '', { bundle: { id, name: $<HTMLInputElement>('#bundle-name').value.trim(), rules: normalizeRules($<HTMLTextAreaElement>('#bundle-rules').value) } });
+  const m = (maxTotal as MaxTotalFn)(totals, (x) => users.includes(x.room.id));
+  const max = totalMaxOf(c.state);
   if (!m) return null;
-  const before = maxTotal(roomTotals(ctx.state.rooms, bundles(), ctx.state.office?.rules || ''), (x) => x.room.id === m.room.id)?.total ?? 0; // 저장된 묶음 기준 그 방 합계
+  const before = (maxTotal as MaxTotalFn)((roomTotals as RoomTotalsFn)(c.state.rooms, bundles(), c.state.office?.rules || ''), (x) => x.room.id === m.room.id)?.total ?? 0; // 저장된 묶음 기준 그 방 합계
   return { ...m, max, before, over: m.total > max };
 }
 
-function onInput(e) {
-  if (e.target.id === 'bundle-rules') { $('#bundle-rules-err').textContent = ''; updateCount(); }
-  if (e.target.id === 'bundle-name') { $('#bundle-name-err').textContent = ''; updateCount(); } // 이름도 합친 글자 수에 들어간다
+function onInput(e: Event) {
+  const target = e.target as Element;
+  if (target.id === 'bundle-rules') { $('#bundle-rules-err').textContent = ''; updateCount(); }
+  if (target.id === 'bundle-name') { $('#bundle-name-err').textContent = ''; updateCount(); } // 이름도 합친 글자 수에 들어간다
   ui.notice = '';
   $('#bundle-notice').textContent = '';
 }
 
-function onClick(e) {
-  const dlg = $('#bundle-dialog');
-  if (e.target === dlg || e.target.closest('[data-bundle-close]')) { dlg.close(); return; }
-  if (e.target.closest('[data-bundle-new]')) { startEdit(null); return; }
-  if (e.target.closest('[data-bundle-cancel]')) { ui.editing = null; render(); $('#bundle-new')?.focus(); return; }
-  const ed = e.target.closest('[data-bundle-edit]');
-  if (ed) { startEdit(ed.dataset.bundleEdit); return; }
-  const del = e.target.closest('[data-bundle-delete]');
-  if (del) remove(del.dataset.bundleDelete);
+function onClick(e: MouseEvent) {
+  const dlg = $<BundleDialog>('#bundle-dialog');
+  const target = e.target as Element;
+  if (target === dlg || target.closest('[data-bundle-close]')) { dlg.close(); return; }
+  if (target.closest('[data-bundle-new]')) { startEdit(null); return; }
+  if (target.closest('[data-bundle-cancel]')) { ui.editing = null; render(); $('#bundle-new')?.focus(); return; }
+  const ed = target.closest<HTMLElement>('[data-bundle-edit]');
+  if (ed) { startEdit(ed.dataset.bundleEdit!); return; }
+  const del = target.closest<HTMLElement>('[data-bundle-delete]');
+  if (del) remove(del.dataset.bundleDelete!);
 }
 
-function startEdit(id) {
+function startEdit(id: string | null) {
   if (ui.pending) return;
   ui.editing = { id };
   ui.notice = '';
@@ -175,9 +195,9 @@ function startEdit(id) {
   render();
 }
 
-function send(msg, p) {
+function send(msg: Record<string, unknown>, p: Pending) {
   p.requestId = `bundle-${Date.now()}-${++seq}`;
-  if (!ctx.send({ ...msg, requestId: p.requestId })) return false;
+  if (!ctx!.send({ ...msg, requestId: p.requestId })) return false;
   clearTimeout(ui.timer);
   ui.pending = p;
   ui.notice = t('room.saving');
@@ -189,8 +209,8 @@ function send(msg, p) {
 function save() {
   const ed = ui.editing;
   if (!ed || ui.pending) return;
-  const name = $('#bundle-name').value.trim();
-  const rules = normalizeRules($('#bundle-rules').value);
+  const name = $<HTMLInputElement>('#bundle-name').value.trim();
+  const rules = normalizeRules($<HTMLTextAreaElement>('#bundle-rules').value);
   const nerr = checkName(name);
   if (nerr) { $('#bundle-name-err').textContent = t(nerr === 'room.err.nameEmpty' ? 'room.bundleNameEmpty' : nerr, { max: NAME_MAX }); $('#bundle-name').focus(); return; }
   const others = bundles().filter((b) => b.id !== ed.id);
@@ -203,7 +223,7 @@ function save() {
   if (ed.id == null) { send({ type: 'createBundle', name, rules }, { kind: 'create', name }); return; }
   const b = find(ed.id);
   if (!b) return;
-  const msg = { type: 'updateBundle', bundleId: b.id };
+  const msg: { type: string; bundleId: string; name?: string; rules?: string } = { type: 'updateBundle', bundleId: b.id };
   if (name !== b.name) msg.name = name;
   if (rules !== (b.rules ?? '')) msg.rules = rules;
   if (!('name' in msg) && !('rules' in msg)) { ui.notice = t('room.noChange'); render(); return; }
@@ -211,10 +231,10 @@ function save() {
 }
 
 // 쓰는 방이 있으면 방 이름을 보여 주고 확인한다 (서버가 떼고 지운다. 30일 복원 없음)
-function remove(id) {
+function remove(id: string) {
   const b = find(id);
   if (!b || ui.pending) return;
-  const users = bundleUsers(id, ctx.state.rooms);
+  const users = bundleUsers(id, ctx!.state.rooms);
   const text = users.length
     ? t('room.bundleDeleteConfirmUsed', { name: b.name, count: users.length, rooms: users.map(roomName).join(', ') })
     : t('room.bundleDeleteConfirm', { name: b.name });
@@ -226,10 +246,10 @@ function checkPending() {
   const p = ui.pending;
   if (!p) return;
   const b = p.id ? find(p.id) : null;
-  let notice = null;
+  let notice: string | null = null;
   if (p.kind === 'create' && hasTemplateNamed(bundles(), p.name)) notice = t('room.bundleCreated', { name: p.name });
   if (p.kind === 'update' && b && ((b.rev ?? 0) !== p.rev || b.name !== p.before)) {
-    const n = bundleUsers(b.id, ctx.state.rooms).length;
+    const n = bundleUsers(b.id, ctx!.state.rooms).length;
     notice = n ? t('room.bundleUpdatedUsed', { name: b.name, count: n }) : t('room.bundleUpdated', { name: b.name });
   }
   if (p.kind === 'delete' && !b) notice = t('room.bundleDeleted', { name: p.name });
@@ -241,14 +261,14 @@ function checkPending() {
 }
 
 // room-ui의 onRoomError가 먼저 부른다. 이 창이 보낸 요청의 오류면 알맞은 칸에 이유를 적고 true
-export function onBundleError(m) {
+export function onBundleError(m: { requestId?: string; message?: unknown } | null | undefined) {
   const p = ui.pending;
-  if (!p || m?.requestId !== p.requestId) return false;
+  if (!p || !m || m.requestId !== p.requestId) return false;
   clearTimeout(ui.timer);
   ui.pending = null;
   ui.notice = '';
-  const k = String(m.message?.k || '');
-  const box = (/name|Name/.test(k) && $('#bundle-name-err')) || $('#bundle-rules-err') || $('#bundle-list-err');
+  const k = String((m.message as { k?: unknown } | null | undefined)?.k || '');
+  const box = (/name|Name/.test(k) && $<HTMLElement | null>('#bundle-name-err')) || $<HTMLElement | null>('#bundle-rules-err') || $<HTMLElement | null>('#bundle-list-err');
   if (box) box.textContent = tx(m.message);
   render();
   return true;

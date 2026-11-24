@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   exportAgentsMd, parseAgentsMd, rulesWithBundles, agentsMdFileName, dateOf, isFakeLine, effectiveLength,
-  RULES_MAX, NAME_MAX, EFFECTIVE_MAX,
+  RULES_MAX, NAME_MAX, EFFECTIVE_MAX, type BundleDraft,
 } from '../public/agents-md.js';
 import * as rooms from '../server/rooms.js';
 
@@ -93,7 +93,7 @@ test('미리보기 issues: 가짜 머리말 줄·길이·묶음 이름', () => {
   assert.equal(p.issues[0].text, '=== 방 규칙 끝 ===');
   // 묶음을 모두 붙였을 때 합친 본문이 길면
   const long = parseAgentsMd(`a\n## b\n${'y'.repeat(3990)}\n## c\n${'z'.repeat(3990)}\n## d\n${'w'.repeat(3990)}`);
-  assert.equal(long.issues.at(-1).kind, 'effectiveTooLong');
+  assert.equal(long.issues.at(-1)?.kind, 'effectiveTooLong');
 });
 
 test('미리보기 issues: 본문 빈 "## 절"은 bundleEmpty', () => {
@@ -124,7 +124,7 @@ test('effectiveLength: 방 규칙 + "### 이름\\n본문"을 "\\n\\n"으로 (roo
   assert.equal(effectiveLength('', []), 0);
   assert.equal(effectiveLength('', [{ name: 'n', rules: 'cd' }]), '### n\ncd'.length);
   if (typeof rooms.combineRules === 'function') {
-    for (const [r, bs] of [['ab', [{ name: 'n', rules: 'cd' }, { name: '둘', rules: 'ef' }]], ['', [{ name: 'n', rules: 'cd' }]], ['ab', []]]) {
+    for (const [r, bs] of [['ab', [{ name: 'n', rules: 'cd' }, { name: '둘', rules: 'ef' }]], ['', [{ name: 'n', rules: 'cd' }]], ['ab', []]] as [string, BundleDraft[]][]) {
       assert.equal(effectiveLength(r, bs), rooms.combineRules(r, bs).length);
     }
   }
@@ -145,5 +145,5 @@ test('파일 이름·날짜', () => {
   assert.equal(agentsMdFileName('  ..  '), 'AGENTS-room.md');
   assert.equal(dateOf(NOW), '2026-11-20');
   assert.equal(dateOf(NOW.getTime()), '2026-11-20');
-  assert.equal(dateOf('nope'), '');
+  assert.equal(dateOf('nope' as unknown as number), '', '잘못된 값(타입 밖 입력)');
 });
