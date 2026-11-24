@@ -1,9 +1,8 @@
 /* 퀘스트 보기 화면 (dev7 소유) — 기획서 6.2·6.3·6.5·6.6 */
-/* 보기 전환: body[data-order-view="quest"]일 때만 퀘스트 보기를 보이고 의뢰·결과를 숨긴다 */
+/* 퀘스트 보기는 팝업(#quest-dialog, 길드 📜를 누르면 열림) 안에서만 보인다 */
 .quest-body { display: none; }
-body[data-order-view="quest"] .quest-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1; font-size: 13px; }
-body[data-order-view="quest"] .order-body,
-body[data-order-view="quest"] .results-body { display: none; }
+.quest-modal .quest-body:not([hidden]) { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1; font-size: 14px; padding: 12px 16px 16px; }
+.quest-modal .log-modal-title { flex: 1; }
 .quest-body > * { flex-shrink: 0; }
 
 .quest-body .linklike { background: none; border: 0; padding: 0; color: var(--accent-2); cursor: pointer; font: inherit; }

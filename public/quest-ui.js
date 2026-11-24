@@ -24,8 +24,8 @@
 //   두 번 부르면 앞의 것을 destroy하고 다시 붙인다.
 //
 // renderQuests(state?) → void
-//   붙여 둔 보기를 다시 그린다. questsEnabled(state)가 false면 보기 전환 버튼(#order-view-quest)과
-//   컨테이너를 숨기고(hidden) 비운다. 켜져 있으면 버튼을 보이고 문구를 채운다.
+//   붙여 둔 보기를 다시 그린다. questsEnabled(state)가 false면 컨테이너를 숨기고(hidden) 비운다.
+//   (보기는 app.js의 퀘스트 팝업 #quest-dialog 안 — 길드 📜를 누르면 열린다. 의뢰 패널 전환 버튼은 없앴다)
 //
 // focusQuest(questId) → boolean    그 카드로 스크롤·강조(펼침). 카드가 없으면 false. 방 필터·보기 전환은 부르는 쪽이 먼저.
 // openPost(roomId) → boolean       게시 입력칸에 커서. 기능이 꺼져 있거나 그 방 보기가 아니면 false.
@@ -872,11 +872,8 @@ export function renderQuests(state) {
   if (!view) return;
   if (state) view.state = state;
   if (view.composing) { view.pendingRender = true; return; }
-  const doc = view.root.ownerDocument || globalThis.document;
-  const tab = doc?.getElementById?.('order-view-quest');
   const on = questsEnabled(view.state);
   try {
-    if (tab) { tab.hidden = !on; if (on) tab.textContent = `📜 ${T(view, 'qb.questUi.tab')}`; }
     if (!on) { view.root.hidden = true; if (view.root.innerHTML) view.root.innerHTML = ''; return; }
     view.root.hidden = false;
     const roomId = curRoom(view);

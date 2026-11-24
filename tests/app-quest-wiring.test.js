@@ -25,9 +25,10 @@ test('quest-ui.js가 app.js가 기대는 기본 export를 갖고, 기능이 꺼�
   assert.equal(q.questsEnabled({ features: { boards: true } }), true);
 });
 
-test('기능이 꺼지면 퀘스트 보기에서 의뢰 보기로 되돌리고, 숨긴 📜 버튼 클릭은 무시한다', () => {
-  assert.match(app, /if \(state\.orderView === 'quest' && !questsEnabled\(state\)\) state\.orderView = 'order';/);
-  assert.match(app, /orderTab\.dataset\.orderView === 'quest' && !questsEnabled\(state\)\) return;/);
+test('기능이 꺼지면 퀘스트 팝업을 닫는다 · 의뢰 패널에는 퀘스트 보기 전환이 없다(길드 📜 → 팝업)', () => {
+  assert.match(app, /if \(!questsEnabled\(state\) && \$\('#quest-dialog'\)\.open\) \$\('#quest-dialog'\)\.close\(\);/);
+  assert.ok(!/orderView = 'quest'|orderView === 'quest'/.test(app), '퀘스트는 의뢰 패널 보기가 아니라 팝업');
+  assert.match(app, /\$\('#quest-close'\)\.onclick = \(\) => \$\('#quest-dialog'\)\.close\(\);/);
   for (const type of ['quest', 'questRemoved', 'board', 'boardSettings']) assert.match(app, new RegExp(`case '${type}':[^\\n]*onQuestState\\(\\)`), `${type} 방송 뒤 다시 그림`);
   assert.match(app, /case 'questAck':/);
 });
@@ -68,7 +69,7 @@ test('확인 필요 순환: cycleTargets 순서로 돌고, 퀘스트·게시판 
   const go = app.match(/function goQuest\(roomId, questId = null\) \{[\s\S]*?\n  \}/)[0];
   assert.match(go, /if \(!questsEnabled\(state\)\) return false;/);
   assert.match(go, /roomFilter\.select\(roomId\)/);
-  assert.match(go, /state\.orderView = 'quest'/);
+  assert.match(go, /if \(!\$\('#quest-dialog'\)\.open\) \$\('#quest-dialog'\)\.showModal\(\);/, '퀘스트 팝업을 연다');
   assert.match(go, /questUi\.focusQuest\?\.\(questId\)/);
 });
 
@@ -97,7 +98,7 @@ test('방 필터 표시·동료 카드 퀘스트로 출근·길드 게시판 오
   const marks = app.match(/getMarks: \(\) => \{[\s\S]*?\n    \},/)[0];
   assert.match(marks, /if \(!questsEnabled\(state\)\) return \{\};/);
   assert.match(marks, /b\.questBlocked \+ b\.questWarn && '📜❗', b\.questReview && '📜▤', \(b\.boardAlert \|\| b\.boardStopped\) && '📜🔴'/);
-  assert.match(app, /function onQuestState\(\) \{\n    roomFilter\.refresh\(\);/, '퀘스트·게시판 방송 뒤 방 필터 표시도 갱신');
+  assert.match(app, /function onQuestState\(\) \{\r?\n    roomFilter\.refresh\(\);/, '퀘스트·게시판 방송 뒤 방 필터 표시도 갱신');
   const card = app.match(/function questOnlyHTML\(a\) \{[\s\S]*?\n  \}/)[0];
   assert.match(card, /if \(!a\.questOnly \|\| !questsEnabled\(state\) \|\| party\.mode\) return '';/);
   assert.match(card, /n \? t\('qb\.shell\.questOnlyHeld', \{ count: n \}\) : t\('qb\.shell\.questOnly'\)/, 'heldPersonal이 없는 서버면 건수 없이');
@@ -120,10 +121,13 @@ test('D-U7: 길드 게시판 오브젝트에 그 방 퀘스트 표시(❗ 결정
   assert.match(npc, /\[label, \.\.\.marks\.map\(\(m\) => m\[2\]\)\]\.join\(' · '\)/, '읽는 이름에도 들어간다');
 });
 
-test("D-U10: 퀘스트 보기일 때 의뢰 패널 제목은 \"📜 '<방>' 퀘스트\" — 고른 동료 이름이 남지 않는다", () => {
-  const f = app.match(/function renderOrderHeading\(\) \{[\s\S]*?\n  \}/)[0];
-  assert.match(f, /if \(title\) title\.hidden = quest;/, '원래 제목(data-i18n 칸)은 숨긴다 — 언어 전환이 덮어쓰지 않게 글자는 건드리지 않는다');
-  assert.match(f, /t\('qb\.shell\.questPanelTitle', \{ room: roomLabel\(!f \|\| f === 'all' \? LOBBY_ID : f\) \}\)/);
-  assert.match(app, /function applyView\(\) \{\n[^\n]*\n[^\n]*\n    renderOrderHeading\(\);/);
-  assert.match(app, /if \(state\.orderView !== 'quest'\) \$\('#order-target'\)\.innerHTML/);
+test("D-U10: 퀘스트 팝업 제목은 \"📜 '<방>' 퀘스트\" — 화면을 다시 그릴 때마다(언어·방 필터) 맞춘다", () => {
+  const f = app.match(/function renderQuestTitle\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.match(f, /\$\('#quest-dialog-title'\)\.textContent = t\('qb\.shell\.questPanelTitle', \{ room: roomLabel\(!f \|\| f === 'all' \? LOBBY_ID : f\) \}\)/);
+  assert.match(app, /function applyView\(\) \{\r?\n[^\n]*\n[^\n]*\n    renderQuestTitle\(\);/);
+  assert.match(app, /\n    \$\('#order-target'\)\.innerHTML = a \? `→ \$\{esc\(a\.name\)\}` : '';/, '의뢰 패널 제목은 늘 고른 동료');
+});
+
+test('하위 의뢰 줄을 누르면 퀘스트 팝업을 닫고 그 동료의 의뢰 패널로 간다', () => {
+  assert.match(app, /selectAgent: \(id\) => \{ if \(!state\.agents\.has\(id\)\) return; \$\('#quest-dialog'\)\.close\(\);/);
 });
