@@ -99,7 +99,6 @@ export type Msg = ReturnType<typeof m>;
 // 화면에 보이는 글: 메시지 객체 또는 이미 만든 문자열(사용자·claude가 쓴 글)
 export type Text = string | Msg;
 // hook 페이로드·WS 메시지·상태줄 입력: 바깥에서 오는 JSON (Claude Code·브라우저가 보낸다. 모양을 믿지 않고 필드마다 확인한다)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type External = Record<string, any>;
 export type QuestRef = { questId: string; subId: string; nonce?: string };
 export type QueueItem = { id: string; text: string; questRef?: QuestRef };
