@@ -1,19 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, cp, symlink, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { describeTool } from '../server/describe.js';
 import { tx } from '../public/i18n.js';
-import { inheritedEnv, killStray } from './helpers/server-harness.js';
+import { inheritedEnv, killStray, copyApp } from './helpers/server-harness.js';
 import { winFakeClaude } from './helpers/win-launcher.js';
 
 const ko = (v) => tx(v, 'ko');
 
-const project = resolve(import.meta.dirname, '..');
 
 test('질문·계획 승인 도구는 확인 대기 행동으로 분류한다', () => {
   const ask = describeTool('AskUserQuestion', { questions: [{ question: '어떤 DB를 쓸까요?' }] });
@@ -26,9 +25,7 @@ test('질문·계획 승인 도구는 확인 대기 행동으로 분류한다', 
 
 test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결과에 반영한다', { timeout: 20000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jimusho-hooks-'));
-  await Promise.all(['server', 'public', 'hooks'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
-  // Windows는 일반 권한으로 디렉터리 심볼릭 링크를 만들 수 없어 junction을 쓴다 (다른 OS에서는 무시됨)
-  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  await copyApp(dir, { packs: false });
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   // hook 처리만 검증하므로 실제 claude는 필요 없다. 입력만 받고 살아 있는 가짜 프로세스를 띄운다
   //  Windows: 예전에는 없는 실행 파일로 소환을 실패시켰는데, 그러면 아래의 출근 push(status≠offline)가 오지 않아 늘 실패했다
@@ -41,7 +38,7 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
   } else { fake = join(dir, 'fake-claude'); await writeFile(fake, '#!/bin/sh\nexec cat\n'); await chmod(fake, 0o755); }
   const port = 16000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws;

@@ -207,7 +207,9 @@ Browser (public/)  ── WebSocket ──  server/index.js  ── node-pty ─
 ## Development
 
 ```bash
+npm run build      # tsc → dist/ (server, hooks, public, scripts, tests). npm start and npm test build first
 npm test
+npm run build && node --test --test-force-exit dist/tests/rooms.test.js   # a single file
 ```
 
 The tests use a fake process and fake hooks instead of the real Claude Code, and don't touch user data. They cover quest submission and deduplication, reconnect and restart persistence, permission and input requests, interrupts and queue pausing, summons, context HP, results, rewards and file downloads, rooms, rule injection, locks and AGENTS.md, worktree merging, the quest board (planning, assignment, reports, git integration, board keeper restarts), asset pack validation, and the i18n dictionaries. They need an environment that can open local ports and PTYs. For checking the screen, you can pin the hook token by setting `JIMUSHO_HOOK_TOKEN` (testing only).

@@ -8,7 +8,7 @@ import { JOB_PRESETS, resolveHero } from '../server/jobs.js';
 import { MONSTER_KEYS } from '../server/describe.js';
 import { ALL_CUES } from '../server/hook-events.js';
 
-const PACKS = resolve(import.meta.dirname, '..', 'packs');
+const PACKS = resolve(import.meta.dirname, '..', '..', 'packs');
 const silent = { warn() {} };
 
 test('기본 팩 quest-guild가 경고 없이 계약 v1을 통과한다', async () => {

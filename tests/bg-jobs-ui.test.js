@@ -48,8 +48,8 @@ test('의뢰 패널: 도구·설명·경과 시간 자리와 상태별 안내, �
 });
 
 test('app.js·style.css: 칩은 이름표 옆에 있고, 몬스터 자리(행동 설명)에는 백그라운드 문구를 쓰지 않는다', async () => {
-  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../public/style.css', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../../public/app.js', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../../public/style.css', import.meta.url), 'utf8');
   assert.match(app, /<div class="name-row"><div class="plate"><\/div><span class="bg-chip" hidden><\/span><\/div>/);
   assert.match(app, /refs\.bgChip\.hidden = !chip\.count/);
   // 쉬는 중 행동 설명(몬스터 자리)은 부팅·대기열만 다룬다

@@ -10,7 +10,8 @@ import { DYNAMIC_KEYS } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
 import { QB } from '../public/i18n-qb.js';
 
-const root = resolve(import.meta.dirname, '..');
+// 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
+const root = resolve(import.meta.dirname, '..', '..');
 
 const makeT = (lang) => (key, p = {}) => i18nT(key, p, lang);
 const tKo = makeT('ko'), tEn = makeT('en');

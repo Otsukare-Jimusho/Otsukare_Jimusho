@@ -1,0 +1,18 @@
+{
+  // 저장소 전체를 dist/로 빌드한다. 아직 변환하지 않은 .js도 allowJs로 그대로 dist에 나간다 (checkJs false)
+  // 서버·테스트가 public/ 모듈을 import하므로 한 프로젝트로 두고 lib에 DOM을 넣는다
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "strict": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true
+  },
+  "include": ["server", "hooks", "public", "scripts", "tests"]
+}

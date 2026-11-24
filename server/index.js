@@ -45,7 +45,9 @@ import { sanitizePaste } from './sanitize-paste.js';
 const ptyKillPatch = patchPtyKill();
 if (!ptyKillPatch.applied && ptyKillPatch.reason !== 'platform') console.warn(t('console.ptyKillPatch', { reason: ptyKillPatch.reason, version: ptyKillPatch.version ?? '?' }));
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 빌드 결과(dist/server/index.js)로 실행한다: DIST = dist/, ROOT = 저장소 루트(data/·packs/·node_modules/·public 자산)
+const DIST = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(DIST, '..');
 const PORT = Number(process.env.PORT || 4777);
 const HOST = '127.0.0.1';
 const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.exe' : 'claude');
@@ -307,7 +309,7 @@ function snapshot() {
 
 // ───────────────────────── PTY 관리 ─────────────────────────
 function hookSettings() {
-  const node = (file) => `"${process.execPath}" "${join(ROOT, 'hooks', file)}"`;
+  const node = (file) => `"${process.execPath}" "${join(DIST, 'hooks', file)}"`;
   // 상태줄 입력의 컨텍스트 사용률을 받아 영웅 HP 바로 보여 준다 (hooks/statusline.js → POST /status)
   return { ...buildHookSettings(node('emit.js')), statusLine: { type: 'command', command: node('statusline.js'), padding: 0 } };
 }
@@ -2405,8 +2407,10 @@ const server = http.createServer((req, res) => {
   }
   if (!file) {
     const p = url.pathname === '/' ? '/index.html' : url.pathname;
-    file = resolve(join(ROOT, 'public', p));
-    if (!file.startsWith(join(ROOT, 'public'))) return res.writeHead(403).end();
+    // .js는 빌드 결과(dist/public/), 나머지(html·css·이미지)는 원본 public/에서 찾는다
+    const base = join(p.endsWith('.js') ? DIST : ROOT, 'public');
+    file = resolve(join(base, p));
+    if (!file.startsWith(base)) return res.writeHead(403).end();
   }
   if (!existsSync(file)) return res.writeHead(404).end('not found');
   res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });

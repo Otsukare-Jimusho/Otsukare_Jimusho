@@ -1,5 +1,5 @@
-// 통합 테스트 하네스: 실제 server/index.js를 자식 프로세스로 띄우고, 가짜 claude로 출근시킨다 (실제 claude 없음)
-//  - 프로젝트(server·public·hooks·packs)를 임시 폴더에 복사해서 띄운다 → data/는 그 임시 폴더 안에 생긴다
+// 통합 테스트 하네스: 빌드한 dist/server/index.js를 자식 프로세스로 띄우고, 가짜 claude로 출근시킨다 (실제 claude 없음)
+//  - copyApp(): dist(server·public·hooks)와 원본 public 자산·packs를 임시 폴더에 복사해서 띄운다 → data/는 그 임시 폴더 안에 생긴다
 //    (index.js는 data 경로를 ROOT/data로 고정하므로 index.js를 고치지 않고 격리한다)
 //  - 포트·토큰·CLAUDE_BIN·언어는 기존 환경변수(PORT, JIMUSHO_HOOK_TOKEN, CLAUDE_BIN, JIMUSHO_LANG)로 바꾼다
 //  - 가짜 claude는 출근할 때 받은 인자·JIMUSHO_* 환경을 로그 파일(JSON 줄)에 적고, 퇴근시킬 때까지 기다린다
@@ -19,7 +19,9 @@ import { winFakeClaude } from './win-launcher.js';
 import { pathToFileURL } from 'node:url';
 const WIN_SIGTERM = pathToFileURL(join(import.meta.dirname, 'win-sigterm.mjs')).href;
 
-const project = resolve(import.meta.dirname, '..', '..');
+// 이 파일은 dist/tests/helpers/에서 실행된다: dist = 빌드 결과, project = 저장소 루트
+const dist = resolve(import.meta.dirname, '..', '..');
+const project = resolve(dist, '..');
 const win = process.platform === 'win32';
 
 // 하네스 기본 env (기획서 11.16): 개발 중 게시판 기능은 꺼 둔다. 퀘스트 테스트만 startServer({ boards: true })로 켠다
@@ -71,6 +73,16 @@ export async function spawnRetry(cmd, args, opts, { delays = [100, 300], spawnFn
       await sleep(delays[i]);
     }
   }
+}
+
+// 앱 복사본: dist의 server·public·hooks(빌드 결과) + 원본 public(html·css·이미지)·packs + node_modules 링크.
+//  packs: false면 packs를 빼서 팩 로그 없이 뜬다(전에 packs를 복사하지 않던 테스트). dir/dist/server/index.js로 띄우면 ROOT가 dir이 된다 → data/는 dir 안에 생긴다
+export async function copyApp(dir, { packs = true } = {}) {
+  await Promise.all([
+    ...['server', 'public', 'hooks'].map((p) => cp(join(dist, p), join(dir, 'dist', p), { recursive: true })),
+    ...['public', ...(packs ? ['packs'] : [])].map((p) => cp(join(project, p), join(dir, p), { recursive: true })),
+  ]);
+  await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
 }
 
 // 가짜 claude 본체는 tests/helpers/fake-claude.mjs(인자·env 기록, raw stdin 기록, 확인 화면 흉내). 서버를 띄울 때 임시 폴더로 복사한다
@@ -150,8 +162,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
   // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
   const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
   if (!reuseDir) {
-    await Promise.all(['server', 'public', 'hooks', 'packs'].map((p) => cp(join(project, p), join(dir, p), { recursive: true })));
-    await symlink(join(project, 'node_modules'), join(dir, 'node_modules'), win ? 'junction' : 'dir');
+    await copyApp(dir);
     await writeFile(join(dir, 'package.json'), '{"type":"module"}');
     await mkdir(join(dir, 'workspace'), { recursive: true });
     await mkdir(join(dir, 'data'), { recursive: true });
@@ -179,7 +190,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
     const port = await freePort();
     // Windows: kill()은 SIGTERM 없이 바로 끝내 서버 종료 처리(shutdown)가 돌지 않는다 → win-sigterm.mjs를 미리 불러
     //  close()에서 stdin을 닫으면 SIGTERM과 같은 처리를 하게 한다
-    const server = await spawnRetry(process.execPath, [...(win ? ['--import', WIN_SIGTERM] : []), 'server/index.js'], {
+    const server = await spawnRetry(process.execPath, [...(win ? ['--import', WIN_SIGTERM] : []), 'dist/server/index.js'], {
       cwd: dir,
       env: { ...baseEnv, PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: token, JIMUSHO_LANG: lang, FAKE_CLAUDE_LOG: fakeLog, ...env },
       stdio: [win ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -326,7 +337,7 @@ export async function startServer({ lang = 'ko', data = {}, env = {}, boards = f
 
   // 실제 hooks/emit.js를 실행한다. run: summon()이 돌려준 가짜 claude 기록 (그 환경 그대로)
   async function runEmit(run, event) {
-    const child = await spawnRetry(process.execPath, [join(dir, 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = await spawnRetry(process.execPath, [join(dir, 'dist', 'hooks', 'emit.js')], { cwd: run.cwd, env: { ...inheritedEnv(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const exited = once(child, 'exit');
     let out = '', err = '';
     child.stdout.on('data', (d) => out += d);

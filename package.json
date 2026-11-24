@@ -6,8 +6,9 @@
   "description": "PTY로 Claude Code 에이전트를 실행하고 게임처럼 지켜보는 대시보드 프로토타입",
   "type": "module",
   "scripts": {
-    "start": "node server/index.js",
-    "test": "node --test --test-force-exit tests/*.test.js",
+    "build": "tsc -p . && node scripts/copy-assets.js",
+    "start": "npm run build && node dist/server/index.js",
+    "test": "npm run build && node --test --test-force-exit dist/tests/*.test.js",
     "postinstall": "node scripts/fix-pty-perms.js"
   },
   "dependencies": {
@@ -15,5 +16,10 @@
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
     "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
   }
 }

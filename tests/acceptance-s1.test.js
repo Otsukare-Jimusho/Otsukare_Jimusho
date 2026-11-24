@@ -375,8 +375,8 @@ for (const lang of ['ko', 'en']) {
     test(`S1(d) 잠금·묶음 없음 [${lang} · ${label}]: 실제 출근 --settings 바이트 동일, 도구·주입 hook stdout 0바이트, /hook 204`, { timeout: 120000 }, async () => {
       const h = await startServer({ lang, data: files });
       try {
-        const emitCmd = `"${process.execPath}" "${resolve(h.dir, 'hooks', 'emit.js')}"`;
-        const statusCmd = `"${process.execPath}" "${resolve(h.dir, 'hooks', 'statusline.js')}"`;
+        const emitCmd = `"${process.execPath}" "${resolve(h.dir, 'dist', 'hooks', 'emit.js')}"`;
+        const statusCmd = `"${process.execPath}" "${resolve(h.dir, 'dist', 'hooks', 'statusline.js')}"`;
         const want = Buffer.from(settingsFor(emitCmd, statusCmd), 'utf8');
         for (const [i, roomId] of roomIds.entries()) {
           const a = await h.hire({ name: `동료${i}`, ...(roomId ? { roomId } : {}) });
