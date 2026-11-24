@@ -23,18 +23,19 @@ export type PromptParts = { job: unknown; role: string };
 export type Launch = { parts: PromptParts; text: string; labeled?: boolean };
 export type RecordedPrompt = { sessionId: string; parts: PromptParts; text: string; labeled: boolean; at: number };
 // 이 모듈이 읽는 동료(agents.json) 필드만
-export type PromptAgent = { name?: string; job?: unknown; role?: string; sessionId: string; hasHistory?: boolean; recordedPrompt?: RecordedPrompt | null };
+// recordedPrompt는 저장값 그대로(모양을 확인하지 않은 값)도 받는다. 모르는 필드는 무시한다
+export type PromptAgent = { name?: string; job?: unknown; role?: string; sessionId?: string | null; hasHistory?: boolean; recordedPrompt?: unknown; [k: string]: unknown };
 export type LogLine = { icon: string; key: string; params: Record<string, unknown> };
 type RoomLocks = { presets?: unknown; rules?: unknown };
 
 // 비교에 쓰는 원본 값. 번역된 text가 아니라 저장된 job/role을 쓴다(언어를 바꿔도 stale이 되지 않게)
-export function partsOf(a: { job?: unknown; role?: string }): PromptParts {
+export function partsOf(a: { job?: unknown; role?: string; [k: string]: unknown }): PromptParts {
   return { job: a.job ?? null, role: a.role || '' };
 }
 
 // 출근할 때 PTY에 넘기는 값: 원본 parts와 실제로 넘긴 text·형식 (summonArgs와 같은 systemPromptOf·labeledFor를 쓴다)
 export function launchOf(a: PromptAgent, t: Translate): Launch {
-  const labeled = labeledFor(a);
+  const labeled = labeledFor(a as Parameters<typeof labeledFor>[0]); // labeledFor는 sessionId 없음·모양 모를 기록도 false로 처리한다
   return { parts: partsOf(a), text: systemPromptOf(a, t, { labeled }), labeled };
 }
 
@@ -45,14 +46,15 @@ export function makeRecord(sessionId: string, launch: Launch, at = Date.now()): 
 
 // summon(): 기록 없이 출근하면 새 대화이므로 이 실행 인자가 기록된다. 기록이 있으면(resume) 지금 값을 유지한다
 export function recordOnLaunch(a: PromptAgent, launch: Launch, now = Date.now()): RecordedPrompt | null {
-  if (a.hasHistory) return a.recordedPrompt ?? null;
-  return makeRecord(a.sessionId, launch, now);
+  if (a.hasHistory) return (a.recordedPrompt ?? null) as RecordedPrompt | null;
+  return makeRecord(a.sessionId as string, launch, now); // 출근 전에 index가 sessionId를 정한다
 }
 
 // SessionStart: compact·clear는 그 PTY의 실행 인자로 다시 기록된다. 나머지(startup·resume·fork)는 유지한다.
 // sessionId는 SessionStart가 따라간 뒤의 값(/clear는 새 session_id)
-export function recordOnSessionStart(record: RecordedPrompt | null | undefined, { source, sessionId, launch, now = Date.now() }: { source?: string; sessionId: string; launch?: Launch | null; now?: number }): RecordedPrompt | null {
-  if ((source === 'compact' || source === 'clear') && launch) return makeRecord(sessionId, launch, now);
+export function recordOnSessionStart<R = RecordedPrompt>(record: R | null | undefined, { source, sessionId, launch, now = Date.now() }: { source?: string; sessionId?: string | null; launch?: unknown; now?: number }): R | RecordedPrompt | null {
+  // 부르는 쪽(hook-inject)은 저장값·PTY 실행 인자를 그대로 넘긴다. 모양은 makeRecord가 쓰는 만큼만 믿는다
+  if ((source === 'compact' || source === 'clear') && launch) return makeRecord(sessionId as string, launch as Launch, now);
   return record ?? null;
 }
 
@@ -60,11 +62,11 @@ export function recordOnSessionStart(record: RecordedPrompt | null | undefined, 
 const stable = (v: unknown): string => (v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`
   : JSON.stringify(v ?? null));
-export const sameParts = (x: Partial<PromptParts> | null | undefined, y: Partial<PromptParts> | null | undefined) => stable(partsOf(x || {})) === stable(partsOf(y || {}));
+export const sameParts = (x: unknown, y: unknown) => stable(partsOf((x || {}) as Partial<PromptParts>)) === stable(partsOf((y || {}) as Partial<PromptParts>));
 
 // current: 기록된 지시 = 지금 저장값 / stale: 바꿨지만 아직 대화에 반영되지 않음 / unknown: 기록 없음(이 기능 이전의 대화)
 export function promptState(a: PromptAgent): PromptState {
-  const r = a.recordedPrompt;
+  const r = a.recordedPrompt as Partial<RecordedPrompt> | null | undefined;
   if (!r || !r.parts || (a.sessionId && r.sessionId !== a.sessionId)) return 'unknown';
   return sameParts(r.parts, partsOf(a)) ? 'current' : 'stale';
 }

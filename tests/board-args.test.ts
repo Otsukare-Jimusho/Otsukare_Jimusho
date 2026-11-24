@@ -1,10 +1,7 @@
 // 게시판 실행 인자 단위 테스트 (기획서 11.2·11.15, AC13·AC13b·AC13d·AC13f) — 소유: dev1
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summonArgs, boardSummonArgs as boardSummonArgsJs, boardAddDirs as boardAddDirsJs, hasPathLock, BOARD_DENY_MCP } from '../server/summon-args.js';
-// shortcut: summon-args.js가 아직 JS라 기본값(locks = [])에서 never[]로 추론된다 → 여기서 인자 타입만 푼다. summon-args가 .ts가 되면 지운다
-const boardSummonArgs = boardSummonArgsJs as (board: object, opts?: Record<string, unknown>) => string[];
-const boardAddDirs = boardAddDirsJs as (candidates: unknown, opts?: Record<string, unknown>) => { dirs: string[]; limited: boolean };
+import { summonArgs, boardSummonArgs, boardAddDirs, hasPathLock, BOARD_DENY_MCP } from '../server/summon-args.js';
 import { t } from '../public/i18n.js';
 
 const settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node emit.js' }] }] }, statusLine: { type: 'command', command: 'node statusline.js' } };
