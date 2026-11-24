@@ -651,7 +651,12 @@ const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state)
     const q = countAlerts(alertInput()).byRoom[roomId];
     const need = q ? q.questBlocked + q.questWarn : 0, review = q ? q.questReview : 0;
     const marks = [need && ['blocked', '❗', t('qb.shell.badgeBlocked', { count: need })], review && ['review', '▤', t('qb.shell.badgeReview', { count: review })]].filter(Boolean);
-    setHTML(el, `<span class="board-npc-sign" aria-hidden="true">📜</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`
+    // 팩이 scene.questBoard를 주면 배경 속 게시판 자리에 그 그림을 덮어 그리고 그 자리를 누르게 한다. 없으면 📜 상자
+    const art = sceneGeo().questBoard;
+    el.classList.toggle('art', !!art);
+    if (art) { const [x, y, w, h] = art.rect; el.style.cssText = `left:${x}%;top:${y}%;width:${w}%;height:${h}%`; } else el.style.cssText = '';
+    const sign = art ? `<img class="board-npc-art spr" src="${esc(art.url)}" alt="" draggable="false">` : '<span class="board-npc-sign">📜</span>';
+    setHTML(el, `<span class="board-npc-face" aria-hidden="true">${sign}</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`
       + (marks.length ? `<span class="board-npc-marks" aria-hidden="true">${marks.map(([c, m]) => `<i class="${c}">${m}</i>`).join('')}</span>` : ''));
     el.dataset.roomId = roomId; el.dataset.kind = kind;
     const full = [label, ...marks.map((m) => m[2])].join(' · ');

@@ -208,6 +208,7 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
 - `size`: The background's aspect ratio.
 - `grassTop`: Height (% of the image) where the grass that units can stand on begins.
 - `houseRight`: Right edge (% of the image) of the guild building (click it to hire).
+- `questBoard` (optional): Quest board art drawn over the board in the background, `{ "src": "ui/quest-board.png", "rect": [x, y, width, height] }`. `rect` is in % of the image; the art is fitted into it keeping its aspect ratio. Clicking that spot opens the quest list. Without it, a 📜 box appears next to the guild.
 - `byLang` (optional): Uses a different background per language, for when the art itself contains language, such as sign lettering. Values you leave out fall back to the default values.
 
 ```json
