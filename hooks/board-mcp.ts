@@ -31,8 +31,19 @@ export const DEFAULT_TIMEOUT_MS = 10000;
 export const TOOLS = Object.entries(TOOL_SCHEMAS).map(([name, s]) => ({ name, description: s.description, inputSchema: s.inputSchema }));
 const TOOL_NAMES = new Set(TOOLS.map((x) => x.name));
 
-export function parseArgs(argv) {
-  const out = {};
+export type JsonRpcId = string | number | null;
+export type JsonRpcResponse = { jsonrpc: '2.0'; id: JsonRpcId; result: unknown } | { jsonrpc: '2.0'; id: JsonRpcId; error: { code: number; message: string } };
+export type TextResult = { content: { type: 'text'; text: string }[]; isError: boolean };
+// 서버 응답 본문(외부 JSON): { ok, result } | { ok:false, error }
+type ApiBody = { ok?: unknown; result?: unknown; error?: unknown };
+type CallResult = { lost: true; error?: undefined; body?: undefined } | { error: string; lost?: undefined; body?: undefined } | { body: ApiBody; lost?: undefined; error?: undefined };
+export type FetchLike = (url: string, init: RequestInit) => Promise<{ status: number; json(): Promise<unknown> }>;
+export type McpServerOptions = { secret?: string | null; port?: number | string; fetch?: FetchLike; timeoutMs?: number; log?: (m: string) => void };
+export type McpServer = { handle(msg: unknown): Promise<JsonRpcResponse | null>; hello(): Promise<CallResult>; readonly authLost: boolean; readonly helloOk: boolean };
+type ReadableLike = { setEncoding?(enc: BufferEncoding): unknown; on(ev: 'data', fn: (d: string) => void): unknown; on(ev: 'end', fn: () => void): unknown };
+
+export function parseArgs(argv: string[]): { secretFile?: string; port?: number } {
+  const out: { secretFile?: string; port?: number } = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--secret-file') out.secretFile = argv[++i];
     else if (argv[i] === '--port') out.port = Number(argv[++i]);
@@ -40,44 +51,46 @@ export function parseArgs(argv) {
   return out;
 }
 
-export function readSecret(file) {
+export function readSecret(file: string | null | undefined): string | null {
   if (!file) return null;
   try { return readFileSync(file, 'utf8').trim() || null; } catch { return null; }
 }
 
-const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
-const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
-const textResult = (text, isError) => ({ content: [{ type: 'text', text }], isError: !!isError });
+const ok = (id: JsonRpcId, result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id, result });
+const fail = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({ jsonrpc: '2.0', id, error: { code, message } });
+const textResult = (text: string, isError: boolean): TextResult => ({ content: [{ type: 'text', text }], isError: !!isError });
 
 // error { code, message, key?, detail? } → "code: message" (+ key, detail JSON)
-export function errorText(error) {
-  if (!error || typeof error !== 'object') return String(error ?? 'error');
+export function errorText(err: unknown): string {
+  if (!err || typeof err !== 'object') return String(err ?? 'error');
+  const error = err as { code?: unknown; message?: unknown; key?: unknown; detail?: unknown };
   let s = [error.code, error.message].filter((x) => x != null && x !== '').join(': ') || 'error';
   if (error.key != null) s += ` (key: ${error.key})`;
   if (error.detail !== undefined) { try { s += `\n${JSON.stringify(error.detail)}`; } catch { /* 순환 */ } }
   return s;
 }
 
-export function createMcpServer({ secret = null, port, fetch: fetchFn = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS, log = () => {} } = {}) {
+export function createMcpServer({ secret = null, port, fetch: fetchFn = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS, log = () => {} }: McpServerOptions = {}): McpServer {
   let key = secret || null;
   const url = `http://127.0.0.1:${port}/board/api`;
 
-  async function call(tool, args) {
+  async function call(tool: string, args: unknown): Promise<CallResult> {
     if (!key) return { lost: true };
     let res;
     try {
-      res = await fetchFn(url, {
+      res = await (fetchFn as FetchLike)(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-jimusho-board-secret': key },
         body: JSON.stringify({ tool, args: args ?? {} }),
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch (e) {
+    } catch (err) {
+      const e = err as { name?: string; code?: string; message?: string } | null;
       const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
       return { error: timeout ? `timeout: board server did not answer in ${Math.round(timeoutMs / 1000)}s` : `unreachable: board server (${e?.code || e?.message || 'error'})` };
     }
     if (res.status === 403) { key = null; return { lost: true }; }
-    let body = null;
+    let body: any = null; // 외부 JSON: 아래에서 객체인지 확인한다
     try { body = await res.json(); } catch { /* 본문 없음 */ }
     if (res.status !== 200 || !body || typeof body !== 'object') return { error: `http ${res.status}${body?.error ? ': ' + errorText(body.error) : ''}` };
     return { body };
@@ -96,7 +109,7 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
   }
   const retryHello = () => { if (!helloOk && key && helloTries < 3) hello().catch(() => {}); };
 
-  async function handle(msg) {
+  async function handle(msg: any): Promise<JsonRpcResponse | null> { // 외부 JSON-RPC 메시지
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return fail(null, -32600, 'Invalid Request');
     const { id, method, params } = msg;
     const notification = id === undefined || id === null;
@@ -119,8 +132,9 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
       if (r.lost) return ok(id, textResult(AUTH_LOST, true));
       if (r.error) return ok(id, textResult(r.error, true));
       retryHello(); // 서버에 닿았다(인증 통과) → 아직 hello가 안 됐으면 다시
-      if (r.body.ok === true) return ok(id, textResult(JSON.stringify(r.body.result ?? null), false));
-      return ok(id, textResult(errorText(r.body.error), true));
+      const body = r.body!; // lost·error가 아니면 body가 있다
+      if (body.ok === true) return ok(id, textResult(JSON.stringify(body.result ?? null), false));
+      return ok(id, textResult(errorText(body.error), true));
     }
     return fail(id, -32601, `Method not found: ${method}`);
   }
@@ -129,21 +143,21 @@ export function createMcpServer({ secret = null, port, fetch: fetchFn = globalTh
 }
 
 // 줄 단위 stdio 루프. 응답 순서는 요청 순서와 달라도 된다(JSON-RPC id로 맞춘다)
-export function serve({ input = process.stdin, output = process.stdout, server, onEnd = () => process.exit(0) }) {
+export function serve({ input = process.stdin, output = process.stdout, server, onEnd = () => process.exit(0) }: { input?: ReadableLike; output?: { write(s: string): unknown }; server: Pick<McpServer, 'handle'>; onEnd?: () => void }): void {
   let buf = '';
   input.setEncoding?.('utf8');
-  const write = (o) => { if (o) output.write(JSON.stringify(o) + '\n'); };
+  const write = (o: unknown) => { if (o) output.write(JSON.stringify(o) + '\n'); };
   input.on('data', (d) => {
     buf += d;
-    let i;
+    let i: number;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
       if (!line) continue;
-      let msg;
+      let msg: any; // 외부 JSON
       try { msg = JSON.parse(line); } catch { write(fail(null, -32700, 'Parse error')); continue; }
       if (Array.isArray(msg)) { Promise.all(msg.map((m) => server.handle(m))).then((rs) => { const out = rs.filter(Boolean); if (out.length) output.write(JSON.stringify(out) + '\n'); }); continue; }
-      server.handle(msg).then(write, (e) => write(fail(msg?.id ?? null, -32603, String(e?.message || e))));
+      server.handle(msg).then(write, (e: unknown) => write(fail(msg?.id ?? null, -32603, String((e as Error | null)?.message || e))));
     }
   });
   input.on('end', onEnd);

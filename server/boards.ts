@@ -163,42 +163,138 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync } f
 import { join } from 'node:path';
 import { writeFileAtomic } from './safe-write.js';
 import { isValidModel, resolveModel } from './board-settings.js';
+import type { BoardSettings } from './board-settings.js';
+
+export type BoardStatus = 'offline' | 'booting' | 'idle' | 'working' | 'waiting' | 'sleeping' | 'down';
+export type DownReason = 'crash' | 'trust' | 'model' | 'user';
+export type SettleReason = 'stop' | 'transient' | 'model' | 'failure' | 'aborted' | 'expired';
+export type Origin = 'human' | 'system';
+export type Msg = { k: string; p?: Record<string, unknown> };
+// 가짜 시계는 숫자 id를 돌려준다 → 타이머 핸들은 모양을 가리지 않는다
+export type Timer = unknown;
+type SetT = (fn: () => void, ms: number) => Timer;
+type ClearT = (id: Timer) => void;
+type Env = Record<string, string | undefined>;
+type Obj = Record<string, unknown>;
+// 서버 시작 뒤에 바뀔 수 있어 매번 읽는다. 테스트는 일부 키만 준다
+export type BoardsSettings = Partial<BoardSettings>;
+
+// outbox 이벤트(contracts 1.1). enqueue가 id·at·tries·origin을 채운다
+export type BoardEvent = {
+  id: string; type: string; origin: Origin; questId?: string; subId?: string; taskRev?: number;
+  at: number; tries: number; data?: unknown; [k: string]: unknown;
+};
+export type Inflight = {
+  batchId: string; eventIds: string[]; events: BoardEvent[]; count: number; startedAt: number; calls: number;
+  counted?: boolean; expired?: boolean;
+};
+export type RecordedPrompt = { sessionId: string; model: string; promptRev: string | number; lang: string; at: number };
+export type BoardEntry = {
+  sessionId: string; hasHistory: boolean; model?: string; stoppedByUser?: boolean; goodModel?: string;
+  recordedPrompt: RecordedPrompt | null;
+};
+export type LastTurn = { reason: SettleReason; calls: number; at: number; zeroCallStop: boolean };
+export type BoardRoom = { name?: string; [k: string]: unknown };
+type TimerName = 'debounce' | 'retryTimer' | 'idleTimer' | 'transientTimer' | 'inflightTimer' | 'maintTimer';
+export type BoardRuntime = {
+  running: boolean; inflight: Inflight | null; expired: Inflight | null; needsDigest: boolean; compacting: boolean;
+  external: boolean; maintenance: string | null; dismissed: boolean; afterExit: (() => void) | null; forceNew: boolean;
+  secret: string | null; secretFile: string | null; transientStep: number;
+  turnsSinceClear?: number; seenQuests?: Set<string>;
+} & { [K in TimerName]?: Timer | null };
+// 확인 대기 문구: hook이 준 글(문자열) 또는 서버가 만든 메시지 키(onWaiting, i18n m())
+export type WaitingMessage = string | { k: string; p?: Record<string, unknown> };
+export type Board = {
+  id: string; roomId: string; room: BoardRoom | null; sessionId: string; hasHistory: boolean; model?: string;
+  stoppedByUser: boolean; goodModel: string | null; recordedPrompt: RecordedPrompt | null;
+  status: BoardStatus; downReason: DownReason | null; waitingKind: string | null; waitingMessage: WaitingMessage | null;
+  transientUntil: number | null; modelPending: boolean; launchPending: boolean; dirsPending: boolean;
+  locksPending: boolean; readScopeLimited: boolean; hp: number | null; turns: { day: string; n: number } | null;
+  lastTurn: LastTurn | null; rt: BoardRuntime;
+};
+export type PublicBoard = {
+  roomId: string; status: BoardStatus; waitingKind: string | null; waitingMessage: WaitingMessage | null;
+  downReason: DownReason | null; transientUntil: number | null; model: string; modelSource: 'room' | 'global';
+  prevModel: string | null; modelPending: boolean; dirsPending: boolean; locksPending: boolean;
+  readScopeLimited: boolean; turnsToday: number; hp: number | null; lastTurn: LastTurn | null;
+};
+// dev2 퀘스트 저장소에서 boards가 쓰는 부분
+export type BoardQuest = {
+  id: string; status: string; blockedReason?: string | null; title?: string; round?: number;
+  subs?: { round?: number; status: string }[];
+};
+export type BoardStore = {
+  outboxOf?(roomId: string): BoardEvent[];
+  touch?(): void;
+  countTurn?(roomId: string, turns: Record<string, Origin>): unknown;
+  block?(questId: string, reason: string, info: unknown): unknown;
+  get?(questId: string): BoardQuest | null | undefined;
+  activeByRoom?(roomId: string): BoardQuest[];
+  byRoom?(roomId: string): BoardQuest[];
+};
+export type LogFn = (icon: string, msg: Msg, extra: Obj) => void;
+export type Launch = { sessionId: string; resume: boolean; model: string; promptRev: string | number; lang: string; secretFile: string | null };
+export type BatchHeader = { batchId: string; active: { questId: string; status: string; open: number }[] };
+export type SchedulerDeps = {
+  now?: () => number; setTimeout?: SetT; clearTimeout?(id: Timer): void; env?: Env; log?: LogFn;
+};
+export type BoardsDeps = SchedulerDeps & {
+  store?: BoardStore;
+  dataDir?: string | null;
+  settings?: BoardsSettings | (() => BoardsSettings);
+  spawn?(board: Board, launch: Launch): void;
+  kill?(board: Board): void;
+  writePrompt?(board: Board, text: string): void;
+  writeCommand?(board: Board, cmd: string): void;
+  issueSecret?(roomId: string): { secret: string; file?: string | null } | null | undefined;
+  revokeSecret?(roomId: string): void;
+  batchPrompt?(header: BatchHeader, events: BoardEvent[], t: unknown): string;
+  t?: unknown;
+  promptRev?: string | number | (() => string | number);
+  lang?: string | (() => string);
+  broadcast?(board: PublicBoard): void;
+  onDomain?(result: unknown): void;
+  notice?(n: { kind: string; [k: string]: unknown }): void;
+};
+// 훅 본문은 claude가 보내는 JSON 그대로다
+export type HookEvent = { hook_event_name?: unknown; event?: unknown; [k: string]: unknown };
 
 export const BOARD_ID_PREFIX = 'board:';
-export const boardIdOf = (roomId) => BOARD_ID_PREFIX + roomId;
-export const roomIdOfBoard = (id) =>
+export const boardIdOf = (roomId: string) => BOARD_ID_PREFIX + roomId;
+export const roomIdOfBoard = (id: unknown) =>
   typeof id === 'string' && id.startsWith(BOARD_ID_PREFIX) ? id.slice(BOARD_ID_PREFIX.length) : null;
 
-export const BOARD_STATUSES = Object.freeze(['offline', 'booting', 'idle', 'working', 'waiting', 'sleeping', 'down']);
-export const DOWN_REASONS = Object.freeze(['crash', 'trust', 'model', 'user']);
-export const SETTLE_REASONS = Object.freeze(['stop', 'transient', 'model', 'failure', 'aborted', 'expired']);
-export const TRANSIENT_ERRORS = Object.freeze(['rate_limit', 'overloaded', 'server_error']);
+export const BOARD_STATUSES: readonly BoardStatus[] = Object.freeze(['offline', 'booting', 'idle', 'working', 'waiting', 'sleeping', 'down']);
+export const DOWN_REASONS: readonly DownReason[] = Object.freeze(['crash', 'trust', 'model', 'user']);
+export const SETTLE_REASONS: readonly string[] = Object.freeze(['stop', 'transient', 'model', 'failure', 'aborted', 'expired']);
+export const TRANSIENT_ERRORS: readonly unknown[] = Object.freeze(['rate_limit', 'overloaded', 'server_error']);
 export const MAX_TRIES = 3;
 export const HP_COMPACT = 30;
 // i18n 키는 글자 그대로 둔다(tests/i18n.test.js가 코드에서 키를 찾는다)
-const DOWN_KEYS = Object.freeze({
+const DOWN_KEYS: Readonly<Record<DownReason, string>> = Object.freeze({
   crash: 'qb.boards.downCrash', trust: 'qb.boards.downTrust', model: 'qb.boards.downModel', user: 'qb.boards.downUser',
 });
 
 const MIN = 60_000;
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{1,64}$/; // rooms.js: 'lobby' | 'r_<hex>'
-const m = (k, p) => (p ? { k, p } : { k });
-const hex = (n) => randomBytes(n).toString('hex');
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const m = (k: string, p?: Record<string, unknown> | null): Msg => (p ? { k, p } : { k });
+const hex = (n: number) => randomBytes(n).toString('hex');
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const errText = (e: unknown) => String((e as Error | null)?.message || e);
 
-function msList(raw, fallback) {
+function msList(raw: unknown, fallback: number[]): number[] {
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
   const l = raw.split(',').map((s) => Number(s.trim()));
   return l.length && l.every((n) => Number.isFinite(n) && n >= 0) ? l : fallback;
 }
-function msOne(raw, fallback) {
+function msOne(raw: unknown, fallback: number): number {
   const n = Number(raw);
   return raw != null && raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 // boards.json 한 칸의 recordedPrompt — 게시판 전용 정규화(11.1 #16)
 // 동료용 normalizeRecord는 parts(job/role)를 요구해 게시판 기록을 버린다 → 그러면 재시작마다 새 대화가 된다
-export function normalizeBoardRecord(rec, sessionId) {
+export function normalizeBoardRecord(rec: unknown, sessionId: unknown): RecordedPrompt | null {
   if (!isObj(rec)) return null;
   if (typeof rec.sessionId !== 'string' || !rec.sessionId || rec.sessionId !== sessionId) return null;
   if (typeof rec.model !== 'string' || !rec.model) return null;
@@ -207,9 +303,9 @@ export function normalizeBoardRecord(rec, sessionId) {
   return { sessionId: rec.sessionId, model: rec.model, promptRev: rec.promptRev, lang: rec.lang, at: Number(rec.at) || 0 };
 }
 
-export function normalizeBoardEntry(raw) {
+export function normalizeBoardEntry(raw: unknown): BoardEntry | null {
   if (!isObj(raw) || typeof raw.sessionId !== 'string' || !raw.sessionId) return null;
-  const e = { sessionId: raw.sessionId, hasHistory: raw.hasHistory === true };
+  const e = { sessionId: raw.sessionId, hasHistory: raw.hasHistory === true } as BoardEntry; // recordedPrompt는 아래에서(키 순서 유지)
   if (isValidModel(raw.model)) e.model = raw.model;
   if (raw.stoppedByUser === true) e.stoppedByUser = true;
   if (isValidModel(raw.goodModel)) e.goodModel = raw.goodModel; // 마지막으로 정상 턴을 끝낸 모델(`이전 모델로`)
@@ -219,15 +315,16 @@ export function normalizeBoardEntry(raw) {
 }
 
 // 차례 출근 큐 (11.8 ③, 11.19, D-Z17)
-export function createScheduler(deps = {}) {
+export type Scheduler = ReturnType<typeof createScheduler>;
+export function createScheduler(deps: SchedulerDeps = {}) {
   const now = deps.now || Date.now;
-  const setT = deps.setTimeout || setTimeout;
-  const clearT = deps.clearTimeout || clearTimeout;
+  const setT = (deps.setTimeout || setTimeout) as SetT;
+  const clearT = (deps.clearTimeout || clearTimeout) as ClearT;
   const gap = msOne(deps.env?.JIMUSHO_SUMMON_GAP_MS, 700);
   const log = deps.log || (() => {});
-  const entries = new Map(); // key → { fn, delayTimer|null }
-  const order = []; // 줄 선 key
-  let tick = null;
+  const entries = new Map<string, { fn: () => unknown; delayTimer: Timer | null }>();
+  const order: string[] = []; // 줄 선 key
+  let tick: Timer | null = null;
   let lastRun = -Infinity;
 
   function pump() {
@@ -235,22 +332,22 @@ export function createScheduler(deps = {}) {
     const wait = Math.max(0, lastRun + gap - now());
     tick = setT(() => {
       tick = null;
-      const key = order.shift();
+      const key = order.shift()!;
       const e = entries.get(key);
       entries.delete(key);
       if (e) {
         lastRun = now();
-        try { e.fn(); } catch (err) { log('⚠️', m('qb.boards.schedulerError', { key, error: String(err?.message || err) }), {}); }
+        try { e.fn(); } catch (err) { log('⚠️', m('qb.boards.schedulerError', { key, error: errText(err) }), {}); }
       }
       pump();
     }, wait);
   }
 
   return {
-    add(key, fn, opts = {}) {
+    add(key: string, fn: () => unknown, opts: { delayMs?: number } | null = {}): boolean {
       if (entries.has(key) || typeof fn !== 'function') return false;
-      const delayMs = Number(opts?.delayMs) > 0 ? Number(opts.delayMs) : 0;
-      const e = { fn, delayTimer: null };
+      const delayMs = Number(opts?.delayMs) > 0 ? Number(opts!.delayMs) : 0;
+      const e: { fn: () => unknown; delayTimer: Timer | null } = { fn, delayTimer: null };
       entries.set(key, e);
       if (delayMs) {
         e.delayTimer = setT(() => { e.delayTimer = null; if (entries.get(key) === e) { order.push(key); pump(); } }, delayMs);
@@ -260,8 +357,8 @@ export function createScheduler(deps = {}) {
       }
       return true;
     },
-    has(key) { return entries.has(key); },
-    remove(key) {
+    has(key: string) { return entries.has(key); },
+    remove(key: string) {
       const e = entries.get(key);
       if (!e) return false;
       if (e.delayTimer) clearT(e.delayTimer);
@@ -274,17 +371,18 @@ export function createScheduler(deps = {}) {
   };
 }
 
-export function createBoards(deps = {}) {
+export type Boards = ReturnType<typeof createBoards>;
+export function createBoards(deps: BoardsDeps = {}) {
   const store = deps.store;
   const now = deps.now || Date.now;
-  const setT = deps.setTimeout || setTimeout;
-  const clearT = deps.clearTimeout || clearTimeout;
+  const setT = (deps.setTimeout || setTimeout) as SetT;
+  const clearT = (deps.clearTimeout || clearTimeout) as ClearT;
   const env = deps.env || process.env;
-  const settings = () => (typeof deps.settings === 'function' ? deps.settings() : deps.settings) || { model: 'opus', mode: 'always', maxResident: null };
-  const promptRev = () => (typeof deps.promptRev === 'function' ? deps.promptRev() : deps.promptRev ?? 0);
-  const lang = () => (typeof deps.lang === 'function' ? deps.lang() : deps.lang || 'ko');
-  const logFn = deps.log || (() => {});
-  const broadcastFn = deps.broadcast || (() => {});
+  const settings = (): BoardsSettings => (typeof deps.settings === 'function' ? deps.settings() : deps.settings) || { model: 'opus', mode: 'always', maxResident: null };
+  const promptRev = (): string | number => (typeof deps.promptRev === 'function' ? deps.promptRev() : deps.promptRev ?? 0);
+  const lang = (): string => (typeof deps.lang === 'function' ? deps.lang() : deps.lang || 'ko');
+  const logFn: LogFn = deps.log || (() => {});
+  const broadcastFn: (b: PublicBoard) => void = deps.broadcast || (() => {});
   const dataDir = deps.dataDir || null;
   const file = dataDir ? join(dataDir, 'boards.json') : null;
 
@@ -299,9 +397,9 @@ export function createBoards(deps = {}) {
   const CRASH_WINDOW = msOne(env.JIMUSHO_BOARD_CRASH_WINDOW_MS, 10 * MIN);
 
   const scheduler = createScheduler({ now, setTimeout: setT, clearTimeout: clearT, env, log: logFn });
-  const map = new Map(); // roomId → board
-  let saved = { version: 1, boards: {} }; // boards.json 내용(지워진 방의 기록 포함)
-  let saveTimer = null;
+  const map = new Map<string, Board>(); // roomId → board
+  let saved: { version: number; boards: Record<string, BoardEntry> } = { version: 1, boards: {} }; // boards.json 내용(지워진 방의 기록 포함)
+  let saveTimer: Timer | null = null;
   let residentNoticed = false;
   let started = false; // startAll을 불렀는지(서버 listen 뒤)
   function checkResident() {
@@ -316,18 +414,18 @@ export function createBoards(deps = {}) {
   }
 
   // store 변경 Result를 dev4에게 넘긴다(D-C6). 넘기는 쪽의 오류는 boards 흐름을 끊지 않는다
-  const domain = (r) => {
+  const domain = (r: unknown) => {
     if (!r || typeof deps.onDomain !== 'function') return r;
-    try { deps.onDomain(r); } catch (e) { logFn('⚠️', m('qb.boards.domainFail', { error: String(e?.message || e) }), {}); }
+    try { deps.onDomain(r); } catch (e) { logFn('⚠️', m('qb.boards.domainFail', { error: errText(e) }), {}); }
     return r;
   };
-  const log = (b, icon, k, p, extra = {}) => logFn(icon, m(k, p), { roomId: b?.roomId, ...extra });
-  const outbox = (roomId) => (store?.outboxOf ? store.outboxOf(roomId) : []) || [];
+  const log = (b: Board | null | undefined, icon: string, k: string, p?: Record<string, unknown> | null, extra: Obj = {}) => logFn(icon, m(k, p), { roomId: b?.roomId, ...extra });
+  const outbox = (roomId: string): BoardEvent[] => (store?.outboxOf ? store.outboxOf(roomId) : []) || [];
   const touch = () => { try { store?.touch?.(); } catch { /* 저장 실패는 store가 기록한다 */ } };
 
   // ── 크래시 백오프 (게시판·동료 공통, D-Z17)
-  const crashes = new Map(); // key → { times: [], streak }
-  function backoff(key, { run, onGiveUp } = {}) {
+  const crashes = new Map<string, { times: number[]; streak: number }>(); // key → { times: [], streak }
+  function backoff(key: string, { run, onGiveUp }: { run?: () => unknown; onGiveUp?: () => unknown } = {}) {
     const c = crashes.get(key) || { times: [], streak: 0 };
     crashes.set(key, c);
     const t = now();
@@ -347,7 +445,7 @@ export function createBoards(deps = {}) {
     scheduler.add(key, run || (() => {}), { delayMs });
     return { scheduled: true, delayMs, attempt };
   }
-  function resetBackoff(key) {
+  function resetBackoff(key: string) {
     const c = crashes.get(key);
     if (c) c.streak = 0;
   }
@@ -356,7 +454,7 @@ export function createBoards(deps = {}) {
   function load() {
     saved = { version: 1, boards: {} };
     if (!file || !existsSync(file)) return;
-    let raw;
+    let raw: unknown;
     try {
       raw = JSON.parse(readFileSync(file, 'utf8'));
       if (!isObj(raw) || (raw.boards !== undefined && !isObj(raw.boards))) throw new Error('unexpected shape');
@@ -364,17 +462,17 @@ export function createBoards(deps = {}) {
       // 다음 저장이 손상된 원본을 덮어쓰지 않게 옮겨 둔다(dev2 quests.json과 같은 규칙)
       let moved = false;
       try { renameSync(file, file + '.bad'); moved = true; } catch { /* 옮기지 못해도 빈 상태로 시작 */ }
-      logFn('⚠️', m('qb.boards.readFail', { error: String(e?.message || e) + (moved ? ' (→ boards.json.bad)' : '') }), {});
+      logFn('⚠️', m('qb.boards.readFail', { error: errText(e) + (moved ? ' (→ boards.json.bad)' : '') }), {});
       return;
     }
-    for (const [roomId, entry] of Object.entries(raw.boards || {})) {
+    for (const [roomId, entry] of Object.entries((raw as Obj).boards || {})) {
       const e = ROOM_ID_RE.test(roomId) ? normalizeBoardEntry(entry) : null;
       if (e) saved.boards[roomId] = e;
       else logFn('⚠️', m('qb.boards.entryDropped', { roomId: String(roomId).slice(0, 64) }), {});
     }
   }
-  function entryOf(b) {
-    const e = { sessionId: b.sessionId, hasHistory: !!b.hasHistory };
+  function entryOf(b: Board): BoardEntry {
+    const e = { sessionId: b.sessionId, hasHistory: !!b.hasHistory } as BoardEntry; // recordedPrompt는 아래에서(키 순서 유지)
     if (b.model) e.model = b.model;
     if (b.stoppedByUser) e.stoppedByUser = true;
     if (b.goodModel) e.goodModel = b.goodModel;
@@ -386,11 +484,11 @@ export function createBoards(deps = {}) {
     for (const b of map.values()) saved.boards[b.roomId] = entryOf(b);
     if (!file) return true;
     try {
-      mkdirSync(dataDir, { recursive: true });
+      mkdirSync(dataDir!, { recursive: true });
       writeFileAtomic(file, JSON.stringify(saved, null, 2));
       return true;
     } catch (e) {
-      logFn('⚠️', m('qb.boards.saveFail', { error: String(e?.message || e) }), {});
+      logFn('⚠️', m('qb.boards.saveFail', { error: errText(e) }), {});
       return false;
     }
   }
@@ -400,12 +498,12 @@ export function createBoards(deps = {}) {
   }
 
   // ── 공개 모양
-  const modelOf = (b) => resolveModel(b.roomId, { boards: { [b.roomId]: { model: b.model } } }, settings());
-  function turnsToday(b) {
+  const modelOf = (b: Board) => resolveModel(b.roomId, { boards: { [b.roomId]: { model: b.model } } }, settings());
+  function turnsToday(b: Board) {
     const day = new Date(now()).toDateString();
     return b.turns?.day === day ? b.turns.n : 0;
   }
-  function publicOf(b) {
+  function publicOf(b: Board): PublicBoard {
     const transient = b.transientUntil && b.transientUntil > now() ? b.transientUntil : null;
     return {
       roomId: b.roomId,
@@ -426,18 +524,18 @@ export function createBoards(deps = {}) {
       lastTurn: b.lastTurn ? { ...b.lastTurn } : null,
     };
   }
-  const push = (b) => { try { broadcastFn(publicOf(b)); } catch { /* 방송 실패는 무시 */ } };
+  const push = (b: Board) => { try { broadcastFn(publicOf(b)); } catch { /* 방송 실패는 무시 */ } };
 
   // ── 상태 헬퍼
-  function clearTimers(b, ...names) {
-    for (const n of names) if (b.rt[n]) { clearT(b.rt[n]); b.rt[n] = null; }
+  function clearTimers(b: Board, ...names: TimerName[]) {
+    for (const n of names) { const t = b.rt[n]; if (t) { clearT(t); b.rt[n] = null; } }
   }
-  function setStatus(b, status) {
+  function setStatus(b: Board, status: BoardStatus) {
     b.status = status;
     if (status !== 'waiting') { b.waitingKind = null; b.waitingMessage = null; }
     if (status !== 'down') b.downReason = null;
   }
-  function revoke(b) {
+  function revoke(b: Board) {
     if (b.rt.secret || b.rt.secretFile) {
       try { deps.revokeSecret?.(b.roomId); } catch { /* 이미 지워졌다 */ }
       if (b.rt.secretFile && !deps.revokeSecret) { try { unlinkSync(b.rt.secretFile); } catch { /* 없음 */ } }
@@ -446,14 +544,14 @@ export function createBoards(deps = {}) {
     b.rt.secretFile = null;
   }
   // 앱이 시작한 퇴근. afterExit는 onExit 뒤에 부른다
-  function dismiss(b, afterExit = null) {
+  function dismiss(b: Board, afterExit: (() => void) | null = null) {
     clearTimers(b, 'idleTimer', 'retryTimer');
     if (!b.rt.running) { if (afterExit) afterExit(); return; }
     b.rt.dismissed = true;
     b.rt.afterExit = afterExit;
     try { deps.kill?.(b); } catch { /* 이미 끝났다 */ }
   }
-  function down(b, reason) {
+  function down(b: Board, reason: DownReason) {
     scheduler.remove(b.id);
     clearTimers(b, 'debounce', 'retryTimer', 'idleTimer', 'transientTimer');
     b.transientUntil = null;
@@ -465,15 +563,15 @@ export function createBoards(deps = {}) {
   }
 
   // ── 출근
-  function launchTarget(b) {
+  function launchTarget(b: Board) {
     return { model: modelOf(b), promptRev: promptRev(), lang: lang() };
   }
-  function sameRecord(b) {
+  function sameRecord(b: Board) {
     const r = b.recordedPrompt;
     const cur = launchTarget(b);
     return !!r && r.sessionId === b.sessionId && r.model === cur.model && r.promptRev === cur.promptRev && r.lang === cur.lang;
   }
-  function summon(b, { force = false } = {}) {
+  function summon(b: Board, { force = false } = {}) {
     if (!map.has(b.roomId) || b.rt.running) return false;
     if (b.stoppedByUser && !force) { if (b.status !== 'down') down(b, 'user'); return false; }
     if (b.status === 'down' && !force) return false;
@@ -482,9 +580,9 @@ export function createBoards(deps = {}) {
     revoke(b);
     // revoke()는 이번 실행에서 발급한 것만 안다. 이전 실행이 남긴 secret-* 파일도 지우도록 조건 없이 한 번 더 부른다
     try { deps.revokeSecret?.(b.roomId); } catch { /* 지울 것이 없다 */ }
-    let secret = null;
+    let secret: { secret: string; file?: string | null } | null | undefined = null;
     try { secret = deps.issueSecret ? deps.issueSecret(b.roomId) : { secret: hex(32), file: null }; }
-    catch (e) { log(b, '⚠️', 'qb.boards.secretFail', { error: String(e?.message || e) }); secret = null; }
+    catch (e) { log(b, '⚠️', 'qb.boards.secretFail', { error: errText(e) }); secret = null; }
     if (!secret?.secret) {
       if (secret) log(b, '⚠️', 'qb.boards.secretFail', { error: 'empty secret' });
       crashed(b);
@@ -519,7 +617,7 @@ export function createBoards(deps = {}) {
     } catch (e) {
       // 시작 안 됨 = failure(11.4) + 크래시 백오프
       b.rt.running = false;
-      log(b, '💥', 'qb.boards.spawnFail', { error: String(e?.message || e) });
+      log(b, '💥', 'qb.boards.spawnFail', { error: errText(e) });
       crashed(b);
       return false;
     }
@@ -528,11 +626,11 @@ export function createBoards(deps = {}) {
     checkResident();
     return true;
   }
-  function queueSummon(b, opts) {
+  function queueSummon(b: Board, opts?: { force?: boolean }) {
     if (scheduler.has(b.id) || b.rt.running) return;
     scheduler.add(b.id, () => summon(b, opts));
   }
-  function crashed(b) {
+  function crashed(b: Board) {
     revoke(b);
     if (b.stoppedByUser) { down(b, 'user'); return; }
     if (b.status === 'down') { push(b); return; }
@@ -542,7 +640,7 @@ export function createBoards(deps = {}) {
   }
 
   // 새 대화 + digest로 다시 출근 (모델·프롬프트 rev·언어 변경, 11.8)
-  function renew(b) {
+  function renew(b: Board) {
     b.modelPending = false;
     b.rt.forceNew = true;
     if (!b.rt.running) {
@@ -553,7 +651,7 @@ export function createBoards(deps = {}) {
     log(b, '🔁', 'qb.boards.renew', { room: b.room?.name || b.roomId });
     dismiss(b, () => queueSummon(b));
   }
-  function requestRenew(b) {
+  function requestRenew(b: Board) {
     if (b.stoppedByUser) { b.rt.forceNew = true; push(b); return; }
     if (!b.rt.running) {
       // 떠 있지 않다: 다음 출근이 기록과 비교해 새 대화로 시작한다. 모델 정지는 바로 다시 출근
@@ -570,23 +668,23 @@ export function createBoards(deps = {}) {
   }
 
   // ── outbox
-  function holdForBudget(ev) {
+  function holdForBudget(ev: BoardEvent) {
     if (ev.origin === 'human' || !ev.questId || !store?.get) return false;
     try {
       const q = store.get(ev.questId);
       return !!q && q.status === 'blocked' && q.blockedReason === 'budget';
     } catch { return false; }
   }
-  const pending = (b) => outbox(b.roomId).filter((ev) => !holdForBudget(ev));
+  const pending = (b: Board) => outbox(b.roomId).filter((ev) => !holdForBudget(ev));
 
-  function scheduleFlush(b, delay = DEBOUNCE) {
+  function scheduleFlush(b: Board, delay = DEBOUNCE) {
     if (b.rt.debounce) return;
     b.rt.debounce = setT(() => { b.rt.debounce = null; flush(b.roomId); }, delay);
   }
-  function digestText(b) {
-    let quests = [];
+  function digestText(b: Board) {
+    let quests: BoardQuest[] = [];
     try { quests = store?.activeByRoom?.(b.roomId) || []; } catch { quests = []; }
-    let recent = [];
+    let recent: BoardQuest[] = [];
     try {
       recent = (store?.byRoom?.(b.roomId) || []).filter((q) => q.status === 'done').slice(-5);
     } catch { recent = []; }
@@ -595,7 +693,7 @@ export function createBoards(deps = {}) {
       : `[오츠카레 사무소 · 게시판 상태 요약 · 활성 퀘스트 ${quests.length}건]`];
     for (const q of quests) {
       const subs = Array.isArray(q.subs) ? q.subs : [];
-      const by = {};
+      const by: Record<string, number> = {};
       for (const s of subs) if (s.round === undefined || s.round === q.round) by[s.status] = (by[s.status] || 0) + 1;
       const counts = Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ');
       lines.push(`- ${q.id} · ${q.status}${q.blockedReason ? `(${q.blockedReason})` : ''} · ${q.title || ''}${counts ? ` · ${counts}` : ''}`);
@@ -607,9 +705,9 @@ export function createBoards(deps = {}) {
     lines.push(en ? 'Use quest_get for details.' : '자세한 내용은 quest_get으로 확인하세요.');
     return lines.join('\n');
   }
-  function headerOf(batchId) {
-    return (b) => {
-      let quests = [];
+  function headerOf(batchId: string) {
+    return (b: Board): BatchHeader => {
+      let quests: BoardQuest[] = [];
       try { quests = store?.activeByRoom?.(b.roomId) || []; } catch { quests = []; }
       const active = quests.map((q) => ({
         questId: q.id,
@@ -619,7 +717,7 @@ export function createBoards(deps = {}) {
       return { batchId, active };
     };
   }
-  function flush(roomId) {
+  function flush(roomId: string) {
     const b = map.get(roomId);
     if (!b) return false;
     clearTimers(b, 'debounce');
@@ -632,13 +730,13 @@ export function createBoards(deps = {}) {
     const batchId = 'b_' + hex(4);
     const header = headerOf(batchId)(b);
     const fallback = () => [`[batch ${batchId}]`, ...events.map((e) => `${e.type} ${e.questId || ''}`)].join('\n');
-    let text;
+    let text: unknown;
     try {
       text = typeof deps.batchPrompt === 'function' ? deps.batchPrompt(header, events, deps.t) : fallback();
       if (typeof text !== 'string' || !text.trim()) text = fallback(); // 빈 프롬프트는 턴이 되지 않는다
     } catch (e) {
       // 던져도 이벤트가 멈추지 않게 기본 형식으로 보낸다(다음 enqueue까지 기다리지 않는다)
-      log(b, '⚠️', 'qb.boards.promptFail', { error: String(e?.message || e) });
+      log(b, '⚠️', 'qb.boards.promptFail', { error: errText(e) });
       text = fallback();
     }
     if (b.rt.needsDigest) text = digestText(b) + '\n\n' + text;
@@ -647,17 +745,17 @@ export function createBoards(deps = {}) {
     clearTimers(b, 'idleTimer');
     setStatus(b, 'working');
     try {
-      deps.writePrompt?.(b, text);
+      deps.writePrompt?.(b, text as string);
     } catch (e) {
-      log(b, '⚠️', 'qb.boards.writeFail', { error: String(e?.message || e) });
+      log(b, '⚠️', 'qb.boards.writeFail', { error: errText(e) });
       settle(b, 'failure');
       return false;
     }
     push(b);
     return true;
   }
-  function enqueue(roomId, event) {
-    const ev = isObj(event) ? event : {};
+  function enqueue(roomId: string, event: Partial<BoardEvent> | unknown): BoardEvent {
+    const ev = (isObj(event) ? event : {}) as BoardEvent; // 아래에서 빠진 칸을 채운다
     if (typeof ev.id !== 'string' || !ev.id) ev.id = 'e_' + hex(4);
     if (typeof ev.at !== 'number') ev.at = now();
     if (typeof ev.tries !== 'number') ev.tries = 0;
@@ -679,14 +777,14 @@ export function createBoards(deps = {}) {
     return ev;
   }
 
-  function removeEvents(b, ids) {
+  function removeEvents(b: Board, ids: string[]) {
     const box = outbox(b.roomId);
     const set = new Set(ids);
     for (let i = box.length - 1; i >= 0; i--) if (set.has(box[i].id)) box.splice(i, 1);
     touch();
   }
-  function countTurns(b, events) {
-    const byQuest = new Map();
+  function countTurns(b: Board, events: BoardEvent[]) {
+    const byQuest = new Map<string, Origin>();
     for (const e of events) {
       if (!e.questId) continue;
       const prev = byQuest.get(e.questId);
@@ -694,17 +792,17 @@ export function createBoards(deps = {}) {
     }
     if (!byQuest.size || !store?.countTurn) return;
     try { domain(store.countTurn(b.roomId, Object.fromEntries(byQuest))); } catch (e) {
-      log(b, '⚠️', 'qb.boards.countFail', { error: String(e?.message || e) });
+      log(b, '⚠️', 'qb.boards.countFail', { error: errText(e) });
     }
   }
-  function bumpTurns(b) {
+  function bumpTurns(b: Board) {
     b.rt.turnsSinceClear = (b.rt.turnsSinceClear || 0) + 1;
     const day = new Date(now()).toDateString();
     b.turns = b.turns?.day === day ? { day, n: b.turns.n + 1 } : { day, n: 1 };
   }
 
   // 11.4 표
-  function settle(b, reason) {
+  function settle(b: Board, reason: string) {
     if (!SETTLE_REASONS.includes(reason)) return;
     const inf = b.rt.inflight;
     if (!inf) return;
@@ -719,7 +817,7 @@ export function createBoards(deps = {}) {
     // 턴 결과(D-B3): 측정은 board.lastTurn. 화면 로그는 턴마다 한 줄(11.1 #5, D-B3b) —
     // 정상 stop은 dev4 turnLog, 인증 0건은 noCalls, transient·expired·model은 각자 로그가 이미 한 줄이므로
     // turnEnd는 그 밖의 failure(StopFailure·크래시·시작 안 됨)와 aborted에만 남긴다
-    b.lastTurn = { reason, calls: inf.calls, at: now(), zeroCallStop };
+    b.lastTurn = { reason: reason as SettleReason, calls: inf.calls, at: now(), zeroCallStop };
     if ((reason === 'failure' && !zeroCallStop) || reason === 'aborted') {
       log(b, '🧾', 'qb.boards.turnEnd', { reason, calls: inf.calls, batchId: inf.batchId, events: inf.count ?? inf.eventIds.length });
     }
@@ -765,7 +863,7 @@ export function createBoards(deps = {}) {
     if (reason === 'failure') {
       const box = outbox(b.roomId);
       const ids = new Set(inf.eventIds);
-      const dropped = [];
+      const dropped: BoardEvent[] = [];
       let maxTries = 0;
       for (const ev of box) {
         if (!ids.has(ev.id)) continue;
@@ -775,10 +873,10 @@ export function createBoards(deps = {}) {
       }
       if (dropped.length) {
         removeEvents(b, dropped.map((e) => e.id));
-        const quests = [...new Set(dropped.map((e) => e.questId).filter(Boolean))];
+        const quests = [...new Set(dropped.map((e) => e.questId).filter((q): q is string => !!q))];
         for (const qid of quests) {
           try { domain(store?.block?.(qid, 'boardStalled', { events: dropped.filter((e) => e.questId === qid).map((e) => e.type) })); }
-          catch (e) { log(b, '⚠️', 'qb.boards.blockFail', { error: String(e?.message || e) }); }
+          catch (e) { log(b, '⚠️', 'qb.boards.blockFail', { error: errText(e) }); }
         }
         log(b, '🛑', 'qb.boards.dropped', { count: dropped.length });
       } else touch();
@@ -795,7 +893,7 @@ export function createBoards(deps = {}) {
   }
 
   // 쉬게 된 뒤: 모델 변경 대기·재전송·정리 타이머
-  function afterIdle(b) {
+  function afterIdle(b: Board) {
     if (!b.rt.running || b.status !== 'idle') return;
     if (b.modelPending && !b.rt.inflight && !b.rt.expired) { renew(b); return; }
     if (b.launchPending && !b.rt.inflight && !b.rt.expired && !b.rt.maintenance && !b.rt.compacting) { relaunch(b); return; }
@@ -807,37 +905,37 @@ export function createBoards(deps = {}) {
     }
     armTidy(b);
   }
-  function resetTidy(b) {
+  function resetTidy(b: Board) {
     b.rt.turnsSinceClear = 0;
     b.rt.seenQuests = new Set();
   }
   const ENDED = new Set(['done', 'cancelled', 'failed']);
   // D-B4 A·B 중 지금 맞는 기준 → 'quests' | 'turns' | null
-  function quickTidy(b, active) {
+  function quickTidy(b: Board, active: BoardQuest[]): { why: 'quests' | 'turns'; count: number } | null {
     if (!b.hasHistory) return null;
     const s = settings();
-    const needQuests = Number.isInteger(s.clearAfterQuests) ? s.clearAfterQuests : 3;
-    const needTurns = Number.isInteger(s.clearAfterTurns) ? s.clearAfterTurns : 40;
+    const needQuests = Number.isInteger(s.clearAfterQuests) ? s.clearAfterQuests as number : 3;
+    const needTurns = Number.isInteger(s.clearAfterTurns) ? s.clearAfterTurns as number : 40;
     if (active.length === 0) {
       let ended = 0;
       for (const qid of b.rt.seenQuests || []) {
-        let q = null;
+        let q: BoardQuest | null = null;
         try { q = store?.get?.(qid) ?? null; } catch { q = null; }
         if (!q || ENDED.has(q.status)) ended++;
       }
       if (ended >= needQuests) return { why: 'quests', count: ended };
     }
     if ((b.rt.turnsSinceClear || 0) >= needTurns && !active.some((q) => q.status === 'planning')) {
-      return { why: 'turns', count: b.rt.turnsSinceClear };
+      return { why: 'turns', count: b.rt.turnsSinceClear! };
     }
     return null;
   }
-  function activeOf(b) {
+  function activeOf(b: Board): BoardQuest[] {
     try { return store?.activeByRoom?.(b.roomId) || []; } catch { return []; }
   }
   // 정비 명령 시작·끝. 끝 신호(SessionStart·PostCompact·Stop·idle_prompt)가 MAINT_MAX 안에 안 오면 스스로 푼다 —
   // 묶음이 영영 막히지 않게. /clear였으면 실제로 지워졌는지 모르므로 다음 묶음에 digest를 붙인다
-  function startMaint(b, cmd) {
+  function startMaint(b: Board, cmd: string) {
     b.rt.maintenance = cmd;
     clearTimers(b, 'maintTimer');
     b.rt.maintTimer = setT(() => {
@@ -851,17 +949,17 @@ export function createBoards(deps = {}) {
     }, MAINT_MAX);
     try { deps.writeCommand?.(b, cmd); } catch { clearMaint(b); }
   }
-  function clearMaint(b) {
+  function clearMaint(b: Board) {
     b.rt.maintenance = null;
     clearTimers(b, 'maintTimer');
   }
-  function sendClear(b, quick) {
+  function sendClear(b: Board, quick: { why: string; count: number } | null) {
     if (quick) log(b, '🧹', 'qb.boards.tidyClear', quick);
     startMaint(b, '/clear');
   }
   // 쉬는 동안의 정리(11.8, D-B4): 활성 퀘스트가 없을 때 onDemand면 절전, 아니면 /clear. A·B 기준이 맞으면 1분 뒤 /clear.
   // 퀘스트가 게시판 턴 없이 끝날 수 있으므로(사람의 confirmQuest 등) 활성이 있으면 1분마다 다시 보고, 활성이 0이 된 때부터 10분(onDemand면 절전 대기)을 잰다
-  function armTidy(b) {
+  function armTidy(b: Board) {
     clearTimers(b, 'idleTimer');
     const onDemand = settings().mode === 'onDemand';
     const activeNow = activeOf(b);
@@ -881,13 +979,13 @@ export function createBoards(deps = {}) {
       sendClear(b, null);
     }, quickNow || poll ? CLEAR_QUICK : onDemand ? SLEEP_AFTER : CLEAR_AFTER);
   }
-  function sleep(b) {
+  function sleep(b: Board) {
     log(b, '💤', 'qb.boards.sleep', { room: b.room?.name || b.roomId });
     dismiss(b, () => { setStatus(b, 'sleeping'); push(b); });
   }
 
   // ── hook
-  function onHook(roomId, ev = {}) {
+  function onHook(roomId: string, ev: HookEvent = {}) {
     const b = map.get(roomId);
     if (!b) return;
     const name = ev.hook_event_name || ev.event;
@@ -942,7 +1040,7 @@ export function createBoards(deps = {}) {
       case 'StopFailure': {
         b.rt.external = false;
         const err = ev.error;
-        const reason = TRANSIENT_ERRORS.includes(err) ? 'transient' : err === 'model_not_found' ? 'model' : 'failure';
+        const reason: SettleReason = TRANSIENT_ERRORS.includes(err) ? 'transient' : err === 'model_not_found' ? 'model' : 'failure';
         // 30분 안전장치로 되돌린 턴이 실패로 끝났으면 그 사유도 반영한다(사용 한도 대기·tries)
         if (!b.rt.inflight && b.rt.expired) b.rt.inflight = b.rt.expired;
         b.rt.expired = null;
@@ -1016,7 +1114,7 @@ export function createBoards(deps = {}) {
     }
   }
 
-  function onExit(roomId, { byApp = false } = {}) {
+  function onExit(roomId: string, { byApp = false }: { byApp?: boolean; code?: number | null } = {}) {
     const b = map.get(roomId);
     if (!b) return;
     const wasRunning = b.rt.running;
@@ -1044,7 +1142,7 @@ export function createBoards(deps = {}) {
     crashed(b);
   }
 
-  function onTrust(roomId, accepted) {
+  function onTrust(roomId: string, accepted: unknown) {
     const b = map.get(roomId);
     if (!b) return;
     if (accepted) {
@@ -1054,7 +1152,7 @@ export function createBoards(deps = {}) {
     }
     down(b, 'trust');
   }
-  function onWaiting(roomId, kind, message) {
+  function onWaiting(roomId: string, kind: string | null | undefined, message?: WaitingMessage | null) {
     const b = map.get(roomId);
     if (!b) return;
     if (kind) {
@@ -1066,11 +1164,11 @@ export function createBoards(deps = {}) {
     }
     push(b);
   }
-  function onInput(roomId) {
+  function onInput(roomId: string) {
     const b = map.get(roomId);
     if (b) b.rt.external = true;
   }
-  function onContext(roomId, { hp } = {}) {
+  function onContext(roomId: string, { hp }: { hp?: unknown } = {}) {
     const b = map.get(roomId);
     if (!b || typeof hp !== 'number') return;
     const changed = b.hp !== hp;
@@ -1080,9 +1178,9 @@ export function createBoards(deps = {}) {
   }
 
   // ── 목록
-  function make(roomId, room) {
-    const e = saved.boards[roomId];
-    const b = {
+  function make(roomId: string, room: BoardRoom | null | undefined): Board {
+    const e = saved.boards[roomId] as BoardEntry | undefined;
+    const b: Board = {
       id: boardIdOf(roomId),
       roomId,
       room: room || null,
@@ -1111,7 +1209,7 @@ export function createBoards(deps = {}) {
     if (!b.model) delete b.model;
     return b;
   }
-  function ensure(roomId, room) {
+  function ensure(roomId: string, room?: BoardRoom | null) {
     if (typeof roomId !== 'string' || !roomId) return undefined;
     let b = map.get(roomId);
     if (b) { if (room) b.room = room; return b; }
@@ -1122,7 +1220,7 @@ export function createBoards(deps = {}) {
     if (started) bootOne(b);
     return b;
   }
-  function remove(roomId) {
+  function remove(roomId: string) {
     const b = map.get(roomId);
     if (!b) return;
     scheduler.remove(b.id);
@@ -1134,7 +1232,7 @@ export function createBoards(deps = {}) {
     map.delete(roomId);
     writeNow();
   }
-  function purge(roomId) {
+  function purge(roomId: string) {
     if (!ROOM_ID_RE.test(String(roomId))) return; // 폴더를 지우므로 경로가 될 수 있는 값은 받지 않는다
     if (map.has(roomId)) remove(roomId);
     try { deps.revokeSecret?.(roomId); } catch { /* 지울 것이 없다 */ }
@@ -1145,7 +1243,7 @@ export function createBoards(deps = {}) {
   }
 
   // 출근 시작 규칙 하나: 정지 기록 → down(user), onDemand + 보낼 것 없음 → sleeping, 그 밖 → 차례 출근
-  function bootOne(b) {
+  function bootOne(b: Board) {
     if (b.stoppedByUser) { if (b.status !== 'down') down(b, 'user'); else push(b); return; }
     if (b.status === 'down' || b.rt.running) return;
     if (settings().mode === 'onDemand' && !pending(b).length) { setStatus(b, 'sleeping'); push(b); return; }
@@ -1158,7 +1256,7 @@ export function createBoards(deps = {}) {
   }
 
   // ── 인증
-  function authenticate(secret) {
+  function authenticate(secret: unknown) {
     if (typeof secret !== 'string' || !secret) return null;
     const got = Buffer.from(secret);
     for (const b of map.values()) {
@@ -1168,7 +1266,7 @@ export function createBoards(deps = {}) {
     }
     return null;
   }
-  function onHello(roomId) {
+  function onHello(roomId: string) {
     const b = map.get(roomId);
     if (!b?.rt.secretFile) return;
     try { unlinkSync(b.rt.secretFile); } catch { /* 이미 없다 */ }
@@ -1176,7 +1274,7 @@ export function createBoards(deps = {}) {
   }
 
   // ── 제어
-  function controlOne(b, action) {
+  function controlOne(b: Board, action: string) {
     if (action === 'stop') {
       b.stoppedByUser = true;
       persist();
@@ -1200,7 +1298,7 @@ export function createBoards(deps = {}) {
     if (wasStopped) log(b, '▶️', 'qb.boards.started', { room: b.room?.name || b.roomId });
     push(b);
   }
-  function control(target, action) {
+  function control(target: string, action: string): { ok: boolean; error?: string } {
     if (!['start', 'stop', 'restart'].includes(action)) return { ok: false, error: 'qb.boards.badAction' };
     if (target === 'all') { for (const b of map.values()) controlOne(b, action); return { ok: true }; }
     const b = map.get(target);
@@ -1208,7 +1306,7 @@ export function createBoards(deps = {}) {
     controlOne(b, action);
     return { ok: true };
   }
-  function setModel(roomId, model) {
+  function setModel(roomId: string | null | undefined, model: string | null | undefined): { ok: boolean; error?: string } {
     if (model !== null && model !== undefined && !isValidModel(model)) return { ok: false, error: 'qb.boards.badModel' };
     if (roomId === null || roomId === undefined) {
       for (const b of map.values()) if (!b.model) requestRenew(b);
@@ -1221,7 +1319,7 @@ export function createBoards(deps = {}) {
     requestRenew(b);
     return { ok: true };
   }
-  function onSettingsChanged(prev = {}, next = {}) {
+  function onSettingsChanged(prev: BoardsSettings = {}, next: BoardsSettings = {}) {
     if (prev.model !== next.model) setModel(null, null);
     if (prev.mode !== next.mode) {
       for (const b of map.values()) {
@@ -1230,23 +1328,23 @@ export function createBoards(deps = {}) {
       }
     }
   }
-  function onRoomChanged(roomId, info = {}) {
+  function onRoomChanged(roomId: string, info: { room?: BoardRoom | null; locksPending?: unknown; dirsPending?: unknown; readScopeLimited?: unknown } = {}) {
     const b = map.get(roomId);
     if (!b) return;
     if (info.room) b.room = info.room;
-    for (const k of ['locksPending', 'dirsPending', 'readScopeLimited']) if (k in info) b[k] = !!info[k];
+    for (const k of ['locksPending', 'dirsPending', 'readScopeLimited'] as const) if (k in info) b[k] = !!info[k];
     push(b);
   }
   function onPromptChanged() {
     for (const b of map.values()) requestRenew(b);
   }
   // 같은 대화(--resume)로 다시 출근해 새 실행 인자를 쓴다(D-B5). renew와 달리 forceNew·digest 없음
-  function relaunch(b) {
+  function relaunch(b: Board) {
     b.launchPending = false;
     log(b, '🔁', 'qb.boards.relaunch', { room: b.room?.name || b.roomId });
     dismiss(b, () => queueSummon(b));
   }
-  function onLaunchChanged(roomId) {
+  function onLaunchChanged(roomId: string): { ok: boolean; error?: string; relaunch?: 'now' | 'afterTurn' | 'nextStart' } {
     const b = map.get(roomId);
     if (!b) return { ok: false, error: 'qb.boards.noBoard' };
     if (!b.rt.running) return { ok: true, relaunch: 'nextStart' }; // 다음 출근 인자가 새로 만들어진다
@@ -1258,7 +1356,7 @@ export function createBoards(deps = {}) {
     return { ok: true, relaunch: 'afterTurn' };
   }
 
-  function watchable(roomId) {
+  function watchable(roomId: string) {
     const b = map.get(roomId);
     if (!b) return false;
     if (b.status === 'down' || b.status === 'sleeping') return false;
@@ -1275,9 +1373,9 @@ export function createBoards(deps = {}) {
     ensure,
     remove,
     purge,
-    get: (roomId) => map.get(roomId),
+    get: (roomId: string) => map.get(roomId),
     list: () => [...map.values()],
-    publicBoard: (roomId) => (map.has(roomId) ? publicOf(map.get(roomId)) : null),
+    publicBoard: (roomId: string) => (map.has(roomId) ? publicOf(map.get(roomId)!) : null),
     publicList: () => [...map.values()].map(publicOf),
     startAll,
     watchable,
@@ -1289,31 +1387,31 @@ export function createBoards(deps = {}) {
     onContext,
     enqueue,
     flush,
-    inflight(roomId) {
+    inflight(roomId: string): Inflight | null {
       const b = map.get(roomId);
       if (!b) return null;
       if (b.rt.inflight) return b.rt.inflight;
       if (b.rt.expired) return { ...b.rt.expired, expired: true };
       return null;
     },
-    noteCall(roomId) {
+    noteCall(roomId: string) {
       const b = map.get(roomId);
       if (!b) return;
       if (b.rt.inflight) b.rt.inflight.calls++;
       else if (b.rt.expired) b.rt.expired.calls++;
     },
-    settleBoardTurn(roomId, reason) {
+    settleBoardTurn(roomId: string, reason: SettleReason | string) {
       const b = map.get(roomId);
       if (b) settle(b, reason);
     },
-    humanOnly(roomId, questId) {
+    humanOnly(roomId: string, questId: unknown) {
       const b = map.get(roomId);
       const inf = b?.rt.inflight || b?.rt.expired;
       if (!inf || !questId) return false;
       const evs = inf.events.filter((e) => e.questId === questId);
       return evs.length > 0 && evs.every((e) => e.origin === 'human');
     },
-    digest: (roomId) => (map.has(roomId) ? digestText(map.get(roomId)) : ''),
+    digest: (roomId: string) => (map.has(roomId) ? digestText(map.get(roomId)!) : ''),
     authenticate,
     onHello,
     control,
