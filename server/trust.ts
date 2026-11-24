@@ -11,7 +11,7 @@
 const TAIL = 8 * 1024; // 신뢰 화면은 시작 직후 한 번 그려진다. 최근 출력만 본다
 
 // ANSI 제어 문자를 지워 화면 글자만 남긴다. 커서 오른쪽 이동(ESC[nC)은 띄어쓰기로, 열 이동(ESC[nG)은 공백 하나로 바꾼다
-export function screenText(buffer) {
+export function screenText(buffer: unknown): string {
   return String(buffer).slice(-TAIL)
     .replace(/\x1b\[(\d*)C/g, (_, n) => ' '.repeat(Math.min(200, Number(n || 1))))
     .replace(/\x1b\[\d*G/g, ' ')
@@ -21,19 +21,21 @@ export function screenText(buffer) {
 }
 
 // 지금(마지막으로 그린 화면) 떠 있는 확인 화면의 종류: 'folder' | 'addDir' | null
-const KINDS = [
+export type TrustKind = 'folder' | 'addDir';
+export type TrustCursor = 'yes' | 'no';
+const KINDS: { kind: TrustKind; head: RegExp; body: RegExp }[] = [
   { kind: 'folder', head: /Accessing\s+workspace/gi, body: /trust\s+this\s+folder/i },
   { kind: 'addDir', head: /Adding\s+a\s+new\s+directory/gi, body: /Yes,\s+add\s+it/i },
 ];
 const CONFIRM_RE = /Enter\s+to\s+confirm/i;
-function lastIndex(re, text) {
+function lastIndex(re: RegExp, text: string): number {
   let at = -1;
-  for (const m of text.matchAll(re)) at = m.index;
+  for (const m of text.matchAll(re)) at = m.index ?? at;
   return at;
 }
-export function trustPromptKind(text) {
+export function trustPromptKind(text: unknown): TrustKind | null {
   const s = String(text ?? '');
-  let best = null;
+  let best: { kind: TrustKind; at: number } | null = null;
   for (const k of KINDS) {
     const at = lastIndex(k.head, s);
     if (at < 0) continue;
@@ -47,15 +49,15 @@ export function trustPromptKind(text) {
 }
 
 // 시작 폴더 신뢰 화면인가 (동료 출근 경로가 쓴다 — 'folder'만. --add-dir 화면은 게시판 경로가 trustPromptKind로 본다)
-export function isTrustPrompt(text) {
+export function isTrustPrompt(text: unknown): boolean {
   return trustPromptKind(text) === 'folder';
 }
 
 // 커서가 가리키는 선택지: 'yes' | 'no' | null (모름). 화면은 다시 그릴 때마다 출력 끝에 붙으므로 마지막 ❯를 본다.
 // 단 마지막 확인 화면(머리줄 Accessing workspace / Adding a new directory) 뒤의 ❯만 본다 — 폴더 신뢰 직후 --add-dir 화면이
 // 이어서 뜨면 버퍼에 남은 앞 화면의 "❯ Yes"를 새 화면 커서로 잘못 읽는다(시연 실측). 새 화면에 ❯가 아직 없으면 null
-export function trustCursor(text) {
-  text = String(text ?? '');
+export function trustCursor(input: unknown): TrustCursor | null {
+  const text = String(input ?? '');
   const head = Math.max(...KINDS.map((k) => lastIndex(k.head, text)));
   const at = text.lastIndexOf('❯');
   if (head >= 0 && at < head) return null;
