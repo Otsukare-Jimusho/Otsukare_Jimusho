@@ -1614,7 +1614,7 @@ function handleQuestCommand(ws: WebSocket, msg: External) {
   if (!questStore) return ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: false, error: m('qb.board.featureOff') }));
   const r = questStore.command(msg.type, msg);
   ws.send(JSON.stringify({ type: 'questAck', requestId: msg.requestId ?? null, ok: !!r?.ok,
-    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest.rev }), ...(r?.duplicate && { duplicate: true }) }));
+    ...(r?.error && { error: r.error }), ...(r?.questId && { questId: r.questId }), ...((r?.rev ?? r?.quest?.rev) != null && { rev: r.rev ?? r.quest?.rev }), ...(r?.duplicate && { duplicate: true }) }));
   runQuest(r);
 }
 
