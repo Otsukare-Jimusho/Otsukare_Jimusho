@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git worktree remove *)",
+      "Bash(git -C * worktree remove *)",
+      "Bash(git -c * worktree remove *)",
+      "PowerShell(git worktree remove *)",
+      "PowerShell(git -C * worktree remove *)",
+      "PowerShell(git -c * worktree remove *)"
+    ]
+  }
+}
