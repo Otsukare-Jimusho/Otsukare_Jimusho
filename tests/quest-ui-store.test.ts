@@ -3,33 +3,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createQuestStore } from '../server/quests.js';
 import { questViewModel, questViewHTML, cardActions, actionMessages, renameMessage, timelineLine, planRows, planGroups } from '../public/quest-ui.js';
+import type { PlanGroup, QAgent, Quest, WsMsg } from '../public/quest-ui.js';
 import { t as i18nT } from '../public/i18n.js';
+import type { Vars } from '../public/quest-ui.js';
 
-const tKo = (k, p) => i18nT(k, p, 'ko'), tEn = (k, p) => i18nT(k, p, 'en');
+const tKo = (k: string, p?: Vars) => i18nT(k, p, 'ko'), tEn = (k: string, p?: Vars) => i18nT(k, p, 'en');
 
-function setup(rooms = { R: ['ann', 'bo', 'cy'] }) {
+function setup(rooms: Record<string, string[]> = { R: ['ann', 'bo', 'cy'] }) {
   let now = 2_000_000;
-  const agents = {};
-  for (const ids of Object.values(rooms)) for (const id of ids) agents[id] = { id, name: id[0].toUpperCase() + id.slice(1), job: 'dev', status: 'idle', queuePaused: false, dismissedByUser: false, roomId: 'R', queue: [] };
+  const agents: Record<string, QAgent> = {};
+  for (const ids of Object.values(rooms)) for (const id of ids) agents[id] = { id, name: id[0]!.toUpperCase() + id.slice(1), job: 'dev', status: 'idle', queuePaused: false, dismissedByUser: false, roomId: 'R', queue: [] };
   const store = createQuestStore({
     dataDir: null, now: () => now, setTimeout: () => ({}), clearTimeout: () => {}, settings: () => ({}),
-    world: { lobbyId: 'lobby', roomExists: (id) => id in rooms, roomName: (id) => id, roomMembers: (id) => rooms[id] || [], agent: (id) => agents[id] || null },
+    world: { lobbyId: 'lobby', roomExists: (id: string) => id in rooms, roomName: (id: string) => id, roomMembers: (id: string) => rooms[id] || [], agent: (id: string) => agents[id] || null },
   });
   const state = () => ({ features: { boards: true }, connected: true, rooms: [{ id: 'R', name: '블로그팀' }], agents: new Map(Object.entries(agents)),
-    boards: [{ roomId: 'R', status: 'idle', model: 'opus', turnsToday: 3, hp: 90 }], quests: store.publicList() });
+    boards: [{ roomId: 'R', status: 'idle', model: 'opus', turnsToday: 3, hp: 90 }], quests: store.publicList() as Quest[] });
   return { store, agents, state, tick: (ms = 1000) => { now += ms; } };
 }
 
+type Env = ReturnType<typeof setup>;
 // 화면이 만든 메시지를 서버에 그대로 넣는다 (type은 command 첫 인자로)
-function run(env, msgs) {
+function run(env: Env, msgs: WsMsg[]) {
   assert.ok(msgs.length, '보낼 메시지가 없다');
   return msgs.map(({ type, ...msg }) => { const r = env.store.command(type, msg); assert.equal(r.ok, true, `${type}: ${JSON.stringify(r.error)}`); return r; });
 }
-const pub = (env, id) => env.store.publicQuest(env.store.get(id));
-const act = (q, id, ctx = {}) => { const a = cardActions(q, { hasText: true, members: [], ...ctx }).find((x) => x.id === id); assert.ok(a, `버튼 ${id} 없음 (${q.status}/${q.blockedReason})`); return a; };
+const pub = (env: Env, id: string): Quest => env.store.publicQuest(env.store.get(id))!;
+const act = (q: Quest, id: string, ctx = {}) => { const a = cardActions(q, { hasText: true, members: [], ...ctx }).find((x) => x.id === id); assert.ok(a, `버튼 ${id} 없음 (${q.status}/${q.blockedReason})`); return a; };
 
 // 모든 상태에서: 그려지고, 번역 안 된 키가 없고, 타임라인이 kind 이름 그대로(raw) 나오지 않는다
-function checkRender(env, label) {
+function checkRender(env: Env, label: string) {
   const st = env.state();
   for (const t of [tKo, tEn]) {
     const ids = st.quests.map((q) => q.id);
@@ -37,7 +40,7 @@ function checkRender(env, label) {
     assert.ok(!html.includes('qb.'), `${label}: 번역 안 된 키 ${html.match(/qb\.[\w.]+/)?.[0]}`);
     assert.ok(!/undefined|NaN|\[object Object\]/.test(html), `${label}: 값이 비었다 ${html.match(/.{40}(undefined|NaN|\[object Object\]).{20}/)?.[0]}`);
   }
-  for (const q of st.quests) for (const e of q.timeline) assert.notEqual(timelineLine(e, { q, agents: [...st.agents.values()] })[0], 'qb.questUi.tl.raw', `${label}: 모르는 타임라인 ${JSON.stringify(e)}`);
+  for (const q of st.quests) for (const e of q.timeline || []) assert.notEqual(timelineLine(e, { q, agents: [...st.agents.values()] })[0], 'qb.questUi.tl.raw', `${label}: 모르는 타임라인 ${JSON.stringify(e)}`);
 }
 
 const ITEMS = [
@@ -62,7 +65,7 @@ test('계약: 게시 → 계획 확인 → 승인 → 배정·보고 → 검토 
   assert.equal(q.blockedReason, 'planApproval');
   const rows = planRows(q, { agents: Object.values(env.agents) });
   assert.deepEqual(rows.map((r) => [r.num, r.removable]), [['①', false], ['②', false], ['③', true]]); // D-Z16: 화면도 막는다
-  assert.equal(planGroups(rows)[0].count, 2); // A-2
+  assert.equal((planGroups(rows)[0] as Extract<PlanGroup, { kind: 'group' }>).count, 2); // A-2
   checkRender(env, 'planApproval');
   // 빼기를 막은 항목은 저장소도 거부한다 (화면과 같은 판단)
   assert.equal(env.store.command('editPlanItem', { questId: id, rev: q.rev, key: 'k1', remove: true }).ok, false);
@@ -83,7 +86,7 @@ test('계약: 게시 → 계획 확인 → 승인 → 배정·보고 → 검토 
 
   // 배정·보고
   for (const [key, who] of [['k1', 'ann'], ['k2', 'cy']]) {
-    const r = env.store.createSub(id, { planKey: key, agentId: who, text: `${key}`, rev: pub(env, id).rev });
+    const r = env.store.createSub(id, { planKey: key, agentId: who, text: `${key}`, rev: pub(env, id).rev }) as { ok: boolean; subId: string; error?: unknown };
     assert.equal(r.ok, true, JSON.stringify(r.error));
     env.store.markDispatched(r.subId);
     assert.equal(env.store.subTerminal(r.subId, { status: 'reported', summary: `${who} 완료`, files: [`${key}.md`] }).ok, true);
@@ -93,7 +96,7 @@ test('계약: 게시 → 계획 확인 → 승인 → 배정·보고 → 검토 
   checkRender(env, 'in_progress');
 
   // 검토 대기 (게시판 quest_update)
-  assert.equal(env.store.boardUpdate(id, { status: 'reviewing', result: { markdown: '## 결과', files: [{ subId: q.subs[0].id, path: 'k1.md' }] } }, { rev: q.rev }).ok, true);
+  assert.equal(env.store.boardUpdate(id, { status: 'reviewing', result: { markdown: '## 결과', files: [{ subId: q.subs![0]!.id, path: 'k1.md' }] } }, { rev: q.rev }).ok, true);
   q = pub(env, id);
   assert.equal(q.status, 'reviewing');
   assert.deepEqual(cardActions(q, { hasText: true }).map((a) => a.id), ['confirm', 'reopen', 'cancel']);
@@ -133,12 +136,12 @@ test('계약: 결정 필요 사유별 주 버튼 메시지를 저장소가 받�
   run(env, actionMessages(q, act(q, 'continueBudget')));
   assert.notEqual(pub(env, id).status, 'blocked');
   // repeatedFailure → 다시 맡기기 / 빼고 진행 (D-U3 subId)
-  const r1 = env.store.createSub(id, { planKey: 'a', agentId: 'ann', text: 'a', rev: pub(env, id).rev });
+  const r1 = env.store.createSub(id, { planKey: 'a', agentId: 'ann', text: 'a', rev: pub(env, id).rev }) as { ok: boolean; subId: string };
   env.store.markDispatched(r1.subId);
   env.store.subTerminal(r1.subId, { status: 'failed', failCode: 'error' });
   env.store.block(id, 'repeatedFailure', { planKey: 'a' });
   q = pub(env, id);
-  assert.ok(q.blockedInfo.subId, 'D-U3: 저장소가 subId를 채운다');
+  assert.ok(q.blockedInfo?.subId, 'D-U3: 저장소가 subId를 채운다');
   checkRender(env, 'repeatedFailure');
   run(env, actionMessages(q, act(q, 'retrySub')));
   assert.notEqual(pub(env, id).status, 'blocked');
@@ -172,9 +175,9 @@ test('계약: 참여자 메뉴·참여시키기·참여에서 빼기 메시지(s
   let q = pub(env, r.questId);
   run(env, [{ type: 'setQuestParticipants', questId: q.id, rev: q.rev, add: ['cy'], remove: ['bo'] }]);
   q = pub(env, r.questId);
-  assert.deepEqual([...q.participants].sort(), ['ann', 'cy']);
+  assert.deepEqual([...q.participants!].sort(), ['ann', 'cy']);
   run(env, actionMessages(q, { id: 'dropOffline', agentIds: ['cy'] }));
   run(env, actionMessages(pub(env, r.questId), { id: 'join', agentId: 'dan' }));
-  assert.deepEqual([...pub(env, r.questId).participants].sort(), ['ann', 'dan']);
+  assert.deepEqual([...pub(env, r.questId).participants!].sort(), ['ann', 'dan']);
   checkRender(env, 'participants');
 });

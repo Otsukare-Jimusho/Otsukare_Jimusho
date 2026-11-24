@@ -37,53 +37,67 @@
 //  ACTIVE_QUEST: 활성 퀘스트 상태 Set (posted·planning·in_progress·blocked·reviewing)
 
 export const LOBBY_ID = 'lobby';
-export const ACTIVE_QUEST = new Set(['posted', 'planning', 'in_progress', 'blocked', 'reviewing']);
+export const ACTIVE_QUEST = new Set<string | undefined>(['posted', 'planning', 'in_progress', 'blocked', 'reviewing']);
 
-const list = (v) => {
+// 여기서 읽는 필드만 적은 모양 (서버·옛 서버 snapshot에서 오므로 모두 선택). 실제 값은 isObj로 거른 뒤 쓴다
+export type AlertAgent = { id?: string; roomId?: string | null; status?: string };
+export type AlertBoard = { roomId?: string; status?: string; downReason?: string | null };
+export type AlertQuest = { id?: string; roomId?: string; status?: string; blockedReason?: string | null; warnings?: unknown; subs?: unknown; createdAt?: number };
+export type AlertTask = { id?: string; agentId?: string; result?: string };
+export type AlertRoom = { id?: string; deletedAt?: unknown; order?: number };
+export type AlertInput = { agents?: unknown; boards?: unknown; quests?: unknown; doneTasks?: unknown; rooms?: unknown };
+export type RoomAlerts = { questBlocked: number; questReview: number; questWarn: number; boardAlert: boolean; boardStopped: boolean };
+export type ReviewQuest = { quest: AlertQuest; tasks: AlertTask[] };
+export type AlertCounts = { needsYou: number; review: number; byRoom: Record<string, RoomAlerts>; reviewTasks: AlertTask[]; reviewQuests: ReviewQuest[] };
+export type Target = { kind: 'agent' | 'quest' | 'board'; id: string; roomId: string };
+
+// 배열 · Map · 이터러블 → 배열 (항목 모양은 부르는 쪽이 isObj로 확인한다)
+const list = <T = unknown>(v: unknown): T[] => {
   if (!v) return [];
   if (Array.isArray(v)) return v.filter(Boolean);
   if (v instanceof Map) return [...v.values()].filter(Boolean);
-  try { return typeof v[Symbol.iterator] === 'function' ? [...v].filter(Boolean) : []; } catch { return []; }
+  try { return typeof (v as Iterable<T>)[Symbol.iterator] === 'function' ? [...(v as Iterable<T>)].filter(Boolean) : []; } catch { return []; }
 };
-const isObj = (v) => !!v && typeof v === 'object';
+const isObj = (v: unknown): v is object => !!v && typeof v === 'object';
 
 // 방 순서 · 소속 (public/map.js liveRooms·roomIdOf와 같은 규칙. map.js가 이 파일을 import할 수 있게 여기서는 따로 둔다)
-function roomOrder(rooms) {
-  const live = list(rooms).filter((r) => isObj(r) && r.id && !r.deletedAt);
+function roomOrder(rooms: unknown): string[] {
+  const live = list<AlertRoom>(rooms).filter((r): r is AlertRoom & { id: string } => isObj(r) && !!r.id && !r.deletedAt);
   live.sort((a, b) => (a.id === LOBBY_ID ? -1 : b.id === LOBBY_ID ? 1 : (a.order ?? 0) - (b.order ?? 0)));
   const ids = live.map((r) => r.id);
   if (!ids.includes(LOBBY_ID)) ids.unshift(LOBBY_ID);
   return ids;
 }
-function agentRoom(agent, liveIds) {
+function agentRoom(agent: AlertAgent | undefined, liveIds: string[]): string {
   const id = agent?.roomId;
   return id && liveIds.includes(id) ? id : LOBBY_ID;
 }
 
-export function boardCounts(board) {
+export function boardCounts(board: unknown): { alert: boolean; stopped: boolean } {
   if (!isObj(board)) return { alert: false, stopped: false };
-  if (board.status === 'waiting') return { alert: true, stopped: false };
-  if (board.status === 'down') return board.downReason === 'user' ? { alert: false, stopped: true } : { alert: true, stopped: false };
+  const b: AlertBoard = board;
+  if (b.status === 'waiting') return { alert: true, stopped: false };
+  if (b.status === 'down') return b.downReason === 'user' ? { alert: false, stopped: true } : { alert: true, stopped: false };
   return { alert: false, stopped: false };
 }
-const questNeedsYou = (q) => q.status === 'blocked' && q.blockedReason !== 'boardWaiting';
+const questNeedsYou = (q: AlertQuest) => q.status === 'blocked' && q.blockedReason !== 'boardWaiting';
 // 카드 ❗ (PM 결정: warnings = [{ kind: 'memberOffline'|'memberPaused'|'memberWaiting', agentId, name }]).
 //  memberWaiting(승인 대기)은 동료 쪽 집계로 이미 세므로 방 필터 📜❗에 넣지 않는다(같은 행동 한 번만)
-const hasWarn = (q) => Array.isArray(q.warnings) && q.warnings.some((w) => isObj(w) && w.kind !== 'memberWaiting');
+const hasWarn = (q: AlertQuest) => Array.isArray(q.warnings) && q.warnings.some((w) => isObj(w) && (w as { kind?: unknown }).kind !== 'memberWaiting');
 
-export function countAlerts({ agents, boards, quests, doneTasks, rooms } = {}) {
-  const out = { needsYou: 0, review: 0, byRoom: {}, reviewTasks: [], reviewQuests: [] };
+export function countAlerts({ agents, boards, quests, doneTasks, rooms }: AlertInput = {}): AlertCounts {
+  const out: AlertCounts = { needsYou: 0, review: 0, byRoom: {}, reviewTasks: [], reviewQuests: [] };
   try {
-    const room = (id) => (out.byRoom[id] ||= { questBlocked: 0, questReview: 0, questWarn: 0, boardAlert: false, boardStopped: false });
-    const agentList = list(agents).filter((a) => isObj(a) && a.id);
+    const room = (id: string) => (out.byRoom[id] ||= { questBlocked: 0, questReview: 0, questWarn: 0, boardAlert: false, boardStopped: false });
+    const agentList = list<AlertAgent>(agents).filter((a) => isObj(a) && a.id);
     const agentIds = new Set(agentList.map((a) => a.id));
     out.needsYou += agentList.filter((a) => a.status === 'waiting').length;
 
     // 하위 과업 → 퀘스트 (taskId 기준)
-    const questList = list(quests).filter((q) => isObj(q) && q.id);
-    const questOfTask = new Map();
+    const questList = list<AlertQuest & { id: string }>(quests).filter((q) => isObj(q) && q.id);
+    const questOfTask = new Map<string, AlertQuest & { id: string }>();
     for (const q of questList) {
-      for (const s of list(q.subs)) if (isObj(s) && s.taskId) questOfTask.set(s.taskId, q);
+      for (const s of list<{ taskId?: string }>(q.subs)) if (isObj(s) && s.taskId) questOfTask.set(s.taskId, q);
       if (!q.roomId) continue;
       if (q.status === 'blocked') {
         room(q.roomId).questBlocked++;
@@ -94,19 +108,19 @@ export function countAlerts({ agents, boards, quests, doneTasks, rooms } = {}) {
         room(q.roomId).questWarn++;
       }
     }
-    const reviewing = new Map(); // questId → { quest, tasks }
+    const reviewing = new Map<string, ReviewQuest>(); // questId → { quest, tasks }
     for (const q of questList) if (q.status === 'reviewing') reviewing.set(q.id, { quest: q, tasks: [] });
 
-    for (const d of list(doneTasks)) {
+    for (const d of list<AlertTask>(doneTasks)) {
       if (!isObj(d) || d.result !== 'review' || !agentIds.has(d.agentId)) continue;
-      const q = questOfTask.get(d.id);
+      const q = d.id ? questOfTask.get(d.id) : undefined;
       if (q && ACTIVE_QUEST.has(q.status)) { reviewing.get(q.id)?.tasks.push(d); continue; } // 활성 퀘스트 하위: 세지 않음
       out.reviewTasks.push(d);
     }
     out.reviewQuests = [...reviewing.values()];
     out.review = out.reviewQuests.length + out.reviewTasks.length;
 
-    for (const b of list(boards)) {
+    for (const b of list<AlertBoard>(boards)) {
       if (!isObj(b) || !b.roomId) continue;
       const c = boardCounts(b);
       if (c.alert) { out.needsYou++; room(b.roomId).boardAlert = true; }
@@ -116,29 +130,30 @@ export function countAlerts({ agents, boards, quests, doneTasks, rooms } = {}) {
   return out;
 }
 
-export function cycleTargets({ agents, boards, quests, rooms } = {}) {
+export function cycleTargets({ agents, boards, quests, rooms }: AlertInput = {}): Target[] {
   try {
     const order = roomOrder(rooms);
-    const byRoom = new Map(order.map((id) => [id, { agent: [], quest: [], board: [] }]));
-    const slot = (id) => {
+    type Slot = { agent: Target[]; quest: Target[]; board: Target[] };
+    const byRoom = new Map<string, Slot>(order.map((id) => [id, { agent: [], quest: [], board: [] }]));
+    const slot = (id: string): Slot => {
       if (!byRoom.has(id)) byRoom.set(id, { agent: [], quest: [], board: [] }); // 모르는 방: Map 순서상 맨 뒤
-      return byRoom.get(id);
+      return byRoom.get(id)!;
     };
-    for (const a of list(agents)) {
+    for (const a of list<AlertAgent>(agents)) {
       if (isObj(a) && a.id && a.status === 'waiting') slot(agentRoom(a, order)).agent.push({ kind: 'agent', id: a.id, roomId: agentRoom(a, order) });
     }
-    const qs = list(quests).filter((q) => isObj(q) && q.id && q.roomId && questNeedsYou(q));
+    const qs = list<AlertQuest>(quests).filter((q): q is AlertQuest & { id: string; roomId: string } => isObj(q) && !!q.id && !!q.roomId && questNeedsYou(q));
     qs.sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
     for (const q of qs) slot(q.roomId).quest.push({ kind: 'quest', id: q.id, roomId: q.roomId });
-    for (const b of list(boards)) {
+    for (const b of list<AlertBoard>(boards)) {
       if (isObj(b) && b.roomId && boardCounts(b).alert) slot(b.roomId).board.push({ kind: 'board', id: b.roomId, roomId: b.roomId });
     }
     return [...byRoom.values()].flatMap((g) => [...g.agent, ...g.quest, ...g.board]);
   } catch { return []; }
 }
 
-export function nextTarget(targets, current) {
+export function nextTarget(targets: unknown, current?: { kind: string; id: string } | null): Target | null {
   if (!Array.isArray(targets) || !targets.length) return null;
-  const i = current ? targets.findIndex((x) => x.kind === current.kind && x.id === current.id) : -1;
+  const i = current ? (targets as Target[]).findIndex((x) => x.kind === current.kind && x.id === current.id) : -1;
   return targets[(i + 1) % targets.length];
 }

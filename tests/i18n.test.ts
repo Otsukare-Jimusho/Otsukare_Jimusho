@@ -10,7 +10,7 @@ import { QB } from '../public/i18n-qb.js';
 // 소스 글을 읽는다: dist/tests에서 두 단계 위 = 저장소 루트 (dist는 tsc가 다시 쓴 코드라 모양이 다르다)
 const root = resolve(import.meta.dirname, '..', '..');
 // .js → .ts 변환 중: 목록의 .js가 .ts로 바뀌었으면 그 파일을 읽는다 (목록은 .js 이름 그대로 둔다)
-const src = (f) => { const ts = f.replace(/\.js$/, '.ts'); return resolve(root, ts !== f && existsSync(resolve(root, ts)) ? ts : f); };
+const src = (f: string) => { const ts = f.replace(/\.js$/, '.ts'); return resolve(root, ts !== f && existsSync(resolve(root, ts)) ? ts : f); };
 // 한 줄에 한 파일씩 (여러 사람이 동시에 추가해도 병합 충돌이 나지 않게)
 const SOURCES = [
   'public/agents-md.js',
@@ -52,7 +52,7 @@ const QB_SOURCES = [
   'server/sanitize-paste.js',
   'server/summon-args.js',
 ];
-const readOptional = (f) => readFile(src(f), 'utf8').catch((e) => (e.code === 'ENOENT' ? '' : Promise.reject(e)));
+const readOptional = (f: string) => readFile(src(f), 'utf8').catch((e) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? '' : Promise.reject(e)));
 // 코드에서 `접두사.${값}`처럼 이어 붙여 쓰는 키 묶음
 const DYNAMIC = ['class.', 'room.ex.', 'room.lockPreset.', 'room.importDropped.', 'room.importIssue.', 'mergeFail.', 'status.', 'prompt.', 'stopFail.', 'sessionEnd.', 'elicit.'];
 
@@ -63,9 +63,9 @@ test('모든 언어의 사전 키가 같고 빈 문장이 없다', () => {
     for (const k of dictKeys(lang)) assert.ok(t(k, {}, lang).trim(), `${lang}.${k} 비어 있음`);
   }
   // 같은 키는 두 언어에서 같은 치환자를 써야 한다
-  const params = (s) => [...s.matchAll(/\{(\w+)[},]/g)].map((x) => x[1]).sort();
+  const params = (s: string) => [...s.matchAll(/\{(\w+)[},]/g)].map((x) => x[1]).sort();
   for (const k of ko) {
-    const raw = (lang) => t(k, new Proxy({}, { has: () => false }), lang);
+    const raw = (lang: string) => t(k, new Proxy({}, { has: () => false }), lang);
     assert.deepEqual([...new Set(params(raw('en')))], [...new Set(params(raw('ko')))], `${k} 치환자 불일치`);
   }
 });
@@ -96,12 +96,12 @@ test('qb.* 문구: 두 언어 키가 같고, qb. 접두사만 쓰고, 기존 사
     assert.deepEqual(merged, Object.keys(QB[lang]).sort(), `${lang}: qb.* 키는 i18n-qb.js에만 넣는다`);
   }
   // 기존 사전(i18n.js)에는 qb.* 키를 넣지 않는다 — 넣으면 i18n-qb.js 값에 조용히 덮인다
-  assert.doesNotMatch(await readFile(resolve(root, 'public/i18n.js'), 'utf8'), /['"]qb\./, 'qb.* 키는 public/i18n.js가 아니라 public/i18n-qb.js에 넣는다');
+  assert.doesNotMatch(await readFile(src('public/i18n.js'), 'utf8'), /['"]qb\./, 'qb.* 키는 public/i18n.js가 아니라 public/i18n-qb.js에 넣는다');
 });
 
 test('3장 용어: 영어 개인 의뢰·과업은 Order/Task — Quest는 퀘스트 게시판(qb.*)에만 쓴다', () => {
   // console.noPack은 폴더 이름(packs/quest-guild)
-  const allow = (k) => k.startsWith('qb.') || k === 'console.noPack';
+  const allow = (k: string) => k.startsWith('qb.') || k === 'console.noPack';
   const left = dictKeys('en').filter((k) => !allow(k) && /\bquests?\b/i.test(t(k, new Proxy({}, { has: () => false }), 'en')));
   assert.deepEqual(left, [], `영어 개인 의뢰 문구에 Quest가 남음: ${left.join(', ')}`);
   assert.equal(t('tabs.order', {}, 'en'), 'Order');

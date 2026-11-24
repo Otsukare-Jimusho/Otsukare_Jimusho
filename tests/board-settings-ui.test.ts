@@ -1,13 +1,16 @@
 // public/board-settings-ui.js — 게시판 설정 창 (기획서 6.8·11.20)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { settingsView, formPatch, settingsHTML, DEFAULTS, MODES, MODEL_ALIASES, BUDGET_RANGES, MAX_RESIDENT_RANGE } from '../public/board-settings-ui.js';
+import { settingsView, formPatch, settingsHTML, DEFAULTS, MODES, MODEL_ALIASES, BUDGET_RANGES, MAX_RESIDENT_RANGE, type SettingsValues, type PatchResult } from '../public/board-settings-ui.js';
 import * as server from '../server/board-settings.js';
 import { t } from '../public/i18n.js';
 
-const saved = { model: 'sonnet', mode: 'onDemand', maxResident: null, budget: { assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 } };
+const saved: SettingsValues = { model: 'sonnet', mode: 'onDemand', maxResident: null, budget: { assignMin: 20, planMax: 3, turnMin: 40, ratio: 1.5, step: 0.5 } };
+// 실패 결과에는 patch가, 성공 결과에는 field가 없다 (없으면 undefined)
+const patchOf = (r: PatchResult) => (r.ok ? r.patch : undefined);
+const fieldOf = (r: PatchResult) => (r.ok ? undefined : r.field);
 const on = { features: { boards: true }, boardSettings: saved, connected: true };
-const form = (v) => ({ model: v.model, mode: v.mode, maxResident: v.maxResident ?? '', ...Object.fromEntries(Object.entries(v.budget).map(([k, x]) => [k, String(x)])) });
+const form = (v: SettingsValues) => ({ model: v.model, mode: v.mode, maxResident: v.maxResident ?? '', ...Object.fromEntries(Object.entries(v.budget).map(([k, x]) => [k, String(x)])) });
 
 test('화면 쪽 기본값·범위는 서버(server/board-settings.js)와 같다', () => {
   assert.deepEqual(DEFAULTS, JSON.parse(JSON.stringify(server.BOARD_DEFAULTS)));
@@ -34,14 +37,14 @@ test('formPatch: 바뀐 항목만, 서버와 같은 범위로 먼저 막는다',
   const cur = settingsView(on).values;
   assert.deepEqual(formPatch(cur, form(saved)), { ok: true, patch: {} });
   assert.deepEqual(formPatch(cur, { ...form(saved), model: ' opus ', ratio: '2', maxResident: '4' }), { ok: true, patch: { model: 'opus', maxResident: 4, budget: { ratio: 2 } } });
-  assert.deepEqual(formPatch(cur, { ...form(saved), mode: 'always' }).patch, { mode: 'always' });
-  assert.deepEqual(formPatch(cur, { ...form(saved), model: 'claude-opus-5-5[1m]' }).patch, { model: 'claude-opus-5-5[1m]' });
+  assert.deepEqual(patchOf(formPatch(cur, { ...form(saved), mode: 'always' })), { mode: 'always' });
+  assert.deepEqual(patchOf(formPatch(cur, { ...form(saved), model: 'claude-opus-5-5[1m]' })), { model: 'claude-opus-5-5[1m]' });
   assert.deepEqual(formPatch(cur, { ...form(saved), model: 'bad model' }), { ok: false, error: 'qb.boardSettings.badModel', field: 'model' });
   assert.deepEqual(formPatch(cur, { ...form(saved), assignMin: '0' }), { ok: false, error: 'qb.boardSettings.badNumber', field: 'assignMin' });
   assert.deepEqual(formPatch(cur, { ...form(saved), planMax: '2.5' }), { ok: false, error: 'qb.boardSettings.badNumber', field: 'planMax' });
-  assert.deepEqual(formPatch(cur, { ...form(saved), step: 'abc' }).field, 'step');
-  assert.deepEqual(formPatch(cur, { ...form(saved), maxResident: '1001' }).field, 'maxResident');
-  assert.deepEqual(formPatch({ ...cur, maxResident: 5 }, { ...form(saved), maxResident: '' }).patch, { maxResident: null }, '비우면 무제한');
+  assert.deepEqual(fieldOf(formPatch(cur, { ...form(saved), step: 'abc' })), 'step');
+  assert.deepEqual(fieldOf(formPatch(cur, { ...form(saved), maxResident: '1001' })), 'maxResident');
+  assert.deepEqual(patchOf(formPatch({ ...cur, maxResident: 5 }, { ...form(saved), maxResident: '' })), { maxResident: null }, '비우면 무제한');
   // 화면이 통과시킨 patch는 서버 검증도 통과한다
   for (const f of [{ model: 'haiku', ratio: '10', step: '0.1', turnMin: '2000' }, { mode: 'always', maxResident: '1' }]) {
     const r = formPatch(cur, { ...form(saved), ...f });

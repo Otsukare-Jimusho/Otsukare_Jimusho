@@ -6,7 +6,7 @@
 //  - 서버 문구도 여기 넣는다. 서버는 완성 문장 대신 m('qb.…', {…}) 메시지 객체만 보낸다
 //  - 쓰는 코드 파일은 tests/i18n.test.js의 SOURCES(또는 QB_SOURCES)에 한 줄 있어야 "쓰지 않는 키" 검사를 통과한다
 
-export const QB = {
+export const QB: Record<'ko' | 'en', Record<string, string>> = {
   ko: {
     // ── dev1 ── 게시판 실행 인자 · MCP · 프롬프트 · 붙여 넣기 정리 (server/board-prompt.js 등)
     'qb.boardPrompt.text': `당신은 오츠카레 사무소 '{room}' 방의 퀘스트 게시판 담당입니다. 사용자가 게시한 퀘스트를 하위 의뢰로 나눠 이 방의 참여 동료에게 맡기고, 진행을 추적하고, 결과를 모아 보고합니다.
