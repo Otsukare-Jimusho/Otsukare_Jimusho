@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, getLang } from '../public/i18n.js';
-import { orderIds, shiftRoom, placeRoom, roomOrderPlan, officeSummary, LOBBY_ID } from '../public/map.js';
+import { orderIds, shiftRoom, placeRoom, roomRoster, officeSummary, LOBBY_ID } from '../public/map.js';
 import { builtinRoomTemplates, userRoomTemplates, roomTemplateList, suggestRoomName, createRoomMsg, templateLocks, lockNames } from '../public/map-templates.js';
 import { checkRules } from '../public/room-ui.js';
 
@@ -41,28 +41,26 @@ test('순서: 끌어 놓기는 대상 앞/뒤에 넣고, 로비 위면 맨 앞, 
   assert.equal(placeRoom(ROOMS, 'r_a', 'r_x'), null, '지운 방 위');
 });
 
-test('방에 의뢰: 기본은 소속 전원(퇴근한 동료는 출근), 일하는 동료에게만이면 퇴근한 동료를 뺀다', () => {
+
+// 11.14 R2-2-10: 방에 의뢰가 사라져도 소속 판정은 남는다 — 기준 대상을 roster(서버 rosterOf·roomIdOf와 같은 기준)로
+test('방 소속(roster): 지운 방·없는 방·roomId 없음은 로비, 원래 방에는 들지 않는다', () => {
   const agents = [
     { id: 'a1', name: '하나', roomId: 'r_a', status: 'idle' },
     { id: 'a2', name: '둘', roomId: 'r_a', status: 'working' },
     { id: 'a3', name: '셋', roomId: 'r_a', status: 'offline' },
     { id: 'a4', name: '넷', roomId: 'r_b', status: 'idle' },
     { id: 'a5', name: '다섯', roomId: 'r_x', status: 'idle' }, // 지운 방 → 로비
+    { id: 'a6', name: '여섯', roomId: 'r_gone', status: 'idle' }, // 없는 방 → 로비
+    { id: 'a7', name: '일곱', status: 'offline' }, // roomId 없음 → 로비
   ];
-  const all = roomOrderPlan('r_a', agents, ROOMS);
-  assert.deepEqual(all.recipients.map((a) => a.id), ['a1', 'a2', 'a3']);
-  assert.deepEqual(all.waking.map((a) => a.id), ['a3']);
-  assert.deepEqual(all.skipped, []);
-  const on = roomOrderPlan('r_a', agents, ROOMS, true);
-  assert.deepEqual(on.recipients.map((a) => a.id), ['a1', 'a2']);
-  assert.deepEqual(on.skipped.map((a) => a.id), ['a3']);
-  assert.deepEqual(on.waking, []);
-  // qa F-1: 서버 orderRoom과 같은 roomIdOf 기준 — 지운 방·없는 방·roomId 없음은 로비 방 의뢰에 들어가고, 원래 방 의뢰에는 안 들어간다
-  const more = [...agents, { id: 'a6', name: '여섯', roomId: 'r_gone', status: 'idle' }, { id: 'a7', name: '일곱', status: 'offline' }];
-  assert.deepEqual(roomOrderPlan(LOBBY_ID, more, ROOMS).recipients.map((a) => a.id), ['a5', 'a6', 'a7']);
-  assert.deepEqual(roomOrderPlan('r_x', more, ROOMS).members, [], '지운 방에는 의뢰 대상이 없다');
-  assert.deepEqual(roomOrderPlan('r_c', agents, ROOMS).recipients, []);
-  assert.deepEqual(roomOrderPlan('r_nope', agents, ROOMS).members, []);
+  const ids = (roomId, list = agents) => roomRoster(roomId, list, ROOMS).map((a) => a.id);
+  assert.deepEqual(ids('r_a'), ['a1', 'a2', 'a3'], '퇴근한 동료도 소속');
+  assert.deepEqual(ids('r_b'), ['a4']);
+  assert.deepEqual(ids(LOBBY_ID), ['a5', 'a6', 'a7']);
+  assert.deepEqual(ids('r_x'), [], '지운 방에는 아무도 없다');
+  assert.deepEqual(ids('r_c'), []);
+  assert.deepEqual(ids('r_nope'), []);
+  assert.deepEqual(roomRoster(LOBBY_ID, agents, []).map((a) => a.id), agents.map((a) => a.id), '방 기능이 없는 서버: 모두 로비');
 });
 
 test('사무소 카드: null·빈 규칙은 없음, 있으면 rev·첫 줄 미리보기(60자)·줄 수', () => {
@@ -125,4 +123,18 @@ test('템플릿 잠금 (3단계): 정리·미리보기 이름·createRoom에 loc
   assert.equal(lockNames(tpl.locks)[2], 'Bash(rm *)');
   assert.deepEqual(lockNames(null), []);
   for (const x of builtinRoomTemplates()) assert.equal(x.locks, undefined, '내장 템플릿에는 잠금이 없다');
+});
+
+test('방 소속: map.js roomRoster와 room-ui.js roomOfAgent(dev7 퀘스트 보기·방 필터가 씀)는 같은 답을 낸다', async () => {
+  const { roomOfAgent } = await import('../public/room-ui.js');
+  const { liveRooms } = await import('../public/map.js');
+  const ids = ['lobby', 'r1', 'r2', 'gone', 'nope', undefined, null, ''];
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648); // 고정 시드
+  for (let i = 0; i < 500; i++) {
+    const rooms = ['lobby', 'r1', 'r2', 'gone'].filter(() => rnd() < 0.7).map((id) => ({ id, name: id, order: Math.floor(rnd() * 4), ...(rnd() < 0.25 ? { deletedAt: 1 } : {}) }));
+    const agents = Array.from({ length: 6 }, (_, k) => ({ id: `a${k}`, roomId: ids[Math.floor(rnd() * ids.length)] }));
+    for (const rid of [...liveRooms(rooms).map((r) => r.id), 'gone', 'nope']) {
+      assert.deepEqual(roomRoster(rid, agents, rooms).map((a) => a.id), agents.filter((a) => roomOfAgent(a, rooms).id === rid).map((a) => a.id), JSON.stringify({ rid, rooms, agents }));
+    }
+  }
 });

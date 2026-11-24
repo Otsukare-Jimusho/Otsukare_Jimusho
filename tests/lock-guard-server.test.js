@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 const ROOMS = {
   officeRules: null,
@@ -21,8 +23,8 @@ test('출근 중 잠금 → 다음 PreToolUse부터 deny·막음 로그, 막은 
     await h.snapshot();
     const { id, run } = await h.hire({ name: '잠금동료', roomId: 'r_lock' });
     const lobby = await h.hire({ name: '로비동료' });
-    const sid = h.agent(id).sessionId;
-    const hook = (ev, who = id) => h.postHook(who, { session_id: who === id ? sid : h.agent(who).sessionId, ...ev });
+    const sid = sidOf(run);
+    const hook = (ev, who = id) => h.postHook(who, { session_id: who === id ? sid : sidOf(lobby.run), ...ev });
     const pre = (tool_name, tool_input, tool_use_id) => hook({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id });
     // 기다림 막대: Read 하나를 보내고 도구 수가 정확히 n이 된 방송을 기다린다. 서버는 hook을 받은 순서대로 처리·방송하므로
     // 그 방송이 오면 앞 hook들의 방송·로그는 이미 와 있다
@@ -133,8 +135,8 @@ test('늦게 실행된 소환 호출의 소환 대기 항목은 PostToolUse 처�
   const h = await startServer({ data: { 'rooms.json': ROOMS } });
   try {
     await h.snapshot();
-    const { id } = await h.hire({ name: '소환동료', roomId: 'r_lock' });
-    const sid = h.agent(id).sessionId;
+    const { id, run } = await h.hire({ name: '소환동료', roomId: 'r_lock' });
+    const sid = sidOf(run);
     const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
     let from = h.messages.length;
     await hook({ hook_event_name: 'SessionStart', source: 'startup' });

@@ -68,7 +68,7 @@ test('서버: 사무소 규칙 · 기본 폴더 · 템플릿 · 순서 · 이력
 
     // ── 방 규칙 이력과 rev 되돌리기, 로그 entry.roomId ──
     r = await ok({ type: 'updateRoom', roomId: 'r_a', rules: 'r1' }, 'rooms');
-    const rl = await h.wait((x) => x.type === 'log' && x.entry.icon === '📜', r.from);
+    const rl = await h.wait((x) => x.type === 'log' && x.entry.icon === '📏', r.from);
     assert.equal(rl.entry.roomId, 'r_a', '방 규칙 로그에 roomId');
     await h.wait((x) => x.type === 'agent' && x.agent.id === 'a2', r.from);
     await ok({ type: 'updateRoom', roomId: 'r_a', rules: 'r2' }, 'rooms');

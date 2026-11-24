@@ -6,6 +6,11 @@ import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './
 import { createMap } from './map.js';
 import { initRoomFilter } from './room-filter.js';
 import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
+// 퀘스트 보기 (dev7). 이름 import 대신 모듈 객체로 받는다: 아직 없는 export(예: onQuestAck)가 있어도 화면 전체가 멈추지 않게
+import * as questUi from './quest-ui.js';
+import { openBoardSettings, refreshBoardSettings, onBoardSettingsAck } from './board-settings-ui.js';
+import { countAlerts, cycleTargets, nextTarget, boardCounts, ACTIVE_QUEST } from './alerts.js'; // 6.1 알림 집계 · 확인 필요 순환 (순수 함수)
+const questsEnabled = (state) => { try { return !!questUi.questsEnabled?.(state); } catch { return false; } };
 
 // 오츠카레 사무소 프론트엔드: 서버 상태를 받아 게임 화면으로 그린다.
 (() => {
@@ -33,7 +38,11 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   const state = { jobPresets: [], jobs: [], agents: new Map(), rooms: [], office: null, roomTemplates: [], mapLayout: 'grid', officePos: null, logs: [], doneTasks: [], selected: null, defaultCwd: '',
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
-    quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches) };
+    quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches),
+    // 퀘스트 게시판 (기획서 11.13, contracts 1.3). 옛 서버·JIMUSHO_BOARDS=0이면 빈 값 → 퀘스트 기능을 숨긴다
+    //  quests: PublicQuest[] · boards: PublicBoard[] · features: { boards: boolean } · boardSettings: 게시판 설정(없으면 null)
+    //  quest-ui.js(dev7)·alerts.js·board-settings-ui.js가 이 객체를 그대로 읽는다
+    quests: [], boards: [], features: {}, boardSettings: null };
   function persistDrafts() {
     try {
       localStorage.setItem('jimusho.drafts', JSON.stringify(state.drafts));
@@ -53,7 +62,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   }
   const send = (msg) => {
     if (!state.connected || ws?.readyState !== 1) {
-      if (!['resize', 'attach', 'ptyInput', 'setLang'].includes(msg.type)) toast(t('toast.waitConn'));
+      if (!['resize', 'attach', 'ptyInput', 'setLang', 'boardAttach', 'boardPtyInput', 'boardResize'].includes(msg.type)) toast(t('toast.waitConn'));
       return false;
     }
     try { ws.send(JSON.stringify(msg)); return true; }
@@ -64,6 +73,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     state.conn = { key, cls };
     const el = $('#conn'); el.textContent = t(key); el.className = `conn ${cls}`;
     renderConnection();
+    refreshBoardSettings(state); // 열린 게시판 설정 창: 끊기면 읽기 전용, 다시 붙으면 snapshot 값으로
   }
   function renderConnection() {
     document.querySelectorAll('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
@@ -72,6 +82,20 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     if (order) { order.disabled = !state.connected || !!pending; order.textContent = t(pending ? 'order.pending' : 'order.submit'); }
     const retry = document.querySelector('[data-act=retryOrder]');
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
+  }
+
+  const roomLabel = (id) => roomName(state.rooms.find((r) => r.id === id) || { id }) || id; // 방 id → 보일 이름 (모르는 방은 id)
+  const BOARD_PREFIX = 'board:'; // 게시판 담당 터미널 id (contracts 4절)
+  const boardRoomOf = (id) => (typeof id === 'string' && id.startsWith(BOARD_PREFIX) ? id.slice(BOARD_PREFIX.length) : null);
+  function upsertById(list, item, key = 'id') {
+    const i = list.findIndex((x) => x?.[key] === item[key]);
+    if (i < 0) list.push(item); else list[i] = item;
+  }
+
+  // 퀘스트·게시판 방송 뒤: 퀘스트 보기를 다시 그린다 (상단 숫자·배지는 다음 커밋에서 alerts.js로)
+  function onQuestState() {
+    roomFilter.refresh(); renderStats(); renderGuild(); renderQuestBoard(); applyView(); map.render(); // 지도 방 카드 배지·📜 메뉴
+    if ($('#reviews-dialog').open) renderReviews();
   }
 
   function onMessage(m) {
@@ -85,6 +109,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
         state.rooms = m.rooms || []; // 방 목록(삭제된 방 포함). 서버에 방 기능이 없으면 로비만 있다
         state.office = m.office ?? null; state.roomTemplates = m.roomTemplates || []; // 2단계: 사무소 규칙 · 사용자 방 템플릿
         state.mapLayout = m.mapLayout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; // 3단계: 지도 자유 배치 (모든 탭 공유)
+        state.features = m.features && typeof m.features === 'object' ? m.features : {}; // 퀘스트 게시판 (옛 서버면 빈 값)
+        state.quests = Array.isArray(m.quests) ? m.quests : []; state.boards = Array.isArray(m.boards) ? m.boards : []; state.boardSettings = m.boardSettings ?? null;
         state.bundles = m.bundles || []; state.limits = m.limits || {}; // 3단계: 규칙 묶음 · 서버 한도(effectiveTotal 등) — public/room-ui.js·bundle-ui.js
         if (folderPick.reqId) { folderPick.reqId = null; setPicking(false); } // 재연결 전 요청의 응답은 오지 않는다
         state.doneTasks = m.doneTasks;
@@ -134,8 +160,15 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
       case 'office': state.office = m.office ?? null; map.render(); renderParty(); refreshRoomUI(); break; // 지도 사무소 카드 · 파티 칩 ↻ · 사무소 규칙 패널
       case 'roomTemplates': state.roomTemplates = m.templates || []; map.render(); renderParty(); refreshRoomUI(); break; // 방 만들기 템플릿 목록 · 방 설정 템플릿 저장 안내
       case 'bundles': state.bundles = m.bundles || []; renderParty(); refreshRoomUI(); break; // 방 설정 묶음 목록 · 묶음 관리 창 (public/bundle-ui.js)
-      case 'roomOrderAccepted': map.onRoomOrderAccepted(m); break; // 방에 의뢰 확인창 (public/map.js)
       case 'mapLayout': state.mapLayout = m.layout === 'free' ? 'free' : 'grid'; state.officePos = m.officePos ?? null; map.render(); break; // 지도 자유 배치·사무소 카드 자리
+      // 퀘스트 게시판 방송 (기획서 11.13). W0: 상태만 갱신 — 화면 연결은 W1(dev7 renderQuests, dev8 알림)
+      case 'quest': if (m.quest?.id) { upsertById(state.quests, m.quest); onQuestState(); } break;
+      case 'questRemoved': state.quests = state.quests.filter((q) => q.id !== m.id); onQuestState(); break;
+      case 'board': if (m.board?.roomId) { upsertById(state.boards, m.board, 'roomId'); onQuestState(); } break;
+      case 'boardSettings': state.boardSettings = m.settings ?? null; onQuestState(); refreshBoardSettings(state); break;
+      case 'boardSettingsAck': if (!onResidentAck(m)) onBoardSettingsAck(m); break; // 설정 창 저장 결과 (보낸 창에만)
+      case 'boardNotice': onBoardNotice(m); break; // 6.7 상주 권장 기준 초과 안내 (D-B2, 서버 프로세스당 1번)
+      case 'questAck': try { questUi.onQuestAck?.(m); } catch (e) { console.error('onQuestAck', e); } break;
       case 'log': addLog(m.entry); break;
       case 'logsCleared':
         state.logs = m.agentId ? state.logs.filter((e) => e.agentId !== m.agentId) : [];
@@ -181,6 +214,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     renderField();
     renderOrder();
     renderQuest();
+    renderQuestBoard();
     renderGuild();
     renderConnection();
     renderSelection();
@@ -191,18 +225,22 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     map.render(); // 지도가 열려 있으면 동료 상태·소속을 바로 반영 (public/map.js)
   }
 
+  // 알림 집계(public/alerts.js). 기능이 꺼지면 퀘스트·게시판은 세지 않는다 → 옛 서버에서는 예전 숫자와 같다
+  const alertInput = () => {
+    const on = questsEnabled(state);
+    return { agents: state.agents, rooms: state.rooms, doneTasks: state.doneTasks, quests: on ? state.quests : [], boards: on ? state.boards : [] };
+  };
   function renderStats() {
-    const list = [...state.agents.values()];
+    const list = [...state.agents.values()]; // 게시판 담당은 동료 목록에 없다 → 작업 중 n/총원에 들지 않는다 (6.1)
     $('#stat-active').textContent = list.filter((a) => a.status === 'working').length;
     $('#stat-total').textContent = list.length;
     $('#stat-done').textContent = state.doneTasks.filter((t) => t.result === 'done').length;
-    const waiting = list.filter((a) => a.status === 'waiting');
-    const reviews = state.doneTasks.filter((t) => t.result === 'review' && state.agents.has(t.agentId));
-    $('#waiting-count').textContent = waiting.length;
-    $('#btn-waiting').disabled = !waiting.length;
-    $('#btn-waiting').classList.toggle('needs-attention', !!waiting.length);
-    $('#review-count').textContent = reviews.length;
-    $('#btn-reviews').disabled = !reviews.length;
+    const { needsYou, review } = countAlerts(alertInput());
+    $('#waiting-count').textContent = needsYou;
+    $('#btn-waiting').disabled = !needsYou;
+    $('#btn-waiting').classList.toggle('needs-attention', !!needsYou);
+    $('#review-count').textContent = review;
+    $('#btn-reviews').disabled = !review;
   }
 
   // ───────── 파티: 카드 ✏️(정보 수정) · 일괄 해고/퇴근 ─────────
@@ -284,6 +322,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   function handlePartyClick(e) {
     const edit = e.target.closest('[data-edit-agent]');
     if (edit) { if (state.agents.has(edit.dataset.editAgent)) openHire(edit.dataset.editAgent); return true; }
+    const hold = e.target.closest('[data-release-hold]'); // 보류 풀기: 사람이 출근시킨 것으로 → questOnly 해제 (서버 11.1 #14)
+    if (hold) { if (state.agents.has(hold.dataset.releaseHold)) send({ type: 'summon', id: hold.dataset.releaseHold }); return true; }
     const tool = e.target.closest('[data-party]');
     if (tool) {
       const act = tool.dataset.party;
@@ -335,9 +375,18 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
+        ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
       </div>`;
     }).join('') + (party.mode ? '' : hireCardHTML());
+  }
+  // 퀘스트로만 출근한 동료(11.19 questOnly): '📜 퀘스트로 출근 · 개인 의뢰 n건 보류' + [보류 풀기] = 기존 summon (11.13)
+  //  heldPersonal이 아직 없는 서버면 건수 없이. 기능이 꺼져 있거나 고르는 중이면 그리지 않는다
+  function questOnlyHTML(a) {
+    if (!a.questOnly || !questsEnabled(state) || party.mode) return '';
+    const n = Number(a.heldPersonal) || 0;
+    const text = n ? t('qb.shell.questOnlyHeld', { count: n }) : t('qb.shell.questOnly');
+    return `<div class="sub quest-only">${esc(text)} <button type="button" class="btn small" data-release-hold="${esc(a.id)}" data-online title="${esc(t('qb.shell.releaseHoldHint'))}">${esc(t('qb.shell.releaseHold'))}</button></div>`;
   }
   // 방 필터가 걸려 있으면 그 방에 고용한다는 것을 카드에 적는다
   function hireCardHTML() {
@@ -565,13 +614,48 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 
   function renderGuild() {
     const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
-    $('#recept-bubble').classList.toggle('hidden', waiting.length === 0);
+    // 길드 ❗: 승인 대기 동료(기존) + 게시판 담당 확인 대기·정지(사용자 정지 제외, 6.1 표)
+    const boardAlert = questsEnabled(state) && state.boards.some((b) => boardCounts(b).alert);
+    $('#recept-bubble').classList.toggle('hidden', waiting.length === 0 && !boardAlert);
+    renderBoardNpc();
     $('#guild-msg').textContent = waiting.length
       ? t('guild.waiting', { names: waiting.map((a) => a.name).join(', '), count: waiting.length })
       : !state.agents.size ? t('guild.welcome')
       : [...state.agents.values()].some((a) => a.status === 'working') ? t('guild.working')
       : [...state.agents.values()].every((a) => a.status === 'offline') ? t('guild.allOff')
       : t('guild.idle');
+  }
+
+  // 게시판 오브젝트 (6.1): 길드 쪽(recept-bubble과 같은 층)의 게시판 담당 — 모습은 NPC 접수원, 이름은 '게시판 담당'.
+  //  지금 방 필터의 게시판을 보인다(전체 = 로비). 누르면 그 방의 📜 퀘스트 보기로. 기능이 꺼지면 숨긴다
+  //  index.html(dev7 소유)에 자리를 두지 않고 여기서 만든다
+  const BOARD_NPC_STATE = { working: ['thinking', 'qb.shell.npcThinking'], booting: ['thinking', 'qb.shell.npcBooting'], sleeping: ['sleep', 'qb.shell.npcSleeping'] };
+  function renderBoardNpc() {
+    let el = $('#board-npc');
+    if (!el) {
+      el = document.createElement('button');
+      el.type = 'button'; el.id = 'board-npc'; el.className = 'board-npc hidden';
+      $('#recept-bubble').after(el);
+      el.addEventListener('click', () => { const r = el.dataset.roomId; if (r) goQuest(r); });
+    }
+    const f = roomFilter.value();
+    const roomId = !f || f === 'all' ? LOBBY_ID : f;
+    const b = questsEnabled(state) ? state.boards.find((x) => x.roomId === roomId) : null;
+    el.classList.toggle('hidden', !b);
+    if (!b) { el.dataset.roomId = ''; return; }
+    const c = boardCounts(b);
+    const [kind, key] = c.alert ? ['alert', 'qb.shell.npcNeedsYou'] : c.stopped ? ['stopped', 'qb.shell.npcStopped'] : BOARD_NPC_STATE[b.status] || ['idle', 'qb.shell.npcIdle'];
+    const label = t('qb.shell.npcLabel', { room: roomLabel(roomId), state: t(key) });
+    const bubble = kind === 'alert' ? '❗' : kind === 'stopped' ? '🔴' : kind === 'sleep' ? '💤' : kind === 'thinking' ? t(key) : '';
+    // 그 방 퀘스트 표시(D-U7): 방이 로비뿐이면 방 필터가 숨겨져 📜❗·📜▤를 볼 곳이 여기뿐이다 (게시판 상태는 말풍선이 보인다)
+    const q = countAlerts(alertInput()).byRoom[roomId];
+    const need = q ? q.questBlocked + q.questWarn : 0, review = q ? q.questReview : 0;
+    const marks = [need && ['blocked', '❗', t('qb.shell.badgeBlocked', { count: need })], review && ['review', '▤', t('qb.shell.badgeReview', { count: review })]].filter(Boolean);
+    setHTML(el, `<span class="board-npc-sign" aria-hidden="true">📜</span>${bubble ? `<span class="board-npc-bubble ${kind}" aria-hidden="true">${esc(bubble)}</span>` : ''}`
+      + (marks.length ? `<span class="board-npc-marks" aria-hidden="true">${marks.map(([c, m]) => `<i class="${c}">${m}</i>`).join('')}</span>` : ''));
+    el.dataset.roomId = roomId; el.dataset.kind = kind;
+    const full = [label, ...marks.map((m) => m[2])].join(' · ');
+    el.setAttribute('aria-label', full); el.title = full;
   }
 
   function renderSelection() {
@@ -581,9 +665,23 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
       : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
   }
 
+  // 퀘스트 보기(public/quest-ui.js, dev7) — 길드 📜를 누르면 여는 팝업(#quest-dialog). 기능이 꺼지면(옛 서버·JIMUSHO_BOARDS=0) 팝업을 닫는다.
+  //  quest-ui 쪽 예외가 있어도 나머지 화면은 그대로 그린다
+  function renderQuestBoard() {
+    if (!questsEnabled(state) && $('#quest-dialog').open) $('#quest-dialog').close();
+    try { questUi.renderQuests?.(state); } catch (e) { console.error('renderQuests', e); }
+  }
+
+  // 퀘스트 팝업 제목 (D-U10): "📜 '<방>' 퀘스트" — 지금 방 필터의 게시판 (전체 = 로비)
+  function renderQuestTitle() {
+    const f = roomFilter.value();
+    $('#quest-dialog-title').textContent = t('qb.shell.questPanelTitle', { room: roomLabel(!f || f === 'all' ? LOBBY_ID : f) });
+  }
+
   function applyView() {
     document.body.dataset.panel = state.panel;
     document.body.dataset.orderView = state.orderView;
+    renderQuestTitle();
     document.querySelectorAll('button[data-panel]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.panel === state.panel && (state.panel !== 'order' || button.dataset.view === state.orderView)));
     document.querySelectorAll('button[data-order-view]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.orderView === state.orderView));
     document.body.classList.toggle('quiet-motion', state.quiet);
@@ -659,14 +757,27 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   }
 
   // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다 (동료별로 묶음)
+  //  숫자와 같은 기준(alerts.js): 활성 퀘스트의 하위 과업은 퀘스트 한 장(📜 제목 · 하위 n건)으로 접는다 (6.1)
   function renderReviews() {
+    const { reviewTasks, reviewQuests } = countAlerts(alertInput());
     const groups = [...state.agents.values()]
-      .map((a) => ({ a, tasks: state.doneTasks.filter((d) => d.agentId === a.id && d.result === 'review') }))
+      .map((a) => ({ a, tasks: reviewTasks.filter((d) => d.agentId === a.id) }))
       .filter((g) => g.tasks.length);
-    const total = groups.reduce((n, g) => n + g.tasks.length, 0);
+    const total = groups.reduce((n, g) => n + g.tasks.length, 0) + reviewQuests.length;
     $('#reviews-count').textContent = total ? t('review.count', { count: total, agents: groups.length }) : '';
-    setHTML($('#reviews-body'), groups.length ? groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
+    const questCards = reviewQuests.map(({ quest, tasks }) => `<article class="task result-card review quest-fold"><div class="t-head"><strong>${esc(t('qb.shell.reviewQuest', { title: quest.title || quest.text || quest.id, count: tasks.length }))}</strong><span>${esc(roomLabel(quest.roomId))}</span></div><p class="hint">${esc(t('qb.shell.reviewQuestHint'))}</p><div class="row"><button class="btn primary small" data-act="openQuest" data-quest-id="${esc(quest.id)}">${esc(t('qb.shell.reviewOpen'))}</button></div></article>`).join('');
+    setHTML($('#reviews-body'), total ? questCards + groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
     renderConnection();
+  }
+
+  // 퀘스트·게시판으로 가기: 방 필터를 그 방으로 → 📜 퀘스트 팝업 → 카드 강조 (길드 📜 · 확인 필요 순환 · 결과 검토 `열기` · 지도 📜 게시)
+  function goQuest(roomId, questId = null) {
+    if (!questsEnabled(state)) return false;
+    roomFilter.select(roomId);
+    renderQuestBoard(); applyView();
+    if (!$('#quest-dialog').open) $('#quest-dialog').showModal();
+    if (questId) { try { questUi.focusQuest?.(questId); } catch (e) { console.error('focusQuest', e); } }
+    return true;
   }
 
   function updateTimers() {
@@ -713,10 +824,39 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 
   function toast(msg) {
     const t = $('#toast');
-    t.textContent = msg;
+    t.textContent = msg; t.classList.remove('notice');
     t.classList.remove('hidden');
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => t.classList.add('hidden'), 4000);
+  }
+
+  // 안내 토스트 + 버튼 하나 (오류 토스트와 색이 다르다). 버튼을 누르거나 시간이 지나면 닫힌다
+  function noticeToast(text, label, onAct, ms = 15000) {
+    const el = $('#toast');
+    el.innerHTML = `<span>${esc(text)}</span>${label ? ` <button type="button" class="btn small primary" data-toast-act>${esc(label)}</button>` : ''}`;
+    el.classList.add('notice'); el.classList.remove('hidden');
+    el.querySelector('[data-toast-act]')?.addEventListener('click', () => { el.classList.add('hidden'); onAct?.(); }, { once: true });
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => el.classList.add('hidden'), ms);
+  }
+  // 6.7·D-B2: 상주 게시판이 권장 기준(boards.maxResident)을 넘으면 한 번 안내하고 `필요할 때만`(전역 onDemand)을 권한다.
+  //  사용자가 고르기 전에는 바꾸지 않는다(Q2). 이미 onDemand거나 기능이 꺼져 있으면 버튼 없이 안내만
+  let residentReq = null;
+  function onBoardNotice(m) {
+    if (m?.kind !== 'residentOver' || !questsEnabled(state)) return;
+    const text = t('qb.shell.residentOver', { count: Number(m.count) || 0, max: Number(m.max) || 0 });
+    const canSwitch = state.boardSettings?.mode !== 'onDemand';
+    noticeToast(text, canSwitch ? t('qb.shell.residentSwitch') : null, () => {
+      const requestId = `bs_res_${Date.now().toString(36)}`;
+      if (send({ type: 'setBoardSettings', patch: { mode: 'onDemand' }, requestId })) residentReq = requestId;
+    });
+  }
+  function onResidentAck(m) {
+    if (!residentReq || m.requestId !== residentReq) return false;
+    residentReq = null;
+    if (m.ok) noticeToast(t('qb.shell.residentSwitched'), null, null, 5000);
+    else toast(t('qb.shell.bsFailed'));
+    return true;
   }
 
   // ───────── 상호작용 ─────────
@@ -731,7 +871,9 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     const panelButton = e.target.closest('button[data-panel]');
     if (panelButton) { state.panel = panelButton.dataset.panel; if (panelButton.dataset.view) state.orderView = panelButton.dataset.view; applyView(); return; }
     const orderTab = e.target.closest('button[data-order-view]');
-    if (orderTab) { state.orderView = orderTab.dataset.orderView; applyView(); return; }
+    if (orderTab) {
+      state.orderView = orderTab.dataset.orderView; applyView(); return;
+    }
     // 파티 패널의 ✏️(정보 수정)·일괄 해고/퇴근 도구·체크 고르기가 카드 선택보다 먼저
     if (handlePartyClick(e)) return;
     const card = e.target.closest('.card[data-id], .hero[data-id], .monster[data-id]');
@@ -755,6 +897,11 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
 
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
+    if (btn.dataset.act === 'openQuest') { // 결과 검토 모달의 퀘스트 카드 `열기` → 퀘스트 보기에서 그 카드로
+      const q = state.quests.find((x) => x.id === btn.dataset.questId);
+      if (q && goQuest(q.roomId, q.id)) $('#reviews-dialog').close();
+      return;
+    }
     const id = btn.dataset.agentId || state.selected; // 결과 검토 팝업의 버튼은 카드 주인을 대상으로 한다
     const a = state.agents.get(id);
     if (!a) return;
@@ -804,11 +951,17 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     renderConnection();
   }
 
+  // 누를 때마다 다음 대상(alerts.js cycleTargets: 방 순서 → 동료 → 퀘스트 → 게시판). 마지막에 고른 대상 다음부터
+  let lastWaitTarget = null;
   $('#btn-waiting').onclick = () => {
-    const waiting = [...state.agents.values()].filter((a) => a.status === 'waiting');
-    if (!waiting.length) return;
-    const index = waiting.findIndex((a) => a.id === state.selected);
-    const next = waiting[(index + 1) % waiting.length];
+    const targets = cycleTargets(alertInput());
+    if (!targets.length) return;
+    const cur = lastWaitTarget && targets.some((x) => x.kind === lastWaitTarget.kind && x.id === lastWaitTarget.id) ? lastWaitTarget
+      : state.agents.get(state.selected)?.status === 'waiting' ? { kind: 'agent', id: state.selected } : null;
+    const target = nextTarget(targets, cur);
+    lastWaitTarget = target;
+    if (target.kind !== 'agent') { goQuest(target.roomId, target.kind === 'quest' ? target.id : null); return; }
+    const next = state.agents.get(target.id);
     roomFilter.showAgent(next); // 전장·로그를 그 동료가 있는 방으로 (어느 방 동료인지 바로 보이게)
     state.panel = 'order'; state.orderView = 'order'; select(next.id);
     $(`#field-zone [data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -817,7 +970,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   };
   // 결과 검토: 모든 동료의 확인 대기 결과를 팝업 하나에 크게 모아 보여 준다
   $('#btn-reviews').onclick = () => {
-    if (!state.doneTasks.some((t) => t.result === 'review' && state.agents.has(t.agentId))) return;
+    if (!countAlerts(alertInput()).review) return;
     renderReviews();
     $('#reviews-dialog').showModal();
     $('#reviews-body').scrollTop = 0;
@@ -832,11 +985,33 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     getOffice: () => state.office, getRoomTemplates: () => state.roomTemplates, toast,
     getLayout: () => ({ layout: state.mapLayout, officePos: state.officePos }),
     goRoom: (roomId) => roomFilter.select(roomId), // 방 카드 더블클릭 → 전장·로그를 그 방으로
+    // 퀘스트 게시판 (6.1·6.8): 방 메뉴 `📜 퀘스트 게시판에 의뢰`·방 카드 배지·사무소 카드 ⚙ 게시판 설정
+    getQuestMap: () => ({
+      enabled: questsEnabled(state),
+      settings: !!state.features && typeof state.features.boards === 'boolean', // 새 서버면 꺼져 있어도 창(읽기 전용 안내)을 연다
+      byRoom: countAlerts(alertInput()).byRoom,
+      board: { mode: state.boardSettings?.mode, model: state.boardSettings?.model },
+      activeQuests: (roomId) => state.quests.filter((q) => q.roomId === roomId && ACTIVE_QUEST.has(q.status)).length,
+      post: (roomId) => {
+        if (!state.connected) return { off: true, reasonKey: 'qb.shell.mapPostOffline' };
+        const max = questUi.WAIT_MAX ?? 10;
+        const waiting = questUi.waitingCount?.(state.quests, roomId) ?? 0;
+        return waiting >= max ? { off: true, reasonKey: 'qb.shell.mapPostFull', params: { max } } : { off: false };
+      },
+    }),
+    postQuest: (roomId) => { if (goQuest(roomId)) { try { questUi.openPost?.(roomId); } catch (e) { console.error('openPost', e); } } },
+    openBoardSettings: () => openBoardSettings({ send, state }),
   });
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderParty(); renderField(); renderLogs(); }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름
+    onChange: () => { renderParty(); renderField(); renderLogs(); renderGuild(); renderQuestBoard(); applyView(); },
+    // 방 이름 뒤 퀘스트 표시 (6.1 표 '메인(방 필터)' 열): 📜❗ 결정 필요·카드 ❗ / 📜▤ 검토 대기 / 📜🔴 게시판 확인 대기·정지
+    getMarks: () => {
+      if (!questsEnabled(state)) return {};
+      return Object.fromEntries(Object.entries(countAlerts(alertInput()).byRoom).map(([id, b]) => [id,
+        [b.questBlocked + b.questWarn && '📜❗', b.questReview && '📜▤', (b.boardAlert || b.boardStopped) && '📜🔴'].filter(Boolean).join(' ')]));
+    }, // 파티 칸도 그 방 동료만 · ＋ 고용 카드에 고용할 방 이름 · 퀘스트 보기도 그 방 게시판으로
   });
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
@@ -856,6 +1031,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     logo.alt = loc(engine?.pack.ui?.logo?.alt) || t('app.logoAlt');
     const a = state.agents.get(term.id);
     if (a) $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
+    else if (boardRoomOf(term.id)) $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(boardRoomOf(term.id)) });
     else $('#term-title').textContent = t('term.title');
   }
   $('#btn-lang').onclick = () => {
@@ -887,7 +1063,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   //  - 캐릭터: 활성 팩의 heroes 아무거나. 직접 고르기 전에는 기본 직업에 어울리는 캐릭터(팩 aliases)를 추천한다
   // roomId: 새로 고용할 동료의 방 기본값 (지도 방 카드의 ＋ 고용 → 그 방, 그 밖 → 로비). 방 드롭다운은 public/room-ui.js
   //  방 필터를 걸어 둔 상태에서 파티·상단 고용 버튼을 누르면 그 방이 기본값이다. 그 방이 가득 찼으면 다른 방으로 몰래 바꾸지 않고 막는다
-  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby' };
+  const hire = { editId: null, job: { kind: 'preset', id: null }, hero: null, heroTouched: false, roomId: 'lobby', questId: null };
   const hireDefaultRoom = () => { const f = roomFilter.value(); return f && f !== 'all' ? f : LOBBY_ID; };
   // 그 방에 더 고용할 수 없으면 안내 문구, 아니면 null (서버도 room.err.full로 막는다)
   function roomFullText(roomId) {
@@ -895,7 +1071,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     if (!roomIsFull(roomId, state.rooms, state.agents.values(), { max })) return null;
     return t('toast.roomFull', { room: roomName(state.rooms.find((r) => r.id === roomId)), max });
   }
-  function openHire(editId = null, { roomId = hireDefaultRoom() } = {}) {
+  // job·questId: 퀘스트 카드 `고용하기 (직업)` — 직업을 미리 고르고, hire 명령에 questId를 실어 그 퀘스트 참여자로 넣는다(11.13·11.19)
+  function openHire(editId = null, { roomId = hireDefaultRoom(), job = null, questId = null } = {}) {
     if (!state.connected) { toast(t('toast.hireNeedsConn')); return; }
     const full = !editId && roomFullText(roomId);
     if (full) { toast(full); return; }
@@ -903,6 +1080,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     if (editId || hire.editId) { f.reset(); hire.job = { kind: 'preset', id: null }; hire.hero = null; hire.heroTouched = false; } // 고용 ↔ 수정을 오가면 입력을 비운다
     hire.editId = editId;
     hire.roomId = roomId;
+    hire.questId = editId ? null : questId || null;
+    if (!editId && job && state.jobPresets.includes(job)) hire.job = { kind: 'preset', id: job };
     const a = editId && state.agents.get(editId);
     if (a) {
       f.elements.name.value = a.name;
@@ -993,7 +1172,8 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
       saveJob: custom && f.get('saveJob') === 'on',
     };
     if (hire.editId) send({ type: 'updateAgent', id: hire.editId, ...profile });
-    else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on', roomId: hire.roomId });
+    else send({ type: 'hire', ...profile, cwd: f.get('cwd'), worktree: f.get('worktree') === 'on', roomId: hire.roomId, ...(hire.questId ? { questId: hire.questId } : {}) });
+    hire.questId = null;
     e.target.reset();
     hire.heroTouched = false;
   });
@@ -1147,6 +1327,7 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   $('#results-close').onclick = () => $('#results-dialog').close();
   $('#results-dialog').addEventListener('close', () => { $('.order-panel').insertBefore($('#results-body'), $('#order-feedback')); renderOrder(); });
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
+  $('#quest-close').onclick = () => $('#quest-dialog').close();
   $('#log-close').onclick = () => $('#log-dialog').close();
   $('#log-dialog').addEventListener('close', () => moveLog($('.log-panel')));
 
@@ -1158,8 +1339,9 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     term.fit = new FitAddon.FitAddon();
     term.xt.loadAddon(term.fit);
     term.xt.open($('#term'));
-    term.xt.onData((d) => term.id && send({ type: 'ptyInput', id: term.id, data: d }));
-    term.xt.onResize(({ cols, rows }) => term.id && send({ type: 'resize', id: term.id, cols, rows }));
+    // 게시판 터미널(id 'board:<roomId>')은 동료 명령 대신 board* 명령으로 보낸다 (contracts 4절, 기획서 11.1 #3)
+    term.xt.onData((d) => term.id && send(boardRoomOf(term.id) ? { type: 'boardPtyInput', roomId: boardRoomOf(term.id), data: d } : { type: 'ptyInput', id: term.id, data: d }));
+    term.xt.onResize(({ cols, rows }) => term.id && send(boardRoomOf(term.id) ? { type: 'boardResize', roomId: boardRoomOf(term.id), cols, rows } : { type: 'resize', id: term.id, cols, rows }));
     window.addEventListener('resize', () => $('#term-dialog').open && term.fit.fit());
     // 복사·붙여넣기. 한글 입력 중에는 e.key가 'ㅊ'·'ㅍ'이 되므로 물리 키(e.code)로 본다
     //   Ctrl+C: 선택한 글이 있으면 복사, 없으면 지금처럼 중단(^C)   Ctrl+Shift+C: 복사 (Chrome 개발자 도구 단축키를 막는다)
@@ -1206,6 +1388,24 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
     } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
     term.xt.focus();
   }
+  // 게시판 담당 터미널 (퀘스트 보기 ⚙ 터미널 보기 — 고급). 서버→화면 pty·ptyReplay는 id 'board:<roomId>'로 온다.
+  //  옛 서버·게시판 없음이면 응답이 없거나 빈 ptyReplay → 안내 한 줄만 남고 창은 그대로 닫을 수 있다
+  function openBoardTerminal(roomId) {
+    if (!questsEnabled(state) || !roomId) return;
+    $('#term-dialog').classList.remove('big');
+    $('#term-title').textContent = t('qb.shell.boardTermTitle', { room: roomLabel(roomId) });
+    $('#term-dialog').showModal();
+    ensureXterm();
+    term.id = BOARD_PREFIX + roomId;
+    term.xt.reset();
+    term.xt.write(`\x1b[2m${t('qb.shell.boardTermWaiting')}\x1b[0m\r\n`);
+    requestAnimationFrame(() => {
+      term.fit.fit();
+      send({ type: 'boardResize', roomId, cols: term.xt.cols, rows: term.xt.rows });
+      send({ type: 'boardAttach', roomId });
+      term.xt.focus();
+    });
+  }
   function openTerminal(id, { big = false } = {}) {
     const a = state.agents.get(id);
     if (!a) return;
@@ -1229,6 +1429,18 @@ import { bgChipOf, bgJobsSectionHTML } from './bg-jobs-ui.js';
   $('#term-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
   applyStatic();
+  // 퀘스트 보기를 붙인다(연결 전). quest-ui가 실패해도 나머지 화면은 그대로 (team-plan 4절)
+  try {
+    questUi.mountQuestView?.($('#quest-body'), {
+      send, t, tx, state, renderMarkdown, toast,
+      roomId: () => roomFilter.value(),
+      selectAgent: (id) => { if (!state.agents.has(id)) return; $('#quest-dialog').close(); state.panel = 'order'; state.orderView = 'order'; select(id); }, // 하위 의뢰 줄 → 팝업을 닫고 그 동료의 의뢰 패널
+      openHire: (roomId, { job, questId } = {}) => openHire(null, { roomId, job, questId }),
+      openBoardSettings: () => openBoardSettings({ send, state }),
+      openBoardTerminal,
+      confirm: (text) => window.confirm(text),
+    });
+  } catch (e) { console.error('mountQuestView', e); }
   applyView();
   renderConnection();
   // 에셋 팩을 먼저 불러온 뒤 연결한다 (그림·연출·장면 비율이 모두 팩에 있음)

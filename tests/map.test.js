@@ -114,5 +114,5 @@ test('이동 토스트 문구: 한 명은 옮기기 전 기준 미리보기, 여
     assert.equal(moveToastText([{ agentId: 'a', from: 'lobby', to: 'r_pay' }, { agentId: 'b', from: 'r_pay', to: 'r_blog' }], agents, ROOMS), '2명을 옮겼어요: 라이터 → 결제 모듈, dev1 → 블로그팀');
     assert.equal(moveToastText([{ agentId: 'a', from: 'lobby', to: 'r_pay' }, { agentId: 'gone', from: 'lobby', to: 'r_pay' }], agents, ROOMS), '라이터 → 결제 모듈 · 다음 의뢰부터 결제 모듈 규칙을 따라요');
   });
-  withLang('en', () => assert.equal(moveToastText([{ agentId: 'a', from: 'r_pay', to: 'lobby' }], agents, ROOMS), '라이터 → Lobby · Works without room rules from the next quest'));
+  withLang('en', () => assert.equal(moveToastText([{ agentId: 'a', from: 'r_pay', to: 'lobby' }], agents, ROOMS), '라이터 → Lobby · Works without room rules from the next task'));
 });

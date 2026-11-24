@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { spawnRetry } from './helpers/server-harness.js';
+import { spawnRetry, inheritedEnv } from './helpers/server-harness.js';
 
 const EMIT = fileURLToPath(new URL('../hooks/emit.js', import.meta.url));
 // 예산 테스트용 시계 preload: 응답 시점의 경과 시간을 정해 둔다 (tests/helpers/emit-clock.mjs)
@@ -46,7 +46,7 @@ async function runEmit(input, { port, env = {}, stdinDelay = 0, elapsedAtRespons
   const clock = elapsedAtResponse == null ? {} : { EMIT_TEST_ELAPSED_AT_RESPONSE: String(elapsedAtResponse) };
   const args = elapsedAtResponse == null ? [EMIT] : ['--import', EMIT_CLOCK, EMIT];
   const child = await spawnRetry(process.execPath, args, {
-    env: { ...process.env, JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...clock, ...env },
+    env: { ...inheritedEnv(), JIMUSHO_AGENT_ID: AGENT, JIMUSHO_PORT: String(port ?? ''), JIMUSHO_TOKEN: TOKEN, ...clock, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   return new Promise((resolve) => {

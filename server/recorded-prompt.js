@@ -89,7 +89,7 @@ export function updateLogKey(a, { promptChanged, online }) {
   return online ? 'log.updatedNextShift' : 'log.updated';
 }
 
-// 출근 로그: 따를 방 규칙이 있으면 "📜 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
+// 출근 로그: 따를 방 규칙이 있으면 "📏 '블로그팀' 규칙(v2)과 함께 출근" (effective: rooms.effectiveOf() 결과)
 //   fresh(새 대화로 출근)면 "새 대화로 출근했어요" (방 규칙은 SessionStart가 그대로 넣는다)
 // 잠금 개수는 화면 기준: 켠 프리셋 수 + 직접 쓴 규칙 수 (방 설정 체크 수·지도 카드 🔒N과 같게, 펼친 deny 규칙 수 아님)
 export function lockCountOf(roomLocks) {
@@ -106,6 +106,6 @@ export function locksArrivalLog(a, roomLocks) {
 export function arrivalLog(a, effective, { fresh = false } = {}) {
   if (fresh) return { icon: '🌱', key: 'log.arrivedFresh', params: { name: a.name } };
   return effective
-    ? { icon: '📜', key: 'log.arrivedWithRules', params: { name: a.name, room: effective.name, rev: effective.rulesRev } }
+    ? { icon: '📏', key: 'log.arrivedWithRules', params: { name: a.name, room: effective.name, rev: effective.rulesRev } }
     : { icon: '🚪', key: 'log.arrived', params: { name: a.name } };
 }

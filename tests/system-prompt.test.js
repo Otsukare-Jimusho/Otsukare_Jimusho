@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
 import { isSystemPrompt, peerTaskText } from '../server/system-prompt.js';
 import { startServer } from './helpers/server-harness.js';
+// 실제로 띄운 실행 인자의 세션 id(출근 메시지가 늦게 와도 옛 sessionId를 쓰지 않게 — 고용 직후 경합)
+const sidOf = (run) => { const a = run?.argv ?? []; const i = a.indexOf('--session-id'); return i >= 0 ? a[i + 1] : a[a.indexOf('--resume') + 1]; };
 
 test('isSystemPrompt: 알림 태그로 시작하면 시스템 메시지, 사람 의뢰는 아니다', () => {
   for (const p of [
@@ -128,7 +130,7 @@ test('서버(출근 중): 완료 알림은 이번 출근의 마지막 과업을 
   const h = await startServer({});
   try {
     const { id, run } = await h.hire({ name: '백그라운드' });
-    const sid = h.agent(id).sessionId;
+    const sid = sidOf(run);
     const hook = (ev) => h.postHook(id, { session_id: sid, ...ev });
     const say = (prompt) => hook({ hook_event_name: 'UserPromptSubmit', prompt });
     const stop = async (msg) => {

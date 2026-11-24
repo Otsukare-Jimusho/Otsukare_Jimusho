@@ -798,7 +798,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 /* 방 만들기 창: 빈 방 / 템플릿에서 */
 .map-ask-source { display: flex; gap: 16px; margin: 0 0 10px; }
 .map-ask-source label { align-items: center; margin: 0; cursor: pointer; }
-.map-ask-source input, .map-order-only input { margin-top: 0 !important; }
+.map-ask-source input { margin-top: 0 !important; }
 .map-ask-tpl { margin: 0 0 10px; }
 .map-ask-tpl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .map-ask-tpl-row label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -808,17 +808,6 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-ask-tpl .hint { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .map-ask-tpl[hidden], .map-ask-source[hidden] { display: none; }
 /* 방에 의뢰 확인창 */
-.map-order { width: min(480px, 94vw); }
-.map-order-list { list-style: none; margin: 0 0 8px; padding: 4px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; }
-.map-order-list li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; font-size: 13px; }
-.map-order-list li .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #000; }
-.map-order-list li .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-order-list li small { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
-.map-order-list li.skip { opacity: .5; }
-.modal label.map-order-only { align-items: center; margin: 0 0 6px; cursor: pointer; }
-.modal label.map-order-only[hidden], .map-order-offline[hidden] { display: none; }
-.map-order-field { display: block; }
-.map-order-field textarea { width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; }
 /* ───────── 지도 3단계: 자유 배치 (public/map.js) ─────────
    .map-canvas = 지도 영역. 카드 pos {x,y}는 --x·--y 비율: left = (영역 폭 − 카드 폭)·x, top = (--hv − 64px)·y
    --hv(pos 세로 기준, 폭과 무관한 1680px = map.js VIRTUAL_H)와 실제 높이(가장 아래 카드까지)는 map.js layoutFree가 정한다 (64px = FREE_HEAD) */
@@ -830,7 +819,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-canvas > .room-card:focus-within, .map-canvas > .office-card:focus-within { z-index: 3; }
 .map-canvas > .moving { z-index: 6; opacity: .92; box-shadow: 0 0 0 3px #e9c46a, 0 12px 26px #000b; }
 .map-free .room-grip { cursor: move; }
-/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📜·🔒·인원·⋯ (이름이 잘리지 않게) */
+/* 고정 폭(172px) 카드: 머리를 두 줄로 — 첫 줄 손잡이·방 이름(전체 폭), 둘째 줄 📏·🔒·인원·⋯ (이름이 잘리지 않게) */
 .map-canvas .room-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 10px 6px 16px; }
 .map-canvas .room-name { flex: 1 0 calc(100% - 32px); font-size: 14px; }
 .map-canvas .room-more { margin-right: 0; }
@@ -907,6 +896,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-bundle-none { list-style: none; margin-left: -20px; }
 .room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
 .room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+/* 작업 방식 절 */
+#room-integ-mode { display: block; width: 100%; max-width: 100%; margin: 2px 0 8px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.room-integ-git > label { display: block; margin-top: 6px; }
+.room-integ-git > input { font-family: ui-monospace, Consolas, monospace; }
 .room-effective, #room-total, #bundle-total { color: var(--muted); }
 .room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
 .room-count-row #room-total:not(:empty)::after, .room-count-row #bundle-total:not(:empty)::after { content: ' ·'; }

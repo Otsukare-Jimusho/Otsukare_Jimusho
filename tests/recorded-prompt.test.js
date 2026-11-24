@@ -131,7 +131,7 @@ test('arrivalLog: 따를 방 규칙이 있으면 규칙 버전과 함께 출근'
   assert.equal(t('log.arrivedFresh', { name: 'dev1' }, 'ko'), 'dev1이(가) 새 대화로 출근했어요');
   assert.deepEqual(arrivalLog(agentOf(), null), { icon: '🚪', key: 'log.arrived', params: { name: 'dev1' } });
   assert.deepEqual(arrivalLog(agentOf(), { roomId: 'r1', rulesRev: 2, name: '블로그팀', rules: '…' }),
-    { icon: '📜', key: 'log.arrivedWithRules', params: { name: 'dev1', room: '블로그팀', rev: 2 } });
+    { icon: '📏', key: 'log.arrivedWithRules', params: { name: 'dev1', room: '블로그팀', rev: 2 } });
   assert.equal(t('log.arrivedWithRules', { name: 'dev1', room: '블로그팀', rev: 2 }, 'ko'), "dev1이(가) '블로그팀' 규칙(v2)과 함께 출근했어요");
 });
 
@@ -188,7 +188,7 @@ test('서버: 규칙 있는 방의 동료는 "규칙(vN)과 함께 출근", 로�
     from = h.messages.length;
     await h.summon(lobby.id);
     const ruled = await h.wait((m) => m.type === 'log' && m.entry.agentId === lobby.id && m.entry.text?.k?.startsWith('log.arrived'), from);
-    assert.equal(ruled.entry.icon, '📜');
+    assert.equal(ruled.entry.icon, '📏');
     assert.deepEqual(ruled.entry.text, { k: 'log.arrivedWithRules', p: { name: '로비동료', room: '블로그팀', rev: 1 } });
   } finally {
     await h.close();
