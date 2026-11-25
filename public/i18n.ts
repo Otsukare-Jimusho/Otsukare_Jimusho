@@ -34,6 +34,7 @@ const DICT: Record<Lang, Dict> = {
     // 상단 바
     'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토', 'top.done': '완료',
     'top.motionNormal': '연출 기본', 'top.motionQuiet': '연출 최소',
+    'top.panelsHide': '▾ 패널 접기', 'top.panelsShow': '▴ 패널 펼치기',
     'top.langSwitch': 'English로 바꾸기',
     'top.map': '🗺 지도', 'top.mapLabel': '지도 보기',
     'map.title': '🗺 지도', 'map.hint': 'Esc 또는 바깥을 누르면 닫혀요',
@@ -272,11 +273,8 @@ const DICT: Record<Lang, Dict> = {
     'guild.idle': '동료들이 다음 과업을 기다리고 있어요.',
 
     // 과업 제목
-    'quest.pick': '📋 과업을 선택하거나 의뢰해 보세요',
     'quest.current': '📋 과업: {text}',
-    'quest.none': '📋 {name} — 진행 중인 과업 없음',
     'quest.meta': '⚔️ 도구 {tools}회 · ⏱ {time}',
-    'quest.hire': '＋ 에이전트 고용',
 
     // 아래 패널
     'tabs.label': '작업 영역', 'tabs.party': '파티', 'tabs.order': '의뢰', 'tabs.results': '결과', 'tabs.log': '로그',
@@ -603,6 +601,7 @@ const DICT: Record<Lang, Dict> = {
 
     'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review', 'top.done': 'Done',
     'top.motionNormal': 'Motion: full', 'top.motionQuiet': 'Motion: minimal',
+    'top.panelsHide': '▾ Hide panels', 'top.panelsShow': '▴ Show panels',
     'top.langSwitch': '한국어로 바꾸기',
     'top.map': '🗺 Map', 'top.mapLabel': 'Open map',
     'map.title': '🗺 Map', 'map.hint': 'Press Esc or click outside to close',
@@ -835,11 +834,8 @@ const DICT: Record<Lang, Dict> = {
     'guild.allOff': 'Everyone has clocked out. Sending an order clocks them back in.',
     'guild.idle': 'Your teammates are waiting for the next order.',
 
-    'quest.pick': '📋 Pick a task or send an order',
     'quest.current': '📋 Task: {text}',
-    'quest.none': '📋 {name} — no active task',
     'quest.meta': '⚔️ {tools} tool {tools, plural, one {call} other {calls}} · ⏱ {time}',
-    'quest.hire': '＋ Hire agent',
 
     'tabs.label': 'Workspace', 'tabs.party': 'Party', 'tabs.order': 'Order', 'tabs.results': 'Results', 'tabs.log': 'Log',
     'sel.first': 'Hire your first teammate', 'sel.firstSteps': 'Pick a teammate → send an order → review results',

@@ -61,7 +61,7 @@ export type AppState = {
   mapLayout: 'grid' | 'free'; officePos: PosLike | null; logs: LogEntry[]; doneTasks: DoneTask[]; selected: string | null; defaultCwd: string;
   connected: boolean; drafts: Record<string, string>; pending: Record<string, Pending>;
   orderView: string; panel: string; logAgent: boolean; unread: number; conn: { key: string; cls: string };
-  quiet: boolean; quests: Quest[]; boards: Board[]; features: { boards?: unknown; [k: string]: unknown }; boardSettings: { mode?: string; model?: string; [k: string]: unknown } | null;
+  quiet: boolean; panelsHidden: boolean; quests: Quest[]; boards: Board[]; features: { boards?: unknown; [k: string]: unknown }; boardSettings: { mode?: string; model?: string; [k: string]: unknown } | null;
   bundles?: Bundle[]; limits?: Record<string, unknown>;
 };
 type Lane = EngineLane & {
@@ -102,6 +102,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     connected: false, drafts: readLocal('jimusho.drafts', {}), pending: readLocal('jimusho.pending', {}),
     orderView: 'order', panel: 'order', logAgent: false, unread: 0, conn: { key: 'conn.connecting', cls: '' },
     quiet: readLocal('jimusho.quiet', matchMedia('(prefers-reduced-motion: reduce)').matches),
+    panelsHidden: readLocal('jimusho.panelsHidden', false),
     // 퀘스트 게시판 (기획서 11.13, contracts 1.3). 옛 서버·JIMUSHO_BOARDS=0이면 빈 값 → 퀘스트 기능을 숨긴다
     //  quests: PublicQuest[] · boards: PublicBoard[] · features: { boards: boolean } · boardSettings: 게시판 설정(없으면 null)
     //  quest-ui.js(dev7)·alerts.js·board-settings-ui.js가 이 객체를 그대로 읽는다
@@ -276,7 +277,6 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     renderParty();
     renderField();
     renderOrder();
-    renderQuest();
     renderQuestBoard();
     renderGuild();
     renderConnection();
@@ -432,7 +432,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         ? `<span class="card-pick"><input type="checkbox" tabindex="-1" ${picked ? 'checked' : ''} ${eligible ? '' : 'disabled'} aria-label="${pickLabel}"></span>`
         : `<button type="button" class="card-edit" data-edit-agent="${a.id}" data-online title="${editLabel}" aria-label="${editLabel}">✏️</button>`;
       const cls = ['card', a.id === state.selected && 'selected', a.status === 'offline' && 'off', picked && 'picked', party.mode && !eligible && 'ineligible'].filter(Boolean).join(' ');
-      return `<div role="button" tabindex="0" aria-pressed="${party.mode ? picked : a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}">
+      return `<div role="button" tabindex="0" aria-pressed="${party.mode ? picked : a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}" style="--st:${st.color}">
         ${corner}
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
         <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
@@ -509,12 +509,13 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     renderField();
   }
 
-  function slotsFor(n: number) {
+  // calm = 아무도 싸우지 않음: 몬스터 자리가 비니 동료 무리를 전장 가운데로 옮긴다 (전투가 시작되면 왼쪽으로 걸어간다)
+  function slotsFor(n: number, calm = false) {
     const z = geo.zone;
     if (!z || !n) return [];
     const xa = Math.max(z.l, sceneGeo().houseRight) + 3, xr = Math.min(z.r, 100) - Math.max(4, geo.edge || 0);
     const span = Math.max(10, xr - xa);
-    const heroL = xa, heroR = xa + span * 0.4, monL = xa + span * 0.58, monR = xr;
+    const heroL = xa + (calm ? span * 0.3 : 0), heroR = heroL + span * 0.4, monL = xa + span * 0.58, monR = xr;
     // 위에서부터 3·2·3 포메이션. 8명을 넘으면 같은 패턴을 반복한다.
     const formation = [3, 2, 3];
     // 빈 자리도 남겨 두어 1~8명 사이에서는 기존 에이전트의 좌표가 바뀌지 않는다.
@@ -551,7 +552,9 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       return { hx: heroL + (heroR - heroL) * x, hy, mx: monL + (monR - monL) * x, my: hy - 0.5 };
     })).slice(0, n);
   }
-  new ResizeObserver(layoutScene).observe($('#field-zone'));
+  // 머리 줄 높이가 바뀌면 유닛 영역 크기는 그대로여도 위치가 밀리므로 함께 본다
+  const sceneObserver = new ResizeObserver(layoutScene);
+  sceneObserver.observe($('#field-zone')); sceneObserver.observe($('.stage-head'));
   window.addEventListener('resize', layoutScene);
 
   function renderField() {
@@ -560,7 +563,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const shown = [...state.agents.values()].filter((a) => roomFilter.agentVisible(a));
     for (const [id, l] of lanes) if (!shown.some((a) => a.id === id)) { l.remove(); lanes.delete(id); }
     const empty = shown.length === 0;
-    const slots = slotsFor(shown.length);
+    const slots = slotsFor(shown.length, !shown.some(isFighting));
     $('#empty-field').textContent = t(state.agents.size ? 'filter.emptyRoom' : 'scene.empty');
     $('#empty-field').classList.toggle('hidden', !empty);
     scene.classList.toggle('no-agents', empty);
@@ -596,6 +599,8 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       updateLane(lane, a);
     });
   }
+
+  function isFighting(a: Agent) { return !!a.currentTask && (a.status === 'working' || a.status === 'waiting'); }
 
   function place(el: HTMLElement, x: number, y: number) {
     el.style.setProperty('--x', String(x));
@@ -644,7 +649,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     hero.setAttribute('aria-pressed', String(a.id === state.selected));
     refs.mBar.parentElement!.hidden = true;
 
-    const fighting = !!a.currentTask && (a.status === 'working' || a.status === 'waiting');
+    const fighting = isFighting(a);
     monster.classList.toggle('gone', !fighting);
     if (fighting) {
       const key = a.monster;
@@ -662,19 +667,6 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     } else {
       action.textContent = a.status === 'booting' ? t('lane.booting') : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}` : '';
     }
-  }
-
-  function renderQuest() {
-    const a = state.agents.get(state.selected as string);
-    const title = $('#quest-title');
-    if (a?.currentTask) {
-      title.textContent = t('quest.current', { text: a.currentTask.text });
-      title.title = a.currentTask.text;
-    } else {
-      title.textContent = a ? t('quest.none', { name: a.name }) : t('quest.pick');
-      title.title = '';
-    }
-    updateTimers();
   }
 
   function renderGuild() {
@@ -728,11 +720,16 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     el.setAttribute('aria-label', full); el.title = full;
   }
 
+  // 선택한 동료 요약(머리 줄): 이름·상태 + 확인 요청 > 진행 중 과업 > 행동·대기 문구 순으로 한 줄
   function renderSelection() {
     const a = state.agents.get(state.selected as string);
-    $('#selection-summary').innerHTML = a
-      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail">${esc(tx(a.action?.text) || (a.status === 'idle' && bgChipOf(a).count ? `⚙️ ${bgChipOf(a).summary}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
-      : `<strong>${esc(t('sel.first'))}</strong><span>${esc(t('sel.firstSteps'))}</span>`;
+    const title = $('#quest-title');
+    const task = a?.status !== 'waiting' && a?.currentTask?.text;
+    title.title = task || '';
+    title.innerHTML = a
+      ? `${thumbHTML(a.hero)}<strong>${esc(a.name)}</strong><span class="status-chip ${a.status}">${STATUS[a.status].label}</span><span class="selection-detail${task ? ' has-task' : ''}">${esc(task ? t('quest.current', { text: task }) : tx(a.action?.text) || (a.status === 'idle' && bgChipOf(a).count ? `⚙️ ${bgChipOf(a).summary}` : t(a.status === 'waiting' ? 'sel.waitingDefault' : 'sel.idleDefault')))}</span>`
+      : `<strong>${esc(t('sel.first'))}</strong><span class="selection-detail">${esc(t('sel.firstSteps'))}</span>`;
+    updateTimers();
   }
 
   // 퀘스트 보기(public/quest-ui.js, dev7) — 길드 📜를 누르면 여는 팝업(#quest-dialog). 기능이 꺼지면(옛 서버·JIMUSHO_BOARDS=0) 팝업을 닫는다.
@@ -757,6 +754,9 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     document.body.classList.toggle('quiet-motion', state.quiet);
     $('#btn-motion').setAttribute('aria-pressed', String(state.quiet));
     $('#btn-motion').textContent = t(state.quiet ? 'top.motionQuiet' : 'top.motionNormal');
+    document.body.classList.toggle('panels-hidden', state.panelsHidden);
+    $('#btn-panels').setAttribute('aria-expanded', String(!state.panelsHidden));
+    $('#btn-panels').textContent = t(state.panelsHidden ? 'top.panelsShow' : 'top.panelsHide');
   }
 
   function renderOrder() {
@@ -964,7 +964,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     }
     // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
     if ((e.target as El).closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
-    if ((e.target as El).closest('#btn-hire-first, #btn-hire-2, #guild-spot')) return openHire();
+    if ((e.target as El).closest('#btn-hire-first, #guild-spot')) return openHire();
 
     const btn = (e.target as El).closest('[data-act]');
     if (!btn) return;
@@ -1088,6 +1088,10 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   $('#btn-motion').onclick = () => {
     state.quiet = !state.quiet; applyView();
     try { localStorage.setItem('jimusho.quiet', JSON.stringify(state.quiet)); } catch {}
+  };
+  $('#btn-panels').onclick = () => {
+    state.panelsHidden = !state.panelsHidden; applyView();
+    try { localStorage.setItem('jimusho.panelsHidden', JSON.stringify(state.panelsHidden)); } catch {}
   };
   // 언어 전환: 고정 문구(data-i18n)를 다시 채우고 화면을 모두 다시 그린다. 서버 메시지는 키로 받아 두었으므로 기존 로그도 바뀐다
   function applyStatic() {

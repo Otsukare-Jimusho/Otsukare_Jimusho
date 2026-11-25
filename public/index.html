@@ -39,10 +39,10 @@
   <main class="main">
     <section class="stage">
       <div class="stage-head frame">
-        <div class="quest-title" id="quest-title"></div>
+        <div class="quest-title" id="quest-title" aria-live="polite"></div>
         <div class="quest-meta" id="quest-meta"></div>
         <div class="room-filter-slot" id="room-filter" hidden></div>
-        <button class="btn small primary" id="btn-hire-2" data-online data-i18n="quest.hire"></button>
+        <button class="btn small" id="btn-panels" aria-controls="bottom-panels" aria-expanded="true"></button>
       </div>
       <div class="field-zone" id="field-zone">
         <div class="empty-field" id="empty-field" data-i18n="scene.empty"></div>
@@ -51,15 +51,14 @@
     </section>
   </main>
 
-  <section class="bottom">
-    <div class="selection-summary" id="selection-summary" aria-live="polite"></div>
+  <section class="bottom" id="bottom-panels">
     <nav class="workspace-tabs" data-i18n-aria="tabs.label">
       <button class="btn" data-panel="party" aria-pressed="false" data-i18n="tabs.party"></button>
       <button class="btn" data-panel="order" data-view="order" aria-pressed="true" data-i18n="tabs.order"></button>
       <button class="btn" data-panel="order" data-view="results" aria-pressed="false" data-i18n="tabs.results"></button>
       <button class="btn" data-panel="log" aria-pressed="false" data-i18n="tabs.log"></button>
     </nav>
-    <div class="panel frame party-panel">
+    <div class="panel party-panel">
       <div class="party-heading"><h2><span data-i18n="party.title"></span> <span id="party-count">(0)</span></h2>
         <div class="party-tools" id="party-tools"></div>
       </div>

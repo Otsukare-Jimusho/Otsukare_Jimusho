@@ -25,7 +25,7 @@ body {
   background: transparent;
   color: var(--text);
   display: grid;
-  grid-template-rows: auto minmax(300px, 1fr) minmax(300px, 40vh);
+  grid-template-rows: auto minmax(300px, 1fr) 210px; /* 하단 = 파티 카드 한 줄 높이에 맞춤. 로그·결과는 안에서 스크롤 */
   gap: 10px;
   padding: 10px;
   min-height: 100vh;
@@ -107,7 +107,9 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
   background: var(--panel); border: var(--px) solid var(--border); border-radius: 4px;
   box-shadow: 0 0 0 var(--px) #111512; backdrop-filter: blur(4px);
 }
-.quest-title { font-weight: 800; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.quest-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; font-size: 13px; }
+.quest-title strong { flex: none; font-size: 16px; font-weight: 800; }
+.quest-title .thumb { flex: none; margin: 0; }
 .quest-meta { color: var(--accent-2); font-size: 13px; white-space: nowrap; }
 /* 전장·로그 방 필터 (public/room-filter.js). 거르는 중이면 테두리를 강조해 일부만 보이고 있다는 것을 알린다 */
 .room-filter-slot[hidden] { display: none; }
@@ -199,7 +201,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 /* 영웅 HP = 남은 컨텍스트 (public/app.js). 측정 전·퇴근 중에는 흐리게 */
 .hpbar .bar.dim i { opacity: .45; }
 
-.hero { cursor: pointer; }
+.hero { cursor: pointer; transition: left .6s ease, top .6s ease; }
 .hero.selected::after { background: radial-gradient(#c9bc94 0 40%, #c9bc9400 70%); height: calc(1.2 * var(--u)); }
 .hero.selected .plate { border-color: var(--border-hi); }
 /* 상태 배지 (팩 states.<상태>.badge): bubble = 말풍선, plain = 글자만, 스프라이트면 그림 */
@@ -312,7 +314,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 }
 
 /* ── 하단 ── */
-.bottom { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; min-height: 0; }
+.bottom { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; min-height: 0; }
 .bottom .panel { display: flex; flex-direction: column; }
 
 .party { scrollbar-color: var(--border) transparent; display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; flex: 1; align-items: flex-start; }
@@ -481,7 +483,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 
 @media (max-width: 900px) {
   body { grid-template-rows: auto auto auto; }
-  .bottom { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(300px, 44vh); }
+  .bottom { grid-template-columns: 1fr; grid-template-rows: auto minmax(300px, 44vh); }
   /* 좁은 화면: 유닛 영역을 배경 비율 상자로 두고, 장면(배경 전체)을 그 상자에 맞춘다 (public/app.js layoutScene) */
   .main { height: auto; }
   .field-zone { flex: none; aspect-ratio: var(--scene-ar, 2 / 1); }
@@ -508,10 +510,12 @@ input:focus-visible, [role="button"]:focus-visible { outline: 2px solid #c8d3bd;
 .stat.needs-attention { border-color: #c3a46a; background: #473e2c; color: #f2dfb2; }
 .stat:disabled { opacity: .65; }
 .motion-button { margin-left: auto; }
+/* 하단 패널 접기 (#btn-panels): 패널을 숨기고 그 높이를 전장에 돌려준다 */
+body.panels-hidden { grid-template-rows: auto minmax(300px, 1fr); }
+body.panels-hidden .bottom { display: none; }
 .conn { flex-shrink: 0; }
-.selection-summary { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 12px; background: #202522f2; border: 1px solid #505a53; border-radius: 4px; font-size: 13px; }
-.selection-summary .thumb { flex: none; margin: 0; }
 .selection-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.selection-detail.has-task { color: var(--text); font-weight: 700; }
 .status-chip { flex: none; border: 1px solid #667367; border-radius: 4px; padding: 2px 6px; font-size: 11px; color: #c5d6c4; }
 .status-chip.waiting { background: #473e2c; border-color: #a58b5c; color: #f2dfb2; }
 .status-chip.offline { color: #aaa; }
@@ -596,8 +600,6 @@ a { color: #c7d7bd; }
   .bottom > .panel { display: none; }
   body[data-panel="party"] .party-panel, body[data-panel="order"] .order-panel, body[data-panel="log"] .log-panel { display: flex; }
   .order-tabs { display: none; }
-  .selection-summary { position: sticky; top: 8px; z-index: 2; }
-  .selection-detail { display: none; }
   .card { width: 104px; }
   .topbar { padding: 6px 18px 12px; }
   .stats { width: 100%; }
@@ -953,3 +955,30 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .prompt-text { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: #0003;
   white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 13px; line-height: 1.5; max-height: 40vh; overflow-y: auto; }
 @media (max-width: 600px) { .prompt-modal .term-hint { display: none; } }
+
+/* 파티 = 오른쪽 가로 축 명단 (모바일 게임 편성 화면처럼 기울인 카드를 옆으로 나란히). 배경 패널 없이 장면 위에 바로 세운다 */
+.bottom .party-panel { background: none; border: none; box-shadow: none; backdrop-filter: none; padding: 0; }
+.party-panel h2 { text-shadow: 0 1px 0 #000, 0 0 3px #000; }
+@media (min-width: 901px) {
+  /* 의뢰 ←(장면)→ 파티. 실시간 로그는 잠시 숨김 (되살리려면 display: none 줄만 지우고 3칸 배치로) */
+  .bottom { display: flex; justify-content: space-between; }
+  .bottom .log-panel { display: none; }
+  .bottom .order-panel { width: min(760px, 52%); }
+  .bottom .party-panel { order: 1; width: min(560px, 38%); }
+  .bottom .party { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; overflow: auto hidden; padding: 10px; }
+  .bottom .card {
+    width: 96px; min-width: 0; flex: none; padding: 6px 4px; transform: skewX(-8deg); transition: transform .15s ease;
+    background: linear-gradient(180deg, #141a16b0, #141a16f2 45%); border: 1px solid #ffffff22; border-bottom: 4px solid var(--st, var(--border));
+  }
+  .bottom .card > * { transform: skewX(8deg); } /* 기울인 건 카드 틀만, 글자·그림은 똑바로 */
+  .bottom .card:hover { transform: skewX(-8deg) translateY(-4px); }
+  .bottom .card.selected { transform: skewX(-8deg) translateY(-10px); border-color: var(--border-hi); background: linear-gradient(180deg, #3a3427c0, #3a3427f5 45%); box-shadow: 0 4px 0 var(--border-hi); }
+  .bottom .card.add { min-height: 100px; border-style: dashed; }
+  /* 낮은 하단(210px)에 맞춘 카드: 초상화는 64px 그대로, 직업 줄만 빼고 이름·상태·방. 남는 아래 여백 없이 카드가 칸 바닥까지 */
+  .bottom .card { width: 88px; padding: 4px; }
+  .bottom .card > .sub:not(.status-label):not(.quest-only) { display: none; }
+  .bottom .card .status-label { margin-top: 2px; }
+  /* 의뢰 칸: 제목 줄에 이미 대상 이름이 있으니 입력 라벨과 단축키 안내는 화면에서만 숨긴다 (스크린리더는 읽음) */
+  .order-body .input-label, .order-body .input-help { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+#order-text { height: 44px; } /* 낮아진 하단(210px)에 스크롤 없이 들어가게. 늘이기(resize)는 그대로 */
