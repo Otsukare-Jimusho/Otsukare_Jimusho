@@ -1,6 +1,7 @@
 import { normalizeAgent } from './agent-state.js';
 import { loadPack, createEngine } from './pack-engine.js';
 import { renderMarkdown } from './markdown.js';
+import { isWebKitIme, bridgeWebKitHangul } from './webkit-hangul.js';
 import { initRoomUI, refreshRoomUI, roomChipHTML, onRoomError, onRoomFolderPicked, roomIsFull, roomAgentsMaxOf, roomName, LOBBY_ID } from './room-ui.js';
 import { t, tx, loc, hasKey, getLang, setLang, normalizeLang, LOCALES } from './i18n.js';
 import { createMap } from './map.js';
@@ -23,13 +24,14 @@ const questsEnabled = (state: AppState) => { try { return !!questUi.questsEnable
 // xterm은 /vendor/의 전역 스크립트(index.html)다. 여기서 쓰는 만큼만 적는다
 type XTerm = {
   cols: number; rows: number;
-  open(el: HTMLElement): void; loadAddon(addon: unknown): void; write(data: string): void; reset(): void; focus(): void; paste(text: string): void;
+  open(el: HTMLElement): void; loadAddon(addon: unknown): void; write(data: string): void; reset(): void; focus(): void; paste(text: string): void; input(data: string): void;
   onData(cb: (d: string) => void): void; onResize(cb: (size: { cols: number; rows: number }) => void): void;
   attachCustomKeyEventHandler(cb: (e: KeyboardEvent) => boolean): void;
   hasSelection(): boolean; getSelection(): string; clearSelection(): void;
 };
 declare const Terminal: new (options: object) => XTerm;
 declare const FitAddon: { FitAddon: new () => { fit(): void } };
+const WEBKIT_IME = isWebKitIme(navigator.userAgent);
 
 // $()는 index.html에 있는 요소만 부르고, 원래 JS처럼 null·요소 종류를 다시 확인하지 않는다 → 쓰는 속성을 한 타입에 모은다
 //  closest·querySelector가 먼저 와야 그 결과도 El로 읽힌다 (교차 타입의 오버로드는 앞에서부터 고른다)
@@ -1432,7 +1434,9 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     //   Ctrl+C: 선택한 글이 있으면 복사, 없으면 지금처럼 중단(^C)   Ctrl+Shift+C: 복사 (Chrome 개발자 도구 단축키를 막는다)
     //   Ctrl+V·Ctrl+Shift+V: false를 돌려주면 xterm이 키를 보내지 않고, 브라우저 붙여넣기 이벤트를 xterm이 bracketed paste로 넣는다
     //   macOS의 Cmd+C·Cmd+V는 xterm 기본 동작으로 이미 된다
+    if (WEBKIT_IME) bridgeWebKitHangul($('#term'), (d) => term.xt.input(d));
     term.xt.attachCustomKeyEventHandler((e) => {
+      if (WEBKIT_IME && e.keyCode === 229) return false; // 위 bridge가 input 이벤트로 처리한다 (xterm의 textarea 비교가 글자를 또 보내지 않게)
       if (!e.ctrlKey || e.altKey || e.metaKey) return true;
       if (e.code === 'KeyC' && (e.shiftKey || term.xt.hasSelection())) {
         if (e.type === 'keydown') { e.preventDefault(); copyTermSelection(); }

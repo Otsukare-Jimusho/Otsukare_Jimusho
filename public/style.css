@@ -474,7 +474,9 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .term-hint { color: var(--muted); font-size: 12px; flex: 1; }
 .term-flash { color: var(--good); font-size: 12px; font-weight: 700; white-space: nowrap; }
 .term-flash[hidden] { display: none; }
-#term { flex: 1; min-height: 0; padding: 6px; background: #000; }
+#term { flex: 1; min-height: 0; background: #000; }
+/* 여백은 .xterm에 둔다: FitAddon은 부모 높이(border-box라 padding 포함)에서 .xterm의 padding만 빼므로, 부모에 두면 한 줄쯤 넘쳐 아래가 잘린다 */
+#term .xterm { padding: 6px; }
 
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #7f1d1d; border: 2px solid var(--bad);

@@ -40,6 +40,7 @@ import { makeStoreHooks, stripPasteWrapper, createObserver, linkFromPrompt, crea
 const questBody = (text: string): string => (QUEST_HEADER_RE.test(text) ? text.replace(QUEST_HEADER_RE, '').replace(/^\r?\n/, '') : text);
 import { summonAllowed, heldPersonal, pickQueueIndex, cancelMatch, onMembershipChange, questOnlyIdleDue, questIdleMs } from './quest-runtime.js';
 import { sanitizePaste } from './sanitize-paste.js';
+import { createScreenMirror, type ScreenMirror } from './screen-mirror.js';
 
 // Windows node-pty 퇴근 kill이 이미 죽은(재사용됐을 수 있는) PID를 강제 종료하지 않게 한다 (server/pty-safe-kill.js)
 // 확인한 node-pty 버전·구조가 아니면 감싸지 않고 경고만 — 의존성 업데이트 때 조용히 깨지지 않게
@@ -131,7 +132,7 @@ export type Member = Agent | Board;
 // 동료 PTY 런타임 (출근 중에만 있다)
 export type CancelSub = { subId: string; taskId: string | null; escs: number };
 export type AgentRuntime = {
-  board?: false; pty: IPty; launch: ReturnType<typeof launchOf>; launchLocks: string[]; buffer: string;
+  board?: false; pty: IPty; screen: ScreenMirror; launch: ReturnType<typeof launchOf>; launchLocks: string[]; buffer: string;
   bootTimer: Timer; settleTimer: Timer; startTimer: Timer; summonTimer?: Timer; bgTimer?: Timer;
   progressSeq: number; dialogHookSeen: boolean; dismissed: boolean; fired?: boolean; trustSeen?: boolean;
   afterExit?: () => void; questOnly?: boolean; pendingQuestRef?: QuestRef | null; cancelSub?: CancelSub | null;
@@ -140,7 +141,7 @@ export type AgentRuntime = {
 };
 // 게시판 PTY 런타임
 export type BoardRuntime = {
-  board: true; pty: IPty; buffer: string; cwd: string; launch: { args: string[] }; launchLocks: string[]; launchDirs: string[];
+  board: true; pty: IPty; screen: ScreenMirror; buffer: string; cwd: string; launch: { args: string[] }; launchLocks: string[]; launchDirs: string[];
   launchPrompt: string; trustKind: TrustKind | null; trustFrom: number; byApp: boolean; launchPendingNotified?: boolean;
 };
 export type Runtime = AgentRuntime | BoardRuntime;
@@ -429,7 +430,7 @@ function summon(a: Agent, { fresh = false } = {}) {
     return;
   }
 
-  const rt: AgentRuntime = { pty: p, launch, launchLocks: locks, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
+  const rt: AgentRuntime = { pty: p, screen: createScreenMirror(120, 34), launch, launchLocks: locks, buffer: '', bootTimer: null, settleTimer: null, startTimer: null, progressSeq: 0, dialogHookSeen: false, dismissed: false };
   runtime.set(a.id, rt);
   a.status = 'booting';
   a.action = null;
@@ -447,7 +448,8 @@ function summon(a: Agent, { fresh = false } = {}) {
   p.onData((d: string) => {
     rt.buffer += d;
     if (rt.buffer.length > MAX_BUFFER) rt.buffer = rt.buffer.slice(-MAX_BUFFER);
-    broadcast({ type: 'pty', id: a.id, data: d });
+    // 방송은 화면 사본에 반영된 뒤에: attach의 snapshot보다 먼저 보낸 출력은 사본에 들어 있고, 뒤 출력은 사본 뒤에 간다
+    rt.screen.write(d, () => broadcast({ type: 'pty', id: a.id, data: d }));
     // 처음 쓰는 폴더의 "폴더 신뢰" 확인: 10초를 기다리지 않고 바로 '신뢰 확인'으로 알린다 (승인 버튼이 신뢰를 고르도록)
     if (a.status === 'booting' && !rt.trustSeen && isTrustPrompt(screenText(rt.buffer))) {
       rt.trustSeen = true;
@@ -1627,7 +1629,7 @@ function spawnBoard(b: Board, launch: External) {
   const env = { ...process.env, JIMUSHO_AGENT_ID: b.id, JIMUSHO_PORT: String(PORT), JIMUSHO_TOKEN: HOOK_TOKEN, JIMUSHO_LANG: getLang(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const p = pty.spawn(CLAUDE_BIN, args, { name: 'xterm-256color', cols: 120, rows: 32, cwd, env });
   // trustFrom: 이미 답한 신뢰 화면 뒤부터만 본다(시작 폴더 → --add-dir 화면이 연달아 뜰 수 있다, dev1 D-P3·P4)
-  const rt: BoardRuntime = { pty: p, buffer: '', cwd, launch: { args }, launchLocks: locks, launchDirs: dirs, launchPrompt: prompt, trustKind: null, trustFrom: 0, byApp: false, board: true };
+  const rt: BoardRuntime = { pty: p, screen: createScreenMirror(120, 32), buffer: '', cwd, launch: { args }, launchLocks: locks, launchDirs: dirs, launchPrompt: prompt, trustKind: null, trustFrom: 0, byApp: false, board: true };
   runtime.set(b.id, rt);
   boardsMod!.onRoomChanged(roomId, { readScopeLimited: limited, dirsPending: false, locksPending: false });
   p.onData((d: string) => {
@@ -1637,7 +1639,7 @@ function spawnBoard(b: Board, launch: External) {
       rt.buffer = rt.buffer.slice(cut);
       rt.trustFrom = Math.max(0, rt.trustFrom - cut);
     }
-    broadcast({ type: 'pty', id: b.id, data: d });
+    rt.screen.write(d, () => broadcast({ type: 'pty', id: b.id, data: d })); // 순서: 위 동료 PTY와 같은 이유
     // 폴더 신뢰 창 (A-13): 동료와 같은 감지. 답은 boardTrust(승인)·boards.onTrust
     if (!rt.trustKind) {
       const kind = trustPromptKind(screenText(rt.buffer.slice(rt.trustFrom)));
@@ -1784,7 +1786,9 @@ function handleBoard(ws: WebSocket, msg: External, err: ErrFn) {
   const rt = r0?.board ? r0 : undefined;
   const fail = (e: Text) => err(typeof e === 'string' ? m(e) : e);
   if (msg.type === 'boardAttach') {
-    if (id) ws.send(JSON.stringify({ type: 'ptyReplay', id, data: boardsMod ? rt?.buffer || '' : '' }));
+    if (!id) return;
+    if (boardsMod && rt) rt.screen.snapshot((data) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'ptyReplay', id, data })));
+    else ws.send(JSON.stringify({ type: 'ptyReplay', id, data: '' }));
     return;
   }
   if (!boardsMod) return;
@@ -1806,6 +1810,7 @@ function handleBoard(ws: WebSocket, msg: External, err: ErrFn) {
       const cols = Math.max(20, Math.min(400, msg.cols | 0));
       const rows = Math.max(5, Math.min(200, msg.rows | 0));
       rt?.pty.resize(cols, rows);
+      rt?.screen.resize(cols, rows);
       return;
     }
     case 'boardTrust': {
@@ -2266,7 +2271,8 @@ function handle(ws: WebSocket, msg: External) {
     }
     case 'attach': {
       const rt = agentRt(a?.id);
-      ws.send(JSON.stringify({ type: 'ptyReplay', id: msg.id, data: rt?.buffer || '' }));
+      if (rt) rt.screen.snapshot((data) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'ptyReplay', id: msg.id, data })));
+      else ws.send(JSON.stringify({ type: 'ptyReplay', id: msg.id, data: '' }));
       break;
     }
     case 'ptyInput': {
@@ -2308,6 +2314,7 @@ function handle(ws: WebSocket, msg: External) {
       const cols = Math.max(20, Math.min(400, msg.cols | 0));
       const rows = Math.max(5, Math.min(200, msg.rows | 0));
       agentRt(a?.id)?.pty.resize(cols, rows);
+      agentRt(a?.id)?.screen.resize(cols, rows);
       break;
     }
     // ── 게시판 (11.13). 동료 공용 조회(a)는 쓰지 않는다(11.1 #3) — roomId로 boards에서 찾는다
