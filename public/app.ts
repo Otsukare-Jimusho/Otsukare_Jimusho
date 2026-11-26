@@ -458,11 +458,10 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
         ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
-        ${branchChipHTML(a)}
       </div>`;
     }).join('') + hireCardHTML();
   }
-  // 작업 브랜치 (서버 gitBranch): '⎇ 브랜치 → 병합 대상'. git 폴더가 아니면 그리지 않는다
+  // 작업 브랜치 (서버 gitBranch): '⎇ 브랜치 → 병합 대상'. 의뢰 패널 제목에만 붙인다. git 폴더가 아니면 그리지 않는다
   function branchChipHTML(a: Agent) {
     const g = a.gitBranch;
     if (!g) return '';

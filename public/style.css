@@ -964,12 +964,11 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .card .room-chip.pending { color: var(--muted); border-style: dashed; white-space: normal; } /* 회색: 할 일이 아니라 상태 안내. 좁은 카드에서는 두 줄로 */
 .card .room-chip .room-chip-wait { display: inline-block; max-width: 100%; overflow-wrap: anywhere; } /* 한 덩어리로 다음 줄에 가되, 그래도 넘치면 줄바꿈 */
 .card .room-chip.lobby { opacity: .55; }
-/* 작업 브랜치: 카드에서는 브랜치와 병합 대상을 두 줄로, 의뢰 패널 제목에서는 한 줄로 */
+/* 작업 브랜치: 의뢰 패널 제목 옆 '⎇ 브랜치 → 병합 대상' */
 .branch-chip { display: inline-flex; flex-wrap: wrap; gap: 0 4px; max-width: 100%; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px;
   background: #00000030; color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 400; line-height: 14px; vertical-align: middle; }
 .branch-chip > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-chip .branch-name { color: var(--text); }
-.card .branch-chip { margin-top: 3px; flex-direction: column; align-items: center; }
 .card .room-chip:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 1px; }
 
 .prompt-modal { width: min(820px, 96vw); height: fit-content; max-height: 90vh; }
