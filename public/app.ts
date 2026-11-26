@@ -318,24 +318,41 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     party.picked.clear();
     renderParty(); renderConnection();
   }
+  // 고르기 창을 Esc·취소·배경 클릭 등 어떤 방법으로 닫아도 고르기 모드를 끝낸다
+  $('#party-pick').addEventListener('close', () => { if (party.mode) setPartyMode(null); });
 
   function renderPartyTools() {
     const T = (key: string, params?: Params) => esc(t(key, params));
-    // 머리 오른쪽: 모드 버튼 두 개는 항상 같은 자리에 둔다 (누른 모드는 눌린 모양, 다시 누르면 취소)
+    // 머리 오른쪽: 모드 버튼 두 개는 항상 같은 자리에 둔다 (누른 모드는 눌린 모양)
     const modeBtn = (mode: string, cls: string, key: string) => `<button class="btn small ${cls}" data-party="mode" data-mode="${mode}" aria-pressed="${party.mode === mode}" data-online>${T(key)}</button>`;
     $('#party-tools').innerHTML = state.agents.size ? modeBtn('dismiss', '', 'party.dismissMode') + modeBtn('fire', 'danger', 'party.fireMode') : '';
-    // 고르는 중에는 머리 아래 막대에 안내 한 줄 + 실행 버튼 한 줄을 둔다 (좁은 패널에서도 줄이 섞이지 않게)
-    const bar = $('#party-bar');
-    bar.hidden = !party.mode;
-    if (!party.mode) { bar.innerHTML = ''; return; }
+    // 고르는 중에는 파티 칸을 건드리지 않고 큰 고르기 창(#party-pick)을 띄운다 (카드가 아래로 밀리지 않게)
+    const dlg = $('#party-pick');
+    if (!party.mode) { if (dlg.open) dlg.close(); return; }
     const fire = party.mode === 'fire';
+    const list = partyList();
     const n = party.picked.size;
-    const anyEligible = partyList().some(partyEligible);
+    const anyEligible = list.some(partyEligible);
     const kind = fire ? 'danger' : 'warn';
-    bar.innerHTML = `<p class="party-hint">${T(fire ? 'party.pickFire' : 'party.pickDismiss')}</p><div class="party-actions">`
-      + `<button class="btn small ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
-      + `<button class="btn small ${kind}" data-party="all" data-online${anyEligible ? '' : ' data-unavailable'}>${T(fire ? 'party.fireAll' : 'party.dismissAll')}</button>`
-      + `<button class="btn small" data-party="cancel">${T('party.cancel')}</button></div>`;
+    dlg.classList.toggle('fire', fire);
+    $('#party-pick-title').textContent = t(fire ? 'party.fireMode' : 'party.dismissMode');
+    $('#party-pick-hint').textContent = t(fire ? 'party.pickFire' : 'party.pickDismiss');
+    $('#party-pick-grid').innerHTML = list.map((a) => {
+      const st = STATUS[a.status];
+      const eligible = partyEligible(a), picked = party.picked.has(a.id);
+      const cls = ['pick-card', picked && 'picked', !eligible && 'ineligible', a.status === 'offline' && 'off'].filter(Boolean).join(' ');
+      return `<div role="checkbox" tabindex="${eligible ? 0 : -1}" aria-checked="${picked}" aria-disabled="${!eligible}" aria-label="${esc(t('party.pick', { name: a.name }))}" class="${cls}" data-pick-id="${a.id}" style="--st:${st.color}">
+        <span class="pick-check" aria-hidden="true">${picked ? '✔' : ''}</span>
+        <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
+        <div class="name">${esc(a.name)}</div>
+        <div class="sub">${esc(jobLabel(a.job))}</div>
+        <div class="sub status-label"><i class="dot" style="background:${st.color}"></i>${st.label}</div>
+      </div>`;
+    }).join('');
+    $('#party-pick-actions').innerHTML = `<button class="btn ${kind}" data-party="selected" data-online${n ? '' : ' data-unavailable'}>${T(fire ? 'party.fireSelected' : 'party.dismissSelected', { count: n })}</button>`
+      + `<button class="btn ${kind}" data-party="all" data-online${anyEligible ? '' : ' data-unavailable'}>${T(fire ? 'party.fireAll' : 'party.dismissAll')}</button>`
+      + `<button class="btn" data-party="cancel">${T('party.cancel')}</button>`;
+    if (!dlg.open) dlg.showModal();
   }
 
   // 한 명 해고 (worktree 동료는 폴더와 브랜치도 지울지 묻는다. 병합 안 된 커밋이 있는 브랜치는 서버가 남긴다)
@@ -400,10 +417,12 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       return true;
     }
     if (!party.mode) return false;
-    // 고르는 중에는 카드(또는 체크박스)를 누르면 체크를 바꾼다
-    const card = tg.closest('.card[data-id]');
+    // 고르기 창의 카드를 누르면 체크를 바꾼다. 창 바깥(배경)을 누르면 닫는다
+    const dlg = $('#party-pick');
+    if ((tg as unknown) === dlg) { dlg.close(); return true; }
+    const card = tg.closest('.pick-card[data-pick-id]');
     if (!card) return false;
-    const a = state.agents.get(card.dataset.id);
+    const a = state.agents.get(card.dataset.pickId);
     if (a && partyEligible(a)) {
       if (party.picked.has(a.id)) party.picked.delete(a.id); else party.picked.add(a.id);
       renderParty(); renderConnection();
@@ -423,18 +442,13 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     }
     renderPartyTools();
     const box = $('#party');
-    box.classList.toggle('picking', !!party.mode);
     box.innerHTML = list.map((a) => {
       const st = STATUS[a.status];
-      const eligible = partyEligible(a), picked = party.picked.has(a.id);
-      const pickLabel = esc(t('party.pick', { name: a.name }));
       const editLabel = esc(t('party.editX', { name: a.name }));
       // 카드 안에 버튼(✏️ 정보 수정)을 넣으려고 카드는 div[role=button]으로 그린다 (button 안에 button은 둘 수 없다)
-      const corner = party.mode
-        ? `<span class="card-pick"><input type="checkbox" tabindex="-1" ${picked ? 'checked' : ''} ${eligible ? '' : 'disabled'} aria-label="${pickLabel}"></span>`
-        : `<button type="button" class="card-edit" data-edit-agent="${a.id}" data-online title="${editLabel}" aria-label="${editLabel}">✏️</button>`;
-      const cls = ['card', a.id === state.selected && 'selected', a.status === 'offline' && 'off', picked && 'picked', party.mode && !eligible && 'ineligible'].filter(Boolean).join(' ');
-      return `<div role="button" tabindex="0" aria-pressed="${party.mode ? picked : a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}" style="--st:${st.color}">
+      const corner = `<button type="button" class="card-edit" data-edit-agent="${a.id}" data-online title="${editLabel}" aria-label="${editLabel}">✏️</button>`;
+      const cls = ['card', a.id === state.selected && 'selected', a.status === 'offline' && 'off'].filter(Boolean).join(' ');
+      return `<div role="button" tabindex="0" aria-pressed="${a.id === state.selected}" aria-label="${esc(a.name)} · ${esc(st.label)}" class="${cls}" data-id="${a.id}" style="--st:${st.color}">
         ${corner}
         <i class="dot" style="background:${st.color}" title="${st.label}"></i>
         <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
@@ -444,12 +458,12 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
       </div>`;
-    }).join('') + (party.mode ? '' : hireCardHTML());
+    }).join('') + hireCardHTML();
   }
   // 퀘스트로만 출근한 동료(11.19 questOnly): '📜 퀘스트로 출근 · 개인 의뢰 n건 보류' + [보류 풀기] = 기존 summon (11.13)
   //  heldPersonal이 아직 없는 서버면 건수 없이. 기능이 꺼져 있거나 고르는 중이면 그리지 않는다
   function questOnlyHTML(a: Agent) {
-    if (!a.questOnly || !questsEnabled(state) || party.mode) return '';
+    if (!a.questOnly || !questsEnabled(state)) return '';
     const n = Number(a.heldPersonal) || 0;
     const text = n ? t('qb.shell.questOnlyHeld', { count: n }) : t('qb.shell.questOnly');
     return `<div class="sub quest-only">${esc(text)} <button type="button" class="btn small" data-release-hold="${esc(a.id)}" data-online title="${esc(t('qb.shell.releaseHoldHint'))}">${esc(t('qb.shell.releaseHold'))}</button></div>`;
@@ -1002,8 +1016,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && party.mode && !document.querySelector('dialog[open]')) { setPartyMode(null); return; }
-    const hero = (e.target as El).closest('.hero[data-id], .card[data-id]');
+    const hero = (e.target as El).closest('.hero[data-id], .card[data-id], .pick-card[data-pick-id]');
     if (hero && (e.target as El) === hero && ['Enter', ' '].includes(e.key)) { e.preventDefault(); hero.click(); return; }
     if ((e.target as El).id === 'order-text' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitOrder(); }
   });

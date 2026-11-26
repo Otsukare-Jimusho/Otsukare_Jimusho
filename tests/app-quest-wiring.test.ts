@@ -101,7 +101,7 @@ test('방 필터 표시·동료 카드 퀘스트로 출근·길드 게시판 오
   assert.match(marks, /b\.questBlocked \+ b\.questWarn && '📜❗', b\.questReview && '📜▤', \(b\.boardAlert \|\| b\.boardStopped\) && '📜🔴'/);
   assert.match(app, /function onQuestState\(\) \{\r?\n    roomFilter\.refresh\(\);/, '퀘스트·게시판 방송 뒤 방 필터 표시도 갱신');
   const card = app.match(/function questOnlyHTML\(a(?:: \w+)?\) \{[\s\S]*?\n  \}/)![0];
-  assert.match(card, /if \(!a\.questOnly \|\| !questsEnabled\(state\) \|\| party\.mode\) return '';/);
+  assert.match(card, /if \(!a\.questOnly \|\| !questsEnabled\(state\)\) return '';/, '일괄 고르기는 따로 뜨는 창이라 파티 카드는 그대로 둔다');
   assert.match(card, /n \? t\('qb\.shell\.questOnlyHeld', \{ count: n \}\) : t\('qb\.shell\.questOnly'\)/, 'heldPersonal이 없는 서버면 건수 없이');
   assert.match(app, /if \(hold\) \{ if \(state\.agents\.has\(hold\.dataset\.releaseHold\)\) send\(\{ type: 'summon', id: hold\.dataset\.releaseHold \}\); return true; \}/, '[보류 풀기] = 기존 summon');
   const npc = app.match(/function renderBoardNpc\(\) \{[\s\S]*?\n  \}/)![0];

@@ -336,11 +336,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .party-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .party-heading h2 { margin: 0; }
 .party-tools { display: flex; align-items: center; gap: 6px; flex: none; }
-.party-bar { margin: -2px 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-2); }
-.party-bar[hidden] { display: none; }
-.party-hint { margin: 0 0 6px; font-size: 11px; color: var(--muted); }
 /* 실행 버튼 한 줄: 선택 실행 · 전체 실행은 같은 너비로 나누고, 취소는 글자 너비만 */
-.party-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; }
+.party-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; }
 .party-actions .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .card:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 2px; }
 .card-edit {
@@ -351,10 +348,37 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .card:hover .card-edit, .card:focus-within .card-edit { opacity: 1; }
 .card-edit:hover:not(:disabled) { background: var(--panel); border-color: var(--border-hi); }
 .card-edit:disabled { cursor: default; opacity: .3; }
-.card-pick { position: absolute; top: 3px; left: 3px; z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; cursor: pointer; }
-.card-pick input { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--accent-2, #facc15); }
-.party.picking .card.picked { border-color: var(--border-hi); box-shadow: 0 0 0 2px #ef444488; }
-.party.picking .card.ineligible { opacity: .45; cursor: not-allowed; }
+/* 일괄 퇴근·해고 고르기 창: 큰 카드 격자. 파티 칸은 그대로 두고 위에 띄운다 */
+.modal.party-pick-modal { width: min(820px, 94vw); }
+.party-pick-modal .hint { margin: -6px 0 12px; }
+.party-pick-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px;
+  max-height: min(60vh, 560px); overflow-y: auto; padding: 4px; margin-bottom: 14px; scrollbar-color: var(--border) transparent;
+}
+.pick-card {
+  position: relative; padding: 10px 6px 8px; text-align: center; cursor: pointer; user-select: none;
+  background: var(--panel-2); border: 2px solid var(--border); border-bottom: 4px solid var(--st, var(--border)); border-radius: 4px;
+  transition: transform .1s ease, box-shadow .1s ease;
+}
+.pick-card:hover:not(.ineligible) { transform: translateY(-2px); border-color: var(--border-hi); }
+.pick-card:focus-visible { outline: 2px solid var(--border-hi); outline-offset: 2px; }
+.pick-card .portrait { width: 96px; height: 96px; margin: 0 auto 4px; overflow: hidden; }
+.pick-card .portrait img { width: 96px; height: 96px; image-rendering: pixelated; }
+.pick-card.off .portrait img { filter: grayscale(1) brightness(.7); }
+.pick-card .name { font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-card .sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-card .status-label { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 2px; }
+.pick-card .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #000; flex: none; }
+.pick-check {
+  position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; display: grid; place-items: center;
+  border: 2px solid var(--border-hi); border-radius: 4px; background: #0009; font-size: 14px; font-weight: 900; color: #fff;
+}
+.pick-card.picked { border-color: #facc15; box-shadow: 0 0 0 2px #facc1566; background: #3a3427; }
+.pick-card.picked .pick-check { background: #facc15; border-color: #facc15; color: #2a1e08; }
+.party-pick-modal.fire .pick-card.picked { border-color: #ef4444; box-shadow: 0 0 0 2px #ef444466; background: #3a2323; }
+.party-pick-modal.fire .pick-card.picked .pick-check { background: #ef4444; border-color: #ef4444; color: #fff; }
+.pick-card.ineligible { opacity: .4; cursor: not-allowed; }
+.pick-card.ineligible .pick-check { visibility: hidden; }
 
 .order-panel h2 .target { color: var(--accent-2); }
 .order-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow-y: auto; }
