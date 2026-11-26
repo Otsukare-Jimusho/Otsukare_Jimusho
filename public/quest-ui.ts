@@ -78,7 +78,7 @@ export type ResultFile = { path: string; subId: string | null };
 export type Quest = {
   id: string; status: string; roomId?: string; rev?: number; title?: string; text?: string;
   blockedReason?: string | null; blockedInfo?: BlockedInfo | null; round?: number;
-  loop?: { max: number; used: number; boardRound?: boolean } | null;
+  loop?: { max: number; used: number; boardRound?: boolean; fresh?: boolean } | null;
   participants?: string[]; queuePos?: number | null; holdsSlot?: boolean; createdAt?: number;
   plan?: { items?: PlanItem[]; rev?: number; approved?: boolean } | null;
   subs?: QSub[]; budgetLeft?: Budget3 | null; budget?: { limits?: Budget3; used?: Budget3 } | null;
@@ -251,7 +251,7 @@ export function postCheck({ title = '', text = '', members = [], checked = new S
   return { ok: true };
 }
 
-export const postSig = ({ roomId, title, text, planFirst, participants, loop = 0 }: { roomId: string; title?: string; text?: string; planFirst?: boolean; participants: Iterable<string>; loop?: number }) => JSON.stringify([roomId, String(title || '').trim(), String(text || '').trim(), !!planFirst, [...participants].sort(), ...(loop ? [loop] : [])]);
+export const postSig = ({ roomId, title, text, planFirst, participants, loop = 0, fresh = false }: { roomId: string; title?: string; text?: string; planFirst?: boolean; participants: Iterable<string>; loop?: number; fresh?: boolean }) => JSON.stringify([roomId, String(title || '').trim(), String(text || '').trim(), !!planFirst, [...participants].sort(), ...(loop ? [loop] : []), ...(loop && fresh ? ['fresh'] : [])]);
 // 자동 반복 최대 차수 (서버 quests.js LOOP_MAX·LOOP_DEFAULT와 같은 값)
 export const LOOP_MAX = 20;
 export const LOOP_DEFAULT = 5;
@@ -577,7 +577,7 @@ export type ViewUI = {
   t?: Translate; tx?: TxFn; now?: number; roomId?: string;
   expanded?: Map<string, boolean>; timeline?: Set<string>; planOpen?: Set<string>; ended?: boolean; postOpen?: boolean;
   notes?: Record<string, string>; editing?: Record<string, string>; renaming?: Record<string, string>; errors?: Record<string, string | null>;
-  post?: { title?: string; text?: string; planFirst?: boolean; loop?: boolean; loopMax?: number; checked?: Set<string> | null; touched?: Set<string> };
+  post?: { title?: string; text?: string; planFirst?: boolean; loop?: boolean; loopMax?: number; loopFresh?: boolean; checked?: Set<string> | null; touched?: Set<string> };
   memory?: PickMemory; menu?: string | null;
 };
 export type QuestViewModel = NonNullable<ReturnType<typeof questViewModel>>;
@@ -595,7 +595,7 @@ export function questViewModel(state: QuestState | null | undefined, roomId: str
   const checked = ui.post?.checked instanceof Set ? new Set([...ui.post.checked!].filter((id) => members.some((a) => a.id === id))) : defaults.checked;
   const post = {
     title: ui.post?.title ?? '', text: ui.post?.text ?? '', planFirst: ui.post?.planFirst ?? true,
-    loop: !!ui.post?.loop, loopMax: clampLoop(ui.post?.loopMax),
+    loop: !!ui.post?.loop, loopMax: clampLoop(ui.post?.loopMax), loopFresh: !!ui.post?.loopFresh,
     members: members.map((a) => ({ id: a.id, name: a.name, job: a.job, checked: checked.has(a.id), tag: memberTag(a), otherQuestItems: otherQuestItems(state.quests || [], a.id) })),
     count: members.filter((a) => checked.has(a.id)).length, total: members.length,
     appliedMemory: !(ui.post?.checked instanceof Set) && defaults.appliedMemory,
@@ -724,7 +724,8 @@ export function questViewHTML(model: QuestViewModel | null | undefined, t: Trans
   h.push(`<section class="qv-post"><div class="qv-row"><label class="qv-title">${T('qb.questUi.post.title')} <input data-q-field="title" maxlength="${TITLE_MAX}" value="${esc(p.title)}" placeholder="${T('qb.questUi.post.titlePlaceholder')}"></label>`
     + `<label class="qv-planfirst"><input type="checkbox" data-q-field="planFirst"${p.planFirst ? ' checked' : ''}> ${T('qb.questUi.post.planFirst')}</label>`
     + `<label class="qv-loop" title="${T('qb.questUi.post.loopTip')}"><input type="checkbox" data-q-field="loop"${p.loop ? ' checked' : ''}> ${T('qb.questUi.post.loop')}</label>`
-    + (p.loop ? `<label class="qv-loop-max">${T('qb.questUi.post.loopMax')} <input type="number" data-q-field="loopMax" min="1" max="${LOOP_MAX}" step="1" value="${p.loopMax}" style="width:4em"></label>` : '')
+    + (p.loop ? `<label class="qv-loop-max">${T('qb.questUi.post.loopMax')} <input type="number" data-q-field="loopMax" min="1" max="${LOOP_MAX}" step="1" value="${p.loopMax}" style="width:4em"></label>`
+      + `<label class="qv-loop-fresh" title="${T('qb.questUi.post.loopFreshTip')}"><input type="checkbox" data-q-field="loopFresh"${p.loopFresh ? ' checked' : ''}> ${T('qb.questUi.post.loopFresh')}</label>` : '')
     + `</div>`
     + `<textarea data-q-field="text" maxlength="${BODY_MAX}" rows="3" placeholder="${T('qb.questUi.post.textPlaceholder')}" aria-label="${T('qb.questUi.post.textLabel')}">${esc(p.text)}</textarea>`);
   if (p.total) {
@@ -785,7 +786,7 @@ function cardHTML(card: QuestCard, model: QuestViewModel, { T, L, t, tx, md, has
     + (card.renaming != null
       ? `<span class="qv-rename"><input data-q-rename maxlength="${TITLE_MAX}" value="${esc(card.renaming)}" placeholder="${T('qb.questUi.post.titlePlaceholder')}" aria-label="${T('qb.questUi.rename')}"> <button class="btn small primary" data-q-act="renameSave">${T('qb.questUi.save')}</button> <button class="btn small" data-q-act="renameCancel">${T('qb.questUi.close')}</button></span>`
       : `<strong class="qv-card-title${card.untitled ? ' untitled' : ''}">${esc(card.title) || T('qb.questUi.untitled')}</strong>${card.renamable ? ` <button class="linklike qv-rename-btn" data-q-act="renameStart" title="${T('qb.questUi.rename')}" aria-label="${T('qb.questUi.rename')}">✎</button>` : ''}`)
-    + `<span class="qv-meta">${statusText} · ${T('qb.questUi.round', { n: card.round })}${card.loop ? ` · <span class="qv-loop-badge" title="${T('qb.questUi.loop.tip')}">${T('qb.questUi.loop.badge', { used: card.loop.used, max: card.loop.max })}</span>` : ''} · ${T('qb.questUi.subs', { count: card.subCount })}${budTxt ? ` · <span class="qv-budget${bud.low ? ' low' : ''}" title="${budTip}&#10;${T('qb.questUi.budget.tipNote')}">${budTxt}</span>` : ''}</span>`
+    + `<span class="qv-meta">${statusText} · ${T('qb.questUi.round', { n: card.round })}${card.loop ? ` · <span class="qv-loop-badge" title="${T('qb.questUi.loop.tip')}">${T('qb.questUi.loop.badge', { used: card.loop.used, max: card.loop.max })}${card.loop.fresh ? ' 🧹' : ''}</span>` : ''} · ${T('qb.questUi.subs', { count: card.subCount })}${budTxt ? ` · <span class="qv-budget${bud.low ? ' low' : ''}" title="${budTip}&#10;${T('qb.questUi.budget.tipNote')}">${budTxt}</span>` : ''}</span>`
     + `${card.ended ? '' : ` <button class="btn small" data-q-act="menuParticipants" aria-haspopup="true" aria-expanded="${model.menu === `p:${card.id}`}">${T('qb.questUi.participants', { count: card.participants.length })}</button>`}</div>`);
   if (model.menu === `p:${card.id}`) {
     const inQ = new Set(card.participants.map((x) => x.id));
@@ -915,7 +916,7 @@ export type QuestDeps = {
   confirm?: (text: string) => boolean; storage?: QuestStorage | null; now?: () => number; toast?: (text: string) => void;
 };
 type QuestRoot = HTMLElement & { renderedHTML?: string | null };
-type PostUI = { title: string; text: string; planFirst: boolean; loop: boolean; loopMax: number; checked: Set<string> | null; touched: Set<string> };
+type PostUI = { title: string; text: string; planFirst: boolean; loop: boolean; loopMax: number; loopFresh: boolean; checked: Set<string> | null; touched: Set<string> };
 type View = {
   root: QuestRoot; deps: QuestDeps; state: QuestState | undefined; storage: QuestStorage | null; lastRoom: string | null;
   ui: {
@@ -976,7 +977,7 @@ function postUI(view: View, roomId: string): PostUI {
   if (!p) {
     const draft = readJSON<Record<string, Draft>>(view.storage, STORE.draft, {})[roomId] || {};
     const pf = readJSON<Record<string, boolean>>(view.storage, STORE.planFirst, {});
-    p = view.ui.posts[roomId] = { title: draft.title || '', text: draft.text || '', planFirst: pf[roomId] ?? true, loop: false, loopMax: LOOP_DEFAULT, checked: null, touched: new Set() };
+    p = view.ui.posts[roomId] = { title: draft.title || '', text: draft.text || '', planFirst: pf[roomId] ?? true, loop: false, loopMax: LOOP_DEFAULT, loopFresh: false, checked: null, touched: new Set() };
   }
   return p;
 }
@@ -1087,6 +1088,8 @@ function handleInput(view: View, e: Event) {
     const all = readJSON<Record<string, boolean>>(view.storage, STORE.planFirst, {}); all[roomId] = el.checked; writeJSON(view.storage, STORE.planFirst, all); // 방별 기억
   } else if (ds.qField === 'loop') {
     p.loop = el.checked;
+  } else if (ds.qField === 'loopFresh') {
+    p.loopFresh = el.checked;
   } else if (ds.qField === 'loopMax') {
     p.loopMax = clampLoop(el.value); // 입력 중에는 다시 그리지 않는다(포커스 유지)
     if (e.type === 'change' && String(p.loopMax) !== el.value) el.value = String(p.loopMax);
@@ -1237,14 +1240,15 @@ function doPost(view: View, roomId: string) {
   if (!chk.ok) return renderQuests();
   // 같은 글을 다시 보내면 같은 requestId (6.3)
   const loop = p.loop ? clampLoop(p.loopMax) : 0;
-  const sig = postSig({ roomId, title: p.title, text: p.text, planFirst: p.planFirst, participants, loop });
+  const fresh = !!loop && p.loopFresh;
+  const sig = postSig({ roomId, title: p.title, text: p.text, planFirst: p.planFirst, participants, loop, fresh });
   const pending = readJSON<Record<string, Pending>>(view.storage, STORE.pending, {});
   const requestId = pending[roomId]?.sig === sig ? pending[roomId]!.requestId : `qp_${rid8()}`;
   pending[roomId] = { sig, requestId };
   writeJSON(view.storage, STORE.pending, pending);
   const msg: WsMsg = { type: 'postQuest', roomId, text: p.text.trim(), planFirst: !!p.planFirst, participants, requestId };
   if (p.title.trim()) msg.title = p.title.trim();
-  if (loop) msg.loop = loop;
+  if (loop) msg.loop = fresh ? { max: loop, fresh: true } : loop;
   if (!send(view, [msg])) return renderQuests();
   // 방별 지난 선택 기억 (직접 퇴근 동료는 기억에 상관없이 다음에도 미선택으로 나온다)
   const picks = readJSON<Record<string, PickMemory>>(view.storage, STORE.picks, {});

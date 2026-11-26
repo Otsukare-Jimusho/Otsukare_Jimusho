@@ -80,7 +80,7 @@ import type { BoardPatch } from './quests.js';
 export type ApiSub = SubLike & { id: string; files?: string[] };
 export type ApiQuest = Omit<QuestLike, 'status' | 'plan' | 'subs'> & {
   id: string; roomId: string; status: string; title?: string; rev: number; updatedAt?: number;
-  loop?: { max: number; used: number } | null;
+  loop?: { max: number; used: number; fresh?: boolean } | null;
   plan?: { items?: ItemLike[]; approved?: boolean }; subs?: ApiSub[];
 };
 // events·effects는 index.js가 그대로 실행한다(quests.js QuestEvent·Effect를 받는 느슨한 모양)
@@ -210,7 +210,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
   const left = (q: ApiQuest | null | undefined) => budgetLeft(q?.budget, cfg());
   const roundOf = (q: ApiQuest) => q.round ?? 1;
   // 자동 반복 퀘스트면 { max, used, left }, 아니면 null (게시판이 다음 차수를 열 수 있는지 판단할 때 본다)
-  const loopView = (q: ApiQuest) => (q.loop ? { max: q.loop.max, used: q.loop.used, left: Math.max(0, q.loop.max - q.loop.used) } : null);
+  const loopView = (q: ApiQuest) => (q.loop ? { max: q.loop.max, used: q.loop.used, left: Math.max(0, q.loop.max - q.loop.used), fresh: !!q.loop.fresh } : null);
 
   function questOf(roomId: string, questId: unknown) {
     if (!isStr(questId)) return null;

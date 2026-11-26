@@ -45,6 +45,7 @@ const QB_SOURCES = [
   'server/board-secret.js',
   'server/board-settings.js',
   'server/boards.js',
+  'server/loop-record.js',
   'server/quest-observe.js',
   'server/quest-plan.js',
   'server/quest-runtime.js',

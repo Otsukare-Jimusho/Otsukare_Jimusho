@@ -40,6 +40,7 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
 - quest_get·quest_list의 loop가 null이 아니면 자동 반복 퀘스트입니다(loop.left = 더 열 수 있는 차수 수).
 - 이번 차수의 하위 의뢰가 모두 끝나면 결과를 퀘스트 본문의 완료 조건과 비교합니다. 동료 요약만 믿지 말고 산출물을 읽어 확인합니다.
 - 완료 조건을 아직 못 채웠고 loop.left > 0이면 reviewing 대신 quest_next_round(questId, rev, reason)를 부릅니다. reason에는 무엇이 아직 모자란지 한두 문장으로 적습니다(사용자에게 보입니다). 이어서 quest_get으로 새 차수를 읽고, 모자란 부분만 다루는 계획을 quest_plan으로 내고 배정합니다. 이렇게 연 차수의 계획은 사람 승인 없이 진행됩니다.
+- loop.fresh가 true면(랄프 루프) 동료는 차수마다 새 대화에서 시작하고, 서버가 지난 차수 기록(보고 요약·reason)을 배정 글 끝에 붙입니다. 그러니 reason과 배정 글에는 이어받는 사람이 알아야 할 것(무엇이 실패했고 어디를 봐야 하는지)을 구체적으로 적습니다.
 - 완료 조건을 채웠거나, loop.left가 0이거나, 같은 문제가 차수를 넘겨 되풀이되어 진전이 없으면 reviewing으로 결과를 보고합니다. 못 채웠다면 무엇이 남았는지 적습니다.`,
     'qb.boardPrompt.batchHeader': '[오츠카레 사무소 · 게시판 이벤트 · 묶음 {batchId} · 활성 퀘스트 {n}건({list})]',
     'qb.boardPrompt.open': '미완료 {n}',
@@ -68,6 +69,17 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.quests.err.notImplemented': '아직 준비 중인 기능이에요',
     'qb.quests.err.badLoop': '자동 반복 횟수는 1~{max} 사이로 정해 주세요',
     'qb.quests.log.nextRound': "📜 '{title}' 완료 조건을 아직 못 채워 {n}차를 시작해요 (자동 반복 {used}/{max})",
+    // 랄프 모드: 새 세션으로 시작하는 동료의 배정 글 끝에 붙이는 작업 기록 (server/loop-record.js, 동료가 읽는 글)
+    'qb.loopRecord.head': '## 작업 기록 (자동 반복 퀘스트 {round}차 · 새 세션)',
+    'qb.loopRecord.intro': '이 대화는 이번 차수를 위해 새로 시작했습니다. 아래는 지난 차수의 기록입니다. 요약만 믿지 말고 필요한 산출물은 직접 읽어 확인하세요.',
+    'qb.loopRecord.round': '{n}차',
+    'qb.loopRecord.st.reported': '보고',
+    'qb.loopRecord.st.failed': '실패',
+    'qb.loopRecord.noSummary': '(요약 없음)',
+    'qb.loopRecord.files': '(파일: {files})',
+    'qb.loopRecord.reason': '다음 차수로 넘긴 이유: {text}',
+    'qb.loopRecord.omitted': '(더 오래된 {n}개 차수의 기록은 길어서 뺐습니다)',
+    'qb.loopRecord.ask': '다음 차수는 또 새 세션에서 시작합니다. 마칠 때 마지막 답에 이어받을 사람을 위한 기록을 남겨 주세요: 한 일, 확인한 결과(명령과 결과), 남은 일, 주의할 점, 바꾼 파일.',
     'qb.quests.log.posted': "📜 '{title}' 퀘스트를 게시했어요",
     'qb.quests.log.plan': "📜 '{title}' 계획이 나왔어요 ({n}건)",
     'qb.quests.log.blocked': "📜 '{title}' 결정이 필요해요",
@@ -173,6 +185,8 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.questUi.post.loop': '🔁 끝날 때까지 반복',
     'qb.questUi.post.loopTip': '차수가 끝나도 본문의 완료 조건을 못 채웠으면 게시판 담당이 다음 차수를 엽니다. 계획 승인은 첫 차수만 받습니다. 완료 조건을 본문에 적어 주세요.',
     'qb.questUi.post.loopMax': '최대',
+    'qb.questUi.post.loopFresh': '🧹 차수마다 새 세션 (랄프 루프)',
+    'qb.questUi.post.loopFreshTip': '차수마다 각 동료가 첫 하위 의뢰를 새 대화(/clear)에서 시작합니다. 지난 차수의 작업 기록(보고 요약·다음 차수로 넘긴 이유)은 배정 글 끝에 붙여 줍니다. 컨텍스트가 쌓이지 않는 대신 대화로 기억하던 맥락은 기록에 적힌 만큼만 이어집니다.',
     'qb.questUi.loop.badge': '🔁 {used}/{max}',
     'qb.questUi.loop.tip': '자동 반복: 게시판 담당이 연 차수 / 최대',
     'qb.questUi.post.textPlaceholder': '퀘스트 내용',
@@ -460,6 +474,7 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
 - If loop in quest_get or quest_list is not null, the quest is an auto-loop quest (loop.left = how many more rounds you can open).
 - When every sub-order of this round has ended, compare the results with the completion condition in the quest text. Do not trust teammate summaries alone; read the outputs to check.
 - If the completion condition is not met yet and loop.left > 0, call quest_next_round(questId, rev, reason) instead of reviewing. In reason, write in one or two sentences what is still missing (the user sees it). Then read the new round with quest_get, submit a plan that covers only the missing part with quest_plan, and assign it. A plan in a round you opened this way runs without user approval.
+- If loop.fresh is true (Ralph loop), teammates start each round in a new conversation and the server appends the record of earlier rounds (report summaries, reason) to the assignment. So write in reason and in the assignment what the next person needs to know (what failed and where to look), concretely.
 - If the completion condition is met, loop.left is 0, or the same problem keeps coming back across rounds with no progress, report with reviewing. If it is not met, write what is left.`,
     'qb.boardPrompt.batchHeader': '[Otsukare Jimusho · board events · batch {batchId} · active quests {n}({list})]',
     'qb.boardPrompt.open': 'open {n}',
@@ -488,6 +503,17 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.quests.err.notImplemented': 'Not available yet',
     'qb.quests.err.badLoop': 'Set auto-loop rounds between 1 and {max}',
     'qb.quests.log.nextRound': "📜 '{title}' hasn't met its completion condition yet, starting round {n} (auto-loop {used}/{max})",
+    // Ralph mode: work record appended to the assignment of a teammate starting a fresh session (server/loop-record.js, read by the teammate)
+    'qb.loopRecord.head': '## Work record (auto-loop quest round {round} · fresh session)',
+    'qb.loopRecord.intro': 'This conversation was started fresh for this round. Below is the record of earlier rounds. Do not trust the summaries alone; read the outputs you need to check.',
+    'qb.loopRecord.round': 'Round {n}',
+    'qb.loopRecord.st.reported': 'reported',
+    'qb.loopRecord.st.failed': 'failed',
+    'qb.loopRecord.noSummary': '(no summary)',
+    'qb.loopRecord.files': '(files: {files})',
+    'qb.loopRecord.reason': 'Why the next round was opened: {text}',
+    'qb.loopRecord.omitted': '(the record of {n} older rounds was left out because it is long)',
+    'qb.loopRecord.ask': 'The next round starts in a fresh session again. When you finish, leave a record in your final answer for whoever picks this up: what you did, what you checked (commands and results), what is left, what to watch out for, and the files you changed.',
     'qb.quests.log.posted': "📜 Posted quest '{title}'",
     'qb.quests.log.plan': "📜 Plan ready for '{title}' ({n} items)",
     'qb.quests.log.blocked': "📜 '{title}' needs a decision",
@@ -593,6 +619,8 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.questUi.post.loop': '🔁 Loop until done',
     'qb.questUi.post.loopTip': 'If a round ends without meeting the completion condition in the text, the board opens the next round. Only the first round needs plan approval. Write the completion condition in the text.',
     'qb.questUi.post.loopMax': 'max',
+    'qb.questUi.post.loopFresh': '🧹 Fresh session every round (Ralph loop)',
+    'qb.questUi.post.loopFreshTip': 'Every round, each teammate starts its first sub-order in a new conversation (/clear). The work record of earlier rounds (report summaries, why the next round was opened) is appended to the assignment. Context does not pile up, but only what the record says carries over.',
     'qb.questUi.loop.badge': '🔁 {used}/{max}',
     'qb.questUi.loop.tip': 'Auto-loop: rounds opened by the board / max',
     'qb.questUi.post.textPlaceholder': 'What should be done?',

@@ -124,7 +124,7 @@
 //      sub.cancelled{planKey, reason} · sub.skipped/sub.retry{planKey} · budget.continued·nudge는 data 없음
 //
 //  Effect (dev4가 실행, contracts 1.2):
-//    { t:'enqueue', agentId, questId, subId, nonce, text, requestId }
+//    { t:'enqueue', agentId, questId, subId, nonce, text, requestId, fresh? }   fresh = 랄프 모드로 새 세션에서 시작
 //        enqueueOrder(a, text, requestId) + 큐 항목에 questRef:{questId, subId, nonce}. requestId = 'quest:'+subId.
 //        text 첫 줄은 이미 머리말 `[퀘스트 q_… · s_… · n_<8hex> · '<방>' 게시판]`(11.6). 본문은 원문 그대로이므로
 //        writePrompt에서 questRef 항목은 sanitizePaste(text, { quest: true })를 쓴다(11.5).
@@ -232,13 +232,14 @@ export type Quest = {
   slotHeld: boolean; queuedAt: number; planningAt: number | null; rev: number; createdAt: number; updatedAt: number; endedAt: number | null;
   postedTx?: Tx | null; // 열거하지 않는 속성(저장하지 않음)
 };
-export type QuestLoop = { max: number; used: number; boardRound: boolean };
+// fresh = 랄프 모드: 차수마다 동료의 첫 하위 의뢰를 새 세션(/clear)에서 시작하고, 지난 차수 기록을 배정 글에 붙인다(index.js)
+export type QuestLoop = { max: number; used: number; boardRound: boolean; fresh: boolean };
 export type QuestEvent = {
   id: string; roomId: string; type: string; origin: 'human' | 'system'; questId: string; subId?: string; taskRev?: number;
   at: number; tries: number; data?: Record<string, unknown>;
 };
 export type Effect =
-  | { t: 'enqueue'; agentId: string; questId: string; subId: string; nonce: string; text: string; requestId: string }
+  | { t: 'enqueue'; agentId: string; questId: string; subId: string; nonce: string; text: string; requestId: string; fresh?: boolean }
   | { t: 'dequeue'; agentId: string; questId: string; subId: string }
   | { t: 'cancelRunning'; agentId: string; questId: string; subId: string; taskId: string | null }
   | { t: 'summon'; agentId: string; questId: string; questOnly: true }
@@ -311,7 +312,7 @@ export function normalizeLoop(v: unknown): QuestLoop | null {
   const max = Number(o.max);
   if (!Number.isInteger(max) || max < 1) return null;
   const used = Number.isInteger(o.used) && (o.used as number) > 0 ? o.used as number : 0;
-  return { max: Math.min(max, LOOP_MAX), used, boardRound: o.boardRound === true };
+  return { max: Math.min(max, LOOP_MAX), used, boardRound: o.boardRound === true, fresh: o.fresh === true };
 }
 export const PARTICIPANTS_MAX = 8;
 export const PARTICIPANTS_MAX_LOBBY = 30;
@@ -789,7 +790,8 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
       if (strLen(title) > TITLE_MAX) return fail('titleTooLong', { max: TITLE_MAX });
       const v = validateParticipants(msg.participants ?? [], roomId, w, { allowEmpty: false });
       if (v.error) return fail(v.error, v.p);
-      const loop = msg.loop == null || msg.loop === false ? null : normalizeLoop(msg.loop);
+      const loop0 = msg.loop == null || msg.loop === false ? null : normalizeLoop(msg.loop);
+      const loop = loop0 && { ...loop0, used: 0, boardRound: false }; // 게시 입력은 max·fresh만 받는다
       if (msg.loop != null && msg.loop !== false && !loop) return fail('badLoop', { max: LOOP_MAX });
       if (waitingList(roomId).filter((q) => !q.slotHeld).length >= MAX_WAITING) return fail('full', { running: MAX_RUNNING, waiting: MAX_WAITING });
       const tx = begin();
@@ -1121,10 +1123,12 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     const sub: Sub & { nonce: string } = { id: 's_' + hex(4), planKey: planKey as string, round: q.round, agentId: chk.agentId, text: String(text ?? ''), nonce: 'n_' + hex(4),
       status: OPEN_SUB, dispatchedAt: null, taskId: null, taskRev: 0, failCode: null, cancelReason: null, summary: '', files: [],
       cwd: null, branch: null, createdAt: now(), endedAt: null };
+    // 랄프 모드: 이 동료가 이번 차수에 처음 받는 하위 의뢰면 새 세션에서 시작한다(같은 차수 재배정은 대화를 잇는다)
+    const fresh = !!q.loop?.fresh && !curSubs(q).some((s) => who(s) === who(sub));
     q.subs.push(sub);
     q.budget = { ...q.budget, assign: { used: q.budget.assign.used + 1 } };
     const header = `[퀘스트 ${q.id} · ${sub.id} · ${sub.nonce} · '${w.roomName(q.roomId)}' 게시판]`;
-    tx.effects.push({ t: 'enqueue', agentId: who(sub), questId: q.id, subId: sub.id, nonce: sub.nonce, text: `${header}\n${sub.text}`, requestId: 'quest:' + sub.id });
+    tx.effects.push({ t: 'enqueue', agentId: who(sub), questId: q.id, subId: sub.id, nonce: sub.nonce, text: `${header}\n${sub.text}`, requestId: 'quest:' + sub.id, ...(fresh && { fresh: true }) });
     tx.effects.push({ t: 'summon', agentId: who(sub), questId: q.id, questOnly: true });
     timeline(q, { kind: 'assign', by: 'board', subId: sub.id, agentId: sub.agentId, key: planKey });
     if (q.status === 'planning') setStatus(tx, q, 'in_progress');

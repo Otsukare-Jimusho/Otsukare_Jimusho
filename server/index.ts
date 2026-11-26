@@ -18,6 +18,7 @@ import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicReco
 import { screenText, isTrustPrompt, trustPromptKind, trustCursor, type TrustKind } from './trust.js';
 import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, syncWorktree, folderBranch } from './worktree.js';
 import { integrationOf, createIntegrator } from './integration.js';
+import { loopRecord } from './loop-record.js';
 import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
 import { writeFileAtomic } from './safe-write.js';
@@ -94,7 +95,8 @@ export type Text = string | Msg;
 // hook 페이로드·WS 메시지·상태줄 입력: 바깥에서 오는 JSON (Claude Code·브라우저가 보낸다. 모양을 믿지 않고 필드마다 확인한다)
 export type External = Record<string, any>;
 export type QuestRef = { questId: string; subId: string; nonce?: string };
-export type QueueItem = { id: string; text: string; questRef?: QuestRef };
+// fresh: 랄프 모드 하위 의뢰 — 넣기 전에 /clear로 새 대화를 연다(flushQueue). 새 대화에서 넣으면 지운다
+export type QueueItem = { id: string; text: string; questRef?: QuestRef; fresh?: boolean };
 export type SubTask = { id: string; subject: string; done: boolean };
 export type Task = {
   id: string; text: string; startedAt: number; tools: number; files: string[]; summary: string; subtasks: SubTask[];
@@ -136,6 +138,7 @@ export type AgentRuntime = {
   bootTimer: Timer; settleTimer: Timer; startTimer: Timer; summonTimer?: Timer; bgTimer?: Timer;
   progressSeq: number; dialogHookSeen: boolean; dismissed: boolean; fired?: boolean; trustSeen?: boolean;
   afterExit?: () => void; questOnly?: boolean; pendingQuestRef?: QuestRef | null; cancelSub?: CancelSub | null;
+  freshClear?: Timer; // 랄프 모드 /clear를 보내고 SessionStart(clear)를 기다리는 중 (시간이 지나면 지금 대화로 넣는다)
   spawnModes?: { toolUseId: string | null; bg: boolean }[]; spawnedBy?: Map<string, string> | null; lastTaskId?: string;
   inflight?: { count: number }; // 게시판 런타임 쪽 값 (동료에는 없다)
 };
@@ -609,12 +612,41 @@ function syncBeforeOrder(a: Agent, text: string): string {
   }
 }
 
+// 랄프 모드(자동 반복 퀘스트 loop.fresh): 차수마다 동료의 첫 하위 의뢰는 새 대화에서 시작한다.
+//  쉬는 중에 /clear를 보내고 SessionStart(source clear)가 오면(hasHistory=false) flushQueue가 이어서 넣는다.
+//  FRESH_CLEAR_MS 안에 오지 않으면 표시를 지우고 지금 대화로 넣는다(대기열이 멈추지 않게)
+const FRESH_CLEAR_MS = Number(process.env.JIMUSHO_FRESH_CLEAR_MS) || 15000;
+function startFreshClear(a: Agent, rt: AgentRuntime, item: QueueItem) {
+  rt.freshClear = setTimeout(() => {
+    rt.freshClear = null;
+    if (runtime.get(a.id) !== rt) return;
+    const it = a.queue.find((x) => x.id === item.id);
+    if (it?.fresh) { delete it.fresh; persist(a); log(a.id, '⚠️', m('log.questFreshTimeout', { name: a.name }), 'warn'); }
+    flushQueue(a);
+  }, FRESH_CLEAR_MS);
+  log(a.id, '🧹', m('log.questFresh', { name: a.name }));
+  writePrompt(a, '/clear');
+}
+// SessionStart(clear): 기다리던 /clear가 끝났다 → 표시를 지워 다음 flushQueue가 바로 넣게 한다(hasHistory에 기대지 않는다)
+function freshCleared(a: Agent, rt: AgentRuntime | null | undefined) {
+  if (!rt?.freshClear) return;
+  clearTimeout(rt.freshClear); rt.freshClear = null;
+  const it = a.queue.find((x) => x.fresh);
+  if (it) { delete it.fresh; persist(a); }
+}
+
 function flushQueue(a: Agent) {
   const rt = agentRt(a.id);
   if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !rt) return;
   // 11.1 #12: 취소 중단 대기(rt.cancelSub)면 보류, questOnly 세션은 첫 퀘스트 항목만 (큐 순서는 그대로, dev6 pickQueueIndex)
   const i = pickQueueIndex(a, rt);
   if (i < 0) return;
+  const head = a.queue[i]!;
+  if (head.fresh) {
+    if (rt.freshClear) return; // /clear 결과를 기다린다
+    if (a.hasHistory) { startFreshClear(a, rt, head); return; }
+    delete head.fresh; // 이미 빈 대화(새로 출근했거나 /clear가 끝났다)
+  }
   const [next] = a.queue.splice(i, 1);
   a.status = 'working';
   a.action = { kind: 'think', icon: '💭', text: m('action.readingOrder') };
@@ -867,6 +899,7 @@ function onHook(a: Agent, ev: External) {
     case 'SessionStart': {
       variant = ev.source || null;
       if (rt) clearTimeout(rt.bootTimer ?? undefined);
+      if (ev.source === 'clear' && !isBoard(a)) freshCleared(a as Agent, agentRt(a.id)); // 랄프 모드 /clear 완료 → 아래 flushQueue가 의뢰를 넣는다
       // /clear·/resume·fork는 새 session_id로 이어진다 → 다음 출근 때 옛 대화를 resume하지 않도록 따라간다
       if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== a.sessionId) {
         a.sessionId = ev.session_id;
@@ -1390,7 +1423,7 @@ const revOf = (v: unknown) => (v == null || v === '' ? undefined : Number(v));
 
 // 의뢰 한 건을 큐에 넣고 저장한다 (개인 의뢰 order·퀘스트 하위 의뢰 enqueue 공통). 같은 requestId면 처음 받은 큐 항목을 돌려준다
 //  → { ok, queueId, duplicate? } | { error }  — 로그·출근·flush는 부르는 쪽(startOrder)
-function enqueueOrder(a: Agent, text: string, requestId: string, extra: { questRef: QuestRef } | null = null): { ok: true; queueId: string; duplicate?: true; error?: undefined } | { error: Msg; ok?: undefined; duplicate?: undefined } {
+function enqueueOrder(a: Agent, text: string, requestId: string, extra: { questRef: QuestRef; fresh?: boolean } | null = null): { ok: true; queueId: string; duplicate?: true; error?: undefined } | { error: Msg; ok?: undefined; duplicate?: undefined } {
   a.orderReceipts ||= [];
   const accepted = a.orderReceipts.find((r) => r.requestId === requestId);
   if (accepted) return { ok: true, queueId: accepted.queueId, duplicate: true };
@@ -1535,7 +1568,9 @@ function runEffect(fx: Effect) {
     case 'enqueue': {
       // 하위 의뢰 = 개인 의뢰와 같은 큐(enqueueOrder) + questRef. requestId('quest:'+subId) 멱등
       if (!a) return;
-      const r = enqueueOrder(a, fx.text + dispatchExtra(a, fx), fx.requestId, { questRef: { questId: fx.questId, subId: fx.subId, nonce: fx.nonce } });
+      // 랄프 모드(fx.fresh): 새 대화로 시작하므로 지난 차수 작업 기록을 붙이고, 넣기 전에 /clear한다(flushQueue)
+      const record = fx.fresh ? loopRecord(questStore?.get(fx.questId), { t, nameOf: (id) => agents.get(id)?.name ?? id }) : "";
+      const r = enqueueOrder(a, fx.text + dispatchExtra(a, fx) + record, fx.requestId, { questRef: { questId: fx.questId, subId: fx.subId, nonce: fx.nonce }, ...(fx.fresh && { fresh: true }) });
       if (r.error || r.duplicate) return;
       push(a);
       flushQueue(a);
