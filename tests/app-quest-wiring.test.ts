@@ -126,7 +126,7 @@ test("D-U10: 퀘스트 팝업 제목은 \"📜 '<방>' 퀘스트\" — 화면을
   const f = app.match(/function renderQuestTitle\(\) \{[\s\S]*?\n  \}/)![0];
   assert.match(f, /\$\('#quest-dialog-title'\)\.textContent = t\('qb\.shell\.questPanelTitle', \{ room: roomLabel\(!f \|\| f === 'all' \? LOBBY_ID : f\) \}\)/);
   assert.match(app, /function applyView\(\) \{\r?\n[^\n]*\n[^\n]*\n    renderQuestTitle\(\);/);
-  assert.match(app, /\n    \$\('#order-target'\)\.innerHTML = a \? `→ \$\{esc\(a\.name\)\}` : '';/, '의뢰 패널 제목은 늘 고른 동료');
+  assert.match(app, /\n    \$\('#order-target'\)\.innerHTML = a \? `→ \$\{esc\(a\.name\)\} \$\{branchChipHTML\(a\)\}` : '';/, '의뢰 패널 제목은 늘 고른 동료 (+ 작업 브랜치)');
 });
 
 test('하위 의뢰 줄을 누르면 퀘스트 팝업을 닫고 그 동료의 의뢰 패널로 간다', () => {
