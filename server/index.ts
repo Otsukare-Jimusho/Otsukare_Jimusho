@@ -16,7 +16,7 @@ import { pickFolder } from './pick-folder.js';
 import { summonArgs, locksPendingOf } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustPromptKind, trustCursor, type TrustKind } from './trust.js';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget } from './worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, syncWorktree } from './worktree.js';
 import { integrationOf, createIntegrator } from './integration.js';
 import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
@@ -546,6 +546,36 @@ function writePrompt(a: Member, text: string, { quest = false } = {}): boolean {
 const START_TIMEOUT_MS = Number(process.env.JIMUSHO_START_TIMEOUT_MS) || 10000;
 const START_HOOKS = new Set(['UserPromptSubmit', 'PreCompact', 'SessionEnd', 'SessionStart', 'PermissionRequest', 'Elicitation']);
 
+// 작업 전 동기화: worktree 동료가 다음 의뢰를 받기 직전에 서버가 통합(git 방) 또는 기준 브랜치의 새 커밋을 그 브랜치에 받아 둔다.
+//  에이전트가 직접 git merge하느라 턴을 쓰지 않게 소스에서 처리한다 (worktree.js syncWorktree: 깨끗하고 충돌이 없을 때만 합친다).
+//  받았거나 못 받았을 때만 의뢰 끝에 한 줄 알림을 붙인다(파일이 바뀌었으니 다시 읽게 / 못 받은 이유). 슬래시 명령은 건드리지 않는다.
+//  JIMUSHO_AUTO_SYNC=0이면 끈다
+const AUTO_SYNC = process.env.JIMUSHO_AUTO_SYNC !== '0';
+function syncBeforeOrder(a: Agent, text: string): string {
+  const wt = a.worktree;
+  if (!AUTO_SYNC || !wt || text.startsWith('/')) return text;
+  if (a.subagents?.length || a.bgJobs?.length) return text; // 백그라운드 작업이 아직 파일을 고치고 있을 수 있다
+  try {
+    const integ = integrationOf(rooms.get(roomIdOf(a, rooms)));
+    const target = (integ.mode === 'git' && integ.branch) || defaultTarget(wt);
+    if (!target) return text;
+    const res = syncWorktree(wt, target, { message: t('merge.syncMsg', { target, branch: wt.branch, name: a.name }) });
+    if (res.ok) {
+      if (res.mode === 'upToDate') return text;
+      log(a.id, '🔄', m('log.syncMerged', { name: a.name, branch: wt.branch, target, count: res.count, commit: res.commit }), 'info');
+      return `${text}\n\n${t('sync.note.merged', { target, branch: wt.branch, count: res.count, commit: res.commit })}`;
+    }
+    if (res.reason === 'missing' || res.reason === 'sameBranch') return text;
+    const detail = res.reason === 'conflict' ? (res.files || []).slice(0, 10).join(', ') : res.reason === 'git' ? String(res.error || '').slice(0, 300) : '';
+    log(a.id, '⚠️', m('log.syncSkipped', { name: a.name, branch: wt.branch, target, count: res.count, reason: res.reason }), 'warn');
+    const key = res.reason === 'dirty' ? 'sync.note.dirty' : res.reason === 'conflict' ? 'sync.note.conflict' : 'sync.note.git';
+    return `${text}\n\n${t(key, { target, branch: wt.branch, count: res.count, detail })}`;
+  } catch (e) {
+    console.error('[sync]', (e as Error)?.message || e); // 동기화 실패가 의뢰 전달을 막지 않게
+    return text;
+  }
+}
+
 function flushQueue(a: Agent) {
   const rt = agentRt(a.id);
   if (a.status !== 'idle' || !a.queue.length || a.queuePaused || a.compacting || !rt) return;
@@ -559,7 +589,7 @@ function flushQueue(a: Agent) {
   // 하위 의뢰: 넣기 전에 dispatchedAt을 즉시 저장(11.9). UserPromptSubmit 머리말 연결용으로 기억해 둔다(P3 linkFromPrompt)
   rt.pendingQuestRef = next.questRef ?? null;
   if (next.questRef) questStore?.markDispatched(next.questRef.subId);
-  writePrompt(a, next.text, { quest: !!next.questRef });
+  writePrompt(a, syncBeforeOrder(a, next.text), { quest: !!next.questRef });
   push(a);
   clearTimeout(rt.startTimer ?? undefined);
   rt.startTimer = setTimeout(() => {

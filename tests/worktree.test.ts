@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, realpathSync, symlinkSync, lstatSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, safeRemoveDir } from '../server/worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, safeRemoveDir, syncWorktree } from '../server/worktree.js';
 import type { MergeResult } from '../server/worktree.js';
 import type { TestContext } from 'node:test';
 
@@ -228,4 +228,50 @@ test('safeRemoveDir: 진짜 파일·폴더·읽기 전용 파일은 지우고, �
   assert.ok(!existsSync(target));
   assert.ok(existsSync(join(shared, 'node-pty', 'package.json')));
   assert.ok(existsSync(join(shared, 'node-pty', 'lib', 'index.js')));
+});
+
+test('작업 전 동기화: 새 커밋이 없으면 그대로, 자기 커밋이 없으면 fast-forward, 있으면 병합 커밋', (t) => {
+  const dir = repo(t);
+  const wt = createWorktree(dir, 'sync');
+  assert.deepEqual(syncWorktree(wt, 'main'), { ok: true, mode: 'upToDate', count: 0, commit: null });
+
+  commit(dir, 'b.txt', 'from main\n', 'main adds b');
+  const ff = syncWorktree(wt, 'main');
+  assert.ok(ff.ok && ff.mode === 'ff' && ff.count === 1);
+  assert.equal(git(wt.path, 'rev-parse', 'HEAD'), git(dir, 'rev-parse', 'main'));
+
+  commit(wt.path, 'c.txt', 'mine\n', 'mine');
+  commit(dir, 'd.txt', 'main again\n', 'main adds d');
+  const mg = syncWorktree(wt, 'main', { message: 'sync msg' });
+  assert.ok(mg.ok && mg.mode === 'merge' && mg.count === 1);
+  assert.equal(git(wt.path, 'log', '-1', '--format=%s'), 'sync msg');
+  assert.equal(git(wt.path, 'log', '-1', '--format=%P').split(' ').length, 2, '병합 커밋은 부모가 둘');
+  assert.ok(existsSync(join(wt.path, 'c.txt')) && existsSync(join(wt.path, 'd.txt')));
+  assert.equal(git(wt.path, 'status', '--porcelain'), '');
+});
+
+test('작업 전 동기화: 커밋 안 된 변경·예상 충돌·없는 브랜치면 아무것도 바꾸지 않는다', (t) => {
+  const dir = repo(t);
+  const wt = createWorktree(dir, 'sync2');
+  commit(dir, 'a.txt', 'main\n', 'main edits a');
+  writeFileSync(join(wt.path, 'a.txt'), 'draft\n');
+  const head0 = git(wt.path, 'rev-parse', 'HEAD');
+  assert.deepEqual(syncWorktree(wt, 'main'), { ok: false, reason: 'dirty', count: 1 });
+  assert.equal(git(wt.path, 'rev-parse', 'HEAD'), head0);
+  assert.equal(git(wt.path, 'status', '--porcelain'), 'M a.txt', '변경은 그대로');
+
+  git(wt.path, 'add', '.'); git(wt.path, 'commit', '-qm', 'mine edits a');
+  const head1 = git(wt.path, 'rev-parse', 'HEAD');
+  const c = syncWorktree(wt, 'main');
+  assert.equal(c.ok, false);
+  assert.ok(!c.ok && c.reason === 'conflict' && c.count === 1);
+  assert.deepEqual(!c.ok && c.files, ['a.txt']);
+  assert.equal(git(wt.path, 'rev-parse', 'HEAD'), head1);
+  assert.equal(git(wt.path, 'status', '--porcelain'), '');
+
+  assert.equal((syncWorktree(wt, 'nope') as { reason?: string }).reason, 'missing');
+  assert.equal((syncWorktree(wt, wt.branch) as { reason?: string }).reason, 'sameBranch');
+  // 동료가 worktree에서 다른 브랜치로 옮겼으면 그 폴더는 건드리지 않는다
+  git(wt.path, 'switch', '-qc', 'other');
+  assert.equal((syncWorktree(wt, 'main') as { reason?: string }).reason, 'missing');
 });

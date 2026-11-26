@@ -224,6 +224,48 @@ export function mergeWorktree(wt: Worktree, target: string | null | undefined, {
   }
 }
 
+export type SyncReason = 'missing' | 'sameBranch' | 'dirty' | 'conflict' | 'git';
+export type SyncResult =
+  | { ok: true; mode: 'upToDate' | 'ff' | 'merge'; count: number; commit: string | null }
+  | { ok: false; reason: SyncReason; count: number; files?: string[]; error?: string };
+
+/**
+ * 동료가 다음 의뢰를 받기 전에, 동료 worktree 브랜치에 target(통합·기준 브랜치)의 새 커밋을 받아 둔다.
+ * 에이전트에게 git merge를 시키지 않고 서버가 한다 — 단, 안전할 때만:
+ *  - 추적 파일에 커밋 안 된 변경이 있으면 건드리지 않는다 (dirty)
+ *  - 충돌이 예상되면 합치지 않는다 (conflict, 미리 계산 merge-tree) → 충돌은 사람이 고르거나 동료가 직접 푼다
+ *  - 동료 브랜치에 자기 커밋이 없으면 fast-forward, 있으면 병합 커밋(message)
+ *  - 도중에 실패하면 merge --abort로 되돌린다
+ * count: 받은(받아야 할) target 쪽 커밋 수
+ */
+export function syncWorktree(wt: Worktree, target: string | null | undefined, { message }: { message?: string } = {}): SyncResult {
+  if (!existsSync(wt.path) || !branchExists(wt.repo, wt.branch) || !branchExists(wt.repo, target)) return { ok: false, reason: 'missing', count: 0 };
+  if (target === wt.branch) return { ok: false, reason: 'sameBranch', count: 0 };
+  let count = 0;
+  try {
+    // worktree가 지금도 그 브랜치를 체크아웃하고 있어야 한다 (동료가 다른 브랜치로 옮겼으면 그 폴더를 건드리지 않는다)
+    if (currentBranch(wt.path) !== wt.branch) return { ok: false, reason: 'missing', count: 0 };
+    count = countAhead(wt.repo, wt.branch, target);
+    if (!count) return { ok: true, mode: 'upToDate', count: 0, commit: null };
+    if (trackedDirty(wt.path)) return { ok: false, reason: 'dirty', count };
+    const ff = containsBranch(wt.repo, target, wt.branch);
+    if (!ff) {
+      const pred = predictMerge(wt.repo, wt.branch, target);
+      if (!pred) return { ok: false, reason: 'git', count, error: 'git merge-tree --write-tree requires git 2.38+' };
+      if (pred.conflicts.length) return { ok: false, reason: 'conflict', count, files: pred.conflicts };
+    }
+    try {
+      git(wt.path, ff ? ['merge', '--ff-only', target!] : ['merge', '--no-ff', '--no-edit', '-m', message || `Merge branch '${target}' into ${wt.branch}`, target!]);
+    } catch (e) {
+      tryGit(wt.path, ['merge', '--abort']);
+      return { ok: false, reason: 'git', count, error: gitError(e) };
+    }
+    return { ok: true, mode: ff ? 'ff' : 'merge', count, commit: git(wt.path, ['rev-parse', '--short', 'HEAD']) };
+  } catch (e) {
+    return { ok: false, reason: 'git', count, error: gitError(e) };
+  }
+}
+
 const isUnder = (p: string, root: string) => {
   const r = relative(root, p);
   return r !== '' && !r.startsWith('..') && !isAbsolute(r);

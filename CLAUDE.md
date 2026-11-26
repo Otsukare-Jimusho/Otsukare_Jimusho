@@ -44,7 +44,7 @@ npx tsc -p . --noEmit                       # 타입 검사만 (.ts만 strict로
 - **연출:** 서버는 모든 이벤트를 `{ type: 'cue', event, variant }`로 방송하고, `public/pack-engine.js`가 활성 에셋 팩(`packs/<id>/manifest.json`의 `events`)에 적힌 단계를 재생한다. 도구 호출 → 공격·몬스터·로그 문장 변환은 `server/describe.js`. 팩 검증은 `server/packs.js`.
 - **언어:** 서버는 화면에 보낼 문장을 메시지 키로 보내고 화면이 번역한다. 서버 쪽 문장(직업 지시·상태줄·콘솔)도 같은 `public/i18n.js`를 import한다.
 - **퀘스트 게시판** (`JIMUSHO_BOARDS=0`이면 관련 모듈을 만들지 않음): 방마다 게시판 담당 `claude` PTY가 하나 뜬다. 서버가 이벤트를 묶어 붙여 넣고, 게시판 담당은 stdio MCP 서버 `hooks/board-mcp.js`(SDK 없는 JSON-RPC)를 거쳐 `POST /board/api`(`board-api.js`, 헤더 `x-jimusho-board-secret`)로 계획·배정·보고한다. 비밀값은 파일로 한 번 넘기고 서버가 지운다(`board-secret.js`). 하위 의뢰는 동료의 기존 대기열로 들어간다(`quests.js`, `quest-observe.js`, `quest-runtime.js`).
-- **worktree:** `server/worktree.js`가 `jimusho/*` worktree를 만들고, 살펴보고, 병합하고, 지운다. git 통합은 `integration.js`.
+- **worktree:** `server/worktree.js`가 `jimusho/*` worktree를 만들고, 살펴보고, 병합하고, 지운다. git 통합은 `integration.js`. 의뢰를 붙여 넣기 직전에 서버가 통합(또는 기준) 브랜치의 새 커밋을 동료 브랜치에 받아 둔다(`syncWorktree`, 깨끗하고 충돌이 없을 때만; `JIMUSHO_AUTO_SYNC=0`이면 끔).
 - **저장:** `data/`의 agents.json(동료·세션 ID·대기열), tasks.json(최근 결과 30건), rooms.json(방·규칙·잠금·지도 배치), jobs.json, quests.json, boards.json, settings.json(팩·언어). 쓰기는 `safe-write.js`의 `writeFileAtomic`으로 한다.
 - **Windows:** node-pty의 kill을 `pty-safe-kill.js`로 감싼다(확인한 버전이 아니면 경고만). 게시판 기능은 macOS에서만 실측했다.
 

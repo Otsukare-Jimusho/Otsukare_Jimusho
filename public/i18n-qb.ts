@@ -390,12 +390,12 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.integ.handoffBranch': '브랜치: {branch}',
     'qb.integ.targetUnknown': '통합 브랜치',
     'qb.integ.syncWorktree': `[작업 규칙 — git 통합 방 (서버가 붙임)]
-- 시작 전에 통합 브랜치를 받는다: git merge {target}
+- 시작 전: 통합 브랜치({target})의 새 커밋은 서버가 이 브랜치에 미리 합쳐 둔다. 의뢰 끝에 합치지 못했다는 [서버 알림]이 있을 때만 직접 git merge {target} 한다.
 - 보고 전에 다시 git merge {target} 하고 충돌은 이 worktree에서 직접 푼다. 변경은 모두 커밋한다(커밋 안 된 변경이 있으면 합칠 수 없다).
 - 다른 동료의 브랜치(jimusho/…)는 merge하지 않는다. 앞 단계 결과는 통합 브랜치에 합쳐진 뒤 받는다.
 - 통합 브랜치에 직접 커밋하거나 push하지 않는다. 내 브랜치({branch})를 통합 브랜치에 합치는 것은 서버가 한다.`,
     'qb.integ.syncWorktreeVerify': `[작업 규칙 — git 통합 방 (서버가 붙임)]
-- 시작 전에 통합 브랜치를 받는다: git merge {target}
+- 시작 전: 통합 브랜치({target})의 새 커밋은 서버가 이 브랜치에 미리 합쳐 둔다. 의뢰 끝에 합치지 못했다는 [서버 알림]이 있을 때만 직접 git merge {target} 한다.
 - 보고 전에 다시 git merge {target} 하고 충돌은 이 worktree에서 직접 푼다. 검증 명령 \`{verify}\`이 통과해야 하고, 변경은 모두 커밋한다(커밋 안 된 변경이 있으면 합칠 수 없다).
 - 다른 동료의 브랜치(jimusho/…)는 merge하지 않는다. 앞 단계 결과는 통합 브랜치에 합쳐진 뒤 받는다.
 - 통합 브랜치에 직접 커밋하거나 push하지 않는다. 내 브랜치({branch})를 통합 브랜치에 합치는 것은 서버가 한다.`,
@@ -797,12 +797,12 @@ In this room teammates work on their own worktree branches and the results are m
     'qb.integ.handoffBranch': 'Branch: {branch}',
     'qb.integ.targetUnknown': 'the integration branch',
     'qb.integ.syncWorktree': `[Working rules — git integration room (added by the server)]
-- Before starting, take the integration branch: git merge {target}
+- Before starting: the server has already merged new commits from the integration branch ({target}) into this branch. Run git merge {target} yourself only if a [Server notice] at the end of the request says it could not.
 - Before reporting, run git merge {target} again and resolve conflicts in this worktree. Commit every change (uncommitted changes cannot be merged).
 - Do not merge other teammates' branches (jimusho/…). Take earlier results from the integration branch after they are merged there.
 - Do not commit to the integration branch directly and do not push. The server merges your branch ({branch}) into the integration branch.`,
     'qb.integ.syncWorktreeVerify': `[Working rules — git integration room (added by the server)]
-- Before starting, take the integration branch: git merge {target}
+- Before starting: the server has already merged new commits from the integration branch ({target}) into this branch. Run git merge {target} yourself only if a [Server notice] at the end of the request says it could not.
 - Before reporting, run git merge {target} again and resolve conflicts in this worktree. The check command \`{verify}\` must pass, and every change must be committed (uncommitted changes cannot be merged).
 - Do not merge other teammates' branches (jimusho/…). Take earlier results from the integration branch after they are merged there.
 - Do not commit to the integration branch directly and do not push. The server merges your branch ({branch}) into the integration branch.`,
