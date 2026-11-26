@@ -413,11 +413,11 @@ export function initRoomUI(c: RoomCtx) {
     else if (el.closest<HTMLElement>('[data-prompt-fresh]')) startFresh();
   });
   pv.addEventListener('close', () => { if (!pv.open) view.agentId = null; });
-  // 파티 카드의 방 칩: 카드 선택(app.js document 클릭)보다 먼저 받아서 받는 지시 보기를 연다. 일괄 고르기 중에는 카드 동작 그대로
+  // 파티 카드의 방 칩: 카드 선택(app.js document 클릭)보다 먼저 받아서 받는 지시 보기를 연다 (일괄 고르기는 따로 뜨는 창에서 한다)
   $('#party').addEventListener('click', (e) => {
     const el = e.target as El;
     const chip = el.closest<HTMLElement>('[data-room-chip]');
-    if (!chip || $('#party').classList.contains('picking')) return;
+    if (!chip) return;
     e.stopPropagation();
     openPromptView(chip.dataset.roomChip as string);
   }, true);

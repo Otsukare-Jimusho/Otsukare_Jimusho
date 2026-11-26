@@ -62,7 +62,6 @@
       <div class="party-heading"><h2><span data-i18n="party.title"></span> <span id="party-count">(0)</span></h2>
         <div class="party-tools" id="party-tools"></div>
       </div>
-      <div class="party-bar" id="party-bar" hidden></div>
       <div class="party" id="party"></div>
     </div>
 
@@ -90,6 +89,14 @@
       </div>
     </div>
   </section>
+
+  <!-- 일괄 퇴근·해고 고르기 창 (파티 칸을 밀어내지 않게 따로 띄운다, public/app.js renderPartyTools) -->
+  <dialog id="party-pick" class="modal party-pick-modal" aria-labelledby="party-pick-title">
+    <h3 id="party-pick-title"></h3>
+    <p class="hint" id="party-pick-hint"></p>
+    <div class="party-pick-grid" id="party-pick-grid"></div>
+    <div class="party-actions" id="party-pick-actions"></div>
+  </dialog>
 
   <!-- 고용 모달 -->
   <dialog id="hire-dialog" class="modal">
