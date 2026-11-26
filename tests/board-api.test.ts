@@ -71,7 +71,7 @@ const err = (r: ApiResponse) => (r.body.ok ? null : r.body.error.code);
 test('board-api: 상수', () => {
   assert.equal(BOARD_API_PATH, '/board/api');
   assert.equal(BOARD_SECRET_HEADER, 'x-jimusho-board-secret');
-  assert.deepEqual([...READ_TOOLS, ...WRITE_TOOLS].sort(), ['assign', 'cancel_sub', 'integrate', 'quest_get', 'quest_list', 'quest_plan', 'quest_update', 'roster']);
+  assert.deepEqual([...READ_TOOLS, ...WRITE_TOOLS].sort(), ['assign', 'cancel_sub', 'integrate', 'quest_get', 'quest_list', 'quest_next_round', 'quest_plan', 'quest_update', 'roster']);
 });
 
 test('AC12-6 비밀값이 없거나 틀리면 403 (HOOK 토큰·x-agent-id는 보지 않는다)', () => {
@@ -346,7 +346,7 @@ test('quest_list·quest_get: 활성 + 최근 종료 5건, publicQuest', () => {
   const { call } = setup({ quests });
   const list = res(call('quest_list', {})).quests;
   assert.deepEqual(list.map((q: { id: string }) => q.id), ['q1', 'd6', 'd5', 'd4', 'd3', 'd2']);
-  assert.deepEqual(list[0], { id: 'q1', title: 'Q', status: 'in_progress', blockedReason: null, round: 1, planFirst: false, approved: false, rev: 1, bodyRev: 0, budgetLeft: { assign: 20, plan: 3, turns: 40 } });
+  assert.deepEqual(list[0], { id: 'q1', title: 'Q', status: 'in_progress', blockedReason: null, round: 1, planFirst: false, approved: false, loop: null, rev: 1, bodyRev: 0, budgetLeft: { assign: 20, plan: 3, turns: 40 } });
   assert.deepEqual(res(call('quest_get', { questId: 'q1' })), { quest: { id: 'q1', public: true }, rev: 1, bodyRev: 0 }, 'rev·bodyRev는 최상위에도');
 });
 

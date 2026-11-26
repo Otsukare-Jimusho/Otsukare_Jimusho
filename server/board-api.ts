@@ -11,7 +11,7 @@
 //
 // ── 확정 시그니처 (W0) ─────────────────────────────────────────────────────────────
 // BOARD_API_PATH = '/board/api', BOARD_SECRET_HEADER = 'x-jimusho-board-secret'
-// TOOLS: 조회 READ_TOOLS = ['roster','quest_list','quest_get'], 변경 WRITE_TOOLS = ['quest_plan','assign','cancel_sub','quest_update']
+// TOOLS: 조회 READ_TOOLS = ['roster','quest_list','quest_get'], 변경 WRITE_TOOLS = ['quest_plan','assign','cancel_sub','quest_update','integrate','quest_next_round']
 //        특수 'hello': MCP 자식이 기동 직후 1번 부른다. 인증만 하고 boards.onHello(roomId)(비밀 파일 삭제, dev5) → result { roomId }
 //                      noteCall은 하지 않는다(11.3 "출근 때의 hello는 제외")
 // LOBBY_ROSTER_MAX = 30
@@ -63,6 +63,8 @@
 //     reviewing은 지금 차수에 살아 있는 sub(queued·working·waiting)가 0일 때만('subsAlive', D-Z6)
 //     result.files(경로 문자열)는 이 퀘스트 하위 보고 파일 중에서만('badResultFile'). store에는 [{ subId, path }]로 넘긴다
 //     suggestParticipants에서 같은 방 비참여 동료가 아닌 id는 조용히 뺀다(AC12-7)
+//   quest_next_round({ questId, rev, reason }) → { rev, round, loopLeft, budgetLeft }   자동 반복 퀘스트(loop)만('noLoop')
+//     지금 차수에 살아 있는 sub가 0일 때만('subsAlive'). loop.used ≥ loop.max면 'loopLimit'. → store.nextRound
 //
 // 오류 code (quest-plan.js PLAN_ERRORS·ASSIGN_ERRORS 외)
 //   'auth' | 'unknownTool' | 'badArgs' | 'notBatchTurn' | 'noSuchQuest' | 'staleRev' | 'noSuchSub' | 'subStarted'
@@ -78,6 +80,7 @@ import type { BoardPatch } from './quests.js';
 export type ApiSub = SubLike & { id: string; files?: string[] };
 export type ApiQuest = Omit<QuestLike, 'status' | 'plan' | 'subs'> & {
   id: string; roomId: string; status: string; title?: string; rev: number; updatedAt?: number;
+  loop?: { max: number; used: number } | null;
   plan?: { items?: ItemLike[]; approved?: boolean }; subs?: ApiSub[];
 };
 // events·effects는 index.js가 그대로 실행한다(quests.js QuestEvent·Effect를 받는 느슨한 모양)
@@ -96,6 +99,7 @@ export type BoardApiStore = {
   cancelSub(questId: string, subId: string | null, opts: { rev?: number; abandon?: boolean; planKey?: string }): StoreResult;
   boardUpdate(questId: string, patch: BoardPatch, opts: { rev?: number }): StoreResult;
   budgetBlock?(questId: string, kind: string): StoreResult;
+  nextRound?(questId: string, opts: { rev?: number; reason?: string }): StoreResult;
 };
 export type BoardApiBoards = {
   authenticate(secret: string): string | null | undefined;
@@ -128,10 +132,10 @@ export type ApiResponse = {
 export const BOARD_API_PATH = '/board/api';
 export const BOARD_SECRET_HEADER = 'x-jimusho-board-secret';
 export const READ_TOOLS = Object.freeze(['roster', 'quest_list', 'quest_get']);
-export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update', 'integrate']);
+export const WRITE_TOOLS = Object.freeze(['quest_plan', 'assign', 'cancel_sub', 'quest_update', 'integrate', 'quest_next_round']);
 export const HELLO_TOOL = 'hello';
 export const LOBBY_ROSTER_MAX = 30;
-export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed', 'budgetPlan', 'subNotReported', 'integrationOff', 'noWorktree', 'noTarget', 'integrationBusy', 'noSuchAgent', 'depsNotIntegrated']);
+export const API_ERRORS = Object.freeze(['auth', 'unknownTool', 'badArgs', 'notBatchTurn', 'noSuchQuest', 'staleRev', 'noSuchSub', 'subStarted', 'badStatus', 'badReason', 'badResultFile', 'subsAlive', 'subClosed', 'budgetPlan', 'subNotReported', 'integrationOff', 'noWorktree', 'noTarget', 'integrationBusy', 'noSuchAgent', 'depsNotIntegrated', 'noLoop', 'loopLimit']);
 
 export const QUEST_TITLE_MAX = 80;
 export const NOTE_MAX = 4000;
@@ -186,6 +190,9 @@ const MESSAGES: Record<string, string> = {
   integrationBusy: 'another integration is running in this room; wait for its integration event',
   noSuchAgent: 'the teammate of this sub no longer exists',
   depsNotIntegrated: 'dependencies are reported but not merged into the integration branch yet; integrate them first (detail = keys)',
+  noLoop: 'this quest is not an auto-loop quest; report the result with quest_update status:"reviewing"',
+  loopLimit: 'auto-loop round limit reached; report what is done and what is left with quest_update status:"reviewing"',
+  badState: 'not allowed in the current quest status',
 };
 
 const isObj = (v: unknown): v is Record<string, any> => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -202,6 +209,8 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
   const cfg = () => settings()?.budget;
   const left = (q: ApiQuest | null | undefined) => budgetLeft(q?.budget, cfg());
   const roundOf = (q: ApiQuest) => q.round ?? 1;
+  // 자동 반복 퀘스트면 { max, used, left }, 아니면 null (게시판이 다음 차수를 열 수 있는지 판단할 때 본다)
+  const loopView = (q: ApiQuest) => (q.loop ? { max: q.loop.max, used: q.loop.used, left: Math.max(0, q.loop.max - q.loop.used) } : null);
 
   function questOf(roomId: string, questId: unknown) {
     if (!isStr(questId)) return null;
@@ -255,7 +264,7 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     const list = store.byRoom(roomId) ?? [];
     const active = list.filter((q) => !ENDED.includes(q.status));
     const ended = list.filter((q) => ENDED.includes(q.status)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, RECENT_ENDED);
-    const quests = [...active, ...ended].map((q) => ({ id: q.id, title: q.title, status: q.status, blockedReason: q.blockedReason ?? null, round: roundOf(q), planFirst: !!q.planFirst, approved: !!q.plan?.approved, rev: q.rev, bodyRev: q.bodyRev ?? 0, budgetLeft: left(q) }));
+    const quests = [...active, ...ended].map((q) => ({ id: q.id, title: q.title, status: q.status, blockedReason: q.blockedReason ?? null, round: roundOf(q), planFirst: !!q.planFirst, approved: !!q.plan?.approved, loop: loopView(q), rev: q.rev, bodyRev: q.bodyRev ?? 0, budgetLeft: left(q) }));
     return ok({ quests });
   }
 
@@ -385,7 +394,19 @@ export function createBoardApi({ store, boards, rosterOf = () => [], now = Date.
     return ok({ ...(r.result ?? {}), rev: q.rev, budgetLeft: left(q) });
   }
 
-  const WRITE: Record<string, (roomId: string, q: ApiQuest, args: Args) => ApiResponse> = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate, integrate };
+  // quest_next_round({ questId, rev, reason }): 자동 반복 퀘스트에서 게시판이 다음 차수를 연다.
+  //  지금 차수 살아 있는 sub가 0이어야 한다. 횟수 판정·승인 생략은 store.nextRound가 한다
+  function questNextRound(roomId: string, q: ApiQuest, args: Args) {
+    if (!store.nextRound) return fail('noLoop');
+    if (!isStr(args.reason) || !args.reason.trim()) return fail('badArgs', { detail: 'reason' });
+    const alive = (q.subs ?? []).filter((s) => (s.round ?? 1) === roundOf(q) && isLiveSub(s));
+    if (alive.length) return fail('subsAlive', { detail: alive.map((s) => s.id) });
+    const r = store.nextRound(q.id, { rev: args.rev, reason: args.reason.trim().slice(0, NOTE_MAX) });
+    const x = (r ?? {}) as { round?: number; loopLeft?: number };
+    return fromStore(r, q.id, { round: x.round, loopLeft: x.loopLeft, next: 'the quest is back in planning (or waiting for a planning slot): call quest_get, then quest_plan for the new round' });
+  }
+
+  const WRITE: Record<string, (roomId: string, q: ApiQuest, args: Args) => ApiResponse> = { quest_plan: questPlan, assign, cancel_sub: cancelSub, quest_update: questUpdate, integrate, quest_next_round: questNextRound };
 
   function handle({ secret, tool, args }: { secret?: unknown; tool?: unknown; args?: unknown } = {}): ApiResponse {
     const roomId = isStr(secret) && secret ? boards.authenticate(secret) : null;
@@ -469,5 +490,9 @@ export const TOOL_SCHEMAS: Readonly<Record<string, ToolSchema>> = Object.freeze(
       },
       required: ['questId', 'rev'],
     },
+  },
+  quest_next_round: {
+    description: 'Auto-loop quests only (quest.loop is not null): when every sub of this round has ended but the completion condition in the quest text is not met yet, open the next round instead of reviewing. The quest goes back to planning and the new plan runs without user approval. reason (required) = what is still missing; it is shown to the user. Fails with loopLimit when loop.left is 0.',
+    inputSchema: { type: 'object', properties: { questId: S.str, rev: S.int, reason: S.str }, required: ['questId', 'rev', 'reason'] },
   },
 });

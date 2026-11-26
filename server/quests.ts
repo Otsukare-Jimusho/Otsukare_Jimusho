@@ -74,6 +74,9 @@
 //                                                   cancelled일 때만(queued면 빼고) 접는다 → 뒤 항목 연쇄 depFailed (D-Z19)
 //    예산 산식은 dev3 quest-plan.js의 newBudget·bumpPlanItems·budgetCfg·budgetLimits·budgetLeft·budgetExhausted를 쓴다
 //    boardUpdate(questId, patch, { rev }) → Result & { budgetLeft }                    quest_update
+//    nextRound(questId, { rev, reason }) → Result & { round, loopLeft, budgetLeft }     quest_next_round (자동 반복 퀘스트만)
+//      in_progress·planning + 지금 차수 살아 있는 sub 0 + loop.used < loop.max일 때만. 차수+1, 계획 자리로(toPlanning).
+//      이렇게 연 차수의 계획은 planFirst여도 승인 없이 진행한다(첫 차수만 사람이 승인)
 //      patch = { status?: 'reviewing'|'blocked'|'failed', result?: { markdown, files:[{subId,path}] },
 //                reason?: 'question'|'noAdventurer', question?, suggestJobs?: string[], suggestParticipants?: agentId[],
 //                info?: { byBoard }, note?, title? }   (done·cancelled 불가, suggestParticipants는 같은 방 비참여 동료만 남긴다)
@@ -192,6 +195,7 @@
 //  cancelQuest      { questId, rev }                    done·cancelled 제외(failed 포함 D-Z18) → cancelled(user). dequeue / cancelRunning
 //  confirmQuest     { questId, rev }                    reviewing → done. reported sub만 done + grantXp (AC7)
 //  retryQuest       { questId, rev, text? }             failed → planning, round+1. 계획 자리·진행 슬롯이 없으면 일반 대기
+//  (postQuest의 loop: 1~LOOP_MAX 정수면 자동 반복 퀘스트. 게시판이 nextRound로 다음 차수를 연다. reopen·retry는 사용 횟수를 0으로)
 //                                                       (holdsSlot 없음, D-Z26)
 //  (모두 requestId를 실을 수 있다)
 import { readFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
@@ -219,6 +223,7 @@ export type Quest = {
   id: string; roomId: string; title: string; titleBy: 'human' | 'board' | null; text: string; bodyRev: number; status: string;
   blockedReason: string | null; blockedFrom: string | null; blockedInfo: BlockedInfo | null;
   round: number; planFirst: boolean; participants: string[];
+  loop: QuestLoop | null; // 자동 반복: max = 게시판이 열 수 있는 차수 수, used = 연 수, boardRound = 지금 차수를 게시판이 열었음
   plan: { items: StoredItem[]; approved: boolean; rev: number; changed: string[] };
   planSaved: boolean; history: { at: number; rev: number; items: StoredItem[] }[];
   subs: Sub[]; budget: Budget; failures: Record<string, FailCount>; timeline: TimelineEntry[];
@@ -227,6 +232,7 @@ export type Quest = {
   slotHeld: boolean; queuedAt: number; planningAt: number | null; rev: number; createdAt: number; updatedAt: number; endedAt: number | null;
   postedTx?: Tx | null; // 열거하지 않는 속성(저장하지 않음)
 };
+export type QuestLoop = { max: number; used: number; boardRound: boolean };
 export type QuestEvent = {
   id: string; roomId: string; type: string; origin: 'human' | 'system'; questId: string; subId?: string; taskRev?: number;
   at: number; tries: number; data?: Record<string, unknown>;
@@ -243,7 +249,7 @@ export type Effect =
   | { t: 'broadcastQuestRemoved'; questId: string };
 export type Result = {
   ok: boolean; error?: Msg | PlanError; questId?: string; quest?: Quest; rev?: number; duplicate?: boolean;
-  subId?: string; existing?: boolean; budgetLeft?: BudgetCounts; depFailed?: string[];
+  subId?: string; existing?: boolean; budgetLeft?: BudgetCounts; depFailed?: string[]; round?: number; loopLeft?: number;
   events: QuestEvent[]; effects: Effect[];
 };
 type Ack = { ok: boolean; questId?: string; rev?: number };
@@ -297,6 +303,16 @@ export const MAX_RUNNING = 3; // 방당 진행(planning·in_progress·blocked·r
 export const MAX_WAITING = 10; // 방당 대기(posted)
 export const TITLE_MAX = 80;
 export const TEXT_MAX = 20000;
+export const LOOP_MAX = 20; // 자동 반복 최대 차수 상한
+export const LOOP_DEFAULT = 5;
+// 저장·WS 입력의 loop → QuestLoop | null. 숫자 하나(max)나 { max, used, boardRound }를 받는다
+export function normalizeLoop(v: unknown): QuestLoop | null {
+  const o = v != null && typeof v === 'object' ? v as Record<string, unknown> : { max: v };
+  const max = Number(o.max);
+  if (!Number.isInteger(max) || max < 1) return null;
+  const used = Number.isInteger(o.used) && (o.used as number) > 0 ? o.used as number : 0;
+  return { max: Math.min(max, LOOP_MAX), used, boardRound: o.boardRound === true };
+}
 export const PARTICIPANTS_MAX = 8;
 export const PARTICIPANTS_MAX_LOBBY = 30;
 export const RECEIPTS_MAX = 200;
@@ -317,7 +333,7 @@ export const QUEST_COMMANDS = ['postQuest', 'addQuestNote', 'answerQuest', 'requ
 export const ERR = Object.freeze({
   notFound: 'qb.quests.err.notFound', staleRev: 'qb.quests.err.staleRev', badState: 'qb.quests.err.badState',
   roomGone: 'qb.quests.err.roomGone', invalid: 'qb.quests.err.invalid', textRequired: 'qb.quests.err.textRequired',
-  textTooLong: 'qb.quests.err.textTooLong', titleTooLong: 'qb.quests.err.titleTooLong', full: 'qb.quests.err.full',
+  textTooLong: 'qb.quests.err.textTooLong', titleTooLong: 'qb.quests.err.titleTooLong', full: 'qb.quests.err.full', badLoop: 'qb.quests.err.badLoop',
   participantsEmpty: 'qb.quests.err.participantsEmpty', participantsForeign: 'qb.quests.err.participantsForeign',
   participantsTooMany: 'qb.quests.err.participantsTooMany', notParticipant: 'qb.quests.err.notParticipant',
   planInvalid: 'qb.quests.err.planInvalid', notApproved: 'qb.quests.err.notApproved', bodyRev: 'qb.quests.err.bodyRev',
@@ -380,7 +396,7 @@ export function normalizeQuest(raw: unknown): Quest | null {
   const out: Quest = {
     ...q,
     title: str(q.title), titleBy: q.titleBy === 'human' || q.titleBy === 'board' ? q.titleBy : null, text: str(q.text),
-    bodyRev: num(q.bodyRev, 1), round, planFirst: q.planFirst !== false, participants: strs(q.participants),
+    bodyRev: num(q.bodyRev, 1), round, planFirst: q.planFirst !== false, participants: strs(q.participants), loop: normalizeLoop(q.loop),
     blockedReason: BLOCK_REASONS.includes(q.blockedReason) ? q.blockedReason : null,
     blockedFrom: typeof q.blockedFrom === 'string' && q.blockedFrom !== 'blocked' ? q.blockedFrom : null,
     blockedInfo: obj(q.blockedInfo),
@@ -411,7 +427,7 @@ export type PublicQuest = ReturnType<typeof publicQuestOf>;
 declare function publicQuestOf(q: Quest): {
   id: string; roomId: string; title: string; text: string; status: string;
   blockedReason: string | null; blockedFrom: string | null; blockedInfo: BlockedInfo | null;
-  round: number; planFirst: boolean; participants: string[]; queuePos: number | null; holdsSlot: boolean;
+  round: number; planFirst: boolean; participants: string[]; loop: { max: number; used: number; boardRound: boolean } | null; queuePos: number | null; holdsSlot: boolean;
   plan: { items: (PlanItem & { changed: boolean; abandoned: boolean; depFailed: boolean })[]; approved: boolean; rev: number };
   subs: { id: string; planKey: string; round: number; agentId: string | null; status: string; failCode: string | null; cancelReason: string | null;
     skipped: boolean; summary: string; files: string[]; cwd: string | null; branch: string | null; taskId: string | null }[];
@@ -594,8 +610,10 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
   function checkTurns(tx: Tx, q: Quest) {
     if (turnsExhausted(q)) block(tx, q, 'budget', budgetInfo(q, 'turns'));
   }
-  function newRound(tx: Tx, q: Quest) {
+  // byBoard: 자동 반복으로 게시판이 연 차수(사용 횟수+1, 승인 생략). 아니면 사람이 연 차수(사용 횟수 0으로)
+  function newRound(tx: Tx, q: Quest, { byBoard = false } = {}) {
     for (const s of curSubs(q)) if (unstarted(s)) cancelSubRec(tx, q, s, 'removed');
+    if (q.loop) q.loop = { ...q.loop, used: byBoard ? q.loop.used + 1 : 0, boardRound: byBoard };
     q.round++;
     q.budget = newBudget(q.round);
     q.failures = {};
@@ -683,7 +701,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     return {
       id: q.id, roomId: q.roomId, title: q.title, text: q.text, status: q.status,
       blockedReason: q.blockedReason, blockedFrom: q.blockedFrom, blockedInfo: q.blockedInfo,
-      round: q.round, planFirst: q.planFirst, participants: [...q.participants],
+      round: q.round, planFirst: q.planFirst, participants: [...q.participants], loop: q.loop ? { ...q.loop } : null,
       queuePos: q.status === 'posted' ? wl.indexOf(q) + 1 : null,
       holdsSlot: q.status === 'posted' && !!q.slotHeld, // D-U4: D-Z10으로 슬롯을 쥔 대기. 화면의 "대기 꽉 참"은 이것을 빼고 센다
       plan: { items: q.plan.items.map((it) => ({ key: it.key, title: it.title, text: it.text, assignee: it.assignee, deps: [...it.deps],
@@ -771,13 +789,15 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
       if (strLen(title) > TITLE_MAX) return fail('titleTooLong', { max: TITLE_MAX });
       const v = validateParticipants(msg.participants ?? [], roomId, w, { allowEmpty: false });
       if (v.error) return fail(v.error, v.p);
+      const loop = msg.loop == null || msg.loop === false ? null : normalizeLoop(msg.loop);
+      if (msg.loop != null && msg.loop !== false && !loop) return fail('badLoop', { max: LOOP_MAX });
       if (waitingList(roomId).filter((q) => !q.slotHeld).length >= MAX_WAITING) return fail('full', { running: MAX_RUNNING, waiting: MAX_WAITING });
       const tx = begin();
       const t = now();
       const q: Quest = {
         id: 'q_' + hex(4), roomId, title, titleBy: title ? 'human' : null, text, bodyRev: 1, status: 'posted',
         blockedReason: null, blockedFrom: null, blockedInfo: null, round: 1, planFirst: msg.planFirst !== false,
-        participants: v.list, plan: { items: [], approved: false, rev: 0, changed: [] }, planSaved: false, history: [],
+        participants: v.list, loop, plan: { items: [], approved: false, rev: 0, changed: [] }, planSaved: false, history: [],
         subs: [], budget: newBudget(1), failures: {}, timeline: [], result: null, suggestJobs: [], suggestParticipants: [],
         cancelReason: null, slotHeld: false, queuedAt: t, planningAt: null, rev: 0, createdAt: t, updatedAt: t, endedAt: null,
       };
@@ -1058,7 +1078,8 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     q.plan.changed = diffPlan(q.planSaved ? q.plan.items : null, v.items);
     q.plan.items = v.items.map((x) => ({ ...x, abandoned: false, depFailed: false }));
     q.plan.rev++;
-    q.plan.approved = !q.planFirst;
+    const autoApprove = !!q.loop?.boardRound; // 자동 반복으로 게시판이 연 차수: 첫 차수만 사람이 승인한다
+    q.plan.approved = !q.planFirst || autoApprove;
     q.planSaved = true;
     q.budget = bumpPlanItems(q.budget, q.plan.items.length);
     if (!humanTurn) q.budget = { ...q.budget, plan: { used: q.budget.plan.used + 1 } };
@@ -1071,7 +1092,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     if (!q.participants.length) {
       block(tx, q, 'noAdventurer', noAdvInfo(q)); // D-Z1
       q.blockedFrom = 'planning';
-    } else if (q.planFirst) {
+    } else if (q.planFirst && !autoApprove) {
       block(tx, q, 'planApproval', { items: q.plan.items.length });
       q.blockedFrom = 'planning';
     } else {
@@ -1172,6 +1193,23 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     } else if (patch.status !== undefined) return toolFail('badStatus');
     touchQ(tx, q, { bump: patch.status !== undefined || 'title' in patch || 'suggestJobs' in patch || 'suggestParticipants' in patch });
     return finish(tx, { budgetLeft: calcLeft(q.budget, cfg()) });
+  }
+
+  function nextRound(questId: string, { rev, reason }: { rev?: number; reason?: unknown } = {}) {
+    const { q, err } = toolQuest(questId, rev); if (err) return err;
+    if (!q.loop) return toolFail('noLoop');
+    if (!['in_progress', 'planning'].includes(q.status)) return toolFail('badState', { status: q.status });
+    const alive = curSubs(q).filter((s) => s.status === OPEN_SUB);
+    if (alive.length) return toolFail('subsAlive', { detail: alive.map((s) => s.id) });
+    if (q.loop.used >= q.loop.max) return toolFail('loopLimit', { max: q.loop.max });
+    const text = typeof reason === 'string' ? reason.trim().slice(0, TEXT_MAX) : '';
+    if (!text) return toolFail('badArgs', { detail: 'reason' });
+    const tx = begin();
+    newRound(tx, q, { byBoard: true });
+    timeline(q, { kind: 'boardNote', by: 'board', text, round: q.round, loop: q.loop.used });
+    logLine(tx, q, 'qb.quests.log.nextRound', { n: q.round, used: q.loop.used, max: q.loop.max });
+    toPlanning(tx, q);
+    return finish(tx, { round: q.round, loopLeft: q.loop.max - q.loop.used, budgetLeft: calcLeft(q.budget, cfg()) });
   }
 
   // ── 서버 전이 ──
@@ -1303,7 +1341,7 @@ export function createQuestStore(deps: QuestStoreDeps = {}) {
     publicList,
     budgetLeft: (q: Quest) => calcLeft(q.budget, cfg()),
     command,
-    applyPlan, createSub, cancelSub, boardUpdate,
+    applyPlan, createSub, cancelSub, boardUpdate, nextRound,
     promote(roomId: string) { const tx = begin(); tx.rooms.add(roomId); return finish(tx); },
     block(questId: string, reason: string, info?: BlockedInfo | null) {
       if (!BLOCK_REASONS.includes(reason)) return fail('invalid');
