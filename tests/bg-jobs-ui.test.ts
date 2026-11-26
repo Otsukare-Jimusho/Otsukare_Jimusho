@@ -86,3 +86,41 @@ test('서버 → 화면: hook에 따라 칩이 나타나고 사라진다', { tim
     await h.close();
   }
 });
+
+test('사람 입력 없이 다시 시작된 턴: Stop 뒤 시간이 지나 온 도구 hook이면 마지막 과업을 다시 열고 작업 중으로', { timeout: 60000 }, async () => {
+  const h = await startServer({ env: { JIMUSHO_SILENT_RESUME_MS: '400' } });
+  try {
+    const { id, run } = await h.hire({ name: '셸' });
+    const sid = sidOf(run);
+    const hook = async (ev: Record<string, unknown>) => {
+      const from = h.messages.length;
+      await h.postHook(id, { session_id: sid, ...ev });
+      return h.agentAfter(id, () => true, from);
+    };
+    await hook({ hook_event_name: 'UserPromptSubmit', prompt: '빌드 돌려 줘' });
+    const taskId = h.agent(id).currentTask.id;
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm run build', description: '빌드', run_in_background: true }, tool_response: { stdout: '', stderr: '', backgroundTaskId: 'b1' } });
+    let a = await hook({ hook_event_name: 'Stop', last_assistant_message: '빌드를 띄웠어요' });
+    assert.equal(a.status, 'idle');
+
+    // Stop 직후에 온 것은 끝난 턴의 늦은 hook → 무시
+    await h.postHook(id, { session_id: sid, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'late.md' } });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(h.agent(id).status, 'idle');
+    assert.equal(h.agent(id).currentTask, null);
+
+    // 빌드가 끝나 claude가 UserPromptSubmit 없이 턴을 다시 열었다
+    await new Promise((r) => setTimeout(r, 500));
+    a = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'cat build.log', description: '빌드 로그 확인' } });
+    assert.equal(a.status, 'working');
+    assert.ok(a.monster, '몬스터가 나온다');
+    assert.equal(a.currentTask?.id, taskId, '같은 과업을 다시 연다');
+    assert.equal(a.currentTask?.tools, 1);
+    a = await hook({ hook_event_name: 'Stop', last_assistant_message: '빌드 성공' });
+    assert.equal(a.status, 'idle');
+    assert.equal(a.monster, null);
+    assert.equal(h.errors, '');
+  } finally {
+    await h.close();
+  }
+});

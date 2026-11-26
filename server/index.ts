@@ -140,6 +140,7 @@ export type AgentRuntime = {
   afterExit?: () => void; questOnly?: boolean; pendingQuestRef?: QuestRef | null; cancelSub?: CancelSub | null;
   freshClear?: Timer; // 랄프 모드 /clear를 보내고 SessionStart(clear)를 기다리는 중 (시간이 지나면 지금 대화로 넣는다)
   spawnModes?: { toolUseId: string | null; bg: boolean }[]; spawnedBy?: Map<string, string> | null; lastTaskId?: string;
+  lastStopAt?: number; // 마지막 Stop 시각 (사람 입력 없이 다시 시작된 턴을 늦게 온 hook과 가르는 기준, resumeSilentTurn)
   inflight?: { count: number }; // 게시판 런타임 쪽 값 (동료에는 없다)
 };
 // 게시판 PTY 런타임
@@ -772,9 +773,27 @@ function armSummonGrace(a: Agent) {
 // <task-notification>의 task-id (백그라운드 서브에이전트면 agent_id와 같다)
 const notifiedTaskId = (prompt: unknown): string | null => (typeof prompt === 'string' ? prompt.match(/^\s*<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/)?.[1]?.trim() : null) || null;
 
+// 사람 입력 없이 다시 시작된 턴: 백그라운드 셸·Monitor가 끝나면 claude가 스스로 턴을 다시 여는데, 이때 UserPromptSubmit이
+//  오지 않을 수 있다(알림이 사용자 입력이 아니라서). 그러면 도구 hook만 오고 과업이 없어 대기 상태·몬스터 없음으로 보인다.
+//  Stop 뒤 SILENT_RESUME_MS가 지나 도구 hook이 오면 새 턴으로 보고 마지막 과업을 다시 연다(UserPromptSubmit 알림 경로와 같은 처리).
+//  그보다 빨리 온 것은 끝난 턴의 늦은 hook으로 보고 지금처럼 무시한다
+const SILENT_RESUME_MS = Number(process.env.JIMUSHO_SILENT_RESUME_MS) || 1500;
+function resumeSilentTurn(a: Agent, rt: AgentRuntime | undefined): boolean {
+  if (a.currentTask || !rt || isBoard(a) || a.status !== 'idle') return false;
+  if (rt.lastStopAt == null || Date.now() - rt.lastStopAt < SILENT_RESUME_MS) return false;
+  if (!reopenLastTask(a, rt)) return false;
+  rt.lastStopAt = undefined; // 이번 턴의 Stop까지 다시 열지 않는다
+  a.monster = jobMonster(a.job, activePack);
+  a.status = 'working';
+  a.waitingKind = null; a.waitingMessage = null;
+  log(a.id, '⚙️', m('log.silentResume', { name: a.name }));
+  return true;
+}
+
 // 백그라운드 서브에이전트 완료 알림처럼 사람 의뢰가 아닌 메시지로 턴이 다시 시작될 때:
 // 이번 출근에 이 동료가 마지막으로 끝낸 과업을 같은 id로 다시 연다(새 과업·로그·XP 없음).
 // 요약은 다음 Stop의 최신 결과로 바뀌고, 도구 수·파일은 이어서 쌓인다. 결과 검토 항목은 끝날 때까지 그대로 둔다
+
 function reopenLastTask(a: Agent, rt: AgentRuntime | undefined): boolean {
   const id = rt?.lastTaskId;
   const prev = id ? doneTasks.find((x) => x.id === id && x.agentId === a.id) : null;
@@ -963,7 +982,8 @@ function onHook(a: Agent, ev: External) {
     case 'PreToolUse': {
       // 메인 에이전트가 소환수를 띄울 때 백그라운드인지 기억해 두었다가 이어지는 SubagentStart에 붙인다 (qa F-1)
       if (rt && isSpawnTool(ev)) (rt.spawnModes ||= []).push({ toolUseId: ev.tool_use_id || null, bg: ev.tool_input?.run_in_background === true });
-      // 종료 뒤 늦게 도착한 이벤트로 완료된 과업을 다시 시작하지 않는다.
+      // 종료 뒤 늦게 도착한 이벤트로 완료된 과업을 다시 시작하지 않는다. 단, Stop 뒤 시간이 지나 온 것은 사람 입력 없이 다시 시작된 턴이다
+      if (!a.currentTask) resumeSilentTurn(a, rt);
       if (!a.currentTask) return;
       const d = describeTool(ev.tool_name, ev.tool_input);
       variant = d.kind;
@@ -1038,6 +1058,7 @@ function onHook(a: Agent, ev: External) {
       // 권한 대화상자가 뜬 순간. 질문·계획 대기 중에는 그 내용을 덮어쓰지 않는다
       variant = 'permission';
       if (rt) rt.dialogHookSeen = true;
+      if (!a.currentTask) resumeSilentTurn(a, rt); // 사람 입력 없이 다시 시작된 턴에서 바로 권한을 묻는 경우
       if (a.status === 'waiting' && (a.waitingKind === 'question' || a.waitingKind === 'plan')) break;
       const detail = permissionDetail(ev.tool_name, ev.tool_input);
       setWaiting(a, 'permission', m('wait.allowRun', { detail }));
@@ -1186,6 +1207,7 @@ function onHook(a: Agent, ev: External) {
         return;
       }
       variant = a.currentTask ? 'review' : 'noTask';
+      if (rt && !isBoard(a)) rt.lastStopAt = Date.now();
       // 상태 전환을 먼저 해 둔다 (뒤의 기록·저장이 실패해도 캐릭터가 공격 모션에 갇히지 않게)
       a.status = 'idle';
       a.action = null;
