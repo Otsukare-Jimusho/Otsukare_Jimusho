@@ -549,6 +549,7 @@ const START_HOOKS = new Set(['UserPromptSubmit', 'PreCompact', 'SessionEnd', 'Se
 // 작업 전 동기화: worktree 동료가 다음 의뢰를 받기 직전에 서버가 통합(git 방) 또는 기준 브랜치의 새 커밋을 그 브랜치에 받아 둔다.
 //  에이전트가 직접 git merge하느라 턴을 쓰지 않게 소스에서 처리한다 (worktree.js syncWorktree: 깨끗하고 충돌이 없을 때만 합친다).
 //  받았거나 못 받았을 때만 의뢰 끝에 한 줄 알림을 붙인다(파일이 바뀌었으니 다시 읽게 / 못 받은 이유). 슬래시 명령은 건드리지 않는다.
+//  충돌이 예상되면 코드는 합치지 않고, 의뢰 전에 에이전트가 직접 merge·충돌 해결·커밋하도록 지시를 붙인다(sync.note.conflict).
 //  JIMUSHO_AUTO_SYNC=0이면 끈다
 const AUTO_SYNC = process.env.JIMUSHO_AUTO_SYNC !== '0';
 function syncBeforeOrder(a: Agent, text: string): string {

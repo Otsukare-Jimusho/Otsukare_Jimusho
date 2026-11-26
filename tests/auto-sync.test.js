@@ -63,7 +63,9 @@ test('worktree 동료: 의뢰 직전에 기준 브랜치의 새 커밋을 받고
     commit(dir, 'a.txt', 'theirs\n', 'theirs');
     const head = git(wtPath, 'rev-parse', 'HEAD');
     const c = await order('셋째 의뢰', 'r3');
-    assert.match(c, /충돌이 예상돼 합치지 않았습니다\(충돌 파일: a\.txt\)/);
+    assert.ok(c.startsWith('셋째 의뢰\n\n[서버 알림 — 먼저 할 일]'), c);
+    assert.match(c, /충돌해 서버가 합치지 않았습니다\(충돌 파일: a\.txt\)/);
+    assert.match(c, /시작하기 전에 먼저 git merge main으로 합치고/, '충돌 해결과 병합은 에이전트에게 맡긴다');
     assert.equal(git(wtPath, 'rev-parse', 'HEAD'), head, '동료 브랜치는 그대로');
     assert.equal(git(wtPath, 'status', '--porcelain'), '');
   } finally { await h.close(); }
