@@ -45,7 +45,8 @@ export type Agent = {
   id: string; name: string; status: string; hero: string; role?: string; job?: Job; roomId?: string;
   queue: { id: string; text: string }[]; queuePaused?: { reason: unknown } | null;
   currentTask?: { id: string; text: string; tools: number; startedAt: number; subtasks?: { done?: boolean; subject?: string }[] } | null;
-  worktree?: { branch: string; path: string; repo?: string } | null; context?: { used?: number | null } | null;
+  worktree?: { branch: string; path: string; repo?: string } | null;
+  gitBranch?: { branch: string | null; detached: string | null; target: string | null } | null; context?: { used?: number | null } | null;
   action?: { kind?: string; text?: unknown } | null; monster?: string | null; subagents?: { type?: string }[];
   waitingMessage?: unknown; waitingKind?: string; questOnly?: boolean; heldPersonal?: unknown;
   [k: string]: unknown;
@@ -457,8 +458,17 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
         ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
+        ${branchChipHTML(a)}
       </div>`;
     }).join('') + hireCardHTML();
+  }
+  // 작업 브랜치 (서버 gitBranch): '⎇ 브랜치 → 병합 대상'. git 폴더가 아니면 그리지 않는다
+  function branchChipHTML(a: Agent) {
+    const g = a.gitBranch;
+    if (!g) return '';
+    const branch = g.branch || t('party.branchDetached', { hash: g.detached || '?' });
+    const title = g.target ? t('party.branchTargetTitle', { branch, target: g.target }) : t('party.branchTitle', { branch });
+    return `<span class="branch-chip" title="${esc(title)}" aria-label="${esc(title)}"><span class="branch-name">⎇ ${esc(branch)}</span>${g.target ? `<span class="branch-target">→ ${esc(g.target)}</span>` : ''}</span>`;
   }
   // 퀘스트로만 출근한 동료(11.19 questOnly): '📜 퀘스트로 출근 · 개인 의뢰 n건 보류' + [보류 풀기] = 기존 summon (11.13)
   //  heldPersonal이 아직 없는 서버면 건수 없이. 기능이 꺼져 있거나 고르는 중이면 그리지 않는다
@@ -778,7 +788,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   function renderOrder() {
     const body = $('#order-body');
     const a = state.agents.get(state.selected as string);
-    $('#order-target').innerHTML = a ? `→ ${esc(a.name)}` : '';
+    $('#order-target').innerHTML = a ? `→ ${esc(a.name)} ${branchChipHTML(a)}` : '';
     $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
       body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;

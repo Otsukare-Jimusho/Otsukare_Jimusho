@@ -49,6 +49,17 @@ export function gitError(err: unknown): string {
 const currentBranch = (cwd: string) => tryGit(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
 
 /**
+ * 폴더가 git 작업 폴더면 지금 체크아웃한 브랜치. git 폴더가 아니면 null.
+ * HEAD가 분리돼 있으면 branch = null, detached = 짧은 커밋 해시
+ */
+export function folderBranch(dir: string | null | undefined): { branch: string | null; detached: string | null } | null {
+  if (!dir || !existsSync(dir)) return null;
+  if (tryGit(dir, ['rev-parse', '--is-inside-work-tree']) !== 'true') return null;
+  const branch = currentBranch(dir);
+  return { branch, detached: branch ? null : tryGit(dir, ['rev-parse', '--short', 'HEAD']) };
+}
+
+/**
  * dir이 속한 저장소의 지금 HEAD에서 새 브랜치 jimusho/<slug>를 따서 <저장소>-worktrees/<slug>에 worktree를 만든다.
  * base: 갈라져 나온 브랜치 (HEAD가 분리돼 있었다면 null)
  */

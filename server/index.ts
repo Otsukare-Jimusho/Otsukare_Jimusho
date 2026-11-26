@@ -16,7 +16,7 @@ import { pickFolder } from './pick-folder.js';
 import { summonArgs, locksPendingOf } from './summon-args.js';
 import { launchOf, recordOnLaunch, recordOnSessionStart, promptState, publicRecordedPrompt, normalizeRecord, updateLogKey, arrivalLog, locksArrivalLog, lockCountOf, promptTargetOf } from './recorded-prompt.js';
 import { screenText, isTrustPrompt, trustPromptKind, trustCursor, type TrustKind } from './trust.js';
-import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, syncWorktree } from './worktree.js';
+import { createWorktree, detectWorktree, inspectWorktree, mergeWorktree, removeWorktree, defaultTarget, syncWorktree, folderBranch } from './worktree.js';
 import { integrationOf, createIntegrator } from './integration.js';
 import { createInjector } from './hook-inject.js';
 import { createLockGuard } from './lock-guard.js';
@@ -297,7 +297,39 @@ function publicAgent(a: Agent) {
     recordedPrompt: publicRecordedPrompt(recordedPrompt), promptState: promptState(a),
     promptPending: promptPending(a, promptTargetOf(a, t)), promptInjected: a.promptInjected ?? null,
     officePending: officePending(a, officeFor()), officeInjected: a.officeInjected ?? null,
-    ...lockFields(a), ...questFields(a) };
+    ...lockFields(a), ...questFields(a), gitBranch: gitBranchOf(a) };
+}
+// 작업 브랜치 표시 (하단 파티 카드·의뢰 패널): { branch, detached, target }
+//  branch = 동료가 일하는 폴더에 지금 체크아웃된 브랜치, target = 끝나고 합칠 브랜치
+//  (worktree 동료: git 통합 방이면 통합 브랜치, 아니면 갈라져 나온 브랜치 / 일반 폴더: git 통합 방의 통합 브랜치가 다를 때만)
+//  git 폴더가 아니면 null. publicAgent는 자주 불리므로 git 결과를 잠깐 기억해 둔다
+type GitBranch = { branch: string | null; detached: string | null; target: string | null };
+const GIT_BRANCH_TTL_MS = 10_000;
+const gitBranchCache = new Map<string, { key: string; at: number; value: GitBranch | null }>();
+function gitBranchOf(a: Agent): GitBranch | null {
+  try {
+    const integ = integrationOf(rooms.get(roomIdOf(a, rooms)));
+    const integBranch = integ.mode === 'git' ? integ.branch || null : null;
+    const wt = a.worktree;
+    const dir = wt?.path || a.currentCwd || a.cwd;
+    const key = JSON.stringify([dir, wt?.branch, wt?.base, integBranch]);
+    const hit = gitBranchCache.get(a.id);
+    if (hit && hit.key === key && Date.now() - hit.at < GIT_BRANCH_TTL_MS) return hit.value;
+    let value: GitBranch | null = null;
+    const cur = folderBranch(dir);
+    if (wt) {
+      const branch = cur?.branch ?? (cur?.detached ? null : wt.branch);
+      const target = integBranch || defaultTarget(wt);
+      value = { branch, detached: cur?.detached ?? null, target: target && target !== branch ? target : null };
+    } else if (cur) {
+      value = { ...cur, target: integBranch && integBranch !== cur.branch ? integBranch : null };
+    }
+    gitBranchCache.set(a.id, { key, at: Date.now(), value });
+    return value;
+  } catch (e) {
+    console.error('[gitBranch]', (e as Error)?.message || e);
+    return null;
+  }
 }
 // 퀘스트 공개 필드 (11.13): questOnly = 이번 출근은 퀘스트 하위 의뢰만 꺼낸다(런타임), dismissedByUser = 사용자가 퇴근시킴(저장)
 // heldPersonal(보류 개인 의뢰 수)은 dev6 heldPersonal 연결 때 넣는다
