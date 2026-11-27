@@ -143,7 +143,8 @@
         <!-- 서버가 이 컴퓨터의 기본 폴더 선택 창을 띄운다 (브라우저는 전체 경로를 알려 주지 않으므로) -->
         <button type="button" class="btn small" id="dir-pick" data-online data-i18n="dir.browse"></button>
       </div>
-      <label class="check"><input type="checkbox" name="worktree" /> <span data-i18n="hire.worktree"></span> <small data-i18n="hire.worktreeHint"></small></label>
+      <!-- 라벨과 힌트를 한 덩어리로: 좁은 폭에서 힌트가 따로 한 열이 되지 않고 글 흐름대로 접힌다 (U-15) -->
+      <label class="check"><input type="checkbox" name="worktree" /> <span><span data-i18n="hire.worktree"></span> <small data-i18n="hire.worktreeHint"></small></span></label>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn" value="cancel" id="hire-cancel" data-i18n="hire.cancel"></button>

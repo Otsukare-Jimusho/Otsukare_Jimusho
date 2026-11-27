@@ -23,11 +23,11 @@
 .bs-group { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid #ffffff22; border-radius: 6px; }
 .bs-group > legend, .bs-group > summary { font-weight: 600; }
 .bs-group small, .bs-field small, .bs-cost { color: var(--sign-muted, #aaa); font-size: 11px; }
-.bs-field { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 2px 8px; }
+.bs-field { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 2px 8px; margin: 0; }
 .bs-field small { grid-column: 1 / -1; }
 .bs-field input, .bs-group > input { min-width: 0; font: inherit; }
 .bs-form [aria-invalid="true"] { outline: 2px solid #ff6b6b; }
-.bs-radio { display: flex; align-items: center; gap: 6px; }
+.bs-radio { display: flex; align-items: center; gap: 6px; margin: 0; }
 .bs-status { margin: 0; min-height: 1.2em; font-size: 12px; }
 .bs-actions { justify-content: flex-end; gap: 6px; }
 @media (max-width: 420px) { .bs-field { grid-template-columns: 1fr; } }

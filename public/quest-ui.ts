@@ -190,8 +190,16 @@ export const DYNAMIC_KEYS = [
   'qb.questUi.act.resumeAll',
   'qb.questUi.act.summonAll',
   'qb.questUi.act.dropOffline',
+  'qb.questUi.fail.rate_limit', 'qb.questUi.fail.overloaded', 'qb.questUi.fail.server_error', 'qb.questUi.fail.interrupted',
+  'qb.questUi.fail.notStarted', 'qb.questUi.fail.lost', 'qb.questUi.fail.shutdown',
 ];
 const K = (k: string) => `qb.questUi.${k}`;
+// 하위 의뢰 실패 사유: 서버가 정한 코드(quest-observe의 NO_ATTEMPT_CODES)는 번역하고, 그 밖의 값(오류 원문)은 줄여서 그대로 보인다
+const FAIL_CODES = new Set(['rate_limit', 'overloaded', 'server_error', 'interrupted', 'notStarted', 'lost', 'shutdown']);
+function failText(code: string, T: (k: string) => string): string {
+  if (FAIL_CODES.has(code)) return T(K(`fail.${code}`));
+  return esc(code.length > 40 ? `${code.slice(0, 39)}…` : code);
+}
 const NUMS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
 export const numOf = (i: number) => NUMS[i] || `(${i + 1})`;
 
@@ -813,7 +821,7 @@ function cardHTML(card: QuestCard, model: QuestViewModel, { T, L, t, tx, md, has
       } else if (r.assignee) {
         h.push(`<button class="linklike qv-agent" data-q-act="selectAgent" data-agent="${esc(r.assignee)}">${esc(r.assigneeName)}</button>`);
       }
-      if (r.sub) h.push(` <span class="qv-sub st-${esc(r.sub.status)}">${T(K(`sub.${r.sub.status}`))}${r.sub.failCode ? ` (${esc(r.sub.failCode)})` : ''}${r.sub.cancelReason ? ` (${T(K(`cancel.${r.sub.cancelReason}`))})` : ''}</span>`);
+      if (r.sub) h.push(` <span class="qv-sub st-${esc(r.sub.status)}">${T(K(`sub.${r.sub.status}`))}${r.sub.failCode ? ` (${failText(r.sub.failCode, T)})` : ''}${r.sub.cancelReason ? ` (${T(K(`cancel.${r.sub.cancelReason}`))})` : ''}</span>`);
       if (r.abandoned) h.push(` <span class="qv-sub st-cancelled">${T('qb.questUi.plan.abandoned')}</span>`);
       else if (r.depFailed && !r.sub) h.push(` <span class="qv-sub st-failed">${T('qb.questUi.plan.depFailed')}</span>`);
       if (r.changed) h.push(` <span class="qv-changed">✎ ${T('qb.questUi.plan.changed')}</span>`);
@@ -887,7 +895,7 @@ function resultHTML(card: QuestCard, T: EscT, md: (src: string) => string) {
   if (r.files.length) {
     h.push(`<div class="qv-final"><strong>📄 ${T('qb.questUi.result.final')}</strong><ul>${r.files.map((f) => `<li><a href="${esc(artifactHref(card.id, f.subId, f.path))}" download>${esc(f.path)}</a></li>`).join('')}</ul></div>`);
   }
-  if (r.markdown) h.push(`<div class="qv-md"><strong>${T('qb.questUi.result.summary')}</strong>${md(r.markdown)}</div>`);
+  if (r.markdown) h.push(`<div class="qv-md"><strong>${T('qb.questUi.result.summary')}</strong><div class="md">${md(r.markdown)}</div></div>`);
   if (r.subs.length) {
     h.push(`<details class="qv-reports"><summary>${T('qb.questUi.result.reports', { count: r.subs.length })}</summary>`);
     for (const s of r.subs) {

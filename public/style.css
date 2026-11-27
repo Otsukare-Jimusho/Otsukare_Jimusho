@@ -114,7 +114,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 /* 전장·로그 방 필터 (public/room-filter.js). 거르는 중이면 테두리를 강조해 일부만 보이고 있다는 것을 알린다 */
 .room-filter-slot[hidden] { display: none; }
 .room-filter { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted, var(--text)); white-space: nowrap; }
-.room-filter select { background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 12em; }
+.room-filter select { background: var(--panel-2); color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 16em; } /* 방 이름 뒤 퀘스트 표시(📜 ❗ 📜▤)까지 보이게 (U-13) */
 .room-filter-slot.on select { border-color: var(--accent-2); }
 .log-note { margin: 4px 0; font-size: 12px; color: var(--muted); }
 .log-note[hidden] { display: none; }
@@ -385,7 +385,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 /* 아래 목록(진행 중·대기열·완료)이 늘어나도 입력칸이 줄어들지 않게: 내용이 넘치면 패널 안에서 스크롤 */
 .order-body > * { flex-shrink: 0; }
 .hint { color: var(--muted); font-size: 13px; margin: 0; }
-.order-body textarea, .modal input, .modal textarea {
+/* 체크박스·라디오는 늘리지 않는다 (:where라 우선순위는 .modal input 그대로 0,1,1) */
+.order-body textarea, .modal input:where(:not([type=checkbox], [type=radio])), .modal textarea {
   width: 100%; background: #191e1b; color: var(--text); border: 2px solid var(--border); border-radius: 4px; padding: 8px; font: inherit; resize: vertical;
 }
 .row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -435,7 +436,8 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 }
 .modal::backdrop { background: #000a; }
 .modal h3 { margin: 0 0 12px; }
-.modal label { display: block; margin-bottom: 10px; font-size: 13px; }
+/* :where로 우선순위를 0,0,1로 낮춰 .qv-pick·.bs-field처럼 클래스를 단 라벨이 자기 배치를 쓰게 한다 */
+:where(.modal) label { display: block; margin-bottom: 10px; font-size: 13px; }
 .modal label.check { display: flex; gap: 6px; align-items: flex-start; }
 .modal label.check input { width: auto; margin-top: 3px; }
 .modal small { color: var(--muted); }
@@ -566,6 +568,10 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .task.waiting { background: #332f24; border-color: #a58b5c; }
 .task.waiting .row { margin-top: 8px; }
 .request-message { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+/* 확인 요청 상자: 제목 옆에 버튼, 긴 요청문은 상자 안에서 스크롤 (하단 210px 패널에서도 버튼이 첫 화면에 보이게) */
+.perm-request .perm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.perm-request .perm-head > strong { margin-right: auto; }
+.order-body .perm-request .request-message { max-height: 4.8em; overflow-y: auto; margin: 4px 0; }
 .task-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; margin: 6px 0; }
 .result-card.review { border-color: #a29479; }
 .result-card .t-head { flex-wrap: wrap; }
@@ -740,7 +746,9 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-card::after { right: 22%; }
 /* 로비는 마을 광장 표지: 이끼 낀 돌색 머리판으로 구분한다 */
 .room-card.lobby { --sign-wood-hi: #5f6a55; --sign-wood-lo: #4a5342; } /* 머리판 밝은 쪽에서도 작은 글씨 대비 4.5:1 이상 */
-.room-head { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 -10px; padding: 8px 12px 7px 20px;
+/* 배지·인원이 붙어 폭이 모자라면 방 이름을 줄이지 않고 배지 쪽을 다음 줄로 내린다(flex-wrap은 줄이기 전 크기로 줄을 나눈다).
+   이름 하나가 한 줄보다 길 때만 말줄임. 이름 뒤 margin-right:auto + flex-end로 내려간 줄은 오른쪽에 붙는다 */
+.room-head { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 6px; min-width: 0; margin: 0 -10px; padding: 8px 12px 7px 20px;
   background: repeating-linear-gradient(0deg, #00000014 0 1px, transparent 1px 5px), linear-gradient(var(--sign-wood-hi), var(--sign-wood-lo));
   border-bottom: 2px solid var(--sign-edge); border-radius: 3px 3px 0 0; }
 /* 머리판 양끝의 못 */
@@ -748,7 +756,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   background: radial-gradient(circle at 35% 35%, #d8d2c4, #6d665a 70%); box-shadow: 0 1px 0 #0007; pointer-events: none; }
 .room-head::before { left: 7px; }
 .room-head::after { right: 4px; }
-.room-name { margin: 0; flex: 0 1 auto; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff6e2; text-shadow: 0 1px 0 var(--sign-edge), 0 0 2px #0008; }
+.room-name { margin: 0 auto 0 0; flex: 0 1 auto; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff6e2; text-shadow: 0 1px 0 var(--sign-edge), 0 0 2px #0008; }
 .room-rules { flex: none; cursor: help; }
 .room-count { flex: none; margin-left: auto; color: #f6e5c2; font-size: 12px; white-space: nowrap; text-shadow: 0 1px 0 var(--sign-edge); }
 .room-more { flex: none; padding: 0 8px; line-height: 1.4; margin-right: 6px; }
@@ -927,6 +935,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 /* 작업 방식 절 */
 #room-integ-mode { display: block; width: 100%; max-width: 100%; margin: 2px 0 8px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
 .room-integ-git > label { display: block; margin-top: 6px; }
+/* 방식·붙일 묶음 select와 파일 입력을 주변 13px 글과 맞춘다 (U-14) */
+#room-integ-mode, .room-bundle-add select { font-size: 13px; }
+.modal input[type=file] { padding: 4px; font-size: 12px; }
+.modal input[type=file]::file-selector-button { margin-right: 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-hi); border-radius: 4px; padding: 3px 10px; font: inherit; cursor: pointer; }
 .room-integ-git > input { font-family: ui-monospace, Consolas, monospace; }
 .room-effective, #room-total, #bundle-total { color: var(--muted); }
 .room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
@@ -997,6 +1009,8 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   .bottom .order-panel { width: min(760px, 52%); }
   .bottom .party-panel { order: 1; width: min(560px, 38%); }
   .bottom .party { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; overflow: auto hidden; padding: 10px; }
+  /* 카드가 넘치면 가로 스크롤바가 보이게: 어두운 바탕에서 --border 색은 거의 안 보였다 (U-11) */
+  .bottom .party { scrollbar-width: thin; scrollbar-color: var(--border-hi) #0006; }
   .bottom .card {
     width: 96px; min-width: 0; flex: none; padding: 6px 4px; transform: skewX(-8deg); transition: transform .15s ease;
     background: linear-gradient(180deg, #141a16b0, #141a16f2 45%); border: 1px solid #ffffff22; border-bottom: 4px solid var(--st, var(--border));
@@ -1009,6 +1023,8 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   .bottom .card { width: 88px; padding: 4px; }
   .bottom .card > .sub:not(.status-label):not(.quest-only) { display: none; }
   .bottom .card .status-label { margin-top: 2px; }
+  /* 상태 · 대기 n: 숫자나 낱말 하나만 떨어지지 않게 ' · '에서만 줄을 바꾼다 (U-12) */
+  .bottom .card .status-label .nw { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   /* 의뢰 칸: 제목 줄에 이미 대상 이름이 있으니 입력 라벨과 단축키 안내는 화면에서만 숨긴다 (스크린리더는 읽음) */
   .order-body .input-label, .order-body .input-help { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

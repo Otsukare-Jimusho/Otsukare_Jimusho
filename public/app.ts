@@ -185,7 +185,8 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         state.logs = m.logs;
         state.doneTasks = m.doneTasks;
         if (state.selected && !state.agents.has(state.selected)) state.selected = null;
-        if (!state.selected && m.agents[0]) state.selected = m.agents[0].id;
+        // 처음 고를 동료는 방 필터(보기)에 보이는 동료부터: 헤더와 화면이 다른 방을 가리키지 않게 (U-16)
+        if (!state.selected && m.agents[0]) state.selected = ([...state.agents.values()].find((a) => roomFilter.agentVisible(a)) || m.agents[0]).id;
         for (const l of lanes.values()) l.remove();
         lanes.clear();
         renderAll();
@@ -455,7 +456,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         <div class="portrait">${portraitImg(a.hero, engine?.heroName(a.hero) || '')}</div>
         <div class="name">${esc(a.name)}</div>
         <div class="sub">${esc(jobLabel(a.job))}</div>
-        <div class="sub status-label">${st.label}${a.queue.length ? ` · ${esc(t('party.queued', { count: a.queue.length }))}` : ''}</div>
+        <div class="sub status-label"><span class="nw">${st.label}</span>${a.queue.length ? ` · <span class="nw">${esc(t('party.queued', { count: a.queue.length }))}</span>` : ''}</div>
         ${questOnlyHTML(a)}
         ${roomChipHTML(a)}
       </div>`;
@@ -687,7 +688,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       refs.mArt.setAttribute('aria-label', monName);
       monster.title = a.currentTask?.text ? t('mon.task', { monster: monName, text: a.currentTask.text }) : monName;
       // 남은 작업량을 알 수 없으므로 가상의 체력/진행률은 표시하지 않는다.
-      refs.mPlate.textContent = `${monName} · ${t(a.status === 'waiting' ? 'mon.waiting' : 'mon.fighting')}`;
+      refs.mPlate.textContent = `${monName ? `${monName} · ` : ''}${t(a.status === 'waiting' ? 'mon.waiting' : 'mon.fighting')}`;
       action.textContent = a.status === 'waiting' ? `${refs.badge.textContent || '❗'} ${tx(a.waitingMessage) || t('mon.needsCheck')}` : tx(a.action?.text);
     } else {
       action.textContent = a.status === 'booting' ? t('lane.booting') : a.status === 'idle' && a.queue.length ? `${a.queuePaused ? '⏸️' : '⏳'} ${t(a.queuePaused ? 'lane.queuePaused' : 'lane.queue', { count: a.queue.length })}` : '';
@@ -811,7 +812,8 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     }
     const permission = body.querySelector('[data-slot=permission]')!;
     const T = (key: string, params?: Params) => esc(t(key, params));
-    const request = (aria: string, title: string, message: string, hint: string, buttons: string) => `<section class="task waiting" aria-label="${T(aria)}"><strong>${T(title)}</strong><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p><div class="row">${buttons}</div></section>`;
+    // 버튼을 제목 줄에 둔다: 하단 패널(210px)에서 내용이 길어도 승인·거절이 잘리지 않게 (U-06)
+    const request = (aria: string, title: string, message: string, hint: string, buttons: string) => `<section class="task waiting perm-request" aria-label="${T(aria)}"><div class="perm-head"><strong>${T(title)}</strong><div class="row">${buttons}</div></div><p class="request-message">${esc(tx(a.waitingMessage) || t(message))}</p><p class="hint">${T(hint)}</p></section>`;
     setHTML(permission, a.status === 'waiting' && a.waitingKind === 'trust'
       ? request('req.trustAria', 'req.trustTitle', 'req.trustTitle', 'req.trustHint', `<button class="btn primary" data-act="approve" data-online>${T('req.trustYes')}</button><button class="btn small" data-act="deny" data-online>${T('req.trustNo')}</button><button class="btn small" data-act="terminal" data-online>${T('req.permOpen')}</button>`)
       : a.status === 'waiting' && a.waitingKind === 'elicitation'
@@ -956,6 +958,12 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   }
 
   // ───────── 상호작용 ─────────
+  // 고른 동료가 방 필터(보기)에서 안 보이면 그 방의 첫 동료로 바꾼다 (빈 방이면 그대로). 헤더·의뢰 패널이 다른 방을 가리키지 않게 (U-16)
+  function keepSelectionVisible() {
+    const cur = state.agents.get(state.selected as string);
+    const next = cur && roomFilter.agentVisible(cur) ? null : partyList()[0];
+    if (next) { state.selected = next.id; renderOrder(); }
+  }
   function select(id: string) {
     state.selected = id;
     renderAll();
@@ -1101,7 +1109,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   $('#btn-map').onclick = () => map.open();
   const roomFilter = initRoomFilter({
     el: $('#room-filter'), getRooms: () => state.rooms, getAgents: () => state.agents,
-    onChange: () => { renderParty(); renderField(); renderLogs(); renderGuild(); renderQuestBoard(); applyView(); },
+    onChange: () => { keepSelectionVisible(); renderParty(); renderField(); renderLogs(); renderGuild(); renderQuestBoard(); applyView(); },
     // 방 이름 뒤 퀘스트 표시 (6.1 표 '메인(방 필터)' 열): 📜❗ 결정 필요·카드 ❗ / 📜▤ 검토 대기 / 📜🔴 게시판 확인 대기·정지
     getMarks: () => {
       if (!questsEnabled(state)) return {};
@@ -1560,7 +1568,8 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   // 에셋 팩을 먼저 불러온 뒤 연결한다 (그림·연출·장면 비율이 모두 팩에 있음)
   loadPack().catch((e) => {
     toast(e.message);
-    return { sprites: {}, heroes: { none: {} }, monsters: { none: { name: '' } }, states: {}, events: {}, ui: {} } as Pack;
+    // 팩 없음 폴백: 캐릭터 id(none)가 이름으로 보이지 않게 이름을 준다. 몬스터는 이름 없이 상태만 (U-07)
+    return { sprites: {}, heroes: { none: { name: { ko: '기본 모습', en: 'Default look' } } }, monsters: { none: { name: '' } }, states: {}, events: {}, ui: {} } as Pack;
   }).then((pack) => {
     engine = createEngine(pack, { scene: $('#scene'), isQuiet: () => state.quiet });
     engine.preload();

@@ -26,6 +26,10 @@
 .qv-post textarea, .qv-edit textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 56px; }
 .qv-title { display: inline-flex; align-items: center; gap: 4px; flex: 1; min-width: 180px; }
 .qv-title input { flex: 1; min-width: 0; }
+/* 팝업 공통 라벨 여백(margin-bottom 10px)을 줄 안의 라벨에서는 뺀다 */
+.qv-title, .qv-planfirst, .qv-loop, .qv-loop-max, .qv-loop-fresh, .qv-pick { margin: 0; }
+.qv-planfirst, .qv-loop, .qv-loop-fresh { display: inline-flex; align-items: center; gap: 4px; }
+.qv-loop-max { display: inline-flex; align-items: center; gap: 4px; }
 .qv-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .qv-picks-label { font-weight: 700; }
 .qv-pick { display: inline-flex; align-items: center; gap: 3px; }
@@ -62,6 +66,9 @@
 .qv-plan li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .qv-num { width: 1.4em; text-align: center; }
 .qv-item-title { min-width: 8em; }
+/* 담당자·모델 select: 다른 팝업 select처럼 어두운 바탕, 담당자 칸은 폭을 맞춘다 (U-10) */
+.quest-body select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; font: inherit; font-size: 12px; }
+.qv-plan select[data-q-assign] { width: 9em; max-width: 100%; }
 .qv-changed { color: var(--warn); font-size: 11px; }
 .qv-deps { color: var(--muted); font-size: 11px; }
 .qv-sub { font-size: 11px; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; color: var(--muted); }
@@ -78,7 +85,10 @@
 .qv-final ul, .qv-report ul { margin: 2px 0; padding-left: 18px; }
 .qv-report { border-left: 2px solid var(--border); padding-left: 6px; margin: 4px 0; }
 .qv-summary { margin: 2px 0; white-space: pre-wrap; max-height: 12em; overflow-y: auto; }
-.qv-md { overflow-x: auto; }
+.qv-md { overflow-x: auto; min-width: 0; }
+/* 결과 본문은 .md 공통 규칙을 쓴다. 카드 바탕이 --panel-2라 표 머리만 조금 밝게 */
+.qv-md > .md { margin-top: 4px; overflow-wrap: anywhere; line-height: 1.6; }
+.qv-md > .md th { background: #ffffff12; }
 
 /* 타임라인 */
 .qv-tl-toggle { align-self: flex-start; font-size: 12px; }
