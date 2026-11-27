@@ -415,6 +415,13 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .btn.small.danger { --btn: var(--skin-btn-chip-danger, var(--skin-btn-chip)); --btn-slice: var(--skin-btn-chip-danger-slice, var(--skin-btn-chip-slice)); --btn-w: var(--skin-btn-chip-danger-width, var(--skin-btn-chip-width)); }
 .btn.small.warn { --btn: var(--skin-btn-chip-warn, var(--skin-btn-chip)); --btn-slice: var(--skin-btn-chip-warn-slice, var(--skin-btn-chip-slice)); --btn-w: var(--skin-btn-chip-warn-width, var(--skin-btn-chip-width)); }
 .btn:disabled { filter: grayscale(1) brightness(.8); opacity: .6; cursor: default; }
+/* 팩에 버튼 그림이 없을 때(팩 없음 폴백 등, <html data-plain-btn>은 pack-engine.ts): 맨 글자로 보이지 않게 평범한 테두리 버튼 (U-08) */
+:root[data-plain-btn] .btn { border: 1px solid var(--border-hi); border-image: none; border-radius: 4px; background: var(--panel-2); padding: 3px 10px; }
+:root[data-plain-btn] .btn.small { padding: 0 6px; }
+:root[data-plain-btn] .btn.primary, :root[data-plain-btn] .btn[aria-pressed="true"] { background: #2f5a3a; border-color: #6fbf73; }
+:root[data-plain-btn] .btn.warn { background: #c9a24a; border-color: #e8c675; }
+:root[data-plain-btn] .btn.danger { background: #6a2b2b; border-color: #c46a6a; }
+:root[data-plain-btn] .btn:not(:disabled):hover { filter: brightness(1.15); }
 
 .task { background: #191e1b; border: 2px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 12px; }
 .task .t-head { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); }
@@ -443,6 +450,9 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .modal small { color: var(--muted); }
 .field-label { font-size: 13px; margin-bottom: 6px; padding: 0; }
 .modal { max-height: 92vh; overflow-y: auto; }
+/* 창 아래 버튼 줄은 창 안을 스크롤해도 아래에 붙어 있게 (고용·게시판 설정처럼 내용이 긴 창, U-17).
+   창 padding(18px)만큼 음수 여백으로 넓혀 내용이 버튼 뒤로 비치지 않게 한다 */
+.modal .modal-actions, .modal .bs-actions { position: sticky; bottom: -18px; z-index: 2; margin: 8px -18px -18px; padding: 10px 18px 18px; background: var(--panel); }
 .modal .hint { margin: -6px 0 10px; }
 /* 고용과 정보 수정이 같은 창을 쓴다 */
 .modal:not(.editing) .edit-only, .modal.editing .hire-only { display: none; }
@@ -1011,6 +1021,14 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   .bottom .party { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; overflow: auto hidden; padding: 10px; }
   /* 카드가 넘치면 가로 스크롤바가 보이게: 어두운 바탕에서 --border 색은 거의 안 보였다 (U-11) */
   .bottom .party { scrollbar-width: thin; scrollbar-color: var(--border-hi) #0006; }
+  /* 스크롤바가 겹쳐 그려져 안 보이는 환경에서도 카드가 더 있음을 알리게 넘친 쪽 끝을 흐린다 (app.ts updatePartyOverflow) */
+  .bottom .party.more-left, .bottom .party.more-right {
+    --fade-l: 0px; --fade-r: 0px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  }
+  .bottom .party.more-left { --fade-l: 56px; }
+  .bottom .party.more-right { --fade-r: 56px; }
   .bottom .card {
     width: 96px; min-width: 0; flex: none; padding: 6px 4px; transform: skewX(-8deg); transition: transform .15s ease;
     background: linear-gradient(180deg, #141a16b0, #141a16f2 45%); border: 1px solid #ffffff22; border-bottom: 4px solid var(--st, var(--border));

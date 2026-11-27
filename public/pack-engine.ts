@@ -27,7 +27,7 @@ export type Pack = {
   monsters: Record<string, MonsterDef>;
   states?: Record<string, StateLook>;
   events?: Record<string, Record<string, Step[]>>;
-  ui?: { logo?: { url?: string; alt?: LocText }; room?: { frame?: unknown; names?: RoomNames }; [k: string]: unknown };
+  ui?: { logo?: { url?: string; alt?: LocText }; room?: { frame?: unknown; names?: RoomNames }; buttons?: Record<string, unknown>; [k: string]: unknown };
   scene?: { size: number[]; grassTop: number; houseRight: number; [k: string]: unknown };
   [k: string]: unknown;
 };
@@ -78,6 +78,8 @@ export function createEngine(pack: Pack, { scene, isQuiet }: { scene: HTMLElemen
   document.body.dataset.sampling = pack.sampling === 'smooth' ? 'smooth' : 'nearest';
   // 방 카드 테두리(--skin-room*)가 있으면 지도가 나무 간판 대신 그 테두리를 쓴다 (style.css 지도 구역, dev5)
   document.documentElement.toggleAttribute('data-room-frame', !!pack.ui?.room?.frame);
+  // 팩에 기본 버튼 그림(ui.buttons.default)이 없으면 .btn을 평범한 테두리 버튼으로 그린다 (style.css, U-08)
+  document.documentElement.toggleAttribute('data-plain-btn', !pack.ui?.buttons?.default);
   setOverrides(roomTerms(pack.ui?.room?.names));
 
   // 캐릭터 id → 팩 영웅. 키가 없으면 aliases(예전 직업 id 등)로 찾고, 그래도 없으면 첫 캐릭터

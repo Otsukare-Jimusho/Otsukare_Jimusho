@@ -461,7 +461,24 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         ${roomChipHTML(a)}
       </div>`;
     }).join('') + hireCardHTML();
+    updatePartyOverflow();
   }
+  // 넓은 화면의 파티 줄은 한 줄 가로 스크롤이다. 스크롤바가 겹쳐 그려지는 환경(macOS·터치 등)에서도 카드가 더 있다는 것을
+  // 알 수 있게, 넘친 쪽 끝을 흐리게 하고(.more-left·.more-right) 세로 휠을 가로 스크롤로 바꾼다 (U-11)
+  function updatePartyOverflow() {
+    const box = $('#party');
+    const max = box.scrollWidth - box.clientWidth;
+    box.classList.toggle('more-left', max > 1 && box.scrollLeft > 1);
+    box.classList.toggle('more-right', max > 1 && box.scrollLeft < max - 1);
+  }
+  $('#party').addEventListener('scroll', updatePartyOverflow, { passive: true });
+  new ResizeObserver(updatePartyOverflow).observe($('#party'));
+  $('#party').addEventListener('wheel', (e: WheelEvent) => {
+    const box = $('#party');
+    if (e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || box.scrollWidth <= box.clientWidth || getComputedStyle(box).flexWrap !== 'nowrap') return;
+    box.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
   // 작업 브랜치 (서버 gitBranch): '⎇ 브랜치 → 병합 대상'. 의뢰 패널 제목에만 붙인다. git 폴더가 아니면 그리지 않는다
   function branchChipHTML(a: Agent) {
     const g = a.gitBranch;
