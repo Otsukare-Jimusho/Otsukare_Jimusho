@@ -939,7 +939,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .room-bundle-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; }
 .room-bundle-item small, .room-bundle-preview { color: var(--muted); font-size: 12px; }
 .room-bundle-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.room-bundle-none { list-style: none; margin-left: -20px; }
+.room-bundle-list .room-bundle-none { list-style: none; margin: 0 0 0 -20px; } /* .modal .hint(0,2,0)의 margin에 덮이지 않게 (U-14) */
 .room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
 .room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
 /* 작업 방식 절 */
