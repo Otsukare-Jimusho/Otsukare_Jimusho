@@ -865,7 +865,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const T = (key: string, params?: Params) => esc(t(key, params));
     const target = agentId ? ` data-agent-id="${esc(agentId)}"` : '';
     const files = (d.files || []).length
-      ? `<p class="hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files!.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
+      ? `<p class="hint files-hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files!.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
       : `<p class="hint">${T('result.noFiles')}</p>`;
     return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result as string] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
   }
@@ -1393,13 +1393,15 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const busyAgent = MERGE_BUSY.includes(a.status);
     const box = (cls: string, html: string) => `<div class="merge-box ${cls}">${html}</div>`;
     const list = (items: string[]) => `<ul class="merge-list">${items.join('')}</ul>`;
+    // git status --short 두 글자 코드(M·??·D…)를 사용자 말로 (V-04). 원래 코드는 title로 남긴다
+    const dirtyCodeLabel = (code: string) => t(code.includes('?') ? 'merge.code.new' : code.includes('U') ? 'merge.code.conflict' : code.includes('D') ? 'merge.code.deleted' : code.includes('R') ? 'merge.code.renamed' : code.includes('A') ? 'merge.code.added' : 'merge.code.modified');
     let html = '';
     if (!info) html = `<p class="hint">${T('merge.loading')}</p>`;
     else if (info.branchMissing) html = box('bad', `<p>${T('merge.branchMissing', { branch: info.branch })}</p>`);
     else if (!info.target || info.targetMissing) html = box('warn', `<p>${T('merge.pickTarget')}</p>`);
     else {
       html += `<p class="merge-summary"><span>${T('merge.commits', { count: info.ahead })}</span><span>${T('merge.files', { count: info.fileCount })} <span class="add">+${info.insertions}</span> <span class="del">−${info.deletions}</span></span>${info.behind ? `<span class="hint">${T('merge.behind', { count: info.behind, target: info.target })}</span>` : ''}</p>`;
-      if (info.dirtyCount) html += box('warn', `<p>${T('merge.dirty', { count: info.dirtyCount })}</p>${list(info.dirty.map((d) => `<li><span>${esc(d.code)}</span><span>${esc(d.path)}</span></li>`))}<label class="check"><input type="checkbox" id="merge-commit-dirty"${merge.commitDirty ? ' checked' : ''}> <span>${T('merge.commitDirty')}</span></label>`);
+      if (info.dirtyCount) html += box('warn', `<p>${T('merge.dirty', { count: info.dirtyCount })}</p>${list(info.dirty.map((d) => `<li><span title="git ${esc(d.code)}">${esc(dirtyCodeLabel(d.code))}</span><span>${esc(d.path)}</span></li>`))}<label class="check"><input type="checkbox" id="merge-commit-dirty"${merge.commitDirty ? ' checked' : ''}> <span>${T('merge.commitDirty')}</span></label>`);
       if (info.conflicts?.length) html += box('bad', `<p>${T('merge.conflicts', { count: info.conflicts.length, target: info.target })}</p>${list(info.conflicts.map((f) => `<li><span>⚔️</span><span>${esc(f)}</span></li>`))}<p class="hint">${T('merge.conflictHint', { name: a.name })}</p><div class="row"><button type="button" class="btn small primary" data-merge-act="resolve" data-online>${T('merge.resolve', { name: a.name })}</button></div>`);
       else if (info.predicted && info.ahead) html += box('good', `<p>${T(info.dirtyCount ? 'merge.cleanCommitted' : 'merge.clean')}</p>`);
       if (info.targetDirty) html += box('bad', `<p>${T('merge.targetDirty', { target: info.target, path: info.targetPath })}</p>`);

@@ -561,6 +561,16 @@ body.panels-hidden .bottom { display: none; }
 .order-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .order-heading h2 { margin: 0; }
 .order-tabs { display: flex; gap: 4px; }
+/* 넓은 화면: 제목 줄은 한 줄로 둔다. 작업 브랜치 칩이 길면 탭을 둘째 줄로 밀지 않고 칩이 말줄임으로 줄어든다
+   (하단 패널 높이가 고정이라 제목 줄이 두 줄이 되면 아래 버튼 줄이 잘렸다, V-02). 칩 전체 이름은 title로 본다 */
+@media (min-width: 901px) {
+  .order-heading { flex-wrap: nowrap; }
+  .order-heading h2 { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+  .order-heading h2 > span { flex: none; }
+  .order-heading h2 > .target { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .order-heading h2 .branch-chip { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+  .order-tabs { flex: none; }
+}
 body[data-order-view="order"] .results-body,
 body[data-order-view="results"] .order-body { display: none; }
 .results-body { overflow-y: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; }
@@ -610,6 +620,8 @@ body[data-order-view="results"] .order-feedback { display: none; }
 .md th, .md td { border: 1px solid var(--border); padding: 3px 8px; vertical-align: top; }
 .md th { background: var(--panel-2); text-align: left; }
 .artifact-list { padding-left: 20px; overflow-wrap: anywhere; }
+/* 결과 요약 바로 아래 파일 안내문이 요약 본문처럼 붙어 보이지 않게 (V-06) */
+p.hint.files-hint { margin: 10px 0 2px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .subtask-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .subtask-list li.done { opacity: .6; text-decoration: line-through; }
 .queue-paused .hint { margin: 4px 0 0; }
@@ -711,6 +723,10 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .merge-list li { display: flex; gap: 8px; padding: 1px 0; }
 .merge-list li > :first-child { flex: none; color: var(--muted); min-width: 4.5em; }
 .merge-list li > :last-child { overflow-wrap: anywhere; }
+/* 충돌 목록 바로 아래 안내문이 목록에 붙어 보이지 않게 (V-03) */
+.merge-box .merge-list + .hint { margin: 8px 0 6px; }
+/* 펼친 커밋·파일 목록은 창 자체가 스크롤되므로 목록 안 스크롤을 두지 않는다(최대 50줄, 서버 MAX_LIST) (V-04) */
+details > .merge-list { max-height: none; overflow: visible; }
 .merge-modal details { margin-bottom: 8px; font-size: 13px; }
 .merge-modal details summary { cursor: pointer; }
 .merge-status { min-height: 1.2em; margin: 4px 0; font-size: 13px; }
@@ -802,7 +818,7 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
   padding: 8px 12px; background: var(--panel); border: 2px solid var(--border-hi); border-radius: 6px; box-shadow: 0 6px 18px #000a; font-size: 14px; }
 .map-toast[hidden], .map-menu[hidden] { display: none; }
 .map-ask { width: min(420px, 92vw); }
-.map-ask .hint { margin: 0 0 10px; line-height: 1.5; }
+.map-ask .hint { margin: 0 0 10px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; } /* 한국어는 어절 단위로 줄바꿈('30'·'일'이 갈리지 않게, V-05) */
 .map-ask-error { min-height: 1.2em; margin: 0 0 6px; color: var(--bad); font-size: 13px; }
 /* ── 1b 드래그·이동 토스트 (public/map.js) ── 카드 ::before/::after는 꾸밈(dev1)이 쓰므로 강조는 outline·box-shadow로 */
 .map-agent { user-select: none; -webkit-user-select: none; }
@@ -879,6 +895,11 @@ body .results-modal .results-body { display: flex; padding-right: 4px; }
 .map-canvas > .office-card { padding: 8px 10px 9px; }
 .map-canvas .office-head { flex-wrap: wrap; row-gap: 1px; }
 .map-canvas .office-title { font-size: 14px; white-space: nowrap; }
+/* 자유 배치 카드(172px)에서는 '⚙ 게시판 설정' 버튼(nowrap)이 폭을 먼저 차지해 규칙 글이 한 글자씩 세로로 쌓였다:
+   규칙 버튼이 120px 아래로 줄지 않게 하고, 모자라면 게시판 설정 버튼을 다음 줄 오른쪽으로 내린다 (V-01) */
+.map-canvas > .office-card { flex-wrap: wrap; row-gap: 6px; }
+.map-canvas > .office-card .office-open { flex: 1 1 120px; }
+.map-canvas > .office-card .office-boards { margin-left: auto; }
 .office-card .room-grip { align-self: flex-start; margin: 0 2px 0 -6px; }
 /* 카드 잠금 개수 (rooms[].locks) */
 .room-locks { flex: none; color: #f6e5c2; font-size: 12px; white-space: nowrap; cursor: help; text-shadow: 0 1px 0 var(--sign-edge); }
