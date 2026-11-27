@@ -143,6 +143,13 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
     a = await hook({ hook_event_name: 'PostCompact', trigger: 'auto' });
     assert.equal(a.compacting, false);
     assert.deepEqual(a.context, { used: null, size: 200000 }, '정리 직후 사용률은 다시 잴 때까지 모름');
+    // PostCompact를 놓쳐도 압축 뒤 SessionStart(compact)가 '정리 중'을 푼다 (시전 포즈·대기열 막힘에 갇히지 않게)
+    a = await hook({ hook_event_name: 'PreCompact', trigger: 'auto' });
+    assert.equal(a.compacting, true);
+    a = await hook({ hook_event_name: 'SessionStart', source: 'compact', session_id: a.sessionId });
+    assert.equal(a.compacting, false, 'SessionStart(compact)로 정리 중 해제');
+    assert.equal(a.status, 'working', '과업 중이면 작업 중 유지');
+    assert.match(ko(a.action.text), /정리한 기억/, '정리 뒤 행동 문구');
     // 부른 적 없는 서브에이전트의 종료는 로그·연출 없이 무시한다
     const beforeStray = messages.length;
     await fetch(`${base}/hook`, { method: 'POST', headers: { 'x-jimusho-token': 'hook-test', 'x-agent-id': id }, body: JSON.stringify({ hook_event_name: 'SubagentStop', agent_id: 'never-started', agent_type: 'Explore' }) });

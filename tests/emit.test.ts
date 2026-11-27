@@ -87,6 +87,22 @@ test('주입 이외 이벤트: 서버로 전달하고 stdout 없이 빨리 끝�
   }
 });
 
+// 상태를 닫는 이벤트(Stop 등)는 놓치면 캐릭터가 '작업 중'에 갇힌다 → 서버가 잠깐 바빠도(동기 git 등) 1.5초에서 끊지 않는다
+test('상태를 닫는 이벤트(Stop)는 1.5초를 넘겨도 예산 안에서 서버 응답을 기다린다 · 도구 결과는 1.5초에서 끊는다', async () => {
+  const s = await fakeServer(() => ({ status: 204, delay: 3000 }));
+  try {
+    const stop = await runEmit(ev('Stop'), { port: s.port });
+    assert.equal(stop.code, 0, why(stop));
+    assert.equal(stop.stdout, '', why(stop));
+    assert.ok(stop.ms >= 2900, `Stop은 응답까지 기다린다 · 총 ${stop.ms}ms`);
+    const post = await runEmit(ev('PostToolUse', { tool_name: 'Bash' }), { port: s.port });
+    assert.equal(post.code, 0, why(post));
+    assert.ok(post.ms < stop.ms, `PostToolUse는 1.5초 상한 · ${post.ms}ms < ${stop.ms}ms`);
+  } finally {
+    await s.close();
+  }
+});
+
 for (const name of ['SessionStart', 'UserPromptSubmit']) {
   test(`${name}: 올바른 응답이면 stdout에 그대로 쓰고, nonce로 인증된 ack를 보낸다`, async () => {
     const s = await fakeServer(() => ({ status: 200, body: ok(name), headers: { 'x-jimusho-nonce': 'nonce-xyz' } }));

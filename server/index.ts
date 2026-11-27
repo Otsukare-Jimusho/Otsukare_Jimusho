@@ -930,6 +930,13 @@ function onHook(a: Agent, ev: External) {
         a.recordedPrompt = recordOnSessionStart(a.recordedPrompt, { source: ev.source, sessionId: a.sessionId, launch: rt?.launch });
         persist(a);
       }
+      // 압축이 끝나 새 세션으로 이어졌다 → PostCompact를 놓쳤어도 '정리 중'에 갇히지 않게 여기서도 푼다
+      //  (갇히면 시전 포즈가 남고 flushQueue가 막힌다). 과업 없이 넣은 /compact였으면 PostCompact처럼 대기로 돌린다
+      if (ev.source === 'compact' && a.compacting) {
+        a.compacting = false;
+        a.action = a.currentTask ? { kind: 'think', icon: '💭', text: m('action.afterCompact') } : null;
+        if (!a.currentTask && a.status === 'working') { a.status = 'idle'; a.monster = null; }
+      }
       if (a.status === 'booting' || (a.status === 'waiting' && !a.currentTask)) a.status = 'idle';
       if (!a.currentTask) { a.waitingKind = null; a.waitingMessage = null; }
       // 새 대화는 컨텍스트가 비어 있다 (이어서 하는 대화는 상태줄이 첫 응답 뒤 알려 준다)

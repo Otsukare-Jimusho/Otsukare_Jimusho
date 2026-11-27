@@ -20,6 +20,9 @@ const ACK_WAIT_MS = 500;
 const PASSIVE_WAIT_MS = 1500;
 const INJECT_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'SubagentStart']);
 const DECIDE_EVENTS = new Set(['PreToolUse']);
+// 상태를 닫는 이벤트: 놓치면 캐릭터가 '작업 중'·'대기'에 갇힌다. 턴이 끝나는 쪽이라 더 기다려도 에이전트 진행이 거의 늦어지지 않으므로
+// PASSIVE_WAIT_MS 대신 남은 예산 전부를 쓴다(서버는 204를 먼저 보내므로 평소에는 바로 끝난다)
+const CLOSE_EVENTS = new Set(['Stop', 'StopFailure', 'SubagentStop', 'SessionEnd', 'PostCompact', 'Notification']);
 
 const agentId = process.env.JIMUSHO_AGENT_ID;
 const port = process.env.JIMUSHO_PORT;
@@ -77,13 +80,13 @@ const headers = () => ({
   'x-jimusho-token': token,
 });
 
-async function passive(raw: string) {
+async function passive(raw: string, wait = PASSIVE_WAIT_MS) {
   try {
     await fetch(`http://127.0.0.1:${port}/hook`, {
       method: 'POST',
       headers: headers(),
       body: raw || '{}',
-      signal: AbortSignal.timeout(Math.max(1, Math.min(PASSIVE_WAIT_MS, left()))),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(wait, left()))),
     });
   } catch {
     // 무시: 대시보드 미실행 등
@@ -130,7 +133,7 @@ process.stdin.on('end', async () => {
     const event = eventNameOf(raw);
     if (event && INJECT_EVENTS.has(event)) await inject(raw, event);
     else if (event && DECIDE_EVENTS.has(event)) await inject(raw, event, PASSIVE_WAIT_MS); // 대기 상한은 예전 PreToolUse와 같다
-    else await passive(raw);
+    else await passive(raw, event && CLOSE_EVENTS.has(event) ? BUDGET_MS : PASSIVE_WAIT_MS);
   } catch {
     // 무시
   }

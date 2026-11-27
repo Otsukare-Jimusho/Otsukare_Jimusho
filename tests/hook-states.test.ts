@@ -93,6 +93,14 @@ test('도구 실패·중단·API 실패·질문 대기를 상태와 과업 결�
     assert.match(ko(a.action.text), /non-zero/);
     assert.equal(a.currentTask.failures, 1);
 
+    // 압축 뒤 PostCompact를 놓쳐도 SessionStart(compact)가 '정리 중'을 푼다 (시전 포즈·대기열 막힘에 갇히지 않게)
+    a = await hook({ hook_event_name: 'PreCompact', trigger: 'auto' });
+    assert.equal(a.compacting, true);
+    a = await hook({ hook_event_name: 'SessionStart', source: 'compact' });
+    assert.equal(a.compacting, false, 'SessionStart(compact)로 정리 중 해제');
+    assert.equal(a.status, 'working', '과업 중이면 작업 중 유지');
+    assert.match(ko(a.action.text), /정리한 기억/, '정리 뒤 행동 문구');
+
     // 1) API 오류로 턴 종료: Stop 없이도 대기 상태로 돌아오고 과업은 실패로 기록
     a = await hook({ hook_event_name: 'StopFailure', error: 'rate_limit', error_details: '429 Too Many Requests', last_assistant_message: 'API Error: Rate limit reached' });
     assert.equal(a.status, 'idle');
