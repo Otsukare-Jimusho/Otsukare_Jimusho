@@ -452,7 +452,7 @@ h2 { margin: 0 0 8px; font-size: 15px; letter-spacing: .02em; }
 .modal { max-height: 92vh; overflow-y: auto; }
 /* 창 아래 버튼 줄은 창 안을 스크롤해도 아래에 붙어 있게 (고용·게시판 설정처럼 내용이 긴 창, U-17).
    창 padding(18px)만큼 음수 여백으로 넓혀 내용이 버튼 뒤로 비치지 않게 한다 */
-.modal .modal-actions, .modal .bs-actions { position: sticky; bottom: -18px; z-index: 2; margin: 8px -18px -18px; padding: 10px 18px 18px; background: var(--panel); }
+.modal .modal-actions, .modal .bs-actions { position: sticky; bottom: -18px; z-index: 2; margin: 8px -18px -18px; padding: 10px 18px 18px; background: linear-gradient(var(--panel), var(--panel)), #202522; } /* 반투명 --panel 아래에 불투명 바탕: 뒤 글이 비치지 않게 */
 .modal .hint { margin: -6px 0 10px; }
 /* 고용과 정보 수정이 같은 창을 쓴다 */
 .modal:not(.editing) .edit-only, .modal.editing .hire-only { display: none; }
