@@ -833,7 +833,7 @@ export const QB: Record<'ko' | 'en', Record<string, string>> = {
     'qb.shell.bsNoReply': 'The server is not responding. Try saving again in a moment.', 'qb.shell.bsChangedElsewhere': 'Settings were changed in another window. Saving will overwrite them with the values here.',
     // New room notice (A-17) · delete room confirmation (E13)
     'qb.shell.newRoomBoardAlways': "This room's board keeper stays on duty · model {model}", 'qb.shell.newRoomBoardOnDemand': "This room's board keeper comes in only when needed · model {model}",
-    'qb.shell.newRoomBoardSettings': 'Settings', 'qb.shell.deleteActiveQuests': '{count, plural, one {1 active quest} other {{count} active quests}} will be cancelled. Work teammates have already started keeps going, and reports and files stay.',
+    'qb.shell.newRoomBoardSettings': 'Settings', 'qb.shell.deleteActiveQuests': '{count} active {count, plural, one {quest} other {quests}} will be cancelled. Work that teammates have already started keeps going, and reports and files stay.',
     // Resident limit notice (6.7, D-B2)
     'qb.shell.residentOver': '{count} board keepers are on duty (recommended: {max}). To let them rest, you can switch to “Only when needed”.',
     'qb.shell.residentSwitch': 'Switch to Only when needed', 'qb.shell.residentSwitched': 'Board keepers will now come in only when needed. This applies from their next idle moment.',

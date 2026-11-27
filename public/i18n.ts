@@ -1189,9 +1189,10 @@ export function clip(s: unknown, n = 60): string | Clip {
 }
 const isClip = (v: unknown): v is Clip => !!v && typeof v === 'object' && typeof (v as Clip).c === 'string' && typeof (v as Clip).f === 'string';
 
-// '{count, plural, one {…} other {…}}' 형태의 간단한 복수형과 '{name}' 치환을 지원한다
+// '{count, plural, one {…} other {…}}' 형태의 간단한 복수형과 '{name}' 치환을 지원한다.
+// 복수형 안에도 '{count}' 같은 치환자를 둘 수 있다(other {{count} quests}). 예전에는 [^}]*라 원문이 그대로 보였다 (V-07)
 function format(str: string, params: Params, lang: string, full: boolean): string {
-  return str.replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key: string, one: string, other: string) => (Number(params[key]) === 1 ? one : other))
+  return str.replace(/\{(\w+), plural, one \{((?:[^{}]|\{\w+\})*)\} other \{((?:[^{}]|\{\w+\})*)\}\}/g, (_, key: string, one: string, other: string) => (Number(params[key]) === 1 ? one : other))
     .replace(/\{(\w+)\}/g, (all, key: string) => (key in params ? tx(params[key], lang, full) : all));
 }
 

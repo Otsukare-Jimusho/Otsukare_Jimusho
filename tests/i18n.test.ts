@@ -134,6 +134,12 @@ test('번역: 치환, 중첩 메시지, 복수형, 예전 문자열, 팩 값', (
     assert.equal(tx(m('log.hired', { name: '보', cls: m('class.writer') }), 'ko'), '새 동료 보(라이터)을(를) 고용했어요!');
     assert.equal(t('task.tools', { count: 1 }), '1 tool call');
     assert.equal(t('task.tools', { count: 3 }), '3 tool calls');
+    // 복수형 안의 치환자 (other {{count} …}) — 원문 '{count, plural, …}'이 그대로 보이면 안 된다 (V-07)
+    assert.equal(t('qb.shell.badgeBlocked', { count: 1 }), '1 quest needs your attention');
+    assert.equal(t('qb.shell.badgeBlocked', { count: 4 }), '4 quests need your attention');
+    for (const k of Object.keys(QB.en)) {
+      for (const count of [1, 4]) assert.doesNotMatch(t(k, { count }), /plural,/, `${k} count=${count}`);
+    }
     assert.equal(tx('예전 로그 문장'), '예전 로그 문장');
     assert.equal(tx(null), '');
     assert.equal(loc({ ko: '조사 슬라임', en: 'Investigation Slime' }), 'Investigation Slime');
