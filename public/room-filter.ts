@@ -68,11 +68,10 @@ const safeStorage = () => { try { return globalThis.localStorage; } catch { retu
 /**
  * 화면 연결. app.js가 한 번 부른다.
  *   el: 선택 칸을 넣을 자리(퀘스트 바). onChange: 전장·로그를 다시 그린다 (renderAll 안에서 부르지 않는다)
- *   getMarks: { roomId: '📜❗ 📜▤' } — 방 이름 뒤에 붙일 퀘스트 표시(기획서 6.1). 없으면 붙이지 않는다
  */
-export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage(), getMarks = () => ({}) }: {
+export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = safeStorage() }: {
   el: HTMLElement; getRooms: () => Rooms; getAgents: () => Map<string, Agent>; onChange: () => void;
-  storage?: Pick<Storage, 'getItem' | 'setItem'> | null; getMarks?: () => Record<string, string> | null | undefined;
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }) {
   let sel = readFilter(storage);
   let shownHTML: string | null = null, drawn: string | null = null; // drawn: 전장·로그를 마지막으로 그린 기준 (거르는 방 + 그 방 소속)
@@ -100,9 +99,7 @@ export function initRoomFilter({ el, getRooms, getAgents, onChange, storage = sa
     el.hidden = !many;
     label.textContent = t('filter.label');
     select.setAttribute('aria-label', t('filter.aria'));
-    let marks: Record<string, string> = {};
-    try { marks = getMarks() || {}; } catch { marks = {}; } // 퀘스트 표시가 실패해도 방 필터는 그대로
-    const html = filterOptions(rooms, agents).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}${marks[o.value] ? ` ${esc(marks[o.value])}` : ''}</option>`).join('');
+    const html = filterOptions(rooms, agents).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
     if (html !== shownHTML) { select.innerHTML = html; shownHTML = html; }
     if (select.value !== f) select.value = f;
     el.classList.toggle('on', f !== ALL);

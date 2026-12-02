@@ -19,12 +19,11 @@ const NAME_BAD = new RegExp(`[\r\n${String.fromCharCode(0x2028, 0x2029)}#]`); //
 
 // 서버가 보내는 모양 (snapshot·rooms·agents 메시지, 업무 계획 3.5·3.6). 화면이 읽는 필드만 적는다
 export type Locks = { presets?: string[]; rules?: string[] };
-export type Integration = { mode?: string; branch?: string | null; verify?: string | null };
 export type HistoryEntry = { kind?: unknown; at?: number | null; rev?: number | null; rules?: unknown; before?: unknown; after?: unknown; op?: string | null; name?: string | null };
 export type Room = {
   id: string; name?: string | null; order?: number; deletedAt?: number | null;
   rules?: string; rulesRev?: number; prevRules?: string | null; history?: (HistoryEntry | null)[];
-  defaultCwd?: string | null; locks?: Locks; bundleIds?: string[]; integration?: Integration | null;
+  defaultCwd?: string | null; locks?: Locks; bundleIds?: string[];
 };
 export type Office = { rules?: string; rulesRev?: number; prevRules?: string | null; history?: (HistoryEntry | null)[] };
 export type Bundle = { id: string; name: string; rules?: string; rev?: number };
@@ -306,7 +305,8 @@ export function historyModel(history: unknown, current: Room | null | undefined)
   const curRules = current?.rules ?? '';
   return (Array.isArray(history) ? history as HistoryEntry[] : [])
     .map((h, i) => ({ h, i }))
-    .filter(({ h }) => h && typeof h.kind === 'string')
+    // 'integration'은 퀘스트 게시판의 방 작업 방식 이력(feat/quest-board 브랜치에서 저장했을 수 있다) — 여기서는 보이지 않는다
+    .filter(({ h }) => h && typeof h.kind === 'string' && h.kind !== 'integration')
     .sort((x, y) => (Number(y.h.at) || 0) - (Number(x.h.at) || 0) || y.i - x.i)
     .map(({ h }) => {
       const rules = h.kind === 'rules' && typeof h.rules === 'string' ? h.rules : null;
@@ -335,10 +335,6 @@ export function historyText(e: { kind: string } & Partial<HistoryRow>, { lobby =
     case 'restored': return t('room.hist.restored');
     // 3단계: 잠금은 개수만 (규칙 rev와 별개), 묶음은 붙이기·떼기·고침·지움 (rev +1)
     case 'locks': return t('room.hist.locks', { before: lockCount(e.before as Locks), after: lockCount(e.after as Locks) });
-    case 'integration': {
-      const mode = (v: unknown) => t(v === 'git' ? 'room.integModeGit' : 'room.integModeNone').split(' — ')[0];
-      return t('room.hist.integration', { before: mode(e.before), after: mode(e.after) });
-    }
     case 'bundle': {
       if (e.op === 'edit') return t('room.hist.bundleEdit', { rev: e.rev ?? '?', name: e.name ?? '' });
       if (e.op === 'delete') return t('room.hist.bundleDelete', { rev: e.rev ?? '?', name: e.name ?? '' });
@@ -387,7 +383,7 @@ const fmtTime = (at: number) => {
 // ───────── 화면 ─────────
 let ctx = null as unknown as RoomCtx; // initRoomUI 전에는 null (밖에서 부르는 함수는 !ctx를 먼저 본다)
 const $ = (s: string) => document.querySelector(s) as El;
-type Pending = { kind: string; rev: number; from?: number; rulesChanged: boolean; requestId?: string; name?: string | null; cwd?: string | null; cwdBefore?: string | null; locks?: Locks; locksBefore?: Locks; integ?: Integration; integBefore?: Integration };
+type Pending = { kind: string; rev: number; from?: number; rulesChanged: boolean; requestId?: string; name?: string | null; cwd?: string | null; cwdBefore?: string | null; locks?: Locks; locksBefore?: Locks };
 const settings = { roomId: null as string | null, dirty: false, pending: null as Pending | null, notice: '', timer: 0 as ReturnType<typeof setTimeout> | 0, blankAck: null as string | null, conflict: false, tpl: null as { requestId: string; name?: string | null } | null, tplName: null as string | null, pickReq: null as string | null, bundleIds: null as string[] | null, importAttach: [] as { name?: string; requestId: string }[] }; // bundleIds: 붙인 묶음(저장 전, null이면 저장된 값) · importAttach: 불러오기로 만든 묶음이 생기면 붙일 이름 · tplName: 템플릿 이름 칸이 열려 있으면 쓰던 이름
 const view = { agentId: null as string | null };
 const hireFolder = { auto: null as string | null }; // 고용 창 작업 폴더 칸에 화면이 마지막으로 채운 값 (사용자가 바꾸면 그 뒤로는 덮지 않는다)
@@ -577,7 +573,7 @@ function renderSettings() {
   const kind = isOffice() ? 'office' : room.id === LOBBY_ID ? 'lobby' : 'room';
   // 입력란은 처음 열 때·언어를 바꿨을 때·저장이 끝났을 때, 또는 입력 중이 아닌데 다른 곳에서 바뀌었을 때만 다시 만든다 → 쓰던 글이 지워지지 않게
   const key = `${room.id}|${document.documentElement.lang}`;
-  const shown = JSON.stringify([room.name ?? null, room.rules ?? null, room.defaultCwd ?? null, normalizeLocks(room.locks), room.bundleIds || [], normalizeInteg(room.integration)]);
+  const shown = JSON.stringify([room.name ?? null, room.rules ?? null, room.defaultCwd ?? null, normalizeLocks(room.locks), room.bundleIds || []]);
   if (dlg.renderedFor !== key || (!settings.dirty && dlg.renderedShown !== shown)) {
     if (dlg.renderedFor === key && !settings.pending) settings.notice = t('room.changedReloaded'); // 입력 중이 아니었으면 새 내용으로 바로 바꾸고 알린다
     const keep = settings.dirty && dlg.renderedFor != null; // 입력 중에 언어를 바꾸면 쓰던 글을 그대로 옮긴다
@@ -585,8 +581,7 @@ function renderSettings() {
     const locks = keep && $('#room-lock-rules') ? formLocks() : normalizeLocks(room.locks);
     if (!keep) settings.bundleIds = null; // 붙인 묶음 목록도 저장된 값으로
     const openSecs = new Set([...dlg.querySelectorAll<HTMLDetailsElement>('details.room-sec[open]')].map((d) => d.dataset.sec)); // 펼쳐 둔 절은 그대로
-    const integ = keep && $('#room-integ-mode') ? formInteg() : normalizeInteg(room.integration);
-    dlg.innerHTML = settingsHTML(room, kind, { name: val('#room-name', room.name), rules: val('#room-rules', room.rules), cwd: val('#room-cwd', room.defaultCwd), locks, integ });
+    dlg.innerHTML = settingsHTML(room, kind, { name: val('#room-name', room.name), rules: val('#room-rules', room.rules), cwd: val('#room-cwd', room.defaultCwd), locks });
     for (const d of dlg.querySelectorAll<HTMLDetailsElement>('details.room-sec')) if (openSecs.has(d.dataset.sec)) d.open = true;
     dlg.renderedFor = key; dlg.renderedShown = shown;
   }
@@ -598,43 +593,7 @@ function renderSettings() {
   updateSettingsStatus(room);
 }
 
-// ── 작업 방식 절 (결과 합치기: 없음 · git 통합) — 서버 server/integration.js와 같은 모양 { mode, branch, verify } ──
-export function normalizeInteg(v: Integration | null | undefined) {
-  if (!v || v.mode !== 'git') return { mode: 'none', branch: '', verify: '' };
-  return { mode: 'git', branch: typeof v.branch === 'string' ? v.branch : '', verify: typeof v.verify === 'string' ? v.verify : '' };
-}
-function formInteg(): { mode: string; branch: string; verify: string } {
-  const mode = $('#room-integ-mode')?.value === 'git' ? 'git' : 'none';
-  if (mode === 'none') return normalizeInteg(null);
-  return { mode, branch: ($('#room-integ-branch')?.value || '').trim(), verify: ($('#room-integ-verify')?.value || '').trim() };
-}
-// 서버로 보낼 값: none이면 { mode:'none' }, git이면 빈 칸은 null
-export const integMsg = (v: { mode: string; branch?: string; verify?: string }) => (v.mode === 'git' ? { mode: 'git', branch: v.branch || null, verify: v.verify || null } : { mode: 'none' });
-type FormVals = { name?: string; rules?: string; cwd?: string; locks: { presets: string[]; rules: string[] }; integ?: { mode: string; branch: string; verify: string } };
-function integHTML(room: Room, vals: FormVals) {
-  const v = vals.integ || normalizeInteg(null);
-  const git = v.mode === 'git';
-  const members = (ctx.state.agents ? [...(ctx.state.agents.values?.() ?? ctx.state.agents)] : []).filter((a) => a?.roomId === room.id);
-  const noWt = git && members.length > 0 && !members.some((a) => a.worktree);
-  return `
-    <details class="room-sec" data-sec="integ"><summary>🔀 ${esc(t('room.integ'))} <span class="room-sec-count" id="room-integ-count">${git ? 'git' : ''}</span></summary>
-      <p class="hint">${esc(t('room.integNote'))}</p>
-      <label for="room-integ-mode"><span>${esc(t('room.integMode'))}</span></label>
-      <select id="room-integ-mode">
-        <option value="none"${git ? '' : ' selected'}>${esc(t('room.integModeNone'))}</option>
-        <option value="git"${git ? ' selected' : ''}>${esc(t('room.integModeGit'))}</option>
-      </select>
-      <div class="room-integ-git" id="room-integ-git"${git ? '' : ' hidden'}>
-        <label for="room-integ-branch"><span>${esc(t('room.integBranch'))}</span> <small>${esc(t('hire.optional'))}</small></label>
-        <input id="room-integ-branch" autocomplete="off" spellcheck="false" value="${esc(v.branch)}" placeholder="${esc(t('room.integBranchPlaceholder'))}" />
-        <label for="room-integ-verify"><span>${esc(t('room.integVerify'))}</span> <small>${esc(t('hire.optional'))}</small></label>
-        <input id="room-integ-verify" autocomplete="off" spellcheck="false" value="${esc(v.verify)}" placeholder="${esc(t('room.integVerifyPlaceholder'))}" />
-        <p class="hint">${esc(t('room.integGitNote'))}</p>
-        <p class="room-warn" id="room-integ-warn" role="status">${noWt ? esc(t('room.integGitWarnNoWt')) : ''}</p>
-      </div>
-      <p class="room-err" id="room-integ-err" role="alert"></p>
-    </details>`;
-}
+type FormVals = { name?: string; rules?: string; cwd?: string; locks: { presets: string[]; rules: string[] } };
 
 // ── 3단계 절: 잠금 · 묶음 · AGENTS.md ──
 function stage3HTML(room: Room, vals: FormVals) {
@@ -768,7 +727,7 @@ function settingsHTML(room: Room, kind: string, vals: FormVals) {
     <div class="room-examples" aria-label="${esc(t('room.examples'))}"><small>${esc(t('room.examples'))}</small> ${chips}</div>
     <ul class="room-notes">${notes.slice(office ? 1 : 0).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`}
     ${cwdField}
-    ${kind === 'room' ? integHTML(room, vals) + stage3HTML(room, vals) : ''}
+    ${kind === 'room' ? stage3HTML(room, vals) : ''}
     <div class="room-history" id="room-history"></div>
     <div class="room-conflict" id="room-conflict" role="alert" hidden><span id="room-conflict-text"></span>
       <button type="button" class="btn small" data-room-reload>${esc(t('room.reloadLatest'))}</button></div>
@@ -880,7 +839,7 @@ function updateSettingsStatus(room: Room) {
   $('#room-notice').textContent = settings.notice;
 }
 
-const FIELDS: Record<string, string> = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd', 'room-lock-rules': 'locks', 'room-integ-mode': 'integ', 'room-integ-branch': 'integ', 'room-integ-verify': 'integ' };
+const FIELDS: Record<string, string> = { 'room-rules': 'rules', 'room-name': 'name', 'room-cwd': 'cwd', 'room-lock-rules': 'locks' };
 function onSettingsInput(e: { target: EventTarget | null }) {
   const el = e.target as El;
   if (el.id === 'room-tpl-name') { settings.tplName = el.value; $('#room-action-err').textContent = ''; return; } // 방 입력이 아니다 (dirty 아님)
@@ -892,11 +851,6 @@ function onSettingsInput(e: { target: EventTarget | null }) {
   settings.dirty = true;
   settings.notice = '';
   if (f === 'rules') settings.blankAck = null; // 고쳐 쓰면 빈칸 경고를 다시 판단한다
-  if (el.id === 'room-integ-mode') { // git일 때만 통합 브랜치·검증 칸을 보인다
-    const git = el.value === 'git';
-    $('#room-integ-git').hidden = !git;
-    $('#room-integ-count').textContent = git ? 'git' : '';
-  }
   const err = $(`#room-${f}-err`);
   if (err) err.textContent = '';
   $('#room-action-err').textContent = '';
@@ -1130,7 +1084,7 @@ function saveSettings() {
   const room = currentRoom();
   if (!room || settings.pending) return;
   const office = isOffice(), lobby = room.id === LOBBY_ID;
-  const msg: { name?: string | null; rules?: string; defaultCwd?: string | null; locks?: Locks; integration?: Integration; bundleIds?: string[] } = {};
+  const msg: { name?: string | null; rules?: string; defaultCwd?: string | null; locks?: Locks; bundleIds?: string[] } = {};
   if (!office) {
     // 로비는 이름을 비우면 언어별 기본 이름(null)으로 돌아간다
     const nameVal = $('#room-name').value.trim();
@@ -1174,11 +1128,6 @@ function saveSettings() {
       return;
     }
     if (!sameLocks(locks, room.locks)) msg.locks = locks;
-    // 작업 방식: 바뀌었을 때만 (이름·형식 검사는 서버 validateIntegration)
-    if ($('#room-integ-mode')) {
-      const integ = formInteg();
-      if (JSON.stringify(integ) !== JSON.stringify(normalizeInteg(room.integration))) msg.integration = integMsg(integ);
-    }
     const ids = stagedBundleIds(room);
     if (JSON.stringify(ids) !== JSON.stringify(room.bundleIds || [])) msg.bundleIds = ids;
   }
@@ -1199,7 +1148,6 @@ function saveSettings() {
     kind: 'save', rev: room.rulesRev ?? 0, name: msg.name, rulesChanged: 'rules' in msg || 'bundleIds' in msg,
     cwd: msg.defaultCwd, cwdBefore: room.defaultCwd ?? null,
     locks: msg.locks, locksBefore: normalizeLocks(room.locks),
-    integ: msg.integration, integBefore: normalizeInteg(room.integration),
   });
 }
 function openSec(name: string) {
@@ -1307,9 +1255,7 @@ export function onRoomError(m: { requestId?: string; message?: any } | null | un
   const k = String(m.message?.k || '');
   if (k.startsWith('room.err.lock')) openSec('locks');
   if (k.startsWith('room.err.bundle') || k === 'room.err.effectiveTooLong') openSec('bundles');
-  if (k.startsWith('room.err.integ')) openSec('integ');
   const box = (k.startsWith('room.err.name') && $('#room-name-err')) || (k.startsWith('room.err.cwd') && $('#room-cwd-err'))
-    || (k.startsWith('room.err.integ') && $('#room-integ-err'))
     || (k.startsWith('room.err.lock') && $('#room-locks-err'))
     || ((k.startsWith('room.err.bundle') || k === 'room.err.effectiveTooLong') && $('#room-bundles-err'))
     || $('#room-rules-err') || $('#room-name-err') || $('#room-action-err');
@@ -1327,9 +1273,7 @@ function checkPendingSave() {
   const cwdDone = p.cwd === undefined || cwdNow === p.cwd || cwdNow !== p.cwdBefore;
   // 잠금: 서버가 정리(중복 제거 등)해서 저장할 수 있으므로 바라던 값이거나 저장 전과 달라졌으면 끝
   const locksDone = p.locks === undefined || sameLocks(room.locks, p.locks) || !sameLocks(room.locks, p.locksBefore);
-  const integNow = JSON.stringify(normalizeInteg(room.integration));
-  const integDone = p.integ === undefined || integNow === JSON.stringify(normalizeInteg(p.integ)) || integNow !== JSON.stringify(p.integBefore);
-  if ((p.rulesChanged && !revDone) || !nameDone || !cwdDone || !locksDone || !integDone) return;
+  if ((p.rulesChanged && !revDone) || !nameDone || !cwdDone || !locksDone) return;
   clearTimeout(settings.timer);
   settings.pending = null;
   settings.dirty = false;
@@ -1339,11 +1283,10 @@ function checkPendingSave() {
   const agents = [...ctx.state.agents.values()];
   const base = p.rulesChanged
     ? summaryText(p.kind, room.id, agents, room.rulesRev, p.from)
-    : (p.locks !== undefined || p.integ !== undefined) && p.name === undefined && p.cwd === undefined ? ''
+    : p.locks !== undefined && p.name === undefined && p.cwd === undefined ? ''
       : p.name !== undefined && p.cwd === undefined ? t('room.savedName')
         : p.name === undefined ? t('room.savedCwd') : t('room.saved');
-  settings.notice = [base, p.locks !== undefined ? locksSummaryText(room.id, agents, LOCK_HOOK_LAYER, lockChangeKind(p.locksBefore, room.locks)) : '',
-    p.integ !== undefined ? t(normalizeInteg(room.integration).mode === 'git' ? 'room.integSaved' : 'room.integSavedOff') : ''].filter(Boolean).join(' ');
+  settings.notice = [base, p.locks !== undefined ? locksSummaryText(room.id, agents, LOCK_HOOK_LAYER, lockChangeKind(p.locksBefore, room.locks)) : ''].filter(Boolean).join(' ');
 }
 
 // 잠금 저장 안내: 출근 중인 동료는 다음 출근부터 확실히(hook 겹이 있으면 그 전까지는 앱이 막음), 퇴근한 동료는 다음 출근부터

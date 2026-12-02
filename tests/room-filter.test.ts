@@ -287,25 +287,3 @@ test('app.js: 헤더 "확인 필요" 버튼은 고른 동료의 방으로 방 �
   assert.match(body, /roomFilter\.showAgent\(next\)/);
   assert.ok(body.indexOf('showAgent') < body.indexOf('select(next.id)'), '방을 먼저 바꾸고 고른다');
 });
-
-test('initRoomFilter getMarks: 방 이름 뒤에 퀘스트 표시(📜❗·📜▤·📜🔴), 이스케이프, 실패해도 필터는 그대로 (6.1)', async () => {
-  const { initRoomFilter } = await import('../public/room-filter.js');
-  const rooms: Room[] = [{ id: 'lobby', name: null, order: 0 }, { id: 'r_dev', name: '개발팀', order: 1 }];
-  const ag = new Map<string, Agent>();
-  const storage = { getItem: () => null, setItem() {} };
-  let marks: Record<string, string> = { r_dev: '📜❗ 📜▤', lobby: '<b>' };
-  const { el, select } = fakeSlot();
-  const f = initRoomFilter({ el, getRooms: () => rooms, getAgents: () => ag, onChange() {}, storage, getMarks: () => marks });
-  f.refresh();
-  assert.ok(select.labels.find((l) => l.startsWith('개발팀'))!.endsWith(' 📜❗ 📜▤'));
-  assert.ok(select.labels[0].endsWith(' &lt;b&gt;'), '이스케이프');
-  marks = {}; f.refresh();
-  assert.ok(select.labels.every((l) => !l.includes('📜')), '표시가 없어지면 지운다');
-  const g = fakeSlot();
-  const f2 = initRoomFilter({ el: g.el, getRooms: () => rooms, getAgents: () => ag, onChange() {}, storage, getMarks: () => { throw new Error('x'); } });
-  assert.doesNotThrow(() => f2.refresh());
-  assert.equal(g.select.options.length, 2);
-  const h = fakeSlot(); // getMarks 없이(예전 호출)도 그대로
-  initRoomFilter({ el: h.el, getRooms: () => rooms, getAgents: () => ag, onChange() {}, storage }).refresh();
-  assert.equal(h.select.options.length, 2);
-});

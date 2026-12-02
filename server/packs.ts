@@ -30,8 +30,7 @@ export type Frame = { url: string; slice: string; width: string };
 export type Hero = { name: Label; portrait: string | null; strikeFx: string | null; summon: string | null; aliases?: string[] } & Record<string, unknown>;
 export type Monster = { sprite: string | null; name: Label };
 export type Step = Json & { do: string };
-export type QuestBoard = { url: string; rect: number[] };
-export type Scene = { background: string | null; size: number[]; grassTop: number; houseRight: number; questBoard?: QuestBoard; byLang?: Record<string, Scene> };
+export type Scene = { background: string | null; size: number[]; grassTop: number; houseRight: number; byLang?: Record<string, Scene> };
 export type RoomUi = { frame?: Frame; names?: Record<string, Record<string, string>> };
 export type PackUi = { panel?: Frame | null; topbar?: Frame | null; buttons?: Record<string, Frame | null>; map?: { url: string }; logo?: { url: string | null; alt: Label }; room?: RoomUi };
 export type Pack = {
@@ -201,19 +200,7 @@ export function loadPack(packsDir: string, id: string): LoadResult {
     const bg = s.background ? fileUrl(packsDir, id, s.background, warnings, `${where}.background`) : base.background;
     const size = Array.isArray(s.size) && s.size.length === 2 ? s.size : base.size;
     const out: Scene = { background: bg, size, grassTop: Number(s.grassTop ?? base.grassTop), houseRight: Number(s.houseRight ?? base.houseRight) };
-    const qb = s.questBoard != null ? parseQuestBoard(s.questBoard, `${where}.questBoard`) : base.questBoard;
-    if (qb) out.questBoard = qb;
     return out;
-  };
-  // scene.questBoard(선택): 배경 속 게시판 자리에 덮어 그릴 퀘스트 게시판 그림. rect = [x, y, 폭, 높이] (이미지 기준 %)
-  //  없으면 화면이 📜 상자를 그린다
-  const parseQuestBoard = (q: Json | null | undefined, where: string): QuestBoard | null => {
-    const rect = q?.rect;
-    if (!isObj(q) || !Array.isArray(rect) || rect.length !== 4 || !rect.every((n: number) => Number.isFinite(n) && n >= 0 && n <= 100)) {
-      warnings.push(t('pack.questBoard', { where })); return null;
-    }
-    const url = fileUrl(packsDir, id, q.src, warnings, where);
-    return url ? { url, rect: rect.map(Number) } : null;
   };
   let scene: Scene | null = null;
   if (isObj(m.scene)) {

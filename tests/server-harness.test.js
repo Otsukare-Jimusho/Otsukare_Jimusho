@@ -82,49 +82,16 @@ test('killStray: 임시 폴더(jimusho-*)가 명령줄에 든 프로세스만 �
   }
 });
 
-// 하네스 env (qa1 퀘스트 W0, 기획서 11.16): 게시판 기본 꺼짐, 시간 env, 물려받은 JIMUSHO_* 버림
-import { serverEnv, inheritedEnv, HARNESS_ENV, TIME_ENV } from './helpers/server-harness.js';
+// 하네스 env: 물려받은 JIMUSHO_*(실제 서버 값)는 버리고, 호출자 env가 가장 우선한다
+import { serverEnv, inheritedEnv, claudePrompt } from './helpers/server-harness.js';
 
-test('serverEnv: 기본 JIMUSHO_BOARDS=0, 셸의 JIMUSHO_*(실제 서버 값)는 버린다', () => {
-  const base = { PATH: '/bin', JIMUSHO_AGENT_ID: 'real', JIMUSHO_PORT: '4777', JIMUSHO_TOKEN: 't', JIMUSHO_BOARDS: '1' };
+test('serverEnv: 셸의 JIMUSHO_*(실제 서버 값)는 버리고, env는 그대로 더한다', () => {
+  const base = { PATH: '/bin', JIMUSHO_AGENT_ID: 'real', JIMUSHO_PORT: '4777', JIMUSHO_TOKEN: 't' };
   const env = serverEnv({}, base);
-  assert.equal(env.JIMUSHO_BOARDS, '0');
   assert.equal(env.PATH, '/bin');
   for (const k of ['JIMUSHO_AGENT_ID', 'JIMUSHO_PORT', 'JIMUSHO_TOKEN']) assert.ok(!(k in env), k);
   assert.deepEqual(inheritedEnv(base), { PATH: '/bin' });
-  assert.equal(HARNESS_ENV.JIMUSHO_BOARDS, '0');
-});
-
-test('serverEnv: boards·times로 켜고 줄이며, env가 가장 우선한다. 모르는 times 키는 throw', () => {
-  const env = serverEnv({ boards: true, times: { planMs: 200, stallMs: 300, boardWaitMs: 400, backoffMs: 50 } }, {});
-  assert.equal(env.JIMUSHO_BOARDS, '1');
-  assert.equal(env[TIME_ENV.planMs], '200');
-  assert.equal(env.JIMUSHO_QUEST_STALL_MS, '300');
-  assert.equal(env.JIMUSHO_BOARD_WAIT_MS, '400');
-  assert.equal(env.JIMUSHO_BOARD_BACKOFF_MS, '50');
-  assert.equal(serverEnv({ boards: true, env: { JIMUSHO_BOARDS: '0' } }, {}).JIMUSHO_BOARDS, '0');
-  assert.throws(() => serverEnv({ times: { planMS: 1 } }, {}), /planMS/);
-});
-
-// 가짜 게시판 (fake-board.js): 출근 기록 → mcp.json → 비밀값 파일
-import { isBoardRun, runRoomId, readBoardSecret, boardAgentId } from './helpers/fake-board.js';
-
-test('fake-board: --mcp-config의 --secret-file에서 비밀값을 읽고 방 id를 찾는다', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'qa1-fakeboard-'));
-  try {
-    const room = join(dir, 'data', 'boards', 'r_dev');
-    await (await import('node:fs/promises')).mkdir(room, { recursive: true });
-    await writeFile(join(room, 'secret-abc'), 'S3CRET\n');
-    await writeFile(join(room, 'mcp.json'), JSON.stringify({ mcpServers: { 'jimusho-board': { command: process.execPath, args: ['board-mcp.js', '--secret-file', join(room, 'secret-abc')] } } }));
-    const run = { argv: ['--settings', '{}', '--mcp-config', join(room, 'mcp.json'), '--strict-mcp-config'], env: {} };
-    assert.equal(isBoardRun(run), true);
-    assert.equal(isBoardRun({ argv: ['--settings', '{}'] }), false);
-    assert.equal(runRoomId(run), 'r_dev');
-    assert.equal(runRoomId({ ...run, env: { JIMUSHO_AGENT_ID: boardAgentId('lobby') } }), 'lobby');
-    assert.equal(await readBoardSecret(run), 'S3CRET');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  assert.equal(serverEnv({ env: { JIMUSHO_LANG: 'en' } }, base).JIMUSHO_LANG, 'en');
 });
 
 // 가짜 claude stdin 기록 (qa2 요청, AC13c): 서버가 PTY에 쓴 바이트를 raw 그대로 본다
@@ -150,14 +117,13 @@ test('fakeInput/waitInput: 의뢰 붙여 넣기 바이트(\\x1b[200~…\\x1b[201
   } finally { await h.close(); }
 });
 
-// D-P5: 실제 claude 2.1.330처럼 줄바꿈 3개 이상·800자 초과 붙여 넣기는 pasted_content로 감싼다 (dev1 p0-report 실측 바이트)
-import { claudePrompt } from './helpers/fake-board.js';
+// 실제 claude 2.1.330처럼 줄바꿈 3개 이상·800자 초과 붙여 넣기는 pasted_content로 감싼다 (실측 바이트)
 
 test('claudePrompt: 줄바꿈 2개·800자는 그대로, 줄바꿈 3개·801자는 감싼다. 끝 \\n은 없을 때만 붙고 원문은 바이트 그대로', () => {
   assert.equal(claudePrompt('a\nb\nc'), 'a\nb\nc');
   assert.equal(claudePrompt('x'.repeat(800)), 'x'.repeat(800));
   assert.equal(claudePrompt('a\nb\nc\n', { id: '0f05' }), '\n\n<pasted_content id="0f05">\na\nb\nc\n</pasted_content id="0f05">\n', '끝 \\n이 있으면 더 붙이지 않는다');
-  assert.equal(claudePrompt('[퀘스트 q_1]\nb\nc\nd', { id: 'ab12' }), '\n\n<pasted_content id="ab12">\n[퀘스트 q_1]\nb\nc\nd\n</pasted_content id="ab12">\n');
+  assert.equal(claudePrompt('[머리말]\nb\nc\nd', { id: 'ab12' }), '\n\n<pasted_content id="ab12">\n[머리말]\nb\nc\nd\n</pasted_content id="ab12">\n');
   assert.equal(claudePrompt('\n\nl0\n  l1  \n\nl3\n\n', { id: '13c0' }), '\n\n<pasted_content id="13c0">\n\n\nl0\n  l1  \n\nl3\n\n</pasted_content id="13c0">\n', '앞 줄바꿈·공백·빈 줄·끝 줄바꿈 여러 개 보존');
   assert.match(claudePrompt('y'.repeat(801)), /^\n\n<pasted_content id="([0-9a-f]{4})">\ny{801}\n<\/pasted_content id="\1">\n$/);
   assert.match(claudePrompt('짧음', { wrap: true }), /<pasted_content/);

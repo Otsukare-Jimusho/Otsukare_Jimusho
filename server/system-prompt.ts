@@ -27,3 +27,16 @@ export function peerTaskText(prompt: unknown): string | null {
   const body = mt[2].trim();
   return from ? `[${from}] ${body}` : body;
 }
+
+// 긴 붙여 넣기(줄바꿈 3개 이상 또는 801자 이상)는 claude가 <pasted_content id="hex">로 감싸 UserPromptSubmit에 보낸다.
+// stripPasteWrapper(prompt) → string: 앞 공백을 지우고, 여는·닫는 태그의 id가 같은 한 겹이면 그 안쪽 글을 그대로 돌려준다.
+// 감싸지 않았거나 id가 다르거나 닫는 태그가 없으면 앞 공백만 지운 원문. 안쪽 글은 바꾸지 않는다(한 겹만). 문자열이 아니면 ''.
+// 한계: claude는 원문 끝이 \n이 아니면 \n을 붙인 뒤 닫는다. 그래서 원문 "a"와 "a\n"은 같은 모양으로 감싸지고,
+//   벗긴 결과는 원문 끝 \n 하나가 빠진 형태다("a\n" → "a", "a\n\n" → "a\n"). 되살릴 수 없다.
+const PASTE_WRAP_RE = /^<pasted_content id="([0-9a-f]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">\s*$/;
+export function stripPasteWrapper(prompt: unknown): string {
+  if (typeof prompt !== 'string') return '';
+  const body = prompt.replace(/^\s+/, '');
+  const m = PASTE_WRAP_RE.exec(body);
+  return m ? m[2] : body;
+}

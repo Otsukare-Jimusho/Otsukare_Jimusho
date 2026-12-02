@@ -904,11 +904,9 @@ details > .merge-list { max-height: none; overflow: visible; }
 .map-canvas > .office-card { padding: 8px 10px 9px; }
 .map-canvas .office-head { flex-wrap: wrap; row-gap: 1px; }
 .map-canvas .office-title { font-size: 14px; white-space: nowrap; }
-/* 자유 배치 카드(172px)에서는 '⚙ 게시판 설정' 버튼(nowrap)이 폭을 먼저 차지해 규칙 글이 한 글자씩 세로로 쌓였다:
-   규칙 버튼이 120px 아래로 줄지 않게 하고, 모자라면 게시판 설정 버튼을 다음 줄 오른쪽으로 내린다 (V-01) */
+/* 자유 배치 카드(172px)에서 규칙 버튼이 120px 아래로 줄지 않게 한다 (V-01) */
 .map-canvas > .office-card { flex-wrap: wrap; row-gap: 6px; }
 .map-canvas > .office-card .office-open { flex: 1 1 120px; }
-.map-canvas > .office-card .office-boards { margin-left: auto; }
 .office-card .room-grip { align-self: flex-start; margin: 0 2px 0 -6px; }
 /* 카드 잠금 개수 (rooms[].locks) */
 .room-locks { flex: none; color: #f6e5c2; font-size: 12px; white-space: nowrap; cursor: help; text-shadow: 0 1px 0 var(--sign-edge); }
@@ -972,14 +970,10 @@ details > .merge-list { max-height: none; overflow: visible; }
 .room-bundle-list .room-bundle-none { list-style: none; margin: 0 0 0 -20px; } /* .modal .hint(0,2,0)의 margin에 덮이지 않게 (U-14) */
 .room-bundle-add, .room-md-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
 .room-bundle-add select { min-width: 140px; max-width: 100%; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
-/* 작업 방식 절 */
-#room-integ-mode { display: block; width: 100%; max-width: 100%; margin: 2px 0 8px; background: #191e1b; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
-.room-integ-git > label { display: block; margin-top: 6px; }
-/* 방식·붙일 묶음 select와 파일 입력을 주변 13px 글과 맞춘다 (U-14) */
-#room-integ-mode, .room-bundle-add select { font-size: 13px; }
+/* 붙일 묶음 select와 파일 입력을 주변 13px 글과 맞춘다 (U-14) */
+.room-bundle-add select { font-size: 13px; }
 .modal input[type=file] { padding: 4px; font-size: 12px; }
 .modal input[type=file]::file-selector-button { margin-right: 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border-hi); border-radius: 4px; padding: 3px 10px; font: inherit; cursor: pointer; }
-.room-integ-git > input { font-family: ui-monospace, Consolas, monospace; }
 .room-effective, #room-total, #bundle-total { color: var(--muted); }
 .room-effective.over, #room-total.over, #bundle-total.over { color: var(--bad); font-weight: 700; }
 .room-count-row #room-total:not(:empty)::after, .room-count-row #bundle-total:not(:empty)::after { content: ' ·'; }
@@ -1069,7 +1063,7 @@ details > .merge-list { max-height: none; overflow: visible; }
   .bottom .card.add { min-height: 100px; border-style: dashed; }
   /* 낮은 하단(210px)에 맞춘 카드: 초상화는 64px 그대로, 직업 줄만 빼고 이름·상태·방. 남는 아래 여백 없이 카드가 칸 바닥까지 */
   .bottom .card { width: 88px; padding: 4px; }
-  .bottom .card > .sub:not(.status-label):not(.quest-only) { display: none; }
+  .bottom .card > .sub:not(.status-label) { display: none; }
   .bottom .card .status-label { margin-top: 2px; }
   /* 상태 · 대기 n: 숫자나 낱말 하나만 떨어지지 않게 ' · '에서만 줄을 바꾼다 (U-12) */
   .bottom .card .status-label .nw { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

@@ -1,6 +1,6 @@
 // Windows 테스트용 가짜 claude 실행 파일 (fake-claude.exe)
 //  왜: fake-claude.cmd는 cmd.exe를 거치는데, cmd.exe는 명령줄이 8,191자를 넘으면 "명령줄이 너무 깁니다"로 실행조차 하지 않는다.
-//      게시판 실행 인자(시스템 프롬프트 포함)는 이 한도를 넘어서 게시판 테스트가 모두 'board run missing'으로 실패했다.
+//      시스템 프롬프트가 긴 실행 인자는 이 한도를 넘을 수 있다.
 //      실제 앱은 claude.exe를 pty.spawn으로 바로 띄우므로(CreateProcess 한도 32,767자) 이 문제가 없다 → 하네스도 .exe로 맞춘다.
 //  어떻게: Windows 기본 .NET Framework의 csc.exe로 작은 런처를 한 번 컴파일해 tmpdir에 캐시하고, 서버 임시 폴더마다 복사한다.
 //      런처는 자기 폴더의 fake-claude.node(첫 줄 = node 경로)와 fake-claude.mjs를 읽어

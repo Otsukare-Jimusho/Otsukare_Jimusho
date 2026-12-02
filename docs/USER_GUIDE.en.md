@@ -2,7 +2,7 @@
 
 [한국어](USER_GUIDE.md) | **English**
 
-This guide walks you through Otsukare Jimusho screen by screen: starting the app, hiring teammates, sending orders, answering confirmation requests, reviewing results, and using the map, rooms, and the quest board. For a feature overview and how it works under the hood, see the [README](../README.en.md).
+This guide walks you through Otsukare Jimusho screen by screen: starting the app, hiring teammates, sending orders, answering confirmation requests, reviewing results, and using the map, rooms, rules, and locks. For a feature overview and how it works under the hood, see the [README](../README.en.md).
 
 Button names in this guide match the English UI. Switch the UI language with the language button in the top bar.
 
@@ -20,9 +20,8 @@ Button names in this guide match the English UI. Switch the UI language with the
 10. [Worktrees and merging work](#10-worktrees-and-merging-work)
 11. [The map and rooms](#11-the-map-and-rooms)
 12. [Rules and locks](#12-rules-and-locks)
-13. [The quest board](#13-the-quest-board)
-14. [Settings and data](#14-settings-and-data)
-15. [Troubleshooting](#15-troubleshooting)
+13. [Settings and data](#13-settings-and-data)
+14. [Troubleshooting](#14-troubleshooting)
 
 ---
 
@@ -32,7 +31,7 @@ Button names in this guide match the English UI. Switch the UI language with the
 
 - **Node.js 20 or later**
 - **Claude Code CLI (`claude`)** on your PATH, already logged in. Run `claude` in a terminal once to make sure login is done.
-- git (for worktrees, merging work, and git integration)
+- git (for worktrees and merging work)
 
 ### Install and run
 
@@ -50,7 +49,7 @@ When the console shows `🏰 Otsukare Jimusho: http://localhost:4777`, open that
 
 ### Changing the language
 
-Use the language button in the top bar (`한국어로 바꾸기`) to switch between English and Korean. Logs and status lines you already received change right away. The language of the job instructions sent to teammates follows the server language ([chapter 14](#14-settings-and-data)).
+Use the language button in the top bar (`한국어로 바꾸기`) to switch between English and Korean. Logs and status lines you already received change right away. The language of the job instructions sent to teammates follows the server language ([chapter 13](#13-settings-and-data)).
 
 ---
 
@@ -61,7 +60,7 @@ Use the language button in the top bar (`한국어로 바꾸기`) to switch betw
 | Area | What it does |
 |---|---|
 | **Top bar** | `working`, `Needs you`, `To review`, and `Done` counters, `🗺 Map`, the `Show` room picker, motion full/minimal, language switch |
-| **Guild building (left)** | Click it to open the hire dialog. Click the 📜 board keeper next to it to open the quest view |
+| **Guild building (left)** | Click it to open the hire dialog |
 | **Battlefield (center)** | Where teammates (heroes), monsters (sub-tasks), and summons fight |
 | **Party panel** | Your teammate cards. Click a card to select a teammate |
 | **Order & results panel** | Send work to the selected teammate, handle confirmation requests and results |
@@ -70,7 +69,7 @@ Use the language button in the top bar (`한국어로 바꾸기`) to switch betw
 **What the counters mean**
 
 - `working`: teammates working right now
-- `Needs you`: things only a person can answer (permission requests, questions, quests that need a decision, a stopped board keeper). Click it to jump through them one by one.
+- `Needs you`: things only a person can answer (permission requests, questions, and so on). Click it to jump through them one by one.
 - `To review`: runs that finished but you haven't confirmed yet. Click it to see every teammate's pending results in one place.
 - `Done`: results you have confirmed
 
@@ -270,7 +269,7 @@ As your team grows, organize it into **rooms**. Click `🗺 Map` in the top bar.
 | Reorder rooms | Drag the card's grip, or use arrow keys (`◀ Move earlier` / `Move later ▶`) |
 | Place cards freely | Switch to `✥ Free layout`, then drag cards or use arrow keys (Shift for bigger steps). `▦ Tidy into grid` goes back |
 
-**Deleting a room:** its teammates go to the lobby and work without that room's rules from their next order. Use `Undo` in the notice that appears right after deleting (deleted rooms are kept for 30 days). Active quests in the room are cancelled.
+**Deleting a room:** its teammates go to the lobby and work without that room's rules from their next order. Use `Undo` in the notice that appears right after deleting (deleted rooms are kept for 30 days).
 
 ### Room settings (⚙)
 
@@ -281,7 +280,6 @@ As your team grows, organize it into **rooms**. Click `🗺 Map` in the top bar.
 | **Room rules** | Requests for this room's teammates ([chapter 12](#12-rules-and-locks)) |
 | **Rule bundles** | Rules shared by several rooms |
 | **Locks** | Tool blocks teammates can't break |
-| **Work mode (combining results)** | How the quest board combines results ([chapter 13](#git-integration)) |
 | **Change history** | Changes to rules, name, folder, locks, and bundles. `↶ Go back to this version` is available |
 | **Save as template** | Saves name, rules, default folder, and locks as a template (bundles not included, up to 20) |
 | **AGENTS.md export · import** | Exchange rules as an `AGENTS.md` file |
@@ -332,74 +330,7 @@ Command patterns (`Bash(…)`) can be bypassed, so use `No commands` when you ne
 
 ---
 
-## 13. The quest board
-
-Instead of giving work to one teammate, **post a quest to a room**. The room's **board keeper** splits the work among the teammates and gathers the results for you.
-
-### Opening it
-
-- Click the 📜 **board keeper** next to the guild to open the quest view for the room picked under `Show` (the lobby if `All` is picked).
-- Or choose `📜 Post to the quest board` from a room's menu on the map.
-
-### How a quest runs
-
-1. **Post:** click `＋ New quest` and write the **Quest details**.
-   - Leave **Title (optional)** empty and the board keeper suggests one.
-   - Pick **Participants** (the whole room by default; `last selection` / `Select all`).
-   - Turn on **Show plan first** if you want to check the plan before work starts.
-   - Click `Post`.
-2. **Plan:** the board keeper looks at the participants' jobs and status and lays out sub-orders and their order. With `Show plan first` on, adjust the card with `Change assignee`, `Remove`, or `Re-plan with this`, then `Approve`.
-3. **Work:** sub-orders go into each teammate's queue. Later items start only after earlier ones are reported.
-   - You can send extra instructions any time with `Tell the board`.
-   - If the board keeper asks a question, the card becomes `Needs you`. Type your reply and click `Answer`.
-4. **Review:** at the end, the board keeper summarizes what was done, what wasn't, what to check, and the final deliverables. Check it and click `Complete quest`. If something is missing, type what you need and click `Ask for more with this`.
-
-Quest states: `Posted` → `Planning` → `In progress` → `To review` → `Done` (with `Needs you` possible in between, and `Failed` or `Cancelled` at the end). Each room runs up to 3 quests at once with up to 10 waiting.
-
-### When a quest says `Needs you`
-
-| Reason | What to do |
-|---|---|
-| plan check | Review the plan and `Approve` |
-| question | Type a reply and `Answer` |
-| no agents / no participants | `Hire` or `Add (name)` |
-| repeated failure | `Assign again` or `Skip and continue` |
-| queues paused | `Resume all` |
-| agents off duty | `Clock them in` or `Remove from quest` |
-| budget | `Continue` (adds budget) |
-| board not responding | `Remind` or `Restart board keeper` |
-
-### Good to know
-
-- **Picking a teammate means agreeing to clock them in.** If a participant is clocked out, they clock in to do quest work. Meanwhile their personal orders are held, and the card shows `📜 On duty for quests · N orders on hold`. Use `Release hold` to let them continue. Teammates with a paused queue aren't woken.
-- **The board keeper only suggests.** It doesn't hire, fire, or move teammates, and doesn't approve permissions. It can only read files (Read, Grep, Glob); editing, commands, web, and subagents are blocked. Room locks apply to it too.
-- If the board keeper wants to read a folder it hasn't seen before, the board keeper line in the quest view asks you to `Approve` or `Deny`.
-- **Cancelling a quest:** `Cancel` on the card. Reports and files stay; unconfirmed results move to `To review`.
-
-### Board settings
-
-- **Global settings:** the office card on the map › `⚙ Board settings`
-  - **Default model:** `opus` by default. Also `sonnet`, `haiku`, `default` (Claude Code's default), or a model id. Changing it restarts the board keeper with a new conversation.
-  - **Residency:** `Always on duty` (default) or `Only when needed`. With many rooms, that many idle sessions stay running (about 300 MB of memory each), so consider `Only when needed`.
-  - **Default budget per round:** how many assignments and turns one round of a quest may use. When it runs out, the quest stops and asks whether to `Continue`.
-- **Per-room settings:** the board menu (⚙) in the quest view lets you use a different model for that room, or `Show terminal (advanced)`, `Restart board keeper`, `Stop board keeper`. A stopped board keeper stays stopped across server restarts.
-
-**Usage:** a small quest usually takes the board keeper 3–4 turns (post, plan, sub-reports, result). If you hit a usage limit, it shows `⏳` while waiting and resumes on its own.
-
-> ⚠️ The quest board has been verified on macOS; Windows testing is still pending.
-
-### Git integration
-
-Set Room settings › **Work mode** to `Git integration`, and the board keeper asks the server to combine each reported sub-order; the server merges the teammate's branch into the **Integration branch** (`--no-ff`) as the quest goes on.
-
-- **Integration branch:** leave empty to use the branch each teammate's worktree was created from. Teammate branches (`jimusho/…`) can't be used.
-- **Check command:** e.g. `npm test`. Leave empty to merge after checking for conflicts only. If the check fails, nothing is merged and the board keeper handles the follow-up.
-- At least one teammate must use a worktree. **Merging into main and pushing are up to you.**
-- If you don't use git or the work isn't development, leave it on `No combining (default)`.
-
----
-
-## 14. Settings and data
+## 13. Settings and data
 
 ### Environment variables
 
@@ -409,7 +340,6 @@ Set Room settings › **Work mode** to `Git integration`, and the board keeper a
 | `CLAUDE_BIN` | Path to the `claude` executable |
 | `JIMUSHO_PACK` | Asset pack id to use (or `{"pack": "<id>"}` in `data/settings.json`) |
 | `JIMUSHO_LANG` | Server language, `ko` or `en`. If unset: the language last picked in the UI, then the system language |
-| `JIMUSHO_BOARDS` | Turns the quest board off only when exactly `0` (for troubleshooting) |
 
 Example (macOS/Linux): `PORT=5000 JIMUSHO_LANG=en npm start`
 Example (Windows PowerShell): `$env:PORT=5000; $env:JIMUSHO_LANG='en'; npm start`
@@ -421,7 +351,6 @@ Example (Windows PowerShell): `$env:PORT=5000; $env:JIMUSHO_LANG='en'; npm start
 | `agents.json` | Teammate settings, session IDs, queues, XP |
 | `tasks.json` | The 30 most recent results |
 | `jobs.json` | My jobs |
-| `quests.json` · `boards.json` | Quests and board keeper sessions |
 | `settings.json` | Settings such as the asset pack |
 
 Order drafts are stored only in **this browser**, not on the server.
@@ -432,7 +361,7 @@ Art and effects come from asset packs (`packs/<id>/`). To make your own, see [`p
 
 ---
 
-## 15. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | What to check |
 |---|---|
@@ -443,7 +372,6 @@ Art and effects come from asset packs (`packs/<id>/`). To make your own, see [`p
 | `Disconnected — retrying…` | Make sure the server is running. Your drafts are kept |
 | Approve button does nothing | Open the `Terminal` and press Enter or Esc yourself |
 | Changed rules don't seem to apply | They apply from the next order (locks from the next clock-in). Check with `View instructions` |
-| Board keeper shows `Stopped` | Look at the reason (kept exiting, folder trust denied, model unavailable) and click `Clock in again` |
 | Port already in use | Pick another port with `PORT` |
 | Asset pack fails to load | Check the pack validation errors in the server console |
 
@@ -451,7 +379,7 @@ Art and effects come from asset packs (`packs/<id>/`). To make your own, see [`p
 
 - Teammates are **Claude Code with real permissions**. Use them only in folders and environments you trust.
 - The terminal status line of teammates launched by the app is replaced with the app's own. Claude Code you run yourself is not affected.
-- Hooks in your `~/.claude/settings.json` (notifications, etc.) run on every turn of teammates and board keepers.
+- Hooks in your `~/.claude/settings.json` (notifications, etc.) run on every teammate turn.
 
 <div align="center">
 <sub>Thanks for your hard work today — お疲れ様です! 🍵</sub>

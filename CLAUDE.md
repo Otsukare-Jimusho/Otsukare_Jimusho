@@ -16,8 +16,8 @@ npx tsc -p . --noEmit                       # 타입 검사만 (.ts만 strict로
 ```
 
 - 실행·테스트는 항상 빌드한 `dist/`에서 한다. 소스 폴더에서 `node server/index.js`·`node --test tests/…`를 돌리면 경로가 틀린다. 서버는 `.js`를 `dist/public/`에서, html·css·이미지와 `data/`·`packs/`는 저장소 루트에서 찾는다. import 지정자는 `.ts`로 바꿔도 `'./x.js'` 그대로 쓴다(NodeNext). 소스 파일을 지웠으면 `rm -rf dist` 한 번(빌드는 dist를 비우지 않는다).
-- 통합 테스트(`tests/helpers/server-harness.js`)는 `copyApp()`으로 dist(server·public·hooks)와 원본 public 자산·packs를 임시 폴더에 복사해서 `dist/server/index.js`를 띄우고, 가짜 claude(`fake-claude.mjs`)로 출근시킨다. 물려받은 `JIMUSHO_*` 환경 변수는 버리고, 게시판 기능은 기본으로 끈다(`JIMUSHO_BOARDS=0`, 퀘스트 테스트만 `startServer({ boards: true })`). 시간 값은 `JIMUSHO_QUEST_*_MS`·`JIMUSHO_BOARD_*_MS`로 줄인다.
-- `public/i18n.js`(+ 퀘스트 게시판용 `i18n-qb.js`)의 ko·en 키와 치환자는 테스트로 맞는지 검사한다. 화면 문구를 추가하면 두 언어 모두 넣어야 한다.
+- 통합 테스트(`tests/helpers/server-harness.js`)는 `copyApp()`으로 dist(server·public·hooks)와 원본 public 자산·packs를 임시 폴더에 복사해서 `dist/server/index.js`를 띄우고, 가짜 claude(`fake-claude.mjs`)로 출근시킨다. 물려받은 `JIMUSHO_*` 환경 변수는 버린다.
+- `public/i18n.js`의 ko·en 키와 치환자는 테스트로 맞는지 검사한다. 화면 문구를 추가하면 두 언어 모두 넣어야 한다.
 
 ## 이 저장소에서 작업할 때 지킬 것
 
@@ -43,9 +43,9 @@ npx tsc -p . --noEmit                       # 타입 검사만 (.ts만 strict로
 - **잠금은 두 겹:** 출근할 때 `--settings`의 deny(서버가 꺼져도 유지) + 출근 중 바뀐 잠금은 PreToolUse hook의 deny 응답(`lock-guard.js`).
 - **연출:** 서버는 모든 이벤트를 `{ type: 'cue', event, variant }`로 방송하고, `public/pack-engine.js`가 활성 에셋 팩(`packs/<id>/manifest.json`의 `events`)에 적힌 단계를 재생한다. 도구 호출 → 공격·몬스터·로그 문장 변환은 `server/describe.js`. 팩 검증은 `server/packs.js`.
 - **언어:** 서버는 화면에 보낼 문장을 메시지 키로 보내고 화면이 번역한다. 서버 쪽 문장(직업 지시·상태줄·콘솔)도 같은 `public/i18n.js`를 import한다.
-- **퀘스트 게시판** (`JIMUSHO_BOARDS=0`이면 관련 모듈을 만들지 않음): 방마다 게시판 담당 `claude` PTY가 하나 뜬다. 서버가 이벤트를 묶어 붙여 넣고, 게시판 담당은 stdio MCP 서버 `hooks/board-mcp.js`(SDK 없는 JSON-RPC)를 거쳐 `POST /board/api`(`board-api.js`, 헤더 `x-jimusho-board-secret`)로 계획·배정·보고한다. 비밀값은 파일로 한 번 넘기고 서버가 지운다(`board-secret.js`). 하위 의뢰는 동료의 기존 대기열로 들어간다(`quests.js`, `quest-observe.js`, `quest-runtime.js`).
-- **worktree:** `server/worktree.js`가 `jimusho/*` worktree를 만들고, 살펴보고, 병합하고, 지운다. git 통합은 `integration.js`. 의뢰를 붙여 넣기 직전에 서버가 통합(또는 기준) 브랜치의 새 커밋을 동료 브랜치에 받아 둔다(`syncWorktree`, 깨끗하고 충돌이 없을 때만; `JIMUSHO_AUTO_SYNC=0`이면 끔).
-- **저장:** `data/`의 agents.json(동료·세션 ID·대기열), tasks.json(최근 결과 30건), rooms.json(방·규칙·잠금·지도 배치), jobs.json, quests.json, boards.json, settings.json(팩·언어). 쓰기는 `safe-write.js`의 `writeFileAtomic`으로 한다.
-- **Windows:** node-pty의 kill을 `pty-safe-kill.js`로 감싼다(확인한 버전이 아니면 경고만). 게시판 기능은 macOS에서만 실측했다.
+- **퀘스트 게시판**은 main에 없다. `feat/quest-board` 브랜치로 옮겨 두었다(2026-12-02).
+- **worktree:** `server/worktree.js`가 `jimusho/*` worktree를 만들고, 살펴보고, 병합하고, 지운다. 의뢰를 붙여 넣기 직전에 서버가 기준 브랜치의 새 커밋을 동료 브랜치에 받아 둔다(`syncWorktree`, 깨끗하고 충돌이 없을 때만; `JIMUSHO_AUTO_SYNC=0`이면 끔).
+- **저장:** `data/`의 agents.json(동료·세션 ID·대기열), tasks.json(최근 결과 30건), rooms.json(방·규칙·잠금·지도 배치), jobs.json, settings.json(팩·언어). 쓰기는 `safe-write.js`의 `writeFileAtomic`으로 한다.
+- **Windows:** node-pty의 kill을 `pty-safe-kill.js`로 감싼다(확인한 버전이 아니면 경고만).
 
 화면 구성(배경 비율, 3·2·3 포메이션, 96×96 스프라이트, 9-slice UI)은 README.md의 "화면 구성 메모"를 볼 것.

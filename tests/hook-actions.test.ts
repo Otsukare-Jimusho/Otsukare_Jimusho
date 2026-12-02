@@ -33,7 +33,7 @@ test('권한·입력 요청, 거절, 대기열 일시정지, 세션 전환, 기�
   await chmod(fake, 0o755);
   const port = 36000 + process.pid % 20000;
   const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'hook-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   let ws!: WebSocket; // finally에서는 ws?.로 본다

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
-import { isSystemPrompt, peerTaskText } from '../server/system-prompt.js';
+import { isSystemPrompt, peerTaskText, stripPasteWrapper } from '../server/system-prompt.js';
 import { startServer } from './helpers/server-harness.js';
 import type { Agent, DoneTask } from "../server/index.js";
 // 하네스(JS)가 돌려주는 서버·기록 모양
@@ -207,4 +207,19 @@ test('서버(출근 중): 완료 알림은 이번 출근의 마지막 과업을 
   } finally {
     await h.close();
   }
+});
+
+test('stripPasteWrapper: 감싼 경우 안쪽 글 그대로 / 안 감싼 경우 앞 공백만 / id 불일치·닫는 태그 없음·두 겹', () => {
+  const inner = '[머리말]\n1\n  2\n\n3';
+  assert.equal(stripPasteWrapper(`\n\n<pasted_content id="e4f7">\n${inner}\n</pasted_content id="e4f7">\n`), inner, '감싼 경우(실측 모양)');
+  assert.equal(stripPasteWrapper(`<pasted_content id="0a1b">\r\n${inner}\r\n</pasted_content id="0a1b">`), inner, 'CRLF·끝 줄바꿈 없음');
+  assert.equal(stripPasteWrapper('\n  짧은 의뢰\n두 줄 '), '짧은 의뢰\n두 줄 ', '안 감싼 경우: 앞 공백만 지우고 나머지는 그대로');
+  const mismatch = `<pasted_content id="e4f7">\n${inner}\n</pasted_content id="ffff">\n`;
+  assert.equal(stripPasteWrapper('\n' + mismatch), mismatch, 'id 불일치: 벗기지 않는다');
+  const open = `<pasted_content id="e4f7">\n${inner}`;
+  assert.equal(stripPasteWrapper(open), open, '닫는 태그 없음: 벗기지 않는다');
+  const two = `<pasted_content id="aaaa">\n<pasted_content id="bbbb">\nx\n</pasted_content id="bbbb">\n</pasted_content id="aaaa">`;
+  assert.equal(stripPasteWrapper(two), '<pasted_content id="bbbb">\nx\n</pasted_content id="bbbb">', '한 겹만');
+  assert.equal(stripPasteWrapper(`<pasted_content id="XYZ">\nx\n</pasted_content id="XYZ">`), '<pasted_content id="XYZ">\nx\n</pasted_content id="XYZ">', 'id는 hex만');
+  assert.equal(stripPasteWrapper(null), '');
 });

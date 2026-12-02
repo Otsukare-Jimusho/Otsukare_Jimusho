@@ -1,5 +1,4 @@
 // 출근(summon) 때 claude에 넘기는 인자를 만든다. 부작용 없는 순수 함수라 테스트에서 바로 부를 수 있다.
-import path from 'node:path';
 import { jobPrompt } from './jobs.js';
 
 // 번역 함수 (public/i18n.js t의 모양)
@@ -71,73 +70,4 @@ export function summonArgs(a: SummonAgent, { settings, t, locks = [] }: { settin
     '-n', a.name,
     ...(a.hasHistory ? ['--resume', a.sessionId] : ['--session-id', a.sessionId]),
   ];
-}
-
-// ── 게시판 실행 인자 (기획서 11.2·11.15, 소유: dev1) — 계약 (W0 확정) ──────────────────
-//   boardSummonArgs(board, { settings, locks = [], mcpConfigPath, addDirs = [], model, prompt, name }) → string[]
-//     board  = { sessionId, hasHistory }   (boards.js의 board 객체. 다른 필드는 보지 않는다)
-//     settings = hookSettings()(hook + statusLine). 여기에 방 잠금(locks)과 BOARD_DENY_MCP를 permissions.deny로 합산한다
-//     순서: --settings <JSON> --tools "Read,Grep,Glob" --mcp-config <mcpConfigPath> --strict-mcp-config
-//           --allowedTools "mcp__jimusho-board" --permission-mode dontAsk [--add-dir <d>]… [--model <m>]
-//           --append-system-prompt <prompt> -n <name> (--resume <sid> | --session-id <sid>)
-//     addDirs: 호출하는 쪽이 boardAddDirs로 거른 목록(최대 20). 방 잠금에 경로 지정 규칙이 있으면 빈 배열을 넘긴다.
-//     model: resolveModel 결과. 비었거나 'default'면 --model을 붙이지 않는다(Q11).
-//     name: 화면 이름 "<방 이름> 게시판"(서버 언어로 호출하는 쪽이 만든다)
-//     순수 함수. 예외를 던지지 않는다. 일반 동료의 summonArgs는 바이트 동일(AC13).
-//   BOARD_DENY_MCP: 빌트인 플러그인 MCP 도구(PreToolUse hook·dontAsk를 거치지 않는다 — P0 실측) → 설정 deny로만 막힌다
-//   boardAddDirs(candidates, { locks, home }) → { dirs: string[], limited: boolean }
-//     11.2 --add-dir 조건: 경로 지정 잠금(Read(…)·Grep(…)·Glob(…))이 하나라도 있으면 dirs=[] · limited=true.
-//     사용자 홈·드라이브 루트·깊이 1 이하 폴더 제외, 중복 제거, 최대 20.
-export const BOARD_TOOLS = 'Read,Grep,Glob';
-export const BOARD_MCP_ALLOW = 'mcp__jimusho-board';
-// 빌트인 플러그인 MCP(사용자가 설치하지 않아도 뜬다). P0: easel은 연결되면 hook·dontAsk 없이 실행됨. computer-use는 9.3 /mcp에
-// 미연결(◯)로 보였고, 데스크톱 앱 등에서 연결되면 같은 위험이라 미리 막는다(PM D-P1b). claude를 올리면 /mcp로 다시 확인한다
-export const BOARD_DENY_MCP = ['mcp__computer-use', 'mcp__easel'];
-
-export type BoardSummonOptions = {
-  settings?: ClaudeSettings; locks?: unknown; mcpConfigPath?: string | null; addDirs?: unknown;
-  model?: unknown; prompt?: string | null; name?: string | null;
-};
-export function boardSummonArgs(board: { sessionId: string; hasHistory?: boolean } | null | undefined, { settings = {}, locks = [], mcpConfigPath, addDirs = [], model, prompt = '', name = '' }: BoardSummonOptions = {}): string[] {
-  const dirs = (Array.isArray(addDirs) ? addDirs : []).filter((d): d is string => typeof d === 'string' && !!d).slice(0, BOARD_MAX_ADD_DIRS);
-  const m = typeof model === 'string' ? model.trim() : '';
-  return [
-    '--settings', JSON.stringify(settingsWithLocks(settings, [...normalizeLocks(locks), ...BOARD_DENY_MCP])),
-    '--tools', BOARD_TOOLS,
-    '--mcp-config', String(mcpConfigPath ?? ''), '--strict-mcp-config',
-    '--allowedTools', BOARD_MCP_ALLOW,
-    '--permission-mode', 'dontAsk',
-    ...dirs.flatMap((d) => ['--add-dir', d]),
-    ...(m && m !== 'default' ? ['--model', m] : []),
-    '--append-system-prompt', String(prompt ?? ''),
-    '-n', String(name ?? ''),
-    ...(board?.hasHistory ? ['--resume', board.sessionId] : ['--session-id', board?.sessionId as string]),
-  ];
-}
-
-export const BOARD_MAX_ADD_DIRS = 20;
-// 경로 지정 잠금: 괄호가 있는 Read(…)·Grep(…)·Glob(…) (rooms.js:35 모양)
-const PATH_LOCK_RE = /^(?:Read|Grep|Glob)\(.+\)$/;
-export function hasPathLock(locks: unknown): boolean {
-  return normalizeLocks(locks).some((r) => PATH_LOCK_RE.test(r));
-}
-export function boardAddDirs(candidates: unknown, { locks = [], home = '', max = BOARD_MAX_ADD_DIRS }: { locks?: unknown; home?: string; max?: number } = {}): { dirs: string[]; limited: boolean } {
-  if (hasPathLock(locks)) return { dirs: [], limited: true };
-  const out: string[] = [];
-  const seen = new Set();
-  for (const c of Array.isArray(candidates) ? candidates : []) {
-    if (typeof c !== 'string' || !c.trim()) continue;
-    const P = /^[A-Za-z]:[\\/]/.test(c) || c.startsWith('\\\\') ? path.win32 : path.posix;
-    const d = P.resolve(c.trim());
-    const key = P === path.win32 ? d.toLowerCase() : d;
-    if (seen.has(key)) continue;
-    const root = P.parse(d).root;
-    const depth = d.slice(root.length).split(P.sep).filter(Boolean).length;
-    if (d === root || depth <= 1) continue; // 드라이브 루트·깊이 1 이하(/Users, C:\\work)
-    if (home && (P === path.win32 ? P.resolve(home).toLowerCase() === key : P.resolve(home) === d)) continue; // 사용자 홈
-    seen.add(key);
-    out.push(d);
-    if (out.length >= max) break;
-  }
-  return { dirs: out, limited: false };
 }

@@ -24,29 +24,34 @@ const dist = resolve(import.meta.dirname, '..', '..');
 const project = resolve(dist, '..');
 const win = process.platform === 'win32';
 
-// 하네스 기본 env (기획서 11.16): 개발 중 게시판 기능은 꺼 둔다. 퀘스트 테스트만 startServer({ boards: true })로 켠다
-export const HARNESS_ENV = Object.freeze({ JIMUSHO_BOARDS: '0' });
-// 시간 env 이름 (기획서 11.10 끝). startServer({ times: { planMs: 200, … } })로 줄인다
-export const TIME_ENV = Object.freeze({
-  planMs: 'JIMUSHO_QUEST_PLAN_MS', // 계획 시간 초과 (기본 10분)
-  stallMs: 'JIMUSHO_QUEST_STALL_MS', // 정체 (기본 5분)
-  boardWaitMs: 'JIMUSHO_BOARD_WAIT_MS', // 게시판 확인 대기 (기본 10분)
-  backoffMs: 'JIMUSHO_BOARD_BACKOFF_MS', // 게시판 크래시 백오프 (기본 5초/30초/2분)
-});
-// 테스트가 실제 서버(포트 4777)에 닿지 않게: 셸에서 물려받은 JIMUSHO_*(AGENT_ID·PORT·TOKEN·LANG·BOARDS …)는 버린다.
+// 테스트가 실제 서버(포트 4777)에 닿지 않게: 셸에서 물려받은 JIMUSHO_*(AGENT_ID·PORT·TOKEN·LANG …)는 버린다.
 // 하네스가 필요한 값은 아래 serverEnv()가 다시 넣는다
 export function inheritedEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('JIMUSHO_')));
 }
-// 서버 자식 env: 물려받은 env(JIMUSHO_* 제외) → 하네스 기본값 → boards/times → 호출자 env(가장 우선)
-export function serverEnv({ boards = false, times = {}, env = {} } = {}, base = process.env) {
-  const timeEnv = {};
-  for (const [k, v] of Object.entries(times)) {
-    if (!(k in TIME_ENV)) throw new Error(`startServer: 모르는 times 키 ${k} (${Object.keys(TIME_ENV).join(', ')})`);
-    if (v != null) timeEnv[TIME_ENV[k]] = String(v);
-  }
-  return { ...inheritedEnv(base), ...HARNESS_ENV, ...(boards ? { JIMUSHO_BOARDS: '1' } : {}), ...timeEnv, ...env };
+// 서버 자식 env: 물려받은 env(JIMUSHO_* 제외) → 호출자 env(우선)
+export function serverEnv({ env = {} } = {}, base = process.env) {
+  return { ...inheritedEnv(base), ...env };
 }
+
+// 실제 claude 2.1.330의 UserPromptSubmit prompt 모양 (실측):
+//  붙여 넣은 글에 줄바꿈(\n)이 3개 이상이거나 800자를 넘으면
+//  "\n\n<pasted_content id=\"<id>\">\n" + 원문 + (원문이 \n으로 끝나지 않을 때만 "\n") + "</pasted_content id=\"<id>\">\n"
+//  원문은 바이트 그대로(앞뒤 공백·빈 줄·끝 줄바꿈 여러 개 보존). id는 소문자 hex 4자리, 여닫는 태그가 같다.
+//  wrap: 'auto'(기본, 실측 규칙) | true(항상 감쌈) | false(원문 그대로)
+//  경계: 실측은 800자 그대로 → 안 감쌈, 900자 → 감쌈(정확한 값은 800~900 사이). 여기서는 800자 초과로 본다
+export const PASTE_WRAP_NEWLINES = 3;
+export const PASTE_WRAP_CHARS = 800;
+export function claudePrompt(text, { wrap = 'auto', id } = {}) {
+  const s = String(text ?? '');
+  const newlines = (s.match(/\n/g) || []).length;
+  const need = wrap === true || (wrap === 'auto' && (newlines >= PASTE_WRAP_NEWLINES || s.length > PASTE_WRAP_CHARS));
+  if (!need) return s;
+  const pid = id ?? Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  return `\n\n<pasted_content id="${pid}">\n${s}${s.endsWith('\n') ? '' : '\n'}</pasted_content id="${pid}">\n`;
+}
+// 출근 인자에서 flag 다음 값
+export const argAfter = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 // 조건 대기의 기본 상한 (qa1 W0): 11명이 동시에 테스트를 돌리면 출근이 10초를 넘을 때가 있다(기준선 간헐 실패).
 // 조건이 맞으면 바로 돌아오므로 상한을 넉넉히 둬도 정상 시간은 늘지 않는다. 호출자가 timeoutMs를 주면 그 값을 쓴다
 export const WAIT_MS = 15000; // wait()/agentAfter() 기본
@@ -151,14 +156,14 @@ export async function freePort() {
 
 // data: { 'agents.json': [...], 'rooms.json': {...}, ... } — 서버 시작 전에 data/에 써 둔다 (S3 resume 등)
 // reuseDir: 앞서 close({ keepDir: true })로 남긴 h.dir — 같은 data/로 서버를 다시 띄운다 (재기동 보존 검사)
-// boards: true면 JIMUSHO_BOARDS=1 (퀘스트·게시판 테스트만). times: TIME_ENV 키로 시간 env를 줄인다. env가 가장 우선한다
-// fakeScreen: { file | files:[…], boardsOnly = true } — 가짜 claude가 그 PTY 원문(예: tests/fixtures/trust-folder-2.1.330.txt)을 그린다.
+// env: 서버 자식 env에 더한다(가장 우선)
+// fakeScreen: { file | files:[…] } — 가짜 claude가 그 PTY 원문(예: tests/fixtures/trust-folder-2.1.330.txt)을 그린다.
 //   cursorDelayMs: 화면 글을 먼저, 커서(❯)는 그만큼 뒤에(실제 2.1.330 타이밍). files면 차례로: 화살표로 커서를 Yes에 두고 Enter를 받을 때마다 다음 화면(시작 폴더 → --add-dir 연속 신뢰 화면, A-13). 자세한 규칙은 fake-claude.mjs
-export async function startServer({ lang = 'ko', data = {}, env = {}, boards = false, times = {}, fakeScreen = null, startTimeoutMs = 30000, reuseDir = null } = {}) {
+export async function startServer({ lang = 'ko', data = {}, env = {}, fakeScreen = null, startTimeoutMs = 30000, reuseDir = null } = {}) {
   const screenFiles = fakeScreen ? (fakeScreen.files || (fakeScreen.file ? [fakeScreen.file] : [])).map((f) => resolve(f)) : [];
-  const screenEnv = screenFiles.length ? { FAKE_CLAUDE_SCREENS: JSON.stringify(screenFiles), FAKE_CLAUDE_SCREEN_BOARD: fakeScreen.boardsOnly === false ? '0' : '1',
+  const screenEnv = screenFiles.length ? { FAKE_CLAUDE_SCREENS: JSON.stringify(screenFiles),
     ...(fakeScreen.cursorDelayMs ? { FAKE_CLAUDE_CURSOR_DELAY_MS: String(fakeScreen.cursorDelayMs) } : {}) } : {};
-  const baseEnv = { ...serverEnv({ boards, times, env }), ...screenEnv };
+  const baseEnv = { ...serverEnv({ env }), ...screenEnv };
   // 실제 경로로 쓴다: 서버는 import.meta.dirname(실제 경로)을 쓰므로 macOS의 /var → /private/var 차이로 경로 비교가 어긋나지 않게
   const dir = reuseDir || await realpath(await mkdtemp(join(tmpdir(), 'jimusho-int-')));
   if (!reuseDir) {

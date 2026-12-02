@@ -48,7 +48,7 @@ export function trustPromptKind(text: unknown): TrustKind | null {
   return null;
 }
 
-// 시작 폴더 신뢰 화면인가 (동료 출근 경로가 쓴다 — 'folder'만. --add-dir 화면은 게시판 경로가 trustPromptKind로 본다)
+// 시작 폴더 신뢰 화면인가 (동료 출근 경로가 쓴다 — 'folder'만)
 export function isTrustPrompt(text: unknown): boolean {
   return trustPromptKind(text) === 'folder';
 }

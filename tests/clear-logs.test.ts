@@ -22,7 +22,7 @@ test('실시간 로그를 동료별로, 또는 전부 지우고 재연결해도 
   await mkdir(join(dir, 'workspace'), { recursive: true });
 
   const port = 26000 + process.pid % 20000;
-  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), JIMUSHO_BOARDS: '0', PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'clear-test', JIMUSHO_LANG: 'ko' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(process.execPath, ['dist/server/index.js'], { cwd: dir, env: { ...inheritedEnv(), PORT: String(port), CLAUDE_BIN: fake, JIMUSHO_HOOK_TOKEN: 'clear-test', JIMUSHO_LANG: 'ko' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr.on('data', (d) => errors += d);
   const sockets: WebSocket[] = [];

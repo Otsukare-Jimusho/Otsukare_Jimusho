@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, existsSync, realpathSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from './helpers/server-harness.js';
-import { argAfter2 as arg } from './helpers/fake-board.js';
+import { argAfter as arg } from './helpers/server-harness.js';
 import { syncWorktree } from '../server/worktree.js';
 
 const T = { timeout: 120000 };

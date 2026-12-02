@@ -10,7 +10,6 @@ import { dirname, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { m, t } from '../public/i18n.js';
 import { writeFileAtomic } from './safe-write.js'; // tmp+rename, Windows 잠금(EPERM 등)이면 잠깐 재시도
-import { validateIntegration } from './integration.js'; // 방 작업 방식(none·git 통합)
 
 export const LOBBY_ID = 'lobby';
 export const RULES_MAX = 4000; // 글자(UTF-16 길이). additionalContext 1만 자 한도 안쪽에 머리말까지 들어가게
@@ -42,13 +41,12 @@ export type Result<T> = (T & { error?: undefined }) | (Err & { [K in keyof T]?: 
 export type Locks = { presets: string[]; rules: string[] };
 export type Pos = { x: number; y: number };
 export type HistoryEntry = { at: number; kind: string; [k: string]: unknown };
-export type Integration = { mode: string; branch: string | null; verify: string | null };
 // rooms.json의 방. 로비에는 rules·rulesRev·prevRules·deletedAt 등이 없다(코드는 로비면 그 필드를 건드리지 않는다). 모르는 필드는 남긴다
 export type Room = {
   id: string; name: string | null; order: number;
   rules: string; rulesRev: number; prevRules: string | null;
   defaultCwd?: string | null; createdAt?: number | null; deletedAt?: number | null; history?: HistoryEntry[];
-  locks?: Locks; bundleIds?: string[]; pos?: Pos; integration?: Integration;
+  locks?: Locks; bundleIds?: string[]; pos?: Pos;
   [k: string]: unknown;
 };
 export type Bundle = { id: string; name: string; rules: string; rev: number; createdAt: number; history: HistoryEntry[]; [k: string]: unknown };
@@ -57,7 +55,7 @@ export type OfficeRules = { rules: string; rulesRev: number; prevRules: string |
 export type RulesNow = { rulesRev: number; rules: string };
 // 동료가 따를 방 규칙 (effectiveOf)
 export type Effective = { roomId: string; rulesRev: number; name: string; rules: string; locks?: string[] };
-export type RoomUpdate = { room: Room; rulesChanged: boolean; ownRulesChanged: boolean; bundlesChanged: boolean; cwdChanged: boolean; locksChanged: boolean; integrationChanged: boolean };
+export type RoomUpdate = { room: Room; rulesChanged: boolean; ownRulesChanged: boolean; bundlesChanged: boolean; cwdChanged: boolean; locksChanged: boolean };
 type RoomsData = {
   officeRules: OfficeRules | null; rooms: Room[]; templates: Template[];
   bundles?: Bundle[]; mapLayout?: string; officePos?: Pos; [k: string]: unknown;
@@ -383,14 +381,6 @@ export function createRoomStore(file: string | null | undefined, { now = Date.no
     record(room, { kind: 'locks', before, after: locks }); // 잠금은 rev를 올리지 않는다 (주입 블록과 별개)
     return true;
   };
-  // 작업 방식: none이면 필드를 지운다(기본값). 이력 { kind:'integration', before, after }(mode 문자열)
-  const setIntegration = (room: Room, integ: Integration | null) => {
-    const before = room.integration ?? null;
-    if (JSON.stringify(before) === JSON.stringify(integ)) return false;
-    if (integ) room.integration = integ; else delete room.integration;
-    record(room, { kind: 'integration', before: before?.mode ?? 'none', after: integ?.mode ?? 'none', branch: integ?.branch ?? null });
-    return true;
-  };
   const validBundleIds = (ids: unknown): Result<{ ids: string[] }> => {
     if (!Array.isArray(ids)) return { error: m('room.err.bundleNotFound') };
     const out = [...new Set(ids.map(String))];
@@ -439,7 +429,7 @@ export function createRoomStore(file: string | null | undefined, { now = Date.no
     },
 
     // patch: { name?, rules?, defaultCwd? }. 로비는 이름·기본 폴더만(이름 null이면 기본 이름으로). 삭제된 방은 고칠 수 없다
-    update(roomId: string, patch: { name?: unknown; rules?: unknown; defaultCwd?: unknown; integration?: unknown; locks?: unknown; bundleIds?: unknown } = {}): Result<RoomUpdate> {
+    update(roomId: string, patch: { name?: unknown; rules?: unknown; defaultCwd?: unknown; locks?: unknown; bundleIds?: unknown } = {}): Result<RoomUpdate> {
       const room = find(roomId);
       if (!room) return { error: m('room.err.notFound') };
       if (room.deletedAt) return { error: m('room.err.deleted') };
@@ -463,13 +453,6 @@ export function createRoomStore(file: string | null | undefined, { now = Date.no
         const v = validateCwd(patch.defaultCwd);
         if (v.error) return v;
         cwd = v.cwd;
-      }
-      let integration: Integration | null | undefined;
-      if ('integration' in patch && patch.integration !== undefined) {
-        if (room.id === LOBBY_ID) return { error: m('room.err.integLobby') };
-        const v = validateIntegration(patch.integration);
-        if (v.error) return v;
-        integration = v.integration;
       }
       let locks: Locks | undefined, bundleIds: string[] | undefined;
       if ('locks' in patch && patch.locks !== undefined) {
@@ -496,8 +479,7 @@ export function createRoomStore(file: string | null | undefined, { now = Date.no
       const bundlesChanged = bundleIds !== undefined && setBundleIds(room, bundleIds);
       const cwdChanged = cwd !== undefined && setCwd(room, cwd);
       const locksChanged = locks !== undefined && setLocks(room, locks);
-      const integrationChanged = integration !== undefined && setIntegration(room, integration);
-      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged, integrationChanged };
+      return { room: clone(room), rulesChanged: ownRulesChanged || bundlesChanged, ownRulesChanged, bundlesChanged, cwdChanged, locksChanged };
     },
 
     // { rev? }: 없으면 직전 본문(prevRules), 있으면 이력에 남은 그 rev의 본문 → 새 rev

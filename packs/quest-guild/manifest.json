@@ -163,7 +163,6 @@
     "size": [1774, 887],
     "grassTop": 42,
     "houseRight": 26,
-    "questBoard": { "src": "ui/quest-board.png", "rect": [16.49, 47.41, 7.22, 12.06] },
     "byLang": {
       "en": { "background": "ui/field-bg.en.png" }
     }

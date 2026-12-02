@@ -1,7 +1,7 @@
 // 가짜 claude (하니스 server-harness.js가 임시 폴더에 복사해 CLAUDE_BIN으로 띄운다) — 소유: qa1
 //  - 출근할 때 받은 인자·JIMUSHO_* 환경을 FAKE_CLAUDE_LOG에 JSON 한 줄로 적고, 퇴근(pty kill)될 때까지 기다린다
 //  - 받은 PTY 입력(stdin)은 <FAKE_CLAUDE_LOG>.stdin에 {pid, at, b64} 줄로 덧붙인다. 실제 claude처럼 raw 모드로 읽는다
-//  - 확인 화면 흉내(FAKE_CLAUDE_SCREENS = JSON 배열의 PTY 원문 파일 경로들, FAKE_CLAUDE_SCREEN_BOARD=1이면 게시판 출근만):
+//  - 확인 화면 흉내(FAKE_CLAUDE_SCREENS = JSON 배열의 PTY 원문 파일 경로들):
 //      첫 화면을 그린다. 아래 화살표(ESC[B)마다 커서를 Yes↔No로 옮겨 "❯ <선택지>" 줄을 다시 그린다.
 //      Enter(\r)를 커서 Yes에서 받으면 다음 화면을 그린다(마지막 화면이면 'fake claude ready'). 커서 No에서 Enter면 실제처럼 끝난다(종료 코드 1).
 //      FAKE_CLAUDE_CURSOR_DELAY_MS가 있으면 실제 2.1.330처럼 화면 글을 먼저(❯ 뺌) 그리고 커서 줄은 그만큼 뒤에 그린다
@@ -15,7 +15,6 @@ if (process.stdin.isTTY) { try { process.stdin.setRawMode(true); } catch {} }
 
 let screens = [];
 try { screens = JSON.parse(process.env.FAKE_CLAUDE_SCREENS || '[]'); } catch {}
-if (process.env.FAKE_CLAUDE_SCREEN_BOARD === '1' && !process.argv.includes('--mcp-config')) screens = [];
 const texts = screens.map((f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } });
 const yesOf = (t) => (t.match(/Yes,[^\r\n\x1b]*/) || ['Yes'])[0].trim();
 let i = 0;

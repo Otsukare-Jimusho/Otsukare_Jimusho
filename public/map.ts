@@ -265,20 +265,6 @@ export function moveToastText(batch: readonly Move[], agents: Map<string, MapAge
 // ───────── 화면 ─────────
 // deps: { send, getAgents():Map, getRooms():[], portraitImg(hero,alt), heroName(hero), statusOf(agent)→{color,label},
 //         openHire(roomId), isConnected(), getOffice()?, getRoomTemplates()?, toast(text)?,
-//         퀘스트 게시판(기획서 6.1·6.8 — 없으면 예전 지도 그대로):
-//         getQuestMap()? → { enabled, settings, byRoom, post(roomId) → { off, reasonKey?, params? } }
-//           enabled: 퀘스트 기능 켬 → 방 메뉴 `📜 퀘스트 게시판에 의뢰`·방 카드 배지. 꺼지면 둘 다 숨김
-//           settings: 사무소 카드에 `⚙ 게시판 설정` 진입을 보일지(새 서버면 꺼져 있어도 true — 창이 읽기 전용 안내)
-//           byRoom: alerts.js countAlerts().byRoom
-//           board: { mode, model } 게시판 설정 요약(방 만들기 안내 A-17) · activeQuests(roomId) → 활성 퀘스트 수(방 삭제 확인 E13)
-//         postQuest(roomId)? — 지도를 닫은 뒤 부른다(방 필터 → 📜 보기 → 입력칸), openBoardSettings()? }
-export type RoomAlerts = { questBlocked: number; questReview: number; questWarn: number; boardAlert: boolean; boardStopped: boolean };
-export type QuestMap = {
-  enabled?: boolean; settings?: boolean; byRoom?: Record<string, RoomAlerts | undefined>;
-  board?: { mode?: string; model?: string };
-  activeQuests?(roomId: string): number;
-  post?(roomId: string): { off: boolean; reasonKey?: string; params?: Record<string, unknown> };
-};
 export type MapLayout = { layout?: string; officePos?: PosLike };
 // 방 만들기 메시지 (map-templates.js createRoomMsg + requestId)
 export type CreateMsg = { type: string; name: string; defaultCwd?: string | null; requestId?: string; [k: string]: unknown };
@@ -298,9 +284,6 @@ export type MapDeps = {
   toast?(text: string): void;
   goRoom?(roomId: string): boolean | void;
   roomBatch?(kind: string, list: MapAgent[], roomName: string): void;
-  getQuestMap?(): QuestMap | null | undefined;
-  postQuest?(roomId: string): void;
-  openBoardSettings?(): void;
 };
 type MenuSpec = { kind: 'room'; roomId: string } | { kind: 'agent'; agentId: string };
 type AskSpec = { kind: 'create' | 'rename' | 'delete' | 'cwdRetry'; roomId?: string; msg?: CreateMsg; src?: string; tplId?: string | null; prefill?: string };
@@ -372,7 +355,6 @@ export function createMap(deps: MapDeps) {
           ${hasRules(r) ? `<span class="room-rules" title="${esc(t('map.rulesBadge'))}" aria-label="${esc(t('map.rulesBadge'))}">📏</span>` : ''}
           ${locks ? `<span class="room-locks" title="${lockLabel}" aria-label="${lockLabel}">🔒${locks}</span>` : ''}
           ${working ? `<span class="room-working" title="${workingLabel}" aria-label="${workingLabel}">⚔️${working}</span>` : ''}
-          ${questBadges(r.id)}
           <span class="room-count">${esc(t('map.members', { count: members.length }))}</span>
           <button type="button" class="btn small room-more" data-map-room-menu="${esc(r.id)}" aria-haspopup="menu" aria-label="${esc(t('map.roomMenu', { name }))}" title="${esc(t('map.roomMenu', { name }))}">⋯</button>
         </header>
@@ -421,7 +403,6 @@ export function createMap(deps: MapDeps) {
       + `<span class="office-head"><b class="office-title">${esc(t('map.officeTitle'))}</b><span class="office-state">${esc(state)}</span></span>`
       + `<span class="office-text">${esc(o.has ? o.preview : t('map.officeEmpty'))}</span>`
       + `<span class="office-hint">${esc(t('map.officeHint'))}</span></button>`
-      + (questMap()?.settings && deps.openBoardSettings ? `<button type="button" class="btn small office-boards" data-map-board-settings title="${esc(t('qb.shell.officeBoardsLabel'))}">${esc(t('qb.shell.officeBoards'))}</button>` : '')
       + '</section>';
   }
 
@@ -451,28 +432,6 @@ export function createMap(deps: MapDeps) {
     const top = r.bottom + 4 + m.height > innerHeight - 8 ? Math.max(8, r.top - 4 - m.height) : r.bottom + 4;
     menu.style.left = `${left}px`; menu.style.top = `${top}px`;
   }
-  // `📜 퀘스트 게시판에 의뢰` (6.1): 동료 0명이어도 누를 수 있다. 못 누르면 이유를 함께. 기능이 꺼져 있으면 항목 자체를 숨긴다
-  const questMap = () => { try { return deps.getQuestMap?.() || null; } catch { return null; } };
-  function postItem(roomId: string) {
-    const q = questMap();
-    if (!q?.enabled) return '';
-    const st: { off?: boolean; reasonKey?: string; params?: Record<string, unknown> } = q.post?.(roomId) || {};
-    const off = !!st.off;
-    const why = off && st.reasonKey ? t(st.reasonKey, st.params) : '';
-    return `<button type="button" role="menuitem" class="map-menu-item quest-post" data-map-act="post"${off ? ` disabled title="${esc(why)}"` : ''}>${esc(t('qb.shell.mapPost'))}${why ? `<small class="map-menu-why">${esc(why)}</small>` : ''}</button>`;
-  }
-  // 방 카드 배지 (6.1 표 마지막 열): 📜❗ 결정 필요·카드 ❗ / 📜▤ 검토 대기 / 📜🔴 게시판 확인 대기·정지
-  function questBadges(roomId: string) {
-    const q = questMap();
-    const b = q?.enabled ? q.byRoom?.[roomId] : null;
-    if (!b) return '';
-    const badge = (cls: string, text: string, key: string, params?: Record<string, unknown>) => `<span class="room-quest ${cls}" title="${esc(t(key, params))}" aria-label="${esc(t(key, params))}">${text}</span>`;
-    const html = (b.questBlocked + b.questWarn ? badge('blocked', '📜❗', 'qb.shell.badgeBlocked', { count: b.questBlocked + b.questWarn }) : '')
-      + (b.questReview ? badge('review', '📜▤', 'qb.shell.badgeReview', { count: b.questReview }) : '')
-      + (b.boardAlert || b.boardStopped ? badge('board', '📜🔴', b.boardAlert ? 'qb.shell.badgeBoard' : 'qb.shell.badgeBoardStopped') : '');
-    return html ? `<span class="room-quests">${html}</span>` : '';
-  }
-
   function renderMenu() {
     const spec = ui.menu!; // 메뉴가 열려 있을 때만 부른다
     let html = '';
@@ -485,7 +444,6 @@ export function createMap(deps: MapDeps) {
       const batch = roomBatchTargets(members);
       const batchItem = (kind: 'summon' | 'dismiss' | 'fire', key: string, cls = '') => item(`batch-${kind}`, key, cls, !batch[kind].length, { count: batch[kind].length });
       html = item('rename', 'map.rename') + (r.id === LOBBY_ID ? '' : item('settings', 'map.settings'))
-        + postItem(r.id)
         + sep + batchItem('summon', 'map.summonRoom') + batchItem('dismiss', 'map.dismissRoom') + batchItem('fire', 'map.fireRoom', 'danger')
         + (r.id === LOBBY_ID ? '' : sep + item('forward', 'map.moveForward', '', !shiftRoom(all, r.id, -1)) + item('back', 'map.moveBack', '', !shiftRoom(all, r.id, 1))
           + sep + item('delete', 'map.delete', 'danger'));
@@ -522,7 +480,6 @@ export function createMap(deps: MapDeps) {
       : retry ? t('map.cwdRetryText', { name: spec.msg!.name, path: spec.msg!.defaultCwd })
         : spec.kind === 'create' ? t('map.nameHint') : '';
     $('#map-ask-text').hidden = !$('#map-ask-text').textContent;
-    renderAskBoard(spec, r);
     $('#map-ask-field').hidden = confirmOnly;
     input.value = spec.kind === 'rename' ? roomName(r) : '';
     input.required = !confirmOnly;
@@ -540,31 +497,6 @@ export function createMap(deps: MapDeps) {
     ask.showModal();
     (del ? $('#map-ask-cancel') : retry ? ok : input).focus();
     if (!confirmOnly) input.select();
-  }
-  // 퀘스트 게시판 안내 한 줄 (index.html은 dev7 소유라 자리를 여기서 만든다)
-  //  만들기(A-17): "이 방의 게시판 담당이 상주해요 · 모델 opus · [설정]" / 지우기(E13): 활성 퀘스트 n건은 취소된다
-  function renderAskBoard(spec: AskSpec, r: MapRoom | undefined) {
-    let el = $('#map-ask-board');
-    if (!el) {
-      el = document.createElement('p');
-      el.id = 'map-ask-board'; el.className = 'hint map-ask-board';
-      $('#map-ask-text').after(el);
-      el.addEventListener('click', (e) => { if ((e.target as Element).closest('[data-map-ask-board-settings]')) deps.openBoardSettings?.(); });
-    }
-    const q = questMap();
-    let html = '';
-    if (q?.enabled && spec.kind === 'create') {
-      const b: NonNullable<QuestMap['board']> = q.board || {};
-      const model = !b.model ? 'opus' : b.model === 'default' ? t('qb.shell.bsModelDefault') : b.model; // 'default'는 설정 창과 같은 라벨로
-      html = esc(t(b.mode === 'onDemand' ? 'qb.shell.newRoomBoardOnDemand' : 'qb.shell.newRoomBoardAlways', { model }))
-        + (deps.openBoardSettings ? ` <button type="button" class="btn small" data-map-ask-board-settings>${esc(t('qb.shell.newRoomBoardSettings'))}</button>` : '');
-    } else if (q?.enabled && spec.kind === 'delete' && r) {
-      const n = Number(q.activeQuests?.(r.id)) || 0;
-      if (n) html = esc(t('qb.shell.deleteActiveQuests', { count: n }));
-    }
-    el.innerHTML = html;
-    el.hidden = !html;
-    el.classList.toggle('warn', spec.kind === 'delete');
   }
   // 템플릿에서 만든 방은 requestId를 붙여 보낸다. 서버 오류가 같은 requestId로 오면 그 오류가 이 만들기의 것이다
   const newRequestId = () => ((globalThis.crypto as Partial<Crypto> | undefined)?.randomUUID ? crypto.randomUUID() : `rc-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -1040,11 +972,6 @@ export function createMap(deps: MapDeps) {
     const lay = e.target.closest('[data-map-layout]') as WithData<'mapLayout'> | null;
     if (lay) { closeMenu(); return lay.dataset.mapLayout === 'free' ? switchToFree() : deps.send({ type: 'setMapLayout', layout: 'grid' }); }
     if (e.target.closest('[data-map-room-grip]')) return closeMenu(); // 손잡이는 끌기·화살표 키 전용
-    if (e.target.closest('[data-map-board-settings]')) { // 6.8 게시판 설정 창 (사무소 규칙 패널과는 따로)
-      closeMenu();
-      deps.openBoardSettings?.();
-      return;
-    }
     if (e.target.closest('[data-map-office]')) {
       closeMenu();
       if (typeof roomUI.openOfficeSettings === 'function') roomUI.openOfficeSettings();
@@ -1099,7 +1026,6 @@ export function createMap(deps: MapDeps) {
     if (act === 'rename') openAsk({ kind: 'rename', roomId });
     else if (act === 'delete') openAsk({ kind: 'delete', roomId });
     else if (act === 'settings') openRoomSettings(roomId);
-    else if (act === 'post') { close(); deps.postQuest?.(roomId); }
     else if (act.startsWith('batch-')) {
       // 방 일괄 출근·퇴근·해고: 확인 창·worktree 정리 질문은 파티 일괄 처리와 같은 것을 쓴다 (app.js)
       const kind = act.slice(6);
