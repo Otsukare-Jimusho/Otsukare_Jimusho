@@ -15,8 +15,6 @@
   <!-- 페이지 전체 배경 장면: 배경 에셋 + 에이전트/몬스터 유닛 (좌표는 이미지 기준 %) -->
   <div class="scene-clip" id="scene-clip">
     <div class="scene" id="scene">
-      <button class="guild-spot" id="guild-spot" data-i18n-aria="scene.guildSpot"></button>
-      <div class="hire-hint" data-i18n="scene.hireHint"></div>
       <div class="recept-bubble hidden" id="recept-bubble">❗</div>
     </div>
   </div>
@@ -166,8 +164,10 @@
     <div class="term-head">
       <span class="log-modal-title"><span data-i18n="review.title"></span> <span class="target" id="reviews-count"></span></span>
       <span class="term-hint" data-i18n="review.hint"></span>
+      <button class="btn primary small" id="reviews-confirm-all" data-online hidden></button>
       <button class="btn small" id="reviews-close" data-i18n="common.close"></button>
     </div>
+    <div class="review-filter" id="review-filter" role="toolbar" data-i18n-aria="review.filterAria" hidden></div>
     <div class="log-modal-body results-body" id="reviews-body"></div>
   </dialog>
 

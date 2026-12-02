@@ -207,7 +207,7 @@ If a sprite is missing, `text` is used instead; if both are missing, the step is
 - `background`: The background laid across the whole page.
 - `size`: The background's aspect ratio.
 - `grassTop`: Height (% of the image) where the grass that units can stand on begins.
-- `houseRight`: Right edge (% of the image) of the guild building (click it to hire).
+- `houseRight`: Right edge (% of the image) of the guild building.
 - `byLang` (optional): Uses a different background per language, for when the art itself contains language, such as sign lettering. Values you leave out fall back to the default values.
 
 ```json

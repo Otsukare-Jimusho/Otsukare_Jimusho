@@ -60,7 +60,6 @@ Use the language button in the top bar (`한국어로 바꾸기`) to switch betw
 | Area | What it does |
 |---|---|
 | **Top bar** | `working`, `Needs you`, `To review`, and `Done` counters, `🗺 Map`, the `Show` room picker, motion full/minimal, language switch |
-| **Guild building (left)** | Click it to open the hire dialog |
 | **Battlefield (center)** | Where teammates (heroes), monsters (sub-tasks), and summons fight |
 | **Party panel** | Your teammate cards. Click a card to select a teammate |
 | **Order & results panel** | Send work to the selected teammate, handle confirmation requests and results |
@@ -70,7 +69,7 @@ Use the language button in the top bar (`한국어로 바꾸기`) to switch betw
 
 - `working`: teammates working right now
 - `Needs you`: things only a person can answer (permission requests, questions, and so on). Click it to jump through them one by one.
-- `To review`: runs that finished but you haven't confirmed yet. Click it to see every teammate's pending results in one place.
+- `To review`: runs that finished but you haven't confirmed yet. Click it to see every teammate's pending results in one place, newest first. Filter by agent with the chips at the top, and finish everything shown at once with `Confirm all`.
 - `Done`: results you have confirmed
 
 **Mobile:** on narrow screens the bottom panel splits into `Party`, `Order`, `Results`, and `Log` tabs.
@@ -83,7 +82,7 @@ Use the language button in the top bar (`한국어로 바꾸기`) to switch betw
 
 One teammate = one Claude Code session.
 
-1. Click the **guild building**, or `＋ Hire agent` in the party panel.
+1. Click `＋ Hire agent` in the party panel.
 2. Fill in the hire dialog:
 
 | Field | Description |

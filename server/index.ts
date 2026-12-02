@@ -1580,6 +1580,43 @@ function handle(ws: WebSocket, msg: External) {
       broadcast({ type: 'doneTasks', doneTasks });
       break;
     }
+    case 'confirmTasks': {
+      // 결과 검토의 '모두 확인': 여러 과업을 한 번에 확인한다 (confirmTask와 같은 규칙: XP는 과업당 한 번).
+      //  저장·방송은 묶어서 한 번, 로그·연출은 동료마다 한 번. 해고된 동료의 과업·이미 확인한 과업은 건너뛴다
+      const ids = new Set<string>(Array.isArray(msg.taskIds) ? msg.taskIds.slice(0, 500).map(String) : []);
+      const tasks = doneTasks.filter((d) => ids.has(d.id) && d.result === 'review' && agents.has(d.agentId));
+      if (!tasks.length) return;
+      const byAgent = new Map<Agent, { tasks: DoneTask[]; xp: number }>();
+      for (const d of tasks) {
+        const x = agents.get(d.agentId)!;
+        const g = byAgent.get(x) ?? { tasks: [], xp: 0 };
+        g.tasks.push(d);
+        byAgent.set(x, g);
+      }
+      const before = new Map([...byAgent.keys()].map((x) => [x, { xp: x.xp, rewardedTasks: x.rewardedTasks ? [...x.rewardedTasks] : undefined }]));
+      for (const [x, g] of byAgent) {
+        x.rewardedTasks ||= [];
+        for (const d of g.tasks) if (!x.rewardedTasks.includes(d.id)) { x.xp += 5; g.xp += 5; x.rewardedTasks.push(d.id); }
+      }
+      if (!saveAgents()) {
+        for (const [x, b] of before) { x.xp = b.xp; x.rewardedTasks = b.rewardedTasks; }
+        return err(m('err.rewardSave'));
+      }
+      const now = Date.now();
+      for (const d of tasks) { d.result = 'done'; d.confirmedAt = now; }
+      if (!saveTasks()) {
+        for (const d of tasks) { d.result = 'review'; delete d.confirmedAt; }
+        for (const x of byAgent.keys()) push(x);
+        return err(m('err.doneSave'));
+      }
+      for (const [x, g] of byAgent) {
+        log(x.id, '🏆', g.tasks.length === 1 ? m('log.confirmed', { name: x.name }) : m('log.confirmedMany', { name: x.name, count: g.tasks.length, xp: g.xp }), 'success');
+        push(x);
+        cue(x, 'app.confirm');
+      }
+      broadcast({ type: 'doneTasks', doneTasks });
+      break;
+    }
     case 'cancelQueued':
       if (a) {
         a.queue = a.queue.filter((q) => q.id !== msg.queueId);

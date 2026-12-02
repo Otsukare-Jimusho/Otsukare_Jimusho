@@ -242,8 +242,6 @@ const DICT: Record<Lang, Dict> = {
     'prompt.view.locks': '잠금 ({count})', 'prompt.view.locksNote': '규칙과 달리 동료가 어길 수 없어요. Claude Code가 직접 막아요.', 'prompt.view.locksNone': '지금 방에는 잠금이 없어요.',
 
     // 장면·길드
-    'scene.guildSpot': 'AI 에이전트 길드에서 에이전트 고용',
-    'scene.hireHint': '🤝 클릭해서 동료 고용',
     'scene.empty': '🌾 아직 전장에 아무도 없어요 — 길드에서 동료를 고용해 보세요',
     // 전장·로그 방 필터 (public/room-filter.js, dev1)
     'filter.label': '보기', 'filter.aria': '전장·로그에 보일 방',
@@ -363,7 +361,8 @@ const DICT: Record<Lang, Dict> = {
     'result.empty': '실행이 끝나면 결과 요약과 편집 파일이 여기에 모여요.',
     'result.emptyNoAgent': '실행이 끝나면 결과가 여기에 모여요.',
     'result.title': '📮 의뢰 결과', 'result.expandLabel': '의뢰 결과 크게 보기', 'result.modalHint': '실행이 끝난 의뢰가 여기에 모여요',
-    'review.title': '▤ 결과 검토', 'review.hint': '모든 에이전트의 확인 대기 결과를 모아 보여요', 'review.count': '· {agents}명 · {count}건', 'review.items': '{count}건', 'review.empty': '확인할 결과가 모두 처리됐어요.',
+    'review.title': '▤ 결과 검토', 'review.hint': '모든 에이전트의 확인 대기 결과를 모아 보여요', 'review.count': '· {agents}명 · {count}건', 'review.empty': '확인할 결과가 모두 처리됐어요.',
+    'review.filterAll': '전체', 'review.filterAria': '에이전트별로 보기', 'review.confirmAll': '모두 확인 ({count}건)',
     'log.title': '💬 실시간 로그', 'log.expand': '⛶ 크게', 'log.expandLabel': '로그 크게 보기', 'log.expandTitle': '크게 보기',
     'log.filter': '선택한 동료만', 'log.aria': '활동 기록', 'log.new': '새 로그', 'log.newCount': '새 로그 {count}개 ↓',
     'log.modalHint': '새 기록이 실시간으로 추가돼요', 'common.close': '닫기 ✕',
@@ -484,7 +483,7 @@ const DICT: Record<Lang, Dict> = {
     'log.arrivedWithLocks': '{name}이(가) 잠금 {count}개와 함께 출근했어요',
     'log.arrivedWithRules': "{name}이(가) '{room}' 규칙(v{rev})과 함께 출근했어요",
     'log.ordered': '{name}에게 과업을 의뢰했어요: "{text}"', 'log.orderedQueued': '{name}에게 과업을 의뢰했어요 (대기열): "{text}"',
-    'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
+    'log.confirmed': '{name}의 결과 확인 완료! +5 경험치', 'log.confirmedMany': '{name}의 결과 {count}건 확인 완료! +{xp} 경험치', 'log.queueResumed': '{name}의 대기열을 다시 진행해요',
     'pause.interrupted': '작업 중단',
     'pause.notStarted': '의뢰가 시작되지 않음',
     'stopFail.rate_limit': '사용량 한도 초과', 'stopFail.overloaded': '서버 과부하', 'stopFail.authentication_failed': '인증 실패',
@@ -798,8 +797,6 @@ const DICT: Record<Lang, Dict> = {
     'party.lockChipPendingTip': 'Locks apply from the next clock-in', 'party.lockChipPendingTipHook': 'Locks apply for sure from the next clock-in (the app blocks until then)',
     'prompt.view.locks': 'Locks ({count})', 'prompt.view.locksNote': 'Unlike rules, teammates cannot break these. Claude Code blocks them itself.', 'prompt.view.locksNone': 'This room has no locks now.',
 
-    'scene.guildSpot': 'Hire an agent at the AI agent guild',
-    'scene.hireHint': '🤝 Click to hire a teammate',
     'scene.empty': '🌾 Nobody on the field yet — hire a teammate at the guild',
     // Field & log room filter (public/room-filter.js, dev1)
     'filter.label': 'Show', 'filter.aria': 'Room shown on the field and log',
@@ -918,7 +915,8 @@ const DICT: Record<Lang, Dict> = {
     'result.empty': 'When a run ends, its summary and edited files show up here.',
     'result.emptyNoAgent': 'When a run ends, its results show up here.',
     'result.title': '📮 Task results', 'result.expandLabel': 'Expand the task results', 'result.modalHint': 'Finished tasks collect here',
-    'review.title': '▤ To review', 'review.hint': 'Results waiting for review from every agent', 'review.count': '· {agents} agents · {count} items', 'review.items': '{count} items', 'review.empty': 'All results have been reviewed.',
+    'review.title': '▤ To review', 'review.hint': 'Results waiting for review from every agent', 'review.count': '· {agents} agents · {count} items', 'review.empty': 'All results have been reviewed.',
+    'review.filterAll': 'All', 'review.filterAria': 'Filter by agent', 'review.confirmAll': 'Confirm all ({count})',
     'log.title': '💬 Live log', 'log.expand': '⛶ Expand', 'log.expandLabel': 'Expand the log', 'log.expandTitle': 'Expand',
     'log.filter': 'Selected teammate only', 'log.aria': 'Activity log', 'log.new': 'New logs',
     'log.newCount': '{count} new {count, plural, one {log} other {logs}} ↓',
@@ -1033,7 +1031,7 @@ const DICT: Record<Lang, Dict> = {
     'log.arrivedWithLocks': '{name} clocked in with {count} {count, plural, one {lock} other {locks}}',
     'log.arrivedWithRules': "{name} clocked in with the '{room}' rules (v{rev})",
     'log.ordered': 'Sent an order to {name}: "{text}"', 'log.orderedQueued': 'Queued an order for {name}: "{text}"',
-    'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.queueResumed': "Resuming {name}'s queue",
+    'log.confirmed': "{name}'s results confirmed! +5 XP", 'log.confirmedMany': "{name}'s {count} results confirmed! +{xp} XP", 'log.queueResumed': "Resuming {name}'s queue",
     'pause.interrupted': 'work interrupted',
     'pause.notStarted': 'the task never started',
     'stopFail.rate_limit': 'usage limit reached', 'stopFail.overloaded': 'server overloaded', 'stopFail.authentication_failed': 'authentication failed',

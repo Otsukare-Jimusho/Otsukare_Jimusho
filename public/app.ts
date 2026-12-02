@@ -762,16 +762,33 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result as string] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
   }
 
-  // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다 (동료별로 묶음)
-  //  숫자와 같은 기준(alerts.js)
-  function renderReviews() {
+  // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다
+  //  숫자와 같은 기준(alerts.js). 완료 시각이 최근인 것부터, 위쪽 칩으로 동료별로 거른다. '모두 확인'은 지금 보이는 결과를 한 번에 확인한다
+  let reviewFilter = 'all'; // 'all' | 동료 id
+  function reviewsShown() {
     const { reviewTasks } = countAlerts(alertInput());
-    const groups = [...state.agents.values()]
-      .map((a) => ({ a, tasks: reviewTasks.filter((d) => d.agentId === a.id) }))
-      .filter((g) => g.tasks.length);
-    const total = groups.reduce((n, g) => n + g.tasks.length, 0);
-    $('#reviews-count').textContent = total ? t('review.count', { count: total, agents: groups.length }) : '';
-    setHTML($('#reviews-body'), total ? groups.map(({ a, tasks }) => `<section class="review-group"><h3 class="review-agent">${thumbHTML(a.hero)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))} · ${esc(t('review.items', { count: tasks.length }))}</small></h3>${tasks.map((d) => resultCardHTML(d, { open: true, agentId: a.id })).join('')}</section>`).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
+    const byAgent = [...state.agents.values()]
+      .map((a) => ({ a, count: reviewTasks.filter((d) => d.agentId === a.id).length }))
+      .filter((g) => g.count);
+    if (reviewFilter !== 'all' && !byAgent.some((g) => g.a.id === reviewFilter)) reviewFilter = 'all'; // 그 동료의 결과를 다 확인했거나 해고됐다
+    const tasks = (reviewTasks as DoneTask[])
+      .filter((d) => reviewFilter === 'all' || d.agentId === reviewFilter)
+      .sort((x, y) => (Number(y.endedAt) || 0) - (Number(x.endedAt) || 0));
+    return { total: reviewTasks.length, byAgent, tasks };
+  }
+  function renderReviews() {
+    const { total, byAgent, tasks } = reviewsShown();
+    $('#reviews-count').textContent = total ? t('review.count', { count: total, agents: byAgent.length }) : '';
+    const chip = (id: string, label: string, count: number, hero?: string) => `<button type="button" class="review-chip${reviewFilter === id ? ' active' : ''}" data-review-filter="${esc(id)}" aria-pressed="${reviewFilter === id}">${hero ? thumbHTML(hero) : ''}<span>${esc(label)}</span><small>${count}</small></button>`;
+    setHTML($('#review-filter'), byAgent.length ? chip('all', t('review.filterAll'), total) + byAgent.map(({ a, count }) => chip(a.id, a.name, count, a.hero as string)).join('') : '');
+    $('#review-filter').hidden = !byAgent.length;
+    const all = $('#reviews-confirm-all');
+    all.hidden = !tasks.length;
+    all.textContent = t('review.confirmAll', { count: tasks.length });
+    setHTML($('#reviews-body'), tasks.length ? tasks.map((d) => {
+      const a = state.agents.get(d.agentId)!; // reviewTasks는 지금 있는 동료의 과업만 담는다
+      return `<section class="review-item"><div class="review-agent">${thumbHTML(a.hero as string)}<span>${esc(a.name)}</span><small>${esc(jobLabel(a.job))}</small></div>${resultCardHTML(d, { open: true, agentId: a.id })}</section>`;
+    }).join('') : `<p class="hint">${esc(t('review.empty'))}</p>`);
     renderConnection();
   }
 
@@ -866,7 +883,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     }
     // 파티 칸 ＋고용은 방 필터로 고른 방에 고용한다 (전체면 로비)
     if ((e.target as El).closest('#btn-hire')) { const f = roomFilter.value(); return openHire(null, f === 'all' ? {} : { roomId: f }); }
-    if ((e.target as El).closest('#btn-hire-first, #guild-spot')) return openHire();
+    if ((e.target as El).closest('#btn-hire-first')) return openHire();
 
     const btn = (e.target as El).closest('[data-act]');
     if (!btn) return;
@@ -943,6 +960,19 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     $('#reviews-body').scrollTop = 0;
   };
   $('#reviews-close').onclick = () => $('#reviews-dialog').close();
+  $('#review-filter').onclick = (e: MouseEvent) => {
+    const chip = (e.target as El).closest<HTMLElement>('[data-review-filter]');
+    if (!chip) return;
+    reviewFilter = chip.dataset.reviewFilter || 'all';
+    renderReviews();
+    $('#reviews-body').scrollTop = 0;
+  };
+  // 모두 확인: 지금 필터로 보이는 결과를 한 번에 의뢰 완료 처리한다 (서버 'confirmTasks')
+  $('#reviews-confirm-all').onclick = () => {
+    const { tasks } = reviewsShown();
+    if (!tasks.length || !state.connected) return;
+    send({ type: 'confirmTasks', taskIds: tasks.map((d) => d.id) });
+  };
   // 지도: 방 카드 격자 (본체는 public/map.js)
   const map = createMap({
     send, getAgents: () => state.agents, getRooms: () => state.rooms, isConnected: () => state.connected,

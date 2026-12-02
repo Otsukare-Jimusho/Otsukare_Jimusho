@@ -34,7 +34,7 @@ Otsukare Jimusho is a dashboard that runs only on your own PC. It launches the r
 
 ### 🛡️ One companion = one Claude Code session
 
-Click the guild building to hire a companion. Pick a job (system prompt), a character (look), extra instructions, a working folder, and a room, and a dedicated `claude` session starts for that companion. If the room has a default folder, it is suggested as the working folder. It can also create a separate git worktree for them.
+Hire a companion with `＋ Hire agent` in the party panel. Pick a job (system prompt), a character (look), extra instructions, a working folder, and a room, and a dedicated `claude` session starts for that companion. If the room has a default folder, it is suggested as the working folder. It can also create a separate git worktree for them.
 
 Jobs and characters are chosen separately. Besides the built-in jobs (Researcher, Analyst, Developer, Writer), **Create your own** lets you write any job name and instructions, and **My jobs** keeps them for the next hire. Any character in the pack can be picked regardless of the job. After hiring, **✏️ Edit profile** in the quest panel changes the name, job, character, and extra instructions. The look changes right away, and a changed job or extra instructions are added to the conversation from the next quest. To start over with the new instructions, press `Clock in with a new conversation` in **See the instructions they receive**.
 
@@ -86,7 +86,7 @@ When an agent calls a subagent, that character's summon appears beside the hero 
 
 ### 📜 Result review and rewards
 
-When a run ends, the Results tab collects **the agent's final summary** and **the list of files written or edited in this quest**. You can download the files directly. Check them and press `Confirm results · complete quest` to award +5 XP. Because the end of a run and human review are tracked separately, unreviewed results stay under `To review` at the top.
+When a run ends, the Results tab collects **the agent's final summary** and **the list of files written or edited in this quest**. You can download the files directly. Check them and press `Confirm results · complete quest` to award +5 XP. Because the end of a run and human review are tracked separately, unreviewed results stay under `To review` at the top, newest first; filter them by agent or finish them all at once with `Confirm all`.
 
 <p align="center"><img src="docs/images/results.en.png" alt="Needs-review card: quest title, agent summary, and review button" width="620"></p>
 
@@ -135,7 +135,7 @@ npm start          # → http://localhost:4777
 ```
 
 1. Open `http://localhost:4777` in your browser.
-2. Click the **guild building** on the left to hire a companion. Choose a name, job, character, and working folder.
+2. Press `＋ Hire agent` in the party panel to hire a companion. Choose a name, job, character, and working folder.
 3. Write a task in the quest box below and press `＋ Send quest` to start the battle.
 
 → For a screen-by-screen walkthrough, see the [User Guide](docs/USER_GUIDE.en.md).
