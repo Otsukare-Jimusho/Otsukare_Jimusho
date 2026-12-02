@@ -698,7 +698,6 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const body = $('#order-body');
     const a = state.agents.get(state.selected as string);
     $('#order-target').innerHTML = a ? `→ ${esc(a.name)} ${branchChipHTML(a)}` : '';
-    $('#results-target').textContent = a ? `→ ${a.name}` : '';
     if (!a) {
       body.innerHTML = `<p class="hint">${esc(t('order.firstHint'))}</p><button class="btn primary" id="btn-hire-first" data-online>${esc(t('order.firstHire'))}</button>`;
       body.dataset.for = ''; $('#results-body').innerHTML = `<p class="hint">${esc(t('result.emptyNoAgent'))}</p>`; return;
@@ -742,7 +741,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     if (a.queue.length) html += `<div class="section-label">${T('queue.title')}</div>` + a.queue.map((q) => `<div class="task"><div class="t-head"><span>${T('queue.item')}</span><button class="btn small" data-act="cancelQueued" data-qid="${q.id}" data-online>${T('queue.cancel')}</button></div><div class="task-text">${esc(q.text)}</div></div>`).join('');
     setHTML(body.querySelector('[data-slot=detail]')!, html);
     const tasks = state.doneTasks.filter((d) => d.agentId === a.id);
-    const resultsBig = $('#results-dialog').open; // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
+    const resultsBig = document.body.classList.contains('order-expanded'); // 크게 보기에서는 요약과 파일을 처음부터 펼쳐 둔다
     const resultHTML = tasks.length ? tasks.map((d) => resultCardHTML(d, { open: resultsBig })).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
@@ -1306,10 +1305,30 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     state.logs.filter((e) => !state.logAgent || e.agentId === state.selected).forEach(appendLog);
     ul.scrollTop = fromBottom < 32 ? ul.scrollHeight : ul.scrollHeight - ul.clientHeight - fromBottom;
   }
-  // 의뢰 결과 크게 보기: 로그와 같은 방식으로 결과 목록(#results-body)을 모달로 옮겼다가 닫으면 제자리(피드백 줄 위)로 되돌린다
-  $('#btn-results-expand').onclick = () => { $('#results-dialog').showModal(); $('#results-modal-body').appendChild($('#results-body')); renderOrder(); };
-  $('#results-close').onclick = () => $('#results-dialog').close();
-  $('#results-dialog').addEventListener('close', () => { $('.order-panel').insertBefore($('#results-body'), $('#order-feedback')); renderOrder(); });
+  // 의뢰·결과 크게 보기: 팝업 대신 패널 자체를 위로 늘린다 (너비·위치는 그대로, 높이만 상단 바 아래까지).
+  //  높이는 상단 바 아래 ~ 하단 영역 아래 끝 (--order-max). 다시 누르거나 Esc면 원래 크기로
+  function fitOrderPanel() {
+    if (!document.body.classList.contains('order-expanded')) return;
+    const top = $('.topbar').getBoundingClientRect().bottom + 10;
+    const bottom = $('#bottom-panels').getBoundingClientRect().bottom;
+    document.body.style.setProperty('--order-max', `${Math.max(240, Math.round(bottom - top))}px`);
+  }
+  function setOrderExpanded(on: boolean) {
+    document.body.classList.toggle('order-expanded', on);
+    const btn = $('#btn-results-expand');
+    btn.textContent = t(on ? 'order.collapse' : 'log.expand');
+    btn.setAttribute('aria-label', t(on ? 'order.collapseLabel' : 'result.expandLabel'));
+    btn.setAttribute('title', t(on ? 'order.collapseLabel' : 'log.expandTitle'));
+    btn.setAttribute('aria-expanded', String(on));
+    fitOrderPanel();
+    renderOrder();
+  }
+  $('#btn-results-expand').onclick = () => setOrderExpanded(!document.body.classList.contains('order-expanded'));
+  window.addEventListener('resize', fitOrderPanel);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !document.body.classList.contains('order-expanded') || document.querySelector('dialog[open]')) return;
+    setOrderExpanded(false);
+  });
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
   $('#log-close').onclick = () => $('#log-dialog').close();
   $('#log-dialog').addEventListener('close', () => moveLog($('.log-panel')));
