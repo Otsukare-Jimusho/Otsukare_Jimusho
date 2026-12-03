@@ -8,3 +8,5 @@ packs/*
 !packs/quest-guild/
 !packs/README.md
 !packs/README.en.md
+# 로컬 Codex 설정 (내 PC 절대 경로가 들어 있다)
+.codex/
