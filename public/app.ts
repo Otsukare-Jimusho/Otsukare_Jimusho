@@ -130,7 +130,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     document.querySelectorAll<HTMLButtonElement>('[data-online]').forEach((el) => { el.disabled = !state.connected || el.hasAttribute('data-unavailable'); });
     const pending = state.selected ? state.pending[state.selected] : undefined;
     const order = document.querySelector<HTMLButtonElement>('[data-act=order]');
-    if (order) { order.disabled = !state.connected || !!pending; order.textContent = t(pending ? 'order.pending' : 'order.submit'); }
+    if (order) { order.disabled = !state.connected || !!pending; order.querySelector('[data-slot=label]')!.textContent = t(pending ? 'order.pending' : 'order.submit'); order.querySelector<HTMLElement>('.kbd-hint')!.hidden = !!pending; }
     const retry = document.querySelector<HTMLButtonElement>('[data-act=retryOrder]');
     if (retry) { retry.hidden = !pending; retry.disabled = !state.connected; }
   }
@@ -694,6 +694,8 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     syncPanelTerm();
   }
 
+  // 의뢰 단축키 표시: Mac은 ⌘, 그 밖에는 Ctrl (단축키 자체는 둘 다 받는다)
+  const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   function renderOrder() {
     const body = $('#order-body');
     const a = state.agents.get(state.selected as string);
@@ -707,9 +709,9 @@ type WaitTarget = { kind: string; id: string; roomId: string };
       body.innerHTML = `
         <div data-slot="permission"></div>
         <label class="input-label" for="order-text">${esc(t('order.label', { name: a.name }))}</label>
-        <textarea id="order-text" rows="3" maxlength="20000" placeholder="${esc(t('order.placeholder'))}"></textarea>
+        <textarea id="order-text" aria-keyshortcuts="${IS_MAC ? 'Meta+Enter' : 'Control+Enter'}" rows="3" maxlength="20000" placeholder="${esc(t('order.placeholder'))}"></textarea>
         <div class="row order-actions">
-          <button class="btn primary" data-act="order" data-online>${esc(t('order.submit'))}</button>
+          <button class="btn primary" data-act="order" data-online title="${esc(t('order.help'))}"><span data-slot="label">${esc(t('order.submit'))}</span><kbd class="kbd-hint" aria-hidden="true">${IS_MAC ? '⌘' : 'Ctrl'} ↵</kbd></button>
           <button class="btn small" data-act="retryOrder" data-online hidden>${esc(t('order.retry'))}</button>
           <span class="agent-controls" data-slot="controls"></span>
         </div>

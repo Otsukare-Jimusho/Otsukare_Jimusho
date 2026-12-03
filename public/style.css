@@ -577,6 +577,9 @@ body[data-order-view="results"] .order-feedback { display: none; }
     :root[lang="en"] .order-actions .btn { font-size: 13px; padding: 0 4px; }
   }
 }
+/* 의뢰 버튼 안의 단축키 표시 (Ctrl ↵ · ⌘ ↵): 클릭하지 않아도 보낼 수 있다는 걸 알려 준다. 패널이 좁으면 숨긴다(툴팁은 남음) */
+.kbd-hint { margin-left: 8px; padding: 0 5px; border: 1px solid #ffffff55; border-radius: 4px; font: 600 11px/16px ui-monospace, Consolas, monospace; opacity: .8; white-space: nowrap; }
+@media (min-width: 901px) { @container (max-width: 560px) { .kbd-hint { display: none; } } }
 /* 작업 중단·출근/퇴근·해고: 의뢰 버튼 줄 오른쪽에 바로 노출 */
 .agent-controls { display: contents; }
 .agent-controls .btn:first-child { margin-left: auto; }
