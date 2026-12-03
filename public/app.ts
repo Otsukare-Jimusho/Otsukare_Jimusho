@@ -691,6 +691,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     document.body.classList.toggle('panels-hidden', state.panelsHidden);
     $('#btn-panels').setAttribute('aria-expanded', String(!state.panelsHidden));
     $('#btn-panels').textContent = t(state.panelsHidden ? 'top.panelsShow' : 'top.panelsHide');
+    syncPanelTerm();
   }
 
   function renderOrder() {
@@ -710,7 +711,6 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         <div class="row order-actions">
           <button class="btn primary" data-act="order" data-online>${esc(t('order.submit'))}</button>
           <button class="btn small" data-act="retryOrder" data-online hidden>${esc(t('order.retry'))}</button>
-          <button class="btn" data-act="terminal" data-online>${esc(t('order.terminal'))}</button>
           <span class="agent-controls" data-slot="controls"></span>
         </div>
         <p class="hint input-help">${esc(t('order.help'))}</p>
@@ -744,6 +744,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const resultHTML = tasks.length ? tasks.map((d) => resultCardHTML(d, { open: resultsBig })).join('') : `<p class="hint">${T('result.empty')}</p>`;
     setHTML($('#results-body'), resultHTML);
     renderConnection(); updateTimers();
+    syncPanelTerm();
   }
 
   // 의뢰 결과 카드 한 장. 의뢰 패널·결과 크게 보기·결과 검토 팝업이 같이 쓴다.
@@ -757,7 +758,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const files = (d.files || []).length
       ? `<p class="hint files-hint">${T('result.filesHint')}</p><ul class="artifact-list">` + d.files!.map((file) => `<li><a href="/artifacts/${encodeURIComponent(d.id)}?path=${encodeURIComponent(file)}" download>${esc(file)}</a></li>`).join('') + '</ul>'
       : `<p class="hint">${T('result.noFiles')}</p>`;
-    return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result as string] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button></div></article>`;
+    return `<article class="task result-card ${d.result === 'review' ? 'review' : ''}"><div class="t-head"><strong>${T(RESULT_KEYS[d.result as string] || 'result.ended')}</strong><span>${fmtTime(d.endedAt)} · ${fmtDur(d.endedAt - d.startedAt)}</span></div><p class="task-text">${esc(d.text)}</p><details${open ? ' open' : ''}><summary>${T('result.details')}</summary><div class="result-summary md">${renderMarkdown(summaryOf(d))}</div>${files}</details><div class="row">${d.result === 'review' ? `<button class="btn primary small" data-act="confirmTask" data-task-id="${esc(d.id)}"${target} data-online>${T('result.confirm')}</button>` : ''}${agentId ? `<button class="btn small" data-act="terminal"${target} data-online>${T('result.terminal')}</button>` : ''}</div></article>`;
   }
 
   // 결과 검토 팝업: 확인을 기다리는 결과를 모든 동료에 걸쳐 한 화면에 크게 모아 보여 준다
@@ -896,7 +897,10 @@ type WaitTarget = { kind: string; id: string; roomId: string };
         return;
       }
       case 'confirmTask': return send({ type: 'confirmTask', id, taskId: btn.dataset.taskId });
-      case 'terminal': return openTerminal(id);
+      // 의뢰 패널 안의 '터미널에서 답하기' 등은 넓은 화면이면 패널을 크게 늘려 그 안의 터미널로 보낸다
+      case 'terminal':
+        if (btn.closest('.order-panel') && WIDE.matches) { state.orderView = 'order'; setOrderExpanded(true); term.xt?.focus(); return; }
+        return openTerminal(id);
       case 'edit': return openHire(id);
       case 'merge': return openMerge(id);
       case 'fire': fireOne(a); return;
@@ -1314,6 +1318,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   }
   function setOrderExpanded(on: boolean) {
     document.body.classList.toggle('order-expanded', on);
+    applyView();
     const btn = $('#btn-results-expand');
     btn.textContent = t(on ? 'order.collapse' : 'log.expand');
     btn.setAttribute('aria-label', t(on ? 'order.collapseLabel' : 'result.expandLabel'));
@@ -1326,6 +1331,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
   window.addEventListener('resize', fitOrderPanel);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !document.body.classList.contains('order-expanded') || document.querySelector('dialog[open]')) return;
+    if ($('#order-term').contains(document.activeElement)) return; // 터미널의 Esc는 Claude Code의 '중단' 키라 그대로 둔다
     setOrderExpanded(false);
   });
   $('#btn-log-expand').onclick = () => { $('#log-dialog').showModal(); moveLog($('#log-modal-body')); };
@@ -1343,7 +1349,7 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     term.xt.open($('#term'));
     term.xt.onData((d) => term.id && send({ type: 'ptyInput', id: term.id, data: d }));
     term.xt.onResize(({ cols, rows }) => term.id && send({ type: 'resize', id: term.id, cols, rows }));
-    window.addEventListener('resize', () => $('#term-dialog').open && term.fit.fit());
+    window.addEventListener('resize', () => ($('#term-dialog').open || termInPanel()) && term.fit.fit());
     // 복사·붙여넣기. 한글 입력 중에는 e.key가 'ㅊ'·'ㅍ'이 되므로 물리 키(e.code)로 본다
     //   Ctrl+C: 선택한 글이 있으면 복사, 없으면 지금처럼 중단(^C)   Ctrl+Shift+C: 복사 (Chrome 개발자 도구 단축키를 막는다)
     //   Ctrl+V·Ctrl+Shift+V: false를 돌려주면 xterm이 키를 보내지 않고, 브라우저 붙여넣기 이벤트를 xterm이 bracketed paste로 넣는다
@@ -1392,25 +1398,50 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     } catch { termFlash('term.pasteFail'); } // 클립보드 읽기 권한을 거절한 경우 등 → Ctrl+V는 권한 없이 된다
     term.xt.focus();
   }
-  function openTerminal(id: string, { big = false } = {}) {
-    const a = state.agents.get(id);
-    if (!a) return;
-    if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
-    $('#term-dialog').classList.toggle('big', big); // 필드에서 더블클릭으로 열면 화면 가득 크게
-    $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
-    $('#term-dialog').showModal();
+  // 터미널 한 개(#term)를 모달과 의뢰 패널(크게 보기 + 의뢰 탭)이 함께 쓴다. 보이는 곳으로 옮기고 그 동료에 붙인다
+  const WIDE = window.matchMedia('(min-width: 901px)'); // 크게 보기 버튼이 있는 배치
+  const termInPanel = () => $('#order-term').contains($('#term'));
+  function attachTerm(id: string, { focus = false } = {}) {
     ensureXterm();
     term.id = id;
     term.xt.reset();
     requestAnimationFrame(() => {
+      if (term.id !== id) return;
       term.fit.fit();
       send({ type: 'resize', id, cols: term.xt.cols, rows: term.xt.rows });
       send({ type: 'attach', id });
-      term.xt.focus();
+      if (focus) term.xt.focus();
     });
   }
+  function syncPanelTerm() {
+    if ($('#term-dialog').open) return; // 모달이 쓰는 동안은 그대로 (닫히면 다시 맞춘다)
+    const a = state.agents.get(state.selected as string);
+    const show = document.body.classList.contains('order-expanded') && state.orderView === 'order' && WIDE.matches;
+    const online = show && a && a.status !== 'offline';
+    const msg = $('#order-term-msg');
+    msg.hidden = !show || !!online;
+    if (show && !online) msg.textContent = a ? t('term.offline', { name: a.name }) : t('order.pickAgent');
+    if (online) {
+      if (!termInPanel()) $('#order-term').appendChild($('#term'));
+      if (term.id !== a.id) attachTerm(a.id); else requestAnimationFrame(() => term.fit?.fit());
+    } else if (termInPanel()) {
+      $('#term-dialog').appendChild($('#term'));
+      term.id = null;
+    }
+  }
+  WIDE.addEventListener('change', syncPanelTerm);
+  function openTerminal(id: string, { big = false } = {}) {
+    const a = state.agents.get(id);
+    if (!a) return;
+    if (a.status === 'offline') return toast(t('term.offline', { name: a.name }));
+    if (termInPanel()) $('#term-dialog').appendChild($('#term')); // 패널에 띄워 둔 터미널을 모달로 가져온다
+    $('#term-dialog').classList.toggle('big', big); // 필드에서 더블클릭으로 열면 화면 가득 크게
+    $('#term-title').innerHTML = `${thumbHTML(a.hero)}${esc(t('term.titleOf', { name: a.name }))}`;
+    $('#term-dialog').showModal();
+    attachTerm(id, { focus: true });
+  }
   $('#term-close').onclick = () => $('#term-dialog').close();
-  $('#term-dialog').addEventListener('close', () => { term.id = null; });
+  $('#term-dialog').addEventListener('close', () => { term.id = null; syncPanelTerm(); }); // 크게 보기 중이었으면 패널로 되돌린다
   // Esc는 Claude Code에서 '중단' 키라서, 모달이 닫히지 않고 터미널로 전달되게 한다
   $('#term-dialog').addEventListener('cancel', (e) => e.preventDefault());
 

@@ -695,7 +695,13 @@ body { grid-template-columns: minmax(0, 1fr); }
   }
   body.order-expanded .bottom .party-panel { margin-left: auto; }
   body.order-expanded .order-panel .task-text, body.order-expanded .order-panel .result-summary { font-size: 14px; }
+  /* 의뢰 탭을 크게 보면 위에 터미널을 크게, 아래에 의뢰 입력(내용이 많으면 그 안에서 스크롤)을 둔다 */
+  body.order-expanded[data-order-view="order"] .order-term { display: flex; }
+  body.order-expanded[data-order-view="order"] .order-body { flex: none; max-height: 38%; }
 }
+.order-term { display: none; flex-direction: column; flex: 1; min-height: 0; margin-bottom: 8px; background: #000; border: 1px solid var(--border); }
+.order-term #order-term-msg { margin: auto; padding: 12px; text-align: center; }
+.order-term #order-term-msg[hidden] { display: none; }
 /* 결과 검토 팝업: 모든 동료의 확인 대기 결과를 최근 완료 순으로 크게 보여 준다 (위쪽 칩으로 동료별 필터) */
 .reviews-modal { width: min(1280px, 96vw); height: min(880px, 92vh); }
 .reviews-modal .log-modal-body { overflow-y: auto; gap: 18px; padding: 14px 18px 18px; }
