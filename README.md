@@ -128,7 +128,7 @@ worktree로 고용한 동료에게는 **🔀 성과 병합** 버튼이 생깁니
 준비물: **Node.js 20 이상**, PATH에 있는 [`claude` CLI](https://code.claude.com/docs) (로그인 완료)
 
 ```bash
-git clone https://github.com/Otsukare_Jimusho/Otsukare_Jimusho.git
+git clone https://github.com/Otsukare-Jimusho/Otsukare_Jimusho.git
 cd Otsukare_Jimusho
 npm install
 npm start          # → http://localhost:4777

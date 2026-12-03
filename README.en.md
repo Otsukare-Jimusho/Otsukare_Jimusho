@@ -128,7 +128,7 @@ Art and effects are defined by an **asset pack** (`packs/<id>/manifest.json`), n
 Requirements: **Node.js 20 or later**, and the [`claude` CLI](https://code.claude.com/docs) on your PATH (logged in)
 
 ```bash
-git clone https://github.com/Otsukare_Jimusho/Otsukare_Jimusho.git
+git clone https://github.com/Otsukare-Jimusho/Otsukare_Jimusho.git
 cd Otsukare_Jimusho
 npm install
 npm start          # → http://localhost:4777

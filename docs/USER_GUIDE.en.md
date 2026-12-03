@@ -36,7 +36,7 @@ Button names in this guide match the English UI. Switch the UI language with the
 ### Install and run
 
 ```bash
-git clone https://github.com/Otsukare_Jimusho/Otsukare_Jimusho.git
+git clone https://github.com/Otsukare-Jimusho/Otsukare_Jimusho.git
 cd Otsukare_Jimusho
 npm install
 npm start
