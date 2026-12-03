@@ -103,6 +103,8 @@ When a run ends, the Results tab collects **the agent's final summary** and **th
 
 As your party grows, open `🗺 Map` at the top to split companions into **rooms**. A room is just a partition by default; write rules only when you need them. Companions not in any room stay in the **Lobby**.
 
+<p align="center"><img src="docs/images/map.en.png" alt="Guild map: the office rules card on top, with Lobby, Dev, and Research room cards and each room's companion portraits below. The Dev card shows rules and locks (🔒2)" width="100%"></p>
+
 - **Create and move:** Make rooms with `＋ New room` or a template (Dev team: Planning, Dev, QA; Content team: Research, Writing), and drag or click portraits to move companions. Each move shows a toast such as "Follows <room> rules from the next quest" with `[Undo]`. Deleted rooms can be restored for 30 days.
 - **Layout:** Grid by default. Switch to `✥ Free layout` to drag room cards anywhere (arrow keys work too). On narrow screens it falls back to the grid but remembers the positions.
 - **Room rules:** Write a rule like "Lead with the conclusion, in 3 lines or less" in Room settings, and the room's companions and the subagents they call follow it **from the next quest they start**. No clock-in needed. Until then the party card chip shows `↻ new rules pending`. Changes are kept in a history, and you can revert to the previous version.
