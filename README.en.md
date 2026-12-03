@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="packs/quest-guild/ui/logo.png" alt="Otsukare Jimusho (Otukare! Jimusho)" width="420">
+<img src="packs/quest-guild/ui/logo.png" alt="Otsukare Jimusho (Otsukare! Jimusho)" width="420">
 
 [한국어](README.md) | **English**
 

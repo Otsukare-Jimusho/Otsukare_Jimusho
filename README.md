@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="packs/quest-guild/ui/logo.png" alt="오츠카레 사무소 (Otukare! Jimusho)" width="420">
+<img src="packs/quest-guild/ui/logo.png" alt="오츠카레 사무소 (Otsukare! Jimusho)" width="420">
 
 **한국어** | [English](README.en.md)
 

@@ -19,7 +19,7 @@ type Dict = Record<string, string>;
 const DICT: Record<Lang, Dict> = {
   ko: {
     'app.title': '오츠카레 사무소',
-    'app.logoAlt': '오츠카레 사무소 (Otukare! Jimusho)',
+    'app.logoAlt': '오츠카레 사무소 (Otsukare! Jimusho)',
 
     // 직업
     'class.researcher': '리서처', 'class.analyst': '애널리스트', 'class.developer': '개발자', 'class.writer': '라이터',
@@ -583,7 +583,7 @@ const DICT: Record<Lang, Dict> = {
 
   en: {
     'app.title': 'Otsukare Jimusho',
-    'app.logoAlt': 'Otsukare Jimusho (Otukare! Jimusho)',
+    'app.logoAlt': 'Otsukare Jimusho (Otsukare! Jimusho)',
 
     'class.researcher': 'Researcher', 'class.analyst': 'Analyst', 'class.developer': 'Developer', 'class.writer': 'Writer',
 
@@ -876,7 +876,7 @@ const DICT: Record<Lang, Dict> = {
     'merge.fireConfirm': 'After merging, fire {name} and delete the worktree and branch {branch}?',
     'merge.running': 'Merging into {target}…',
     'merge.done': '🔀 Merged {count} {count, plural, one {commit} other {commits}} into {target} ({commit})',
-    'merge.commitMsg': "{name}'s work (auto-committed by Otukare! Jimusho)",
+    'merge.commitMsg': "{name}'s work (auto-committed by Otsukare! Jimusho)",
     'merge.mergeMsg': 'Merge {branch} into {target} ({name})',
     'merge.syncMsg': 'Sync before work: merge {target} into {branch} ({name})',
     'log.syncMerged': '{name}: pulled {count} new commits from {target} into {branch} before the task ({commit})',
