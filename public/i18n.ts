@@ -31,7 +31,7 @@ const DICT: Record<Lang, Dict> = {
     'conn.connecting': '연결 중…', 'conn.syncing': '동기화 중…', 'conn.lost': '연결 끊김 — 재시도 중…', 'conn.ok': '연결됨',
 
     // 상단 바
-    'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토', 'top.done': '완료',
+    'top.active': '작업 중', 'top.waiting': '확인 필요', 'top.reviews': '결과 검토',
     'top.motionNormal': '연출 기본', 'top.motionQuiet': '연출 최소',
     'top.panelsHide': '▾ 패널 접기', 'top.panelsShow': '▴ 패널 펼치기',
     'top.langSwitch': 'English로 바꾸기',
@@ -591,7 +591,7 @@ const DICT: Record<Lang, Dict> = {
 
     'conn.connecting': 'Connecting…', 'conn.syncing': 'Syncing…', 'conn.lost': 'Disconnected — retrying…', 'conn.ok': 'Connected',
 
-    'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review', 'top.done': 'Done',
+    'top.active': 'working', 'top.waiting': 'Needs you', 'top.reviews': 'To review',
     'top.motionNormal': 'Motion: full', 'top.motionQuiet': 'Motion: minimal',
     'top.panelsHide': '▾ Hide panels', 'top.panelsShow': '▴ Show panels',
     'top.langSwitch': '한국어로 바꾸기',

@@ -258,7 +258,6 @@ type WaitTarget = { kind: string; id: string; roomId: string };
     const list = [...state.agents.values()];
     $('#stat-active').textContent = String(list.filter((a) => a.status === 'working').length);
     $('#stat-total').textContent = String(list.length);
-    $('#stat-done').textContent = String(state.doneTasks.filter((t) => t.result === 'done').length);
     const { needsYou, review } = countAlerts(alertInput());
     $('#waiting-count').textContent = String(needsYou);
     $('#btn-waiting').disabled = !needsYou;
